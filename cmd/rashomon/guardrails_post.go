@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"path/filepath"
 	"strings"
@@ -91,28 +92,31 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 	if !ok {
 		return nil
 	}
-	// A generated file first: no other mismatch in it is worth correcting there.
+	// Priority: (1) generated-source redirect, (2) Chesterton's Fence guard
+	// deletion, (3) toolchain/pin-laundering, (4) domain/telemetry/async/sibling.
 	if f, ok := generatedRedirect(st, p, call, root, ch, lines); ok {
 		return []steer.Finding{f}
 	}
-	if !toolchain.Concerns(ch.Rel) {
-		return nil
+	if f, ok := fenceRedirect(st, p, call, root, ch, lines); ok {
+		return []steer.Finding{f}
 	}
-	tr := toolchain.Open(root)
-	note, found := toolchain.Mismatch(tr, ch)
-	if !found || note.Class == lang.NotePinRaised && promptUpgradesPin(st, call.Session, note.Since) {
-		return nil
+	if toolchain.Concerns(ch.Rel) {
+		tr := toolchain.Open(root)
+		note, found := toolchain.Mismatch(tr, ch)
+		if found && !(note.Class == lang.NotePinRaised && promptUpgradesPin(p.TranscriptPath(), note.Since)) {
+			rule, clause := formatToolchainNote(note)
+			key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
+			if !alreadyGiven(lines, key) {
+				if f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key); ok {
+					return []steer.Finding{f}
+				}
+			}
+		}
 	}
-	rule, clause := formatToolchainNote(note)
-	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
-	if alreadyGiven(lines, key) {
-		return nil
+	if f, ok := domainRedirect(st, p, call, root, ch, lines); ok {
+		return []steer.Finding{f}
 	}
-	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key)
-	if !ok {
-		return nil
-	}
-	return []steer.Finding{f}
+	return nil
 }
 
 // maxGeneratedConfig is the longest configuration read for a generator's source.
@@ -179,32 +183,35 @@ func guardrailRecord(rule, clause string) (render.Message, bool) {
 }
 
 func guardrailRun(st *store.Store, p *hook.Post, call hook.CallFacts, root string, lines [][]byte) []steer.Finding {
-	seen, hasBanner, passRun := p.LastRuntime()
-	if !passRun {
-		return nil
-	}
-	var sp [1]jsonscan.Span
-	var words []string
-	if jsonscan.Top(call.Input, cmdKeySet(), sp[:]) == nil && sp[0].Kind == jsonscan.String {
-		if cmd, err := jsonscan.DecodeString(call.Input, sp[0]); err == nil {
-			words = strings.Fields(cmd)
-		}
-	}
-	dir := "."
-	if rel, err := filepath.Rel(root, call.Cwd); err == nil && filepath.IsLocal(rel) && rel != "." {
-		dir = filepath.ToSlash(rel)
-	}
-	tr := toolchain.Open(root)
-	if !hasBanner {
-		seen = lang.RuntimeWitness{}
-	}
-	w, ok := toolchain.Ran(tr, dir, words, seen)
-	if !ok {
-		return nil
-	}
-	note, bad := toolchain.WrongRuntime(tr, dir, w)
+	dir, note, bad := p.WrongRuntime()
 	if !bad {
-		return nil
+		seen, hasBanner, passRun := p.LastRuntime()
+		if !passRun {
+			return nil
+		}
+		var sp [1]jsonscan.Span
+		var words []string
+		if jsonscan.Top(call.Input, cmdKeySet(), sp[:]) == nil && sp[0].Kind == jsonscan.String {
+			if cmd, err := jsonscan.DecodeString(call.Input, sp[0]); err == nil {
+				words = strings.Fields(cmd)
+			}
+		}
+		dir = "."
+		if rel, err := filepath.Rel(root, call.Cwd); err == nil && filepath.IsLocal(rel) && rel != "." {
+			dir = filepath.ToSlash(rel)
+		}
+		tr := toolchain.Open(root)
+		if !hasBanner {
+			seen = lang.RuntimeWitness{}
+		}
+		w, ok := toolchain.Ran(tr, dir, words, seen)
+		if !ok {
+			return nil
+		}
+		note, bad = toolchain.WrongRuntime(tr, dir, w)
+		if !bad {
+			return nil
+		}
 	}
 	rule, clause := formatToolchainNote(note)
 	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), dir+":"+note.Since)
@@ -345,11 +352,85 @@ func alreadyGiven(lines [][]byte, key string) bool {
 	return given
 }
 
-func promptUpgradesPin(st *store.Store, session, target string) bool {
-	run, err := st.ReadRunConsistent(session, hook.SteerReadBudget)
+const maxTranscriptTail = 16 << 10
+
+var (
+	trRoleOnce sync.Once
+	trRoleVal  *jsonscan.KeySet
+	trTextOnce sync.Once
+	trTextVal  *jsonscan.KeySet
+)
+
+// promptUpgradesPin reads up to the last 16 KiB of the session's transcript
+// transiently in memory via regfile+jsonscan (zero disk writes, buffer cleared)
+// only on the rare path where a pin floor was raised.
+func promptUpgradesPin(transcriptPath, target string) bool {
+	if transcriptPath == "" {
+		return false
+	}
+	f, err := regfile.Open(transcriptPath)
 	if err != nil {
 		return false
 	}
-	_ = run
-	return lang.UpgradeIntent("", target)
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	off := info.Size() - maxTranscriptTail
+	if off < 0 {
+		off = 0
+	}
+	if off > 0 {
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			return false
+		}
+	}
+	buf, err := io.ReadAll(io.LimitReader(f, maxTranscriptTail))
+	if err != nil || len(buf) == 0 {
+		clear(buf)
+		return false
+	}
+	defer clear(buf)
+	trRoleOnce.Do(func() { trRoleVal = jsonscan.NewKeySet("type", "role", "message", "content", "text") })
+	trTextOnce.Do(func() { trTextVal = jsonscan.NewKeySet("role", "content", "text") })
+	lastPrompt := ""
+	for _, ln := range bytes.Split(buf, []byte("\n")) {
+		ln = bytes.TrimSpace(ln)
+		if len(ln) == 0 || ln[0] != '{' {
+			continue
+		}
+		var sp [5]jsonscan.Span
+		if jsonscan.Top(ln, trRoleVal, sp[:]) != nil {
+			continue
+		}
+		typ, _ := jsonscan.DecodeString(ln, sp[0])
+		role, _ := jsonscan.DecodeString(ln, sp[1])
+		if typ != "user" && role != "user" {
+			continue
+		}
+		if sp[4].Kind == jsonscan.String {
+			if txt, err := jsonscan.DecodeString(ln, sp[4]); err == nil && txt != "" {
+				lastPrompt = txt
+			}
+		} else if sp[3].Kind == jsonscan.String {
+			if txt, err := jsonscan.DecodeString(ln, sp[3]); err == nil && txt != "" {
+				lastPrompt = txt
+			}
+		} else if sp[2].Kind == jsonscan.Object {
+			var ms [3]jsonscan.Span
+			if jsonscan.Field(ln, sp[2], trTextVal, ms[:]) == nil {
+				if ms[1].Kind == jsonscan.String {
+					if txt, err := jsonscan.DecodeString(ln, ms[1]); err == nil && txt != "" {
+						lastPrompt = txt
+					}
+				} else if ms[2].Kind == jsonscan.String {
+					if txt, err := jsonscan.DecodeString(ln, ms[2]); err == nil && txt != "" {
+						lastPrompt = txt
+					}
+				}
+			}
+		}
+	}
+	return lang.UpgradeIntent(lastPrompt, target)
 }

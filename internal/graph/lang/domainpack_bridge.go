@@ -33,3 +33,23 @@ func PartialMigration(baseRefsA, headRefsA, gainedB int) bool {
 func TelemetryContractBroken(alertMetrics map[string]string, removed, added string) (metric, file string, ok bool) {
 	return domainpack.TelemetryContractBroken(alertMetrics, removed, added)
 }
+
+// IsTelemetryFile reports whether rel is an alert, dashboard, SLO, or IaC telemetry file.
+func IsTelemetryFile(rel string) bool { return domainpack.IsTelemetryFile(rel) }
+
+// ExtractAlertMetrics extracts metric identifiers from an alert/SLO file.
+func ExtractAlertMetrics(rel string, body []byte) map[string]string {
+	return domainpack.ExtractAlertMetrics(rel, body)
+}
+
+// RoomDBVersion parses a Room database version integer when present.
+func RoomDBVersion(body []byte) int { return domainpack.RoomDBVersion(body) }
+
+// AsyncSinkHit classifies async root, blocking sink, or offload barrier text.
+func AsyncSinkHit(kind, text string) bool { return domainpack.AsyncSinkHit(kind, text) }
+
+// VettedHTTPWrapper reports whether name is a vetted repository HTTP wrapper.
+func VettedHTTPWrapper(name string) bool { return domainpack.VettedHTTPWrapper(name) }
+
+// SiblingAttrNames returns closed-vocab O1 sibling-invariant attribute names.
+func SiblingAttrNames() []string { return domainpack.SiblingAttrNames() }
