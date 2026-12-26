@@ -1,11 +1,13 @@
 package main
 
 import (
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/internal/editmarks"
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/internal/hook"
 	"github.com/altrace-ai/rashomon/internal/intent"
@@ -86,7 +88,14 @@ func guardrailCount(lines [][]byte) int {
 
 func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root string, lines [][]byte) []steer.Finding {
 	ch, ok := extractLandedChange(root, call.Cwd, call.Tool, call.Input)
-	if !ok || !toolchain.Concerns(ch.Rel) {
+	if !ok {
+		return nil
+	}
+	// A generated file first: no other mismatch in it is worth correcting there.
+	if f, ok := generatedRedirect(st, p, call, root, ch, lines); ok {
+		return []steer.Finding{f}
+	}
+	if !toolchain.Concerns(ch.Rel) {
 		return nil
 	}
 	tr := toolchain.Open(root)
@@ -104,6 +113,69 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 		return nil
 	}
 	return []steer.Finding{f}
+}
+
+// maxGeneratedConfig is the longest configuration read for a generator's source.
+const maxGeneratedConfig = 1 << 20
+
+// generatedRedirect is the note that a landed edit was made to a generator's
+// output: which source the change belongs in, since the next run of the
+// generator writes the file again. It reads no switch: edit_marks keeps a mark
+// in the record, and this keeps nothing but its own steer line, whose record
+// form names no path under record scope v4.
+func generatedRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
+	head := ch.Src
+	if len(head) == 0 {
+		head = longFileHead(filepath.Join(root, filepath.FromSlash(ch.Rel)))
+	}
+	tool, source, regen, ok := editmarks.GeneratedSource(head, root, ch.Rel, func(rel string) ([]byte, bool) {
+		b, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(rel)), maxGeneratedConfig)
+		return b, err == nil
+	})
+	if !ok {
+		return steer.Finding{}, false
+	}
+	const rule = "generated-source"
+	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
+	if alreadyGiven(lines, key) {
+		return steer.Finding{}, false
+	}
+	bare := "that file as the output of " + tool
+	clause := bare + ", made from " + source + "; the next " + regen + " overwrites this edit"
+	if regen == "" {
+		clause = "that file as generated, in " + source
+	}
+	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key)
+	if !ok || p.ScopeV5() {
+		return f, ok
+	}
+	f.Record, ok = guardrailRecord(rule, bare)
+	return f, ok
+}
+
+// longFileHead is the start of a file extractLandedChange found too long to
+// read whole, as a generator's output often is.
+func longFileHead(path string) []byte {
+	f, err := regfile.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, editmarks.GeneratedHead))
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// guardrailRecord is the path-free form of a guardrail's note.
+func guardrailRecord(rule, clause string) (render.Message, bool) {
+	san, ok := render.SanitizeClause(clause)
+	if !ok {
+		return render.Message{}, false
+	}
+	m, err := render.New(pattern.DeclaredFact, render.GuardrailBinding{Rule: slot.RuleID(rule), Clause: san})
+	return m, err == nil
 }
 
 func guardrailRun(st *store.Store, p *hook.Post, call hook.CallFacts, root string, lines [][]byte) []steer.Finding {
