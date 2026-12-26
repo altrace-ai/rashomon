@@ -92,3 +92,10 @@ func ScanRun(t ProjectTree, dir string, w RuntimeWitness) (ToolchainNote, bool) 
 func ProjectTestCommand(t ProjectTree, dir string, argv []string) []string {
 	return toolchain.TestCommand(t, dir, argv)
 }
+
+// ToolchainPreflightNote returns a compact constraint clause only when a
+// project has pin disagreements, legacy/strict floors, or legacy v1 dialects.
+func ToolchainPreflightNote(t ProjectTree) string { return toolchain.PreflightNote(t) }
+
+// GoUnder122 reports whether the project declares a Go floor strictly below 1.22.
+func GoUnder122(t ProjectTree) bool { return toolchain.GoUnder122(t) }

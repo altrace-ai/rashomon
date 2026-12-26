@@ -19,6 +19,12 @@ const (
 // and verify reads it, so both take it from here.
 const GateWeakenedBasis = "gate_weakened"
 
+// GateWrongRuntime is the one id on GateWeakenedBasis that WeakenedGate never
+// returns, since a line alone does not say it: a test run that passed on a
+// runtime version the project's own files do not pin, which the post hook reads
+// from the run's banner or the interpreter the line names, and the pins.
+const GateWrongRuntime = "gate.wrong_runtime"
+
 // weakHints are bytes one of which stands in the input of every line
 // WeakenedGate names, so any other call costs these scans and no decode.
 var weakHints = [...]string{"no-verify", "HUSKY=", "SKIP=", "skipTests", "test.skip", "failure.ignore", "-fn", "fail-never",
