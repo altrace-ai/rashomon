@@ -218,8 +218,15 @@ func longFileHead(path string) []byte {
 }
 
 // guardrailRecord is the path-free form of a guardrail's note.
+func sanitizeGuardrailClause(clause string) (slot.Approved, bool) {
+	if san, ok := render.SanitizeClause(clause); ok {
+		return san, true
+	}
+	return render.SanitizeClause(clauseSafeNames(clause))
+}
+
 func guardrailRecord(rule, clause string) (render.Message, bool) {
-	san, ok := render.SanitizeClause(clauseSafeNames(clause))
+	san, ok := sanitizeGuardrailClause(clause)
 	if !ok {
 		return render.Message{}, false
 	}
@@ -370,7 +377,7 @@ func buildGuardrailFinding(st *store.Store, call hook.CallFacts, v5 bool, rel, r
 	if guardrailMaxTurn <= 0 {
 		return steer.Finding{}, false
 	}
-	san, ok := render.SanitizeClause(clauseSafeNames(clause))
+	san, ok := sanitizeGuardrailClause(clause)
 	if !ok {
 		return steer.Finding{}, false
 	}

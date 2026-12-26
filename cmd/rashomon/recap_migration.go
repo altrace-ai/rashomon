@@ -7,6 +7,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/internal/baseline"
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/internal/hook"
 	"github.com/altrace-ai/rashomon/internal/regfile"
 	"github.com/altrace-ai/rashomon/internal/store"
 	"github.com/altrace-ai/rashomon/internal/verify"
@@ -17,10 +18,11 @@ const (
 	maxMigFileBytes = 256 << 10
 )
 
-func appendMigrationAdvisory(line string, active bool, root string, run *store.Run, scopeV5 bool) string {
+func appendMigrationAdvisory(line string, active bool, root string, run *store.Run, st *store.Store) string {
 	if !active || root == "" {
 		return line
 	}
+	scopeV5 := st != nil && hook.PromptRecordScope(st) == store.RecordScopeV5
 	adv, ok := partialMigrationNote(root, sessionEditedRels(run, root), scopeV5)
 	if !ok {
 		return line
