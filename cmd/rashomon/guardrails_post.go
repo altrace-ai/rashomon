@@ -93,7 +93,8 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 		return nil
 	}
 	// Priority: (1) generated-source redirect, (2) Chesterton's Fence guard
-	// deletion, (3) toolchain/pin-laundering, (4) domain/telemetry/async/sibling.
+	// deletion, (3) toolchain/pin-laundering, (4) wire-key witness,
+	// (5) domain/telemetry/async/sibling.
 	if f, ok := generatedRedirect(st, p, call, root, ch, lines); ok {
 		return []steer.Finding{f}
 	}
@@ -112,6 +113,9 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 				}
 			}
 		}
+	}
+	if f, ok := wireRedirect(st, p, call, root, ch, lines); ok {
+		return []steer.Finding{f}
 	}
 	if f, ok := domainRedirect(st, p, call, root, ch, lines); ok {
 		return []steer.Finding{f}

@@ -8,7 +8,45 @@ import (
 
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/internal/verify"
 )
+
+func appendMigrationAdvisory(line string, active bool, root string, run *store.Run) string {
+	if !active || root == "" {
+		return line
+	}
+	adv, ok := partialMigrationNote(root, sessionEditedRels(run, root))
+	if !ok {
+		return line
+	}
+	if line == "" {
+		return "rashomon: " + adv
+	}
+	return line + " | " + adv
+}
+
+func sessionEditedRels(run *store.Run, root string) []string {
+	if run == nil || root == "" {
+		return nil
+	}
+	var out []string
+	for _, tt := range verify.TreeTargets(run) {
+		p := tt.File
+		if p == "" {
+			continue
+		}
+		if filepath.IsAbs(p) {
+			rel, err := filepath.Rel(root, p)
+			if err != nil || !filepath.IsLocal(rel) {
+				continue
+			}
+			p = filepath.ToSlash(rel)
+		}
+		out = append(out, p)
+	}
+	return out
+}
 
 const (
 	maxMigFiles     = 32
