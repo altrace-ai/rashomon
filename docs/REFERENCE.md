@@ -432,7 +432,8 @@ the agent starts on a request, it tells the agent what the repository declares
 about the files the request names: the rules a spec you have trusted sets for
 them, and the checks to run before done. At the end of a turn it tells you
 whether a test or build passed after the last edit, and when done was claimed
-without one. It never blocks a call. The notes and the end-of-turn checks are
+without one. It never blocks a call unless you turn the shield on
+(`rashomon shield on`). The notes and the end-of-turn checks are
 its steering layer, AutoSteer. The note before the agent starts reaches it on
 every supported version; a note after a call that succeeded on Claude Code
 2.1.280 and later; and a note after a failed call on Claude Code 2.1.304 and
@@ -565,8 +566,9 @@ imports crypto/tls, net, net/http, net/http/httptrace or os/exec, and CI checks
 that on every pull request, every push to main and every release tag. The notes
 it adds become part of the conversation Claude Code sends to your model provider.
 
-**Can it break my agent?** It never blocks a call, and its hooks exit 0 when
-something inside them goes wrong, so Claude Code carries on.
+**Can it break my agent?** It never blocks a call unless you ask it to with
+`rashomon shield on`, and its hooks exit 0 when something inside them goes
+wrong, so Claude Code carries on.
 
 **Why did a passing test not count?** A pipe gives the line the exit status of
 its last command, so `pytest -q | tail` exits 0 whether the tests passed or not,
@@ -673,6 +675,7 @@ under the call if the command named it.
 | `rashomon backtest --sensor ID` | Replay this project's transcript copies (`rashomon bodies on`) through this build's hooks and print each session's fires of steer pattern ID beside the live steer log's; only reads the store |
 | `rashomon summary [on \| off] [--user \| --project]` | Say, or set, whether the end-of-turn line prints its value line, for you (`--user`, the default) or for this project; on unless set off; refused from an agent session |
 | `rashomon edit-marks [on \| off] [--user]` | Say, or set, whether an edit that moves a test, a skip, an assertion or a suppression is marked in the record, by ids and counts and never its text; for you in every project, with no switch per project; off unless set on; refused from an agent session |
+| `rashomon shield [on \| off] [--user]` | Say, or set, whether a call is refused before it runs when it empties a database that is not on this machine, deletes live infrastructure, approves or force-merges a pull request, edits a lockfile by hand or switches a module boundary off; for you in every project, with no switch per project; off unless set on, when the agent is told and the call goes ahead. On, it holds where a note can reach the agent: not in a subagent, not in `claude -p` without `steer_headless`, and not for a command inside a script; refused from an agent session |
 | `rashomon brief [DIR]` | Print the brief a session starting in DIR (the working directory by default) is shown: instruction files, manifests, the test command, the spec, the task and the Go package directories, each line naming the file it came from; writes nothing |
 | `rashomon mcp [--dir DIR]` | Serve `autosteer_brief`, `autosteer_impact`, `autosteer_check_conflicts` and `autosteer_audit` over stdin and stdout as a local Model Context Protocol server with no network sockets, for a client that starts it: the project brief, who calls or imports a file or symbol, the rules a plan meets, and the audit card. DIR is the project (default `CLAUDE_PROJECT_DIR`, then the working directory). Each answer leaves one line in the steer log, with its size and no word of it |
 | `rashomon xray [--root DIR] [--out FILE] [--explorer FILE] [--graph-root DIR] [--transcripts DIR]... [--sample]` | Read the sessions your coding agents (Claude Code, Codex, Cursor, Antigravity) left on this machine for the repository at DIR (the working directory by default) and its code, and write one page: what was known, what the agent was told and did not follow, and what it was never told. Needs no setup and opens nothing: it prints the file to open (`rashomon-xray.html` by default, and `rashomon-graph.html` beside it; `--explorer ""` writes no second page) |

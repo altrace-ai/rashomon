@@ -146,7 +146,8 @@ func mirrorVerifiedOn() map[channelKey]channelBasis {
 			// owner's decision, for the note before a push or a pull request.
 			// What is measured is one probe on 2.1.322 (W-M2.6, probe 2): the
 			// note reaches the model with the tool's result, after the call has
-			// run. The floor also lets a Decision print; nothing issues one. A
+			// run. The floor also lets a Decision print, which only the shield
+			// issues, where the person turned it on (cmd, pretool_shield.go). A
 			// canary run that fails here closes the row or excludes the version.
 			{event: string(EventPreToolUse)}: {floor: "2.1.280"},
 		}

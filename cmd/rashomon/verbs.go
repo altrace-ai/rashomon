@@ -22,6 +22,8 @@ func verbNamed(name string) func(args []string, stdout io.Writer) error {
 		return cmdSummary
 	case "edit-marks":
 		return cmdEditMarks
+	case "shield":
+		return cmdShield
 	case "steer":
 		return cmdSteer
 	case "measure":
@@ -52,6 +54,7 @@ const verbUsage = diagnoseUsage +
 	lessonsUsage +
 	summaryUsage +
 	editMarksUsage +
+	shieldUsage +
 	steerUsage +
 	scorecardUsage +
 	whyUsage +

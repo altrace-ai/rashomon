@@ -15,7 +15,7 @@
 
 - **It checks.** Your agent says the tests pass; rashomon says whether they ran after the last edit, and how they ended.
 - **It briefs.** Before an edit, the agent is told which files call the code it is about to change, from a graph of your repository in 9 languages.
-- **It stays out of the way.** It never blocks the agent, the record stays on your machine, and it makes zero network connections.
+- **It stays out of the way.** It never blocks the agent unless you turn on `rashomon shield`, the record stays on your machine, and it makes zero network connections.
 
 ## Install
 

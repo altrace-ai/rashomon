@@ -41,10 +41,18 @@ func atBoundary(p *hookio.Payload) bool {
 		bytes.Contains(p.Raw, []byte("git")) && (bytes.Contains(p.Raw, []byte(" push")) || bytes.Contains(p.Raw, []byte(" commit"))))
 }
 
-// printBoundary writes the note before a commit, a push or a pull request,
-// where there is one. Its error is always nil: a note that cannot be made is not printed, and
-// the call goes ahead.
+// printBoundary writes what is said before a call runs: the shield's finding,
+// else the note before a commit, a push or a pull request, where there is one.
+// A hook prints one answer, and the shield's is of the call itself. Its error is
+// always nil: an answer that cannot be made is not printed, and the call goes
+// ahead.
 func printBoundary(st *store.Store, p *hookio.Payload, id harness.Identity, stdout io.Writer) error {
+	if shieldConcerns(p) {
+		if b := shieldNote(st, p, id, time.Now()); len(b) > 0 {
+			fmt.Fprintln(stdout, string(b))
+			return nil
+		}
+	}
 	if atBoundary(p) {
 		if b := boundaryNote(st, p, id, time.Now()); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
