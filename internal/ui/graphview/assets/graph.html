@@ -123,9 +123,9 @@ svg text{fill:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI"
 #theme{margin-left:auto}
 #graph-bar :focus-visible,.hotspot-btn:focus-visible,#arch-flow :focus-visible{outline:2px solid var(--platform);outline-offset:2px}
 /* the layered view lies over the ring, which stays where it is */
-#arch-flow{grid-area:field;z-index:0;position:relative;overflow:auto;background:var(--plane);padding:60px 28px 24px;min-height:0}
+#arch-flow{grid-area:field;z-index:0;position:relative;overflow:auto;background:var(--plane);padding:60px 28px 44px;min-height:0}
 #arch-flow[hidden]{display:none}
-.arch-grid{position:relative;z-index:1;display:grid;grid-template-columns:minmax(190px,1fr) minmax(280px,1.35fr) minmax(190px,1fr);gap:0 88px;max-width:1240px;min-height:100%;margin:0 auto;align-items:center}
+.arch-grid{position:relative;z-index:1;display:grid;grid-template-columns:minmax(190px,1fr) minmax(280px,1.35fr) minmax(190px,1fr);gap:0 88px;max-width:1240px;min-height:100%;margin:0 auto;padding:8px 0 12px;align-items:start}
 .arch-col{display:flex;flex-direction:column;gap:8px;min-width:0}
 .arch-col h3{margin:0 0 2px;font-size:12px;font-weight:600;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
 .arch-col h3 b{font-weight:500;font-variant-numeric:tabular-nums}
