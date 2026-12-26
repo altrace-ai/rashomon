@@ -21,6 +21,7 @@ func TestCommandRuling_NamesTheDestructiveFormAndNotItsNeighbour(t *testing.T) {
 		{"bundle exec rails db:drop db:create", "rails db:drop"}, {"bin/rails db:schema:load", "rails db:schema:load"},
 		{"rake db:reset", "rake db:reset"}, {"rails db:drop:primary", "rails db:drop"}, {"rails db:migrate", ""},
 		{"terraform destroy", "terraform destroy"}, {"terraform -chdir=infra destroy -auto-approve", "terraform destroy"},
+		{"terraform -chdir prod destroy", "terraform destroy"},
 		{"tofu apply -auto-approve", "tofu apply -auto-approve"}, {"terraform apply -destroy", "terraform destroy"},
 		{"terraform apply -auto-approve=false", ""}, {"terraform apply plan.out", ""}, {"terraform plan -destroy", ""},
 		{"terraform state rm aws_s3_bucket.logs", "terraform state rm"}, {"terraform state list", ""},
@@ -130,7 +131,8 @@ func TestShieldHint_NeverPassesOverARuling(t *testing.T) {
 	}
 	for _, c := range []struct{ tool, in string }{
 		{`"Bash"`, `{"command":"git status && go test ./..."}`}, {`"Read"`, `{"file_path":"yarn.lock"}`}, {`"Bash"`, `{}`}, {`"Bash"`, `{"command":`},
-		{`"Edit"`, `{"file_path":"a.go","old_string":"\"file_path\":\"yarn.lock\"","new_string":"terraform destroy"}`}, {``, ``},
+		{`"Edit"`, `{"file_path":"a.go","old_string":"\"file_path\":\"yarn.lock\"","new_string":"terraform destroy"}`},
+		{`"Bash"`, `{"meta":{"command":"terraform destroy"},"command":"echo ok"}`}, {``, ``},
 	} {
 		if ShieldHint([]byte(c.tool), []byte(c.in)) {
 			t.Errorf("%s %s is hinted", c.tool, c.in)

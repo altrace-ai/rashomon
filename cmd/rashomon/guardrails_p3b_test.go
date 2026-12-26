@@ -59,6 +59,14 @@ func TestPreflightToolchainLegacyVsModern(t *testing.T) {
 		t.Fatalf("expected legacy/disagreement preflight finding, got ok=%v msg=%q", ok, f.Message.Text())
 	}
 
+	agreeingLegacy := t.TempDir()
+	if err := os.WriteFile(filepath.Join(agreeingLegacy, "go.mod"), []byte("module example.com/c\n\ngo 1.20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if lf, lok := preflightToolchainFinding(st, agreeingLegacy, nil, 0); !lok || !strings.Contains(lf.Message.Text(), "1.20") {
+		t.Fatalf("expected agreeing Go 1.20 repo to emit legacy floor preflight, got ok=%v msg=%q", lok, lf.Message.Text())
+	}
+
 	modern := t.TempDir()
 	if err := os.WriteFile(filepath.Join(modern, "go.mod"), []byte("module example.com/b\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -156,6 +164,10 @@ func TestAuditFixRegressions(t *testing.T) {
 	if got := clauseSafeNames(hex40); got != hex40 {
 		t.Fatalf("hex40 must stay untouched, got %q", got)
 	}
+	secretLike := "Sk_AbCdEf1234567890_XyZ"
+	if got := clauseSafeNames(secretLike); got != secretLike {
+		t.Fatalf("mixed-case+digit secret-shaped token must stay untouched, got %q", got)
+	}
 
 	// P1-1: per-turn cap blocks second guardrail redirect for same prompt_id.
 	lines := [][]byte{
@@ -167,8 +179,11 @@ func TestAuditFixRegressions(t *testing.T) {
 	if guardrailGivenForTurn(lines, "p2") {
 		t.Fatal("different prompt_id must not be capped by p1")
 	}
+	if strings.HasPrefix(preflightToolchainKey, guardrailKeyPrefix) {
+		t.Fatalf("preflightToolchainKey %q must not collide with %q", preflightToolchainKey, guardrailKeyPrefix)
+	}
 	preflightLines := [][]byte{
-		[]byte(`{"pattern":"declared-fact","state":"delivered","key":"preflight:toolchain","prompt_id":"p1","suppressed_by":"","level":"nudge"}`),
+		[]byte(`{"pattern":"declared-fact","state":"delivered","key":"` + preflightToolchainKey + `","prompt_id":"p1","suppressed_by":"","level":"nudge"}`),
 	}
 	if guardrailGivenForTurn(preflightLines, "p1") || guardrailCount(preflightLines) != 0 {
 		t.Fatal("preflight:toolchain must not consume mid-turn guardrail budget")

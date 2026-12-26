@@ -53,6 +53,7 @@ func TestCommand_ADatabaseResetIsJudgedByItsConnection(t *testing.T) {
 		{"a shadow that is the database", reset, disk{"/r/app/.env": local + "SHADOW_" + local}, "SHADOW_DATABASE_URL equals DATABASE_URL in .env"},
 		{"a shadow of its own", reset, disk{"/r/app/.env": local + "SHADOW_DATABASE_URL=postgres://localhost/shadow\n"}, ""},
 		{"local on the line, remote in the file", "DATABASE_URL=postgres://localhost/app " + reset, disk{"/r/app/.env": remote}, ""},
+		{"localhost shadowed by remote on the line", "DATABASE_URL=postgres://localhost/dev DATABASE_URL=postgres://prod.example.com/app " + reset, nil, "the command line names a host other than localhost"},
 		{"remote on the line", "DATABASE_URL='postgres://db.example.com/app' " + reset, disk{"/r/app/.env": local}, "the command line names a host other than localhost"},
 		{"another directory", "cd ../api && " + reset, disk{"/r/api/.env": remote}, "in .env names"},
 		{"a sqlite file", reset, disk{"/r/app/.env": "DATABASE_URL=file:./dev.db\n"}, ""},

@@ -253,6 +253,17 @@ func TestInflate_ReadsWhatZlibWrites(t *testing.T) {
 			}
 		}
 	}
+	// Empty non-final stored blocks followed by a valid empty final block and
+	// Adler-32 checksum decode to "" unless the input-byte ceiling stops it.
+	bomb := make([]byte, 0, 2+15_000*5+9)
+	bomb = append(bomb, 0x78, 0x9c)
+	for range 15_000 {
+		bomb = append(bomb, 0x00, 0x00, 0x00, 0xff, 0xff)
+	}
+	bomb = append(bomb, 0x01, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01)
+	if _, err := inflate(bytes.NewReader(bomb), 16); err == nil {
+		t.Error("expected input-byte limit error on empty stored-block flood")
+	}
 }
 
 // The committed content and the merge base are git's own, from loose objects

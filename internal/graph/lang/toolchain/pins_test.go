@@ -78,6 +78,7 @@ func TestEffectiveFloor(t *testing.T) {
 		{"go ci", Go, "a.go", memTree{".github/workflows/t.yaml": "          go-version: '1.18.x'\n"}, "1.18", ".github/workflows/t.yaml"},
 
 		{"node image", Node, "a.js", memTree{"Dockerfile": "FROM node:18-alpine\n"}, "18", "Dockerfile"},
+		{"malformed package json ignored", Node, "a.js", memTree{"package.json": `{"engines":{"node":">=20"},"x":bad}`}, "", ""},
 		{"node engines", Node, "a.js", memTree{"package.json": `{"engines":{"node":"^18.12 || >=20"}}`}, "18.12", "package.json"},
 		{"node no lower bound", Node, "a.js", memTree{"package.json": `{"engines":{"node":"*"}}`}, "", ""},
 		{"node hyphen range", Node, "a.js", memTree{"package.json": `{"engines":{"node":"16 - 20"}}`}, "16", "package.json"},
@@ -127,6 +128,9 @@ func TestEffectiveFloor(t *testing.T) {
 				t.Errorf("floor = %q from %q (%v), want %q from %q", got.Version, got.Source, ok, tc.floor, tc.source)
 			}
 		})
+	}
+	if _, ok := jsonText([]byte(`{"engines":{"node":">=20"}} trailing`), "engines", "node"); ok {
+		t.Error("jsonText accepted JSON with trailing bytes")
 	}
 }
 

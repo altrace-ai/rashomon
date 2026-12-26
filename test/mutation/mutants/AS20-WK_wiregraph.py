@@ -3,7 +3,7 @@
 m("AS20-WK wireClause rewrites banned word into substitute",
   "cmd/rashomon/guardrails_wire.go",
   "\t\tif san, ok := render.SanitizeClause(text); ok && string(san) == text {",
-  "\t\tif san, ok := render.SanitizeClause(text); ok {",
+  "\t\tif san, ok := render.SanitizeClause(text); ok && (string(san) == text || true) {",
   "TestWireClause_IsNeverRewritten")
 
 m("AS20-WK inflater drops input byte limit",
