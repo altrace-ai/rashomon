@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -226,6 +227,7 @@ func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root str
 		GoUnder122:          goUnder122,
 		HasVettedHTTPClient: hasVettedHTTP,
 		RoomSchemaVersion:   roomVer,
+		SkipStaticRules:     os.Getenv("RASHOMON_STATIC_RULES") != "1",
 	}
 	if df, ok := lang.ScanDomain(dch); ok {
 		return emitDomainFinding(st, p, call, ch.Rel, df.Rule, df.Clause, lines)

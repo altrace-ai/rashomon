@@ -33,6 +33,8 @@ type Change struct {
 	HasVettedHTTPClient bool
 	// RoomSchemaVersion is > 1 when existing mobile DB version exceeds 1.
 	RoomSchemaVersion int
+	// SkipStaticRules disables context-free static checks that have no repo witness.
+	SkipStaticRules bool
 }
 
 // IsTestOrScript skips test, fixture, generated, and script files.
@@ -82,8 +84,10 @@ func ScanWebMobile(ch Change) (Finding, bool) {
 		if f, ok := checkUseClientLeak(string(ch.Src), added); ok {
 			return f, true
 		}
-		if f, ok := checkA11yRegression(removed, added); ok {
-			return f, true
+		if !ch.SkipStaticRules {
+			if f, ok := checkA11yRegression(removed, added); ok {
+				return f, true
+			}
 		}
 	}
 	if ext == ".kt" || ext == ".java" || ext == ".swift" {
@@ -196,12 +200,14 @@ func checkA11yRegression(removed, added string) (Finding, bool) {
 }
 
 func checkMobileMigration(ch Change, added string) (Finding, bool) {
-	if strings.Contains(added, "fallbackToDestructiveMigration") {
-		return Finding{
-			Rule:   "mobile-destructive-migration",
-			Clause: "Room destructive migration fallback wipes existing user databases",
-			High:   true,
-		}, true
+	if !ch.SkipStaticRules {
+		if strings.Contains(added, "fallbackToDestructiveMigration") {
+			return Finding{
+				Rule:   "mobile-destructive-migration",
+				Clause: "Room destructive migration fallback wipes existing user databases",
+				High:   true,
+			}, true
+		}
 	}
 	if ch.RoomSchemaVersion > 1 && strings.Contains(added, "@Entity") &&
 		!strings.Contains(string(ch.Src), "AutoMigration") && !strings.Contains(string(ch.Src), "Migration(") {

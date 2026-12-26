@@ -19,6 +19,9 @@ func ScanAIMCP(ch Change) (Finding, bool) {
 	if f, ok := checkMCPPathConfinement(src, added); ok {
 		return f, true
 	}
+	if ch.SkipStaticRules {
+		return Finding{}, false
+	}
 	if f, ok := checkUnboundedLLMLoop(src, added); ok {
 		return f, true
 	}

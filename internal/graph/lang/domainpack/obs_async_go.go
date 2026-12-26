@@ -15,8 +15,10 @@ func ScanObsAndRuntime(ch Change) (Finding, bool) {
 	added := strings.Join(ch.To, "\n")
 	removed := strings.Join(ch.From, "\n")
 
-	if f, ok := checkMetricCardinality(added); ok {
-		return f, true
+	if !ch.SkipStaticRules {
+		if f, ok := checkMetricCardinality(added); ok {
+			return f, true
+		}
 	}
 	if f, ok := checkHTTPTimeout(ch, ext, added); ok {
 		return f, true
@@ -26,8 +28,10 @@ func ScanObsAndRuntime(ch Change) (Finding, bool) {
 			return f, true
 		}
 	}
-	if f, ok := checkForUpdateOutsideTx(src, added); ok {
-		return f, true
+	if !ch.SkipStaticRules {
+		if f, ok := checkForUpdateOutsideTx(src, added); ok {
+			return f, true
+		}
 	}
 	if f, ok := checkGuardRemoval(removed, added); ok {
 		return f, true
@@ -71,6 +75,9 @@ func checkHTTPTimeout(ch Change, ext, added string) (Finding, bool) {
 					High:   true,
 				}, true
 			}
+			if ch.SkipStaticRules {
+				continue
+			}
 			return Finding{
 				Rule:   "obs-zero-timeout",
 				Clause: "outbound HTTP call uses DefaultClient with no timeout",
@@ -78,7 +85,7 @@ func checkHTTPTimeout(ch Change, ext, added string) (Finding, bool) {
 				High:   false,
 			}, true
 		}
-		if ext == ".py" && (strings.Contains(l, "requests.get(") || strings.Contains(l, "requests.post(")) && !strings.Contains(l, "timeout=") {
+		if !ch.SkipStaticRules && ext == ".py" && (strings.Contains(l, "requests.get(") || strings.Contains(l, "requests.post(")) && !strings.Contains(l, "timeout=") {
 			return Finding{
 				Rule:   "obs-zero-timeout",
 				Clause: "requests call omits timeout parameter",

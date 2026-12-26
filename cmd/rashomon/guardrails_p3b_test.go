@@ -146,14 +146,26 @@ func TestAuditFixRegressions(t *testing.T) {
 	call := hook.CallFacts{Seq: 1}
 	root := t.TempDir()
 
-	// P0-2: mobile-destructive-migration must NOT be dropped by slot.Approved highEntropy.
+	// Static rules without repo witness stay OFF by default unless RASHOMON_STATIC_RULES=1 is set.
 	mobCh := lang.LandedChange{
 		Rel: "app/Db.kt",
 		To:  []string{"Room.databaseBuilder(ctx, Db::class.java, \"a\").fallbackToDestructiveMigration().build()"},
 	}
-	if f, ok := domainRedirect(st, p, call, root, mobCh, nil); !ok || !strings.Contains(f.Record.Text(), "mobile-destructive-migration") {
-		t.Fatalf("mobile-destructive-migration dropped or missing: ok=%v rec=%q", ok, f.Record.Text())
+	t.Setenv("RASHOMON_STATIC_RULES", "")
+	if f, ok := domainRedirect(st, p, call, root, mobCh, nil); ok {
+		t.Fatalf("static rule mobile-destructive-migration must stay OFF by default, got %q", f.Record.Text())
 	}
+	if r, _ := formatToolchainNote(lang.ToolchainNote{Class: lang.NoteSunset, Construct: "claude-2.1", Rewrite: "current"}); r != "" {
+		t.Fatalf("NoteSunset must stay OFF by default, got rule %q", r)
+	}
+	t.Setenv("RASHOMON_STATIC_RULES", "1")
+	if f, ok := domainRedirect(st, p, call, root, mobCh, nil); !ok || !strings.Contains(f.Record.Text(), "mobile-destructive-migration") {
+		t.Fatalf("mobile-destructive-migration dropped or missing with RASHOMON_STATIC_RULES=1: ok=%v rec=%q", ok, f.Record.Text())
+	}
+	if r, _ := formatToolchainNote(lang.ToolchainNote{Class: lang.NoteSunset, Construct: "claude-2.1", Rewrite: "current"}); r != "toolchain-sunset" {
+		t.Fatalf("NoteSunset must fire with RASHOMON_STATIC_RULES=1, got rule %q", r)
+	}
+	t.Setenv("RASHOMON_STATIC_RULES", "")
 
 	// P0-2: >=20-char snake_case identifier survives clauseSafeNames, hex40 stays untouched.
 	safe := clauseSafeNames("dropped subscription_renewal_date in api/v1/billing_service.proto")

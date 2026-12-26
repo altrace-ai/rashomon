@@ -256,9 +256,13 @@ func (g readGraph) nameRefused(name string, e *engine.NameRefused) error {
 	return errors.New(b.String())
 }
 
-// at is where a node is, after a comma, "" for one that is in no file.
+// at is where a node is, after a comma, "" for one that is in no file or is a file itself.
 func (g readGraph) at(id graph.ID) string {
-	if g.fileOf(id) == "" {
+	_, local, foreign := graph.SplitGlobal(id)
+	if !foreign {
+		local = id
+	}
+	if strings.HasPrefix(string(local), "file:") || g.fileOf(id) == "" {
 		return ""
 	}
 	return ", " + g.place(id)

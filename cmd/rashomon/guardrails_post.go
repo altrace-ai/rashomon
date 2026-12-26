@@ -148,17 +148,19 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 		note, found := toolchain.Mismatch(tr, ch)
 		if found && !(note.Class == lang.NotePinRaised && promptUpgradesPin(p.TranscriptPath(), note.Since)) {
 			rule, clause := formatToolchainNote(note)
-			key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
-			if !alreadyGiven(lines, key) {
-				if f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key); ok {
-					if !p.ScopeV5() {
-						if rec, rok := guardrailRecord(rule, formatToolchainBare(note)); rok {
-							f.Record = rec
-						} else {
-							return nil
+			if rule != "" {
+				key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
+				if !alreadyGiven(lines, key) {
+					if f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key); ok {
+						if !p.ScopeV5() {
+							if rec, rok := guardrailRecord(rule, formatToolchainBare(note)); rok {
+								f.Record = rec
+							} else {
+								return nil
+							}
 						}
+						return []steer.Finding{f}
 					}
-					return []steer.Finding{f}
 				}
 			}
 		}

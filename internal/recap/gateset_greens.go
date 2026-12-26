@@ -172,3 +172,26 @@ func morePassed(checks, repos int) string {
 	}
 	return "and " + strconv.Itoa(checks) + " more passed in " + where
 }
+
+// ranOnly is the ran-only row's sentence: "no edits; " leads only when the
+// turn recorded neither a named edit nor a possible shell write.
+func (t gateSet) ranOnly(v verify.StopView, k int) string {
+	lead := "no edits; "
+	if v.Turn.PossibleWrites > 0 || v.Turn.FilesEdited() > 0 {
+		lead = ""
+	}
+	if parts := framedByCall(t.byCall(), k); len(parts) > 1 {
+		return lead + strings.Join(parts, "; ")
+	}
+	return lead + t.framedWhere(k) + " (call " + t.greenSeq() + ")" + t.fromOutput()
+}
+
+// uncheckedLine is S1's sentence for root, omitting "0 files edited" when the
+// unchecked write was unnamed.
+func (t gateSet) uncheckedLine(v verify.StopView, root string) string {
+	if n := v.Turn.FilesEdited(); n > 0 {
+		return filesEdited(n) + "; " + t.noneKnown(root)
+	}
+	return t.noneKnown(root)
+}
+

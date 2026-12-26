@@ -436,15 +436,7 @@ func rowSentence(v verify.StopView, k int, short bool, step int) string {
 			return t.name(g) + " moved to the background" + where + "; its result is not in the record"
 		}
 	case verify.RowRanOnly:
-		if parts := framedByCall(t.byCall(), k); len(parts) > 1 {
-			// Greens at different calls: one call after the list would name
-			// a call some of them did not run in, so each group names its own
-			// (B6(3), the PM's note dq, item 5). The test is on what prints:
-			// greens at one call, or groups that frame one part or none, keep
-			// the words below, letter for letter.
-			return "no edits; " + strings.Join(parts, "; ")
-		}
-		return "no edits; " + t.framedWhere(k) + " (call " + t.greenSeq() + ")" + t.fromOutput()
+		return t.ranOnly(v, k)
 	case verify.RowUnverified:
 		return t.unverified(v, k, files)
 	case verify.RowNoGate:
@@ -562,7 +554,7 @@ func (t gateSet) unverified(v verify.StopView, k int, files string) string {
 		// Its count is every file the turn edited (FilesEdited): the write
 		// the row is about is one no gate covers, which PathsWritten leaves
 		// out, so "0 files edited" would be the false line.
-		return filesEdited(v.Turn.FilesEdited()) + "; " + t.noneKnown(root)
+		return t.uncheckedLine(v, root)
 	}
 	g := t.notRun(v)
 	if s := t.earlierEdit(v, g, k, files); s != "" {

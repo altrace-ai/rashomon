@@ -415,3 +415,14 @@ func TestUsage_NamesTheGraphVerbsAndXray(t *testing.T) {
 	out, _, _ = said(t, "xray", "--help")
 	has(t, out, "rashomon xray [--root DIR]")
 }
+
+func TestGraphImpact_FileNodeDoesNotRepeatFilePath(t *testing.T) {
+	var g readGraph
+	if got := g.at("file:test/store.test.ts"); got != "" {
+		t.Fatalf("file node at() = %q, want empty to prevent duplicate path printing", got)
+	}
+	if got := g.at("g:host.example/org/repo#file:test/store.test.ts"); got != "" {
+		t.Fatalf("foreign file node at() = %q, want empty", got)
+	}
+}
+

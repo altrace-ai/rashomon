@@ -360,3 +360,18 @@ func TestWHEN_AnEditOnlyElsewhereIsNotTheRunsLastEdit(t *testing.T) {
 		t.Errorf("control, a write the gate counts after its run:\n got %q\nwant %q", got, want)
 	}
 }
+
+func TestValueLine_PossibleWritesOmitNoEditsPrefix(t *testing.T) {
+	green := gateAt("go:test", "test", verify.Green, verify.OK, 4, exitCode(0))
+	withPossible := verify.TurnCounts{GateRuns: 1, PossibleWrites: 1, LastPossibleCall: 2, FirstSeq: 1}
+	got := ValueLine(viewOf(verify.RowRanOnly, withPossible, green), Impact{}, "sess-1", false)
+	if strings.Contains(got, "no edits") {
+		t.Fatalf("RowRanOnly with PossibleWrites > 0 must not claim no edits: %q", got)
+	}
+	pureRun := verify.TurnCounts{GateRuns: 1, FirstSeq: 1}
+	gotPure := ValueLine(viewOf(verify.RowRanOnly, pureRun, green), Impact{}, "sess-1", false)
+	if !strings.Contains(gotPure, "no edits; ") {
+		t.Fatalf("RowRanOnly with zero writes must keep no edits prefix: %q", gotPure)
+	}
+}
+

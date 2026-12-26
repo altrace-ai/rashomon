@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -26,6 +27,9 @@ func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
 	case lang.NoteDialect:
 		return "toolchain-dialect", n.Runtime + " " + n.Floor + " (" + n.Source + ") conflicts with " + n.Construct
 	case lang.NoteSunset:
+		if os.Getenv("RASHOMON_STATIC_RULES") != "1" {
+			return "", ""
+		}
 		return "toolchain-sunset", "retired model id " + n.Construct + " (" + n.Rewrite + ")"
 	case lang.NotePinRaised:
 		return "toolchain-pin-raise", n.Runtime + " floor raised from " + n.Floor + " to " + n.Since + " in " + n.Source
