@@ -42,7 +42,7 @@ type Tree struct {
 var _ lang.ProjectTree = (*Tree)(nil)
 
 // Open is the project at root. It reads nothing.
-func Open(root string) *Tree { return &Tree{root: root, read: map[string][]byte{}} }
+func Open(root string) *Tree { return &Tree{root: root} }
 
 // full is rel on disk, false for a path that leaves the root.
 func (t *Tree) full(rel string) (string, bool) {
@@ -61,6 +61,9 @@ func (t *Tree) Read(rel string) ([]byte, bool) {
 		return b, b != nil
 	}
 	b := t.load(rel)
+	if t.read == nil {
+		t.read = map[string][]byte{}
+	}
 	t.read[rel] = b
 	return b, b != nil
 }

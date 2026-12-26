@@ -412,7 +412,12 @@ func (p *project) buildOutput() (origin, bool) {
 			if n := strings.LastIndexByte(crate, '-'); n > 0 {
 				crate = crate[:n]
 			}
-			for _, src := range [...]string{"crates/" + crate + "/build.rs", crate + "/build.rs", "build.rs"} {
+			var candidates []string
+			if crate != "" && crate != "." && crate != ".." && !strings.ContainsAny(crate, `/\`) {
+				candidates = append(candidates, "crates/"+crate+"/build.rs", crate+"/build.rs")
+			}
+			candidates = append(candidates, "build.rs")
+			for _, src := range candidates {
 				if p.has(at(dir, src)) {
 					return origin{"build script", at(dir, src), "cargo build"}, true
 				}

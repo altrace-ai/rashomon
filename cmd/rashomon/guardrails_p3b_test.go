@@ -54,7 +54,7 @@ func TestPreflightToolchainLegacyVsModern(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, ok := preflightToolchainFinding(st, legacy, nil, 0)
+	f, ok := preflightToolchainFinding(st, "", legacy, nil, 0)
 	if !ok || !strings.Contains(f.Message.Text(), "Go") {
 		t.Fatalf("expected legacy/disagreement preflight finding, got ok=%v msg=%q", ok, f.Message.Text())
 	}
@@ -63,7 +63,7 @@ func TestPreflightToolchainLegacyVsModern(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(agreeingLegacy, "go.mod"), []byte("module example.com/c\n\ngo 1.20\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if lf, lok := preflightToolchainFinding(st, agreeingLegacy, nil, 0); !lok || !strings.Contains(lf.Message.Text(), "1.20") {
+	if lf, lok := preflightToolchainFinding(st, "", agreeingLegacy, nil, 0); !lok || !strings.Contains(lf.Message.Text(), "1.20") {
 		t.Fatalf("expected agreeing Go 1.20 repo to emit legacy floor preflight, got ok=%v msg=%q", lok, lf.Message.Text())
 	}
 
@@ -71,7 +71,7 @@ func TestPreflightToolchainLegacyVsModern(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(modern, "go.mod"), []byte("module example.com/b\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := preflightToolchainFinding(st, modern, nil, 0); ok {
+	if _, ok := preflightToolchainFinding(st, "", modern, nil, 0); ok {
 		t.Fatalf("expected modern go 1.24 repo to emit zero preflight toolchain bytes")
 	}
 }

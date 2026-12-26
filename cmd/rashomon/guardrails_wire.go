@@ -32,11 +32,29 @@ func wireRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root strin
 	if !lang.WireConcerns(ch.Rel) {
 		return steer.Finding{}, false
 	}
-	repo := lang.WireRepo{Trees: wireTrees(root)}
-	if gitDir, common, ok := baseline.GitDirs(root); ok {
-		read, done := lang.LastCommit(gitDir, common)
-		defer done()
-		repo.Committed = read
+	var readCommitted func(string) ([]byte, bool)
+	var doneCommitted func()
+	defer func() {
+		if doneCommitted != nil {
+			doneCommitted()
+		}
+	}()
+	repo := lang.WireRepo{
+		Trees:  []lang.WireTree{{Dir: root}},
+		Beside: func() []lang.WireTree { return wireTrees(root)[1:] },
+		Committed: func(rel string) ([]byte, bool) {
+			if doneCommitted == nil {
+				if gitDir, common, ok := baseline.GitDirs(root); ok {
+					readCommitted, doneCommitted = lang.LastCommit(gitDir, common)
+				} else {
+					doneCommitted = func() {}
+				}
+			}
+			if readCommitted == nil {
+				return nil, false
+			}
+			return readCommitted(rel)
+		},
 	}
 	note, ok := lang.WireDrift(repo, ch)
 	if !ok {

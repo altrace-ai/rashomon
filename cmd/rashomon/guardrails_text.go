@@ -15,6 +15,27 @@ func resolveFilePath(p string) string {
 	return filepath.Join(baseline.Resolve(filepath.Dir(p)), filepath.Base(p))
 }
 
+func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
+	switch n.Class {
+	case lang.NoteSyntax:
+		return "toolchain-syntax", n.Runtime + " floor " + n.Floor + " (" + n.Source + ") lacks " + n.Construct + " (added in " + n.Since + ")"
+	case lang.NoteLoopCopy:
+		return "toolchain-loopcopy", n.Runtime + " floor " + n.Floor + " (" + n.Source + ") shares loop var; copy kept before " + n.Since
+	case lang.NoteModule:
+		return "toolchain-module", n.Runtime + " module format mismatch in " + n.Source + ": " + n.Construct
+	case lang.NoteDialect:
+		return "toolchain-dialect", n.Runtime + " " + n.Floor + " (" + n.Source + ") conflicts with " + n.Construct
+	case lang.NoteSunset:
+		return "toolchain-sunset", "retired model id " + n.Construct + " (" + n.Rewrite + ")"
+	case lang.NotePinRaised:
+		return "toolchain-pin-raise", n.Runtime + " floor raised from " + n.Floor + " to " + n.Since + " in " + n.Source
+	case lang.NoteWrongRuntime:
+		return "toolchain-wrong-runtime", n.Runtime + " test passed on " + n.Since + " instead of pinned " + n.Floor + " (" + n.Source + ")"
+	default:
+		return "toolchain-pin", n.Runtime + " floor " + n.Floor + " (" + n.Source + ")"
+	}
+}
+
 func formatToolchainBare(n lang.ToolchainNote) string {
 	switch n.Class {
 	case lang.NoteSyntax:

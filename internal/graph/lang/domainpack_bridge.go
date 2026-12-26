@@ -1,6 +1,11 @@
 package lang
 
-import "github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
+import (
+	"bytes"
+	"strings"
+
+	"github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
+)
 
 // Neutral AutoSteer 2.0 domain-guardrail bridge (LANG-0).
 type (
@@ -62,4 +67,27 @@ func IsMobileEntityEdit(rel string, to []string) bool {
 // BaseHeadMigrationDelta detects a partial identifier move between base and head texts.
 func BaseHeadMigrationDelta(baseTexts, headTexts []string) (oldName, newName string, baseA, headA, gainedB int, ok bool) {
 	return domainpack.BaseHeadMigrationDelta(baseTexts, headTexts)
+}
+
+// NeedsGoLoopCheck reports whether a landed change may trigger the Go <1.22 loop-var check.
+func NeedsGoLoopCheck(rel, added string) bool {
+	return strings.HasSuffix(rel, ".go") && strings.Contains(added, "for ") && strings.Contains(added, "range ") &&
+		(strings.Contains(added, "go func(") || strings.Contains(added, "t.Parallel()"))
+}
+
+// NeedsHTTPWrapperCheck reports whether a landed change may bypass a vetted Go HTTP client wrapper.
+func NeedsHTTPWrapperCheck(rel, added string) bool {
+	return strings.HasSuffix(rel, ".go") && (strings.Contains(added, "http.DefaultClient") || strings.Contains(added, "http.Get("))
+}
+
+// GraphLineInteresting reports whether a graph.jsonl line can affect domain invariants.
+func GraphLineInteresting(ln []byte) bool {
+	return bytes.Contains(ln, []byte("async")) ||
+		bytes.Contains(ln, []byte("blocking_sink")) ||
+		bytes.Contains(ln, []byte("has_")) ||
+		bytes.Contains(ln, []byte(`"edge"`)) ||
+		bytes.Contains(ln, []byte("httpClient")) ||
+		bytes.Contains(ln, []byte("safeFetch")) ||
+		bytes.Contains(ln, []byte(".kt")) ||
+		bytes.Contains(ln, []byte(".swift"))
 }

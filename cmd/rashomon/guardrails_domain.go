@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -58,13 +59,15 @@ type graphSummary struct {
 	candHas             map[string]bool
 }
 
-// loadGraphSummary scans .rashomon/graph.jsonl ONCE using regfile+jsonscan
-// (zero json.Unmarshal / json.NewDecoder — RES-5 clean, FIFO/symlink safe).
+// loadGraphSummary streams .rashomon/graph.jsonl ONCE using regfile.Open +
+// bufio.Scanner + jsonscan (zero json.Unmarshal, zero 4 MiB contiguous read —
+// RES-5 and RES-28 clean, FIFO/symlink safe).
 func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
-	b, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(graph.GraphFile)), maxGraphScanBytes)
-	if err != nil || len(b) == 0 {
+	f, err := regfile.Open(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
+	if err != nil {
 		return nil, false
 	}
+	defer func() { _ = f.Close() }()
 	initGraphKeys()
 	gs := &graphSummary{
 		roots:     map[string]bool{},
@@ -78,9 +81,14 @@ func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
 	candID := "file:" + candRel
 	seenFiles := map[string]bool{}
 	attrs := lang.SiblingAttrNames()
-	for _, ln := range bytes.Split(b, []byte("\n")) {
-		ln = bytes.TrimSpace(ln)
+	sc := bufio.NewScanner(io.LimitReader(f, maxGraphScanBytes))
+	sc.Buffer(make([]byte, 0, 16<<10), 256<<10)
+	for sc.Scan() {
+		ln := bytes.TrimSpace(sc.Bytes())
 		if len(ln) == 0 || ln[0] != '{' {
+			continue
+		}
+		if !lang.GraphLineInteresting(ln) {
 			continue
 		}
 		var top [2]jsonscan.Span
@@ -102,6 +110,9 @@ func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
 				}
 			}
 		}
+	}
+	if len(gs.roots) == 0 && len(gs.sinks) == 0 && !gs.hasVettedHTTP && len(gs.attrPeers) == 0 && len(gs.files) == 0 {
+		return nil, false
 	}
 	return gs, true
 }
@@ -163,13 +174,33 @@ func scanGraphNode(ln []byte, obj jsonscan.Span, candID, candRel string, attrs [
 }
 
 // domainRedirect executes Phase 3B/3C high-precision domain packs, local
-// Telemetry Contract Index checks, and single-pass jsonscan graph invariants.
+// Telemetry Contract Index checks, and lazy streaming graph invariants.
 func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
-	gs, hasGraph := loadGraphSummary(root, ch.Rel)
-	tr := toolchain.Open(root)
+	var gs *graphSummary
+	hasGraph, loaded := false, false
+	graphOf := func() (*graphSummary, bool) {
+		if !loaded {
+			loaded = true
+			gs, hasGraph = loadGraphSummary(root, ch.Rel)
+		}
+		return gs, hasGraph
+	}
+	added := strings.Join(ch.To, "\n")
+	goUnder122 := false
+	if lang.NeedsGoLoopCheck(ch.Rel, added) {
+		goUnder122 = lang.GoUnder122(toolchain.Open(root))
+	}
 	roomVer := 0
-	if hasGraph && lang.IsMobileEntityEdit(ch.Rel, ch.To) {
-		roomVer = repoRoomVersion(root, gs.files)
+	if lang.IsMobileEntityEdit(ch.Rel, ch.To) {
+		if g, ok := graphOf(); ok {
+			roomVer = repoRoomVersion(root, g.files)
+		}
+	}
+	hasVettedHTTP := false
+	if lang.NeedsHTTPWrapperCheck(ch.Rel, added) {
+		if g, ok := graphOf(); ok {
+			hasVettedHTTP = g.hasVettedHTTP
+		}
 	}
 	dch := lang.DomainChange{
 		Rel:                 ch.Rel,
@@ -177,8 +208,8 @@ func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root str
 		From:                ch.From,
 		To:                  ch.To,
 		Whole:               ch.Whole,
-		GoUnder122:          lang.GoUnder122(tr),
-		HasVettedHTTPClient: hasGraph && gs.hasVettedHTTP,
+		GoUnder122:          goUnder122,
+		HasVettedHTTPClient: hasVettedHTTP,
 		RoomSchemaVersion:   roomVer,
 	}
 	if df, ok := lang.ScanDomain(dch); ok {
@@ -188,8 +219,8 @@ func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root str
 		clause := "dropped metric " + clauseSafeNames(metric) + " referenced by alert " + clauseSafeNames(alertRef)
 		return emitDomainFinding(st, p, call, ch.Rel, "obs-alert-blind", clause, lines)
 	}
-	if hasGraph {
-		if rule, clause, ok := checkGraphInvariants(gs, ch); ok {
+	if g, ok := graphOf(); ok {
+		if rule, clause, ok := checkGraphInvariants(g, ch); ok {
 			return emitDomainFinding(st, p, call, ch.Rel, rule, clause, lines)
 		}
 	}

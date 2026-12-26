@@ -206,7 +206,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	if briefed {
 		found = append(found, brief)
 	}
-	if tf, ok := preflightToolchainFinding(st, p.CWD, lines, run.LastSeq()); ok {
+	if tf, ok := preflightToolchainFinding(st, proj.key, p.CWD, lines, run.LastSeq()); ok {
 		found = append(found, tf)
 	}
 	if len(found) == 0 && !done {

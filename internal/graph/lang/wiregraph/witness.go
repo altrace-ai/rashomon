@@ -104,8 +104,14 @@ func (r Repo) witness(from string, ds []drift) (Note, bool) {
 	if len(fs) == 0 {
 		return Note{}, false
 	}
+	trees := r.Trees
+	if r.Beside != nil {
+		if extra := r.Beside(); len(extra) > 0 {
+			trees = append(append([]Tree(nil), r.Trees...), extra...)
+		}
+	}
 	left := maxScan
-	for i, tr := range r.Trees {
+	for i, tr := range trees {
 		files, _ := walk(tr.Dir)
 		for _, rel := range files {
 			if i == 0 && rel == from || domainpack.IsTestOrScript(rel) {

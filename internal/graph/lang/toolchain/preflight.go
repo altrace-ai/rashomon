@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -11,8 +12,16 @@ import (
 // c++ < 20), or a curated v1/legacy lockfile dialect (pydantic 1.x, sqlalchemy
 // 1.x, zod 3.x, javax.*, openai 0.x). Modern repos return "".
 func PreflightNote(t Tree) string {
+	names := t.List(".")
+	if len(names) == 0 {
+		return ""
+	}
+	hasShared := hasAnyName(names, "Dockerfile", ".github", ".gitlab-ci.yml")
 	var parts []string
 	for _, eco := range Ecosystems() {
+		if !hasShared && !hasEcoIndicator(names, eco) {
+			continue
+		}
 		pins := ReadPins(t, eco, ecoProbeFile(eco))
 		if d := pins.Disagreements(); len(d) > 0 {
 			floor, _ := pins.EffectiveFloor()
@@ -24,12 +33,64 @@ func PreflightNote(t Tree) string {
 			parts = append(parts, fmt.Sprintf("%s floor %s (%s)", eco.Name(), f.Version, f.Source))
 		}
 	}
-	for _, d := range legacyDialects() {
-		if v, src, ok := Resolved(t, d.eco, ecoProbeFile(d.eco), d.pkg); ok && v.Major > 0 && v.Major < d.maxOld {
-			parts = append(parts, fmt.Sprintf("%s %s (%s)", d.label, v, src))
+	if hasAnyName(names, "requirements.txt", "uv.lock", "poetry.lock", "Pipfile.lock", "pyproject.toml", "package-lock.json", "pnpm-lock.yaml", "yarn.lock") {
+		for _, d := range legacyDialects() {
+			if d.eco == Python && !hasAnyName(names, "requirements.txt", "uv.lock", "poetry.lock", "Pipfile.lock", "pyproject.toml") {
+				continue
+			}
+			if d.eco == Node && !hasAnyName(names, "package-lock.json", "pnpm-lock.yaml", "yarn.lock") {
+				continue
+			}
+			if v, src, ok := Resolved(t, d.eco, ecoProbeFile(d.eco), d.pkg); ok && v.Major > 0 && v.Major < d.maxOld {
+				parts = append(parts, fmt.Sprintf("%s %s (%s)", d.label, v, src))
+			}
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+func hasName(sorted []string, target string) bool {
+	_, ok := slices.BinarySearch(sorted, target)
+	return ok
+}
+
+func hasAnyName(sorted []string, targets ...string) bool {
+	for _, target := range targets {
+		if hasName(sorted, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEcoIndicator(sorted []string, eco Ecosystem) bool {
+	switch eco {
+	case Python:
+		return hasAnyName(sorted, "pyproject.toml", "setup.py", "setup.cfg", "runtime.txt", "tox.ini", ".python-version", ".venv")
+	case Go:
+		return hasName(sorted, "go.mod")
+	case Node:
+		return hasAnyName(sorted, "package.json", "tsconfig.json", ".nvmrc", ".node-version")
+	case Java, Kotlin:
+		return hasAnyName(sorted, "pom.xml", "build.gradle", "build.gradle.kts", ".java-version", ".sdkmanrc")
+	case Rust:
+		return hasAnyName(sorted, "Cargo.toml", "rust-toolchain.toml", "rust-toolchain")
+	case Cpp:
+		return hasAnyName(sorted, "CMakeLists.txt", "Makefile", "compile_commands.json")
+	case Ruby:
+		if hasAnyName(sorted, "Gemfile", "Gemfile.lock", ".ruby-version") {
+			return true
+		}
+		for _, n := range sorted {
+			if strings.HasSuffix(n, ".gemspec") {
+				return true
+			}
+		}
+		return false
+	case PHP:
+		return hasName(sorted, "composer.json")
+	}
+	return false
 }
 
 type legacyDialect struct {

@@ -64,21 +64,29 @@ func guardrailJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 	if !ok || call.Failed || call.Interrupted || p.Unheard(env) {
 		return nil
 	}
+	switch call.Tool {
+	case "Edit", "MultiEdit", "Write", "Bash":
+	default:
+		return nil
+	}
 	root := baseline.Key(call.Cwd)
 	if root == "" {
 		return nil
 	}
-	lines, _, _ := st.ReadSteer(call.Session)
-	if guardrailCount(lines) >= guardrailMaxSess || guardrailGivenForTurn(lines, p.PromptID()) {
+	var out []steer.Finding
+	if call.Tool == "Bash" {
+		out = guardrailRun(st, p, call, root, nil)
+	} else {
+		out = guardrailEdit(st, p, call, root, nil)
+	}
+	if len(out) == 0 {
 		return nil
 	}
-	switch call.Tool {
-	case "Edit", "MultiEdit", "Write":
-		return guardrailEdit(st, p, call, root, lines)
-	case "Bash":
-		return guardrailRun(st, p, call, root, lines)
+	lines, _, _ := st.ReadSteer(call.Session)
+	if guardrailCount(lines) >= guardrailMaxSess || guardrailGivenForTurn(lines, p.PromptID()) || alreadyGiven(lines, out[0].Key) {
+		return nil
 	}
-	return nil
+	return out
 }
 
 func guardrailGivenForTurn(lines [][]byte, promptID string) bool {
@@ -297,23 +305,21 @@ func extractLandedChange(root, cwd, tool string, input []byte) (lang.LandedChang
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(cwd, rawPath)
 	}
-	abs = resolveFilePath(abs)
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || !filepath.IsLocal(rel) {
-		return lang.LandedChange{}, false
+		abs = resolveFilePath(abs)
+		rel, err = filepath.Rel(root, abs)
+		if err != nil || !filepath.IsLocal(rel) {
+			return lang.LandedChange{}, false
+		}
 	}
 	ch := lang.LandedChange{Rel: filepath.ToSlash(rel), Whole: tool == "Write"}
-	if src, err := regfile.ReadCapped(abs, lang.MaxToolchainSource); err == nil {
-		ch.Src = src
-	}
 	switch tool {
 	case "Write":
 		if sp[3].Kind == jsonscan.String {
 			if c, err := jsonscan.DecodeString(input, sp[3]); err == nil {
 				ch.To = []string{c}
-				if len(ch.Src) == 0 {
-					ch.Src = []byte(c)
-				}
+				ch.Src = []byte(c)
 			}
 		}
 	case "Edit":
@@ -350,28 +356,12 @@ func extractLandedChange(root, cwd, tool string, input []byte) (lang.LandedChang
 	if len(ch.To) == 0 && len(ch.From) == 0 {
 		return lang.LandedChange{}, false
 	}
-	return ch, true
-}
-
-func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
-	switch n.Class {
-	case lang.NoteSyntax:
-		return "toolchain-syntax", n.Runtime + " floor " + n.Floor + " (" + n.Source + ") lacks " + n.Construct + " (added in " + n.Since + ")"
-	case lang.NoteLoopCopy:
-		return "toolchain-loopcopy", n.Runtime + " floor " + n.Floor + " (" + n.Source + ") shares loop var; copy kept before " + n.Since
-	case lang.NoteModule:
-		return "toolchain-module", n.Runtime + " module format mismatch in " + n.Source + ": " + n.Construct
-	case lang.NoteDialect:
-		return "toolchain-dialect", n.Runtime + " " + n.Floor + " (" + n.Source + ") conflicts with " + n.Construct
-	case lang.NoteSunset:
-		return "toolchain-sunset", "retired model id " + n.Construct + " (" + n.Rewrite + ")"
-	case lang.NotePinRaised:
-		return "toolchain-pin-raise", n.Runtime + " floor raised from " + n.Floor + " to " + n.Since + " in " + n.Source
-	case lang.NoteWrongRuntime:
-		return "toolchain-wrong-runtime", n.Runtime + " test passed on " + n.Since + " instead of pinned " + n.Floor + " (" + n.Source + ")"
-	default:
-		return "toolchain-pin", n.Runtime + " floor " + n.Floor + " (" + n.Source + ")"
+	if len(ch.Src) == 0 {
+		if src, err := regfile.ReadCapped(abs, lang.MaxToolchainSource); err == nil {
+			ch.Src = src
+		}
 	}
+	return ch, true
 }
 
 func buildGuardrailFinding(st *store.Store, call hook.CallFacts, v5 bool, rel, rule, clause, key string) (steer.Finding, bool) {

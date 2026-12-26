@@ -46,6 +46,8 @@ type Repo struct {
 	// Trees are the checkouts searched for a reader, the one the change landed
 	// in first.
 	Trees []Tree
+	// Beside lazily returns sibling checkouts only when a drift needs witness search.
+	Beside func() []Tree
 	// Committed is a file of Trees[0] as its last commit has it. nil where the
 	// history is not read.
 	Committed func(rel string) ([]byte, bool)

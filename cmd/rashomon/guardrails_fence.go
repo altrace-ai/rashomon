@@ -68,13 +68,13 @@ func fenceRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 	if len(ch.From) == 0 {
 		return steer.Finding{}, false
 	}
-	fences := readFenceRows(root, ch.Rel)
-	if len(fences) == 0 {
-		return steer.Finding{}, false
-	}
 	removed := strings.Join(ch.From, "\n")
 	added := strings.Join(ch.To, "\n")
 	if !removesGuardShape(removed, added) {
+		return steer.Finding{}, false
+	}
+	fences := readFenceRows(root, ch.Rel)
+	if len(fences) == 0 {
 		return steer.Finding{}, false
 	}
 	fr := fences[0]

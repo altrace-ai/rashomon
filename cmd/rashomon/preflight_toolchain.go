@@ -28,11 +28,14 @@ func toolchainStandsFirst(projKey, cwd string) bool {
 // note ONLY when a project has pin disagreements, legacy/strict floors, or
 // legacy v1 lockfile dialects. Modern projects return false with zero output.
 // Uses prefix "preflight:" so it never consumes the 3 mid-turn redirects.
-func preflightToolchainFinding(st *store.Store, cwd string, lines [][]byte, afterSeq int64) (steer.Finding, bool) {
-	if cwd == "" || alreadyGiven(lines, preflightToolchainKey) {
+func preflightToolchainFinding(st *store.Store, projKey, cwd string, lines [][]byte, afterSeq int64) (steer.Finding, bool) {
+	if (projKey == "" && cwd == "") || alreadyGiven(lines, preflightToolchainKey) {
 		return steer.Finding{}, false
 	}
-	root := baseline.Key(cwd)
+	root := projKey
+	if root == "" {
+		root = baseline.Key(cwd)
+	}
 	if root == "" {
 		return steer.Finding{}, false
 	}
