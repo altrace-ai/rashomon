@@ -68,6 +68,7 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// priority), as at the prompt (learn_deliver.go).
 		transcript, _ := payloadTranscript(payload)
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
+		env.Join = append(env.Join, guardrailJoin(st, p, env)...)
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
 		}

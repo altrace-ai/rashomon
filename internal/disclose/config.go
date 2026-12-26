@@ -3,7 +3,8 @@ package disclose
 import "github.com/altrace-ai/rashomon/internal/store"
 
 // configFiles is the inventory's rows for the settings file `rashomon summary
-// on|off`, `rashomon steer off|on` and `rashomon edit-marks on|off` write
+// on|off`, `rashomon steer off|on`, `rashomon edit-marks on|off` and `rashomon
+// shield on|off` write
 // (cards REPORT1a, FUN-16 and STEER-CLI1; edit_marks, W-M3.7, #207) and the
 // keys a person sets by hand (continue_untested and steer_headless), the lock its writers take, and the temporary file its write leaves. Like
 // firedFiles, it sits apart from defaultFiles for Law 10.
@@ -13,7 +14,7 @@ func configFiles() []FileRule {
 			Base:    "",
 			Pattern: store.FileConfig,
 			Mode:    "0600",
-			Purpose: "the person's switches: whether the end-of-turn line prints its value line (`rashomon summary on|off`), whether the notes print (`rashomon steer off|on`) and whether lessons are learned and given (`rashomon learn off|on`), each for you or for one project; and whether edit marks are kept (`rashomon edit-marks on|off`, the key edit_marks, for you in every project). " +
+			Purpose: "the person's switches: whether the end-of-turn line prints its value line (`rashomon summary on|off`), whether the notes print (`rashomon steer off|on`) and whether lessons are learned and given (`rashomon learn off|on`), each for you or for one project; whether edit marks are kept (`rashomon edit-marks on|off`, the key edit_marks, for you in every project); and whether a call the shield names is refused (`rashomon shield on|off`, the key shield, for you in every project). " +
 				"Two keys a person sets by hand: continue_untested, which set to false keeps the end of a turn from sending the agent back once; and steer_headless, which you set by hand to true and no command writes, and which gives the agent of claude -p, an Agent SDK program you record, or a run under CI the notes an attended session's agent gets. " +
 				"With edit_marks set to on, an Edit, MultiEdit or Write that ended ok, of a Go, Python, JavaScript or TypeScript, Rust, JVM (Java, Kotlin, Scala, Groovy), Ruby, PHP or .NET (C#, F#) source file, keeps in that call's record a mark holding table ids and line counts, and never a byte of the edit: " +
 				"for each of 35 kinds of line whose count the call raises or lowers, the kind's id and the net number of lines of it, with a basis word and the table's version; a call that moves no count keeps none. " +
@@ -21,7 +22,11 @@ func configFiles() []FileRule {
 				"The basis is edit_delta for an Edit or MultiEdit. For a Write, the file it replaces is read before the call, up to 1 MiB, and only its counts per id are kept in the call's record: the basis is write_vs_before, or write_before_unread where that file could not be read or is larger, and the record says which. " +
 				"After an Edit, MultiEdit or Write of any file, its first 1 KiB is read for a generator's header (Code generated, DO NOT EDIT and the like), and one more id, any.generated_header, is kept where there is one. " +
 				"Set to any other quoted word, no mark is kept and no file is read for one, and the record of a call that would have kept one says only switched_off; set to an empty one, it reads as absent. " +
-				"Absent, every switch is at its default: the line, the notes and the learner are on, and the edit marks are off, so no mark is kept, and notes in a session nobody watches are off; where this file does not read, none is kept either",
+				"The shield names a command that empties a database over a connection that is not this machine's, deletes live infrastructure or approves or merges a pull request past its reviews, and an edit of a lockfile or one that switches a module boundary off. " +
+				"To judge such a call before it runs, it reads in memory the .env files the command would load, for whether DATABASE_URL names another host or is SHADOW_DATABASE_URL's own value; a terraform.tfstate beside the command, for its serial, its lineage and the type of its backend; and the file a Write replaces. " +
+				"Nothing those files hold is kept or told to the agent, only the rule, the command's fixed words, a file's name, and a state's serial and backend type. " +
+				"With shield set to on the call is refused, in a session where a note can reach the agent; set to anything else, or absent, the agent is told and the call goes ahead. " +
+				"Absent, every switch is at its default: the line, the notes and the learner are on, and the edit marks are off, so no mark is kept, and notes in a session nobody watches are off, and the shield refuses nothing; where this file does not read, none is kept either, and nothing is refused",
 			Holds:      "each switch's name and its on or off value; for a project's switch, the project's directory, as the person's working directory named it",
 			NeverHolds: "a prompt, a session id, or anything about a call",
 			RemovedBy:  "purge",

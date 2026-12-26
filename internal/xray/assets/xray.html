@@ -249,7 +249,7 @@ function hero() {
     h = "Every compaction summary kept your rules.";
     sub = plural(a.rules, "rule") + " across " + plural(a.compactions, "compaction") + ".";
   } else {
-    const m = M.mistakes, n = m.retries + m.failures + m.regressions + m.reverts;
+    const m = M.mistakes, n = nonRoutine(m);
     h = n ? n + " of your agent's failures happened more than once." : "No failure here happened more than once.";
     const why = [];
     if (a.noRules) why.push(plural(a.noRules, "compacted session") + " held no rule typed by you (relayed orders from other agents are not counted as yours)");
@@ -303,7 +303,7 @@ function layers() {
       a.checks ? "rule checks left out of a compaction summary." : "No rule typed by you could be measured against a compaction."),
     // With no session read, nothing is known of what happened: a zero here
     // would read as an agent that made no mistake.
-    col("D", "What the sessions show happening", M.sessions > 0 ? plural(m.retries + m.failures + m.regressions + m.reverts, "repeated failure") : "Not measured",
+    col("D", "What the sessions show happening", M.sessions > 0 ? plural(nonRoutine(m), "repeated failure") : "Not measured",
       M.sessions > 0 ? plural(m.stops, "stop") + ". Read from session output, not verified independently." : "No session was read, so nothing is known of what happened.")),
     el("p", { class: "meta" }, "These are counts, not causes: a transcript cannot show that a rule was in front of the agent when it failed."));
 }
@@ -385,12 +385,16 @@ function tape(t) {
     t.more ? el("div", { class: "more" }, plural(t.more, "more rule") + " counted, not drawn") : null);
 }
 
+function nonRoutine(m) {
+  return Math.max(0, (m.retries + m.failures + m.regressions + m.reverts) - (m.routineToolTimes || 0));
+}
+
 function mistakes() {
   const m = M.mistakes;
   // With no session read the counts are of nothing, and are not said: "0
   // repeated failures" would read as an agent that made no mistake.
   const sec = el("section", { id: "mistakes", "data-gad": "D" }, el("h2", {}, "Mistakes your agent repeated"),
-    M.sessions > 0 ? [el("p", { class: "meta" }, plural(m.retries + m.failures + m.regressions + m.reverts, "repeated failure") + " and " +
+    M.sessions > 0 ? [el("p", { class: "meta" }, plural(nonRoutine(m), "repeated failure") + " and " +
       plural(m.stops, "stop") + " by a rule or by you. Listed by what they say first: broken checks, stops and undone edits, then other commands. Within each, those that came back in the most sessions lead."),
     el("p", { class: "meta" }, "Left out as noise: " + plural(m.oneOff, "one-off failure") + ", " +
       plural(m.outages, "outage") + ", " + plural(m.routine, "routine search miss", "routine search misses") + ", " +
@@ -426,7 +430,7 @@ function routine(sec) {
   if (!rows.length) return;
   const listed = rows.reduce((n, x) => n + x.times, 0), over = m.routineToolTimes - listed;
   sec.append(el("details", { class: "routine-retries" }, el("summary", {}, "Routine tool-call retries (" + m.routineToolTimes + ")"),
-    el("p", { class: "meta", style: "margin:8px 0 6px" }, "A file that is not there, a range that ends before it begins, text to replace that the file does not hold. They are in the count above."),
+    el("p", { class: "meta", style: "margin:8px 0 6px" }, "A file that is not there, a range that ends before it begins, text to replace that the file does not hold. Folded away from the count above."),
     rows.map(x => el("div", { class: "routine-row" }, el("b", { title: "times it happened" }, x.times + "×"),
       el("div", {}, masked(x.title), " in " + plural(x.sessions, "session") + (x.where ? ", under " + x.where : ""),
         x.evidence ? el("div", { class: "evidence", title: x.evidence.replaceAll(MASK, "[value]") }, masked(x.evidence)) : null))),

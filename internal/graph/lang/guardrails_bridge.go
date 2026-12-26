@@ -1,0 +1,59 @@
+package lang
+
+import "github.com/altrace-ai/rashomon/internal/graph/lang/guardrails"
+
+// This file is the neutral half of internal/graph/lang/guardrails: what a
+// caller outside internal/graph/lang may ask of a project's generators,
+// destructive commands and lockfiles without a word that names a tool
+// (LANG-0). The types are aliases, so nothing is copied.
+
+type (
+	// ShieldRuling is what one command is known to do, and ShieldDanger its
+	// kind.
+	ShieldRuling = guardrails.Ruling
+	ShieldDanger = guardrails.Danger
+)
+
+// The kinds of a ShieldRuling.
+const (
+	DatabaseReset = guardrails.DatabaseReset
+	StackDestroy  = guardrails.StackDestroy
+	ApprovalGiven = guardrails.ApprovalGiven
+)
+
+// MaxGeneratedHead is how much of a file's start GeneratedSource reads.
+const MaxGeneratedHead = guardrails.MaxGeneratedHead
+
+// GeneratedSource is the generator that wrote the file relPath, the source a
+// change belongs in and the command that writes the file again, false where no
+// generator is known or its source is not established. head is the file's first
+// bytes, and readFile reads a file by its slash path under root.
+func GeneratedSource(head []byte, root, relPath string, readFile func(string) ([]byte, bool)) (tool, source, regenHint string, ok bool) {
+	return guardrails.GeneratedSource(head, root, relPath, readFile)
+}
+
+// ShieldHint is whether a call may be one the rules below name, from the
+// payload's raw tool name and input, with no decode and no allocation.
+func ShieldHint(tool, input []byte) bool { return guardrails.ShieldHint(tool, input) }
+
+// CommandRuling is what a command does that no later one takes back, line the
+// whole line it stands in.
+func CommandRuling(words []string, line string) (ShieldRuling, bool) {
+	return guardrails.CommandRuling(words, line)
+}
+
+// StackState is what the state beside a command says of how far it reaches, ""
+// where nothing is known.
+func StackState(read func(string) ([]byte, bool), pushed string) string {
+	return guardrails.StackState(read, pushed)
+}
+
+// Lockfile is the command that writes the lockfile rel, false for any other
+// file.
+func Lockfile(rel string) (writer string, ok bool) { return guardrails.Lockfile(rel) }
+
+// BoundarySilenced reports an edit of rel that switches a module boundary's
+// check off, and how.
+func BoundarySilenced(rel string, before, after []string) (how string, ok bool) {
+	return guardrails.BoundarySilenced(rel, before, after)
+}

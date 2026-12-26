@@ -189,7 +189,7 @@ func Infer(root string, by ...lang.TestNames) (Inferred, bool) {
 			continue
 		}
 		if m.decide == nil {
-			return Inferred{Argv: m.argv, From: m.file, Declared: m.declared}, true
+			return Inferred{Argv: native(root, m.argv), From: m.file, Declared: m.declared}, true
 		}
 		if argv, from, ok := m.decide(root, m.file); ok {
 			if argv == nil {
@@ -198,7 +198,7 @@ func Infer(root string, by ...lang.TestNames) (Inferred, bool) {
 			if from == "" {
 				from = m.file
 			}
-			return Inferred{Argv: argv, From: from, Declared: m.declared}, true
+			return Inferred{Argv: native(root, argv), From: from, Declared: m.declared}, true
 		}
 	}
 	if f, ok := dotnet(root); ok {
@@ -622,7 +622,7 @@ func byNames(root string, t lang.TestNames) (Inferred, bool) {
 		for _, e := range es {
 			switch n := e.Name(); {
 			case e.Type().IsRegular() && matchAny(t.Files, n):
-				return Inferred{Argv: t.Argv, From: path.Join(dir, n), FromNames: true}, true
+				return Inferred{Argv: native(root, t.Argv), From: path.Join(dir, n), FromNames: true}, true
 			case e.IsDir() && !skipDir(n) && !matchAny(t.Skips, n):
 				queue = append(queue, path.Join(dir, n))
 			}

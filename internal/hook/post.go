@@ -9,6 +9,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/internal/fault"
 	"github.com/altrace-ai/rashomon/internal/gateout"
+	"github.com/altrace-ai/rashomon/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/internal/hookio"
 	"github.com/altrace-ai/rashomon/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/internal/shape"
@@ -215,6 +216,18 @@ type Post struct {
 	// memory for the invocation and written nowhere.
 	errHead     string
 	interrupted bool
+	// lastRuntime is the runtime version banner read transiently from a
+	// passing test run's output (never stored to disk).
+	lastRuntime   lang.RuntimeWitness
+	hasRuntime    bool
+	landedPassRun bool
+	// wrongNote is that run's mismatch with the project's pins, wrongDir the
+	// directory it ran in and hasWrong whether there is one (markWrongRuntime).
+	wrongNote lang.ToolchainNote
+	wrongDir  string
+	hasWrong  bool
+	// transcript is the payload's transcript_path (TranscriptPath).
+	transcript string
 }
 
 // NewPost builds a Post. now is injectable for the same reason it is on
@@ -273,6 +286,7 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	p.toolUseID = store.CapID(pl.ToolUseID)
 	p.cwd = pl.CWD
 	p.promptID, p.agentID, p.permissionMode, p.event = pl.PromptID, pl.AgentID, pl.PermissionMode, pl.HookEventName
+	p.transcript, _ = payload.Str(hookio.TranscriptPath)
 
 	fault.Inject(fault.PointPostParsed)
 
@@ -378,6 +392,7 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	wrapper := shape.WrapperRun(pl.ToolName, s.HookLaunch(), s.RunnerDigest, s.StatusMasked, s.VerbClass)
 	p.takeRunTable(&rec, &pl, s.RunnerDigest != nil, wrapper, p.scopeV5)
 	fillEditMarks(&rec, p.st, pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
+	p.markWrongRuntime(&rec, &pl)
 	// The record-scope gate, then the caps, as on the declaration path
 	// (store.GateExecution; REC-52).
 	store.GateExecution(&rec, scope)
@@ -427,6 +442,7 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 		// and the read is kept unread, interrupt_trace (tracedInterrupt).
 		delegate := gateout.Delegated(program)
 		interrupted := rec.Outcome == store.ExecInterrupted
+		p.noteRuntime(payload, failure, deadline, s)
 		// A success event in the foreground whose line hid its runner's
 		// status: the call's exit says nothing of the run's, so a read of a
 		// pass is asked what the hidden status may have cost it, by the

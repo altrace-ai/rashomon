@@ -206,6 +206,9 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	if briefed {
 		found = append(found, brief)
 	}
+	if tf, ok := preflightToolchainFinding(st, proj.key, p.CWD, lines, run.LastSeq()); ok {
+		found = append(found, tf)
+	}
 	if len(found) == 0 && !done {
 		return steer.Output{}, steer.Client{}
 	}
@@ -255,7 +258,7 @@ func standsFirst(st *store.Store, run *store.Run, p *pendingPayload, proj prompt
 	sp := specOf()
 	in := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Spec: sp, Opening: true,
 		Inferred: inferredName(proj.key, sp, st.Key(), &p.manifests)})
-	if len(in.Rules) > 0 || len(in.Gates) > 0 {
+	if len(in.Rules) > 0 || len(in.Gates) > 0 || (in.Verb != intent.VerbDocument && toolchainStandsFirst(proj.key, p.CWD)) {
 		return true
 	}
 	projectDir, managedDir := specDirs()

@@ -18,10 +18,10 @@ import (
 const (
 	// FileConfig is the settings file a person's switches live in, beside the
 	// anchors under the store root (`rashomon summary on|off`, `rashomon steer
-	// off|on`, `rashomon learn off|on` and `rashomon edit-marks on|off` write
-	// it). Absent, every switch is
+	// off|on`, `rashomon learn off|on`, `rashomon edit-marks on|off` and
+	// `rashomon shield on|off` write it). Absent, every switch is
 	// at its default, which for the summary, the notes and the learner is on
-	// (FUN-16, D71) and for the edit marks is off.
+	// (FUN-16, D71) and for the edit marks and the shield is off.
 	FileConfig = "config.json"
 	// FileConfigLock is the sidecar UpdateConfig locks: a file kept for the
 	// lock alone, never config.json itself, which is replaced by rename under
@@ -69,6 +69,12 @@ type Config struct {
 	// (EditMarksSwitchedOff). `rashomon edit-marks on|off` writes it, for the
 	// person and every project: there is no key by project.
 	EditMarks string `json:"edit_marks,omitempty"`
+	// Shield is SwitchOn when the user has asked that a call the shield names
+	// (internal/shield) be refused before it runs. Absent, or any value but
+	// "on", the agent is told and the call goes ahead: a recorder blocks
+	// nothing a person has not asked it to. `rashomon shield on|off` writes it,
+	// for the person and every project: there is no key by project.
+	Shield string `json:"shield,omitempty"`
 	// ContinueUntested is whether a Stop may continue the turn once on what
 	// the record says of it: a done claim over an untested change or a failed
 	// test, or a call that matched a rule of the spec. nil is on. It is set
@@ -86,7 +92,7 @@ type Config struct {
 }
 
 // configKeys are the keys Config names, which extra never holds.
-var configKeys = []string{"summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "continue_untested", "steer_headless"}
+var configKeys = []string{"summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "shield", "continue_untested", "steer_headless"}
 
 // SummaryOn is the summary switch for the user's account, with its default
 // applied: on unless the file says false.
@@ -135,6 +141,14 @@ func (c Config) EditMarksOn() bool { return c.EditMarks == SwitchOn }
 // switch, so it is not this. A config that does not read is neither
 // (ReadConfig's error).
 func (c Config) EditMarksSwitchedOff() bool { return steerSwitchOff(c.EditMarks) }
+
+// ShieldOn reports the shield switch on, read as EditMarksOn reads its own: only
+// exactly "on" is on, so a hand's "On" or "true" refuses no call.
+func (c Config) ShieldOn() bool { return c.Shield == SwitchOn }
+
+// ShieldSwitchedOff reports that the person wrote the shield key with a
+// non-empty value that is not "on", as EditMarksSwitchedOff does of its own.
+func (c Config) ShieldSwitchedOff() bool { return steerSwitchOff(c.Shield) }
 
 // ContinueUntestedOn reports the Stop's continue switch, with its default
 // applied: on unless the file says false.
