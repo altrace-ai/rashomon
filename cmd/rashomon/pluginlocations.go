@@ -3,8 +3,8 @@ package main
 import (
 	"os"
 
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/settings"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/settings"
 )
 
 // pluginLocations is the settings layers install.FindPlugin reads

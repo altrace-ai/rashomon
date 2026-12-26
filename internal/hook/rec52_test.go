@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // capPayload is a PreToolUse payload with one field set to v, the rest

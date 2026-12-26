@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
 )
 
 // An agent session cannot withdraw a consent unit: granting one is refused by

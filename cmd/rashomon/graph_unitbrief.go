@@ -15,15 +15,15 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/engine"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/intent"
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The unit-brief file (W-M2.3 hook half, card m2-unitbrief-hook1 D2, D3).

@@ -4,10 +4,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/recap"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestGI1n_TheStopOwesTheNoteForADeclaredOrLearnedCommandLeftUnrun: a Stop

@@ -1,10 +1,10 @@
 package recap
 
 import (
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // Mistakes against intent (card REPORT-REQS1, INTENT-MISTAKES): the session

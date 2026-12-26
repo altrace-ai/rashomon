@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/ui/graphview"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 )
 
 // What is picked is said when it is picked. The pointer passing over the

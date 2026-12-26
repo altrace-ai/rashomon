@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 )
 
 // replayTranscript is a session in which one command failed and was run

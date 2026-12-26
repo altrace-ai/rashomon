@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // calledIn is the calls among recs, each as its caller, its callee, the

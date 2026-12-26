@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestSV1k_PurgeTakesTheFiredMarkers: the hook entries' fired-<Event>

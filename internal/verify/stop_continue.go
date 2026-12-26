@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // StopContinueKind says which fact of a Stop continues the turn once.

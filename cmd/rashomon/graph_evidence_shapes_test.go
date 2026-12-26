@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestGraphBrief_EvidenceFileHoldsNoWordOfAnyShape (W-M2.11 1d, D160): a

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/store/recordtest"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store/recordtest"
 )
 
 // The fields of the execution record's copy from the shape of the input that

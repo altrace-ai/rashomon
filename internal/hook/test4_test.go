@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestRubricTEST4_ALockTimeoutLeavesASpilledTerminal: a declaration that

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // The contract fixture: billing's one function publishes invoice.paid, its

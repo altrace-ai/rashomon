@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/altrace-ai/rashomon/internal/selfguard"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // editMarksUsage is the usage screen's lines for the edit-marks verb.

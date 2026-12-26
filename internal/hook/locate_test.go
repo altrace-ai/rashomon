@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // recorder captures shell calls through the hook, one session in one store,

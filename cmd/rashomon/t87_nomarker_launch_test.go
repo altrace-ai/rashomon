@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/digest"
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/digest"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // Row T87, the residual: once an asked-for background launch keeps the class

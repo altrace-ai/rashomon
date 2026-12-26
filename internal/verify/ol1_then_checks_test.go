@@ -4,7 +4,7 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestOL1e_TheThenChecksAreTheRulesAtTheirDeclaration (card ORDER-LIVE1): the

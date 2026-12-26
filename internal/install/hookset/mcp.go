@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/settings"
+	"github.com/altrace-ai/rashomon/v2/internal/settings"
 )
 
 // An agent that serves its model tools from a Model Context Protocol server

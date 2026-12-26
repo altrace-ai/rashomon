@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // finding is a delivered steer line of pattern naming gate, cited at seq.

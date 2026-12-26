@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestGraphBrief_TheHookPathWithholdsOverARefusedFile (note (a) e2, the

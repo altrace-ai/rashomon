@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 const darwinCfg = "darwin/arm64/cgo=0/tags="

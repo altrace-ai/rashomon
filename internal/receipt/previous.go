@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // The previous session (card REPORT1b): the project's newest checkpoint that

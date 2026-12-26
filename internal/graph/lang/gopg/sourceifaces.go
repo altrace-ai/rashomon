@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // standsFor is a type of the repository and an interface of it the type may

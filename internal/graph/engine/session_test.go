@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/graphtest"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/graphtest"
 )
 
 // sessionRecords is a session whose words overlap the prompts below

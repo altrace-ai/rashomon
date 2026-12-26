@@ -10,8 +10,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // GuardrailPathBinding names a written path, its guardrail rule id, and a

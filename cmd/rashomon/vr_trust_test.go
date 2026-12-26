@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 )
 
 // Part 8 rows T37 and T38: a lesson declared in a repository's graph file

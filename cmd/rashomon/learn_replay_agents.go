@@ -10,12 +10,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/spend"
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/trace/readers"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/spend"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/readers"
 )
 
 type replaySource struct {

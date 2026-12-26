@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // goMod is what one directory's go.mod says for packageOf: whether the

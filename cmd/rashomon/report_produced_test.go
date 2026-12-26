@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/index"
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 func TestPG5_LedgerReplayEmitsProposedCheckRowsFromGraphKnowledge(t *testing.T) {

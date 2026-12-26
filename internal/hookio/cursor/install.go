@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/install/hookset"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/install/hookset"
 )
 
 // ErrVersion reports a hook file of a version whose entries this adapter does

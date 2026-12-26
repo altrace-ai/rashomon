@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/intent"
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // inferredProject is the small repository with no spec and name as the test

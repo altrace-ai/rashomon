@@ -7,10 +7,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/consent"
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
 )
 
 // cmdConsent is `rashomon consent [--yes] [--show] [--full]` (Technical

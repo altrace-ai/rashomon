@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/harness"
-	"github.com/altrace-ai/rashomon/internal/intent"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
+	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // rv3Open is a peer message's opening tag and rv3From its sender key, as the

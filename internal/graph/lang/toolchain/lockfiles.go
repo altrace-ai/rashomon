@@ -4,7 +4,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
 // Resolved is the version a lockfile gives the package name for the file rel,

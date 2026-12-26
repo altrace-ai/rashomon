@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestCSCOPE1a_StoredSaysWhatRecordScopeV5Keeps (CONSENT-SCOPE1, absorbs

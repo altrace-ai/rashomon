@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/editmarks"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/editmarks"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // editInput is an Edit's tool_input, from which the post hook would compute

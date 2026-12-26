@@ -3,7 +3,7 @@ package episode
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // TestDetect_ARunningCommandHasNotPassed (W11-A1-H3): an answer written while

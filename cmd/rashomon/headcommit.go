@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // noCommit is the commit an index is keyed at where there is none to read.

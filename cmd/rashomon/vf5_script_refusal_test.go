@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // Rules version 28, scriptNotARun: npm, yarn, pnpm and bun refuse a line with

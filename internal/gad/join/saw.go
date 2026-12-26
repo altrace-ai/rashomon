@@ -5,11 +5,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // Rules is the hook record's verdict on each rule that binds, read at seq at:

@@ -7,7 +7,7 @@ package engine
 import (
 	"sort"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // Reader is what the engine reads: the store, at a revision.

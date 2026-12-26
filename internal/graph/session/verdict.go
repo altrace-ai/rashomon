@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // FollowedLabel is whether the agent acted on a delivered line.

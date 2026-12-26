@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/consent"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/pylite"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // ubPyYes leaves one record in s's consent.json, a yes through the watch

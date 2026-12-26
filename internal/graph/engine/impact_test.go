@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/figure"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/figure"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // The readers of these tests, by what each states of its records: "types"

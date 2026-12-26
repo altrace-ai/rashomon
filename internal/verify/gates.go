@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/gateout"
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/gateout"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The words a learned gate carries for v0: where it came from, how far it is

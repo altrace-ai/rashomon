@@ -13,16 +13,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/selfguard"
-	"github.com/altrace-ai/rashomon/internal/spend"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/trace/claudecode"
-	"github.com/altrace-ai/rashomon/internal/trace/readers"
-	"github.com/altrace-ai/rashomon/internal/xray"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/spend"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/readers"
+	"github.com/altrace-ai/rashomon/v2/internal/xray"
 )
 
 // mineOptions is what `learn mine` was asked for.

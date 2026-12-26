@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/editmarks"
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/editmarks"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 const (

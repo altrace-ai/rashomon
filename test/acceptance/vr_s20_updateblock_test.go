@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 )
 
 // S20 row (i), ruling 217 part Q: the update block, read through the plugin

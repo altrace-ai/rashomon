@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/test/perf/payload"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/test/perf/payload"
 )
 
 // readRunBudget is the lock-wait budget the reads below are given, the steer

@@ -3,9 +3,9 @@ package join
 import (
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/recap"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // ClaimRow is the row id of a claim class.

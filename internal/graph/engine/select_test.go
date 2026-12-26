@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // whyOf is the reason Select gave for id, "" when it gave none.

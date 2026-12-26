@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // TestST1e_PurgeTakesTheBindingsFile: the trust bindings file, the trust

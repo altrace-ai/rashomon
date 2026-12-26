@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
 )
 
 // importCrossTree is the M2 tip's module layout in small: the root module,
@@ -18,7 +18,7 @@ var importCrossTree = map[string]string{
 	"go.mod":                       "module github.com/altrace-ai/rashomon\n\ngo 1.25.0\n",
 	"internal/hook/hook.go":        "package hook\n\nimport \"fmt\"\n\nvar _ = fmt.Sprint\n",
 	"internal/graph/graph.go":      "package graph\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n",
-	"cmd/rashomon/main.go":         "package main\n\nimport _ \"github.com/altrace-ai/rashomon/internal/hook\"\n\nfunc main() {}\n",
+	"cmd/rashomon/main.go":         "package main\n\nimport _ \"github.com/altrace-ai/rashomon/v2/internal/hook\"\n\nfunc main() {}\n",
 	"pgraph/go.mod":                "module github.com/altrace-ai/rashomon/pgraph\n\ngo 1.25.0\n",
 	"pgraph/pgraph.go":             "package pgraph\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n",
 	"pgraph/testdata/mod/go.mod":   "module example.test/mod\n\ngo 1.25.0\n",
@@ -135,7 +135,7 @@ func TestConflicts_ImportCrossOnePerDirection(t *testing.T) {
 	}
 
 	out := strings.Replace(importCrossTree["pgraph/pgraph.go"], "import \"strings\"",
-		"import (\n\t\"strings\"\n\n\t\"github.com/altrace-ai/rashomon/internal/graph\"\n)\n\nvar _ = graph.X", 1)
+		"import (\n\t\"strings\"\n\n\t\"github.com/altrace-ai/rashomon/v2/internal/graph\"\n)\n\nvar _ = graph.X", 1)
 	got = crossOf(t, s, m, "pgraph/pgraph.go", out, seq)
 	seq++
 	if len(got) != 1 || got[0].RuleID != "from-pgraph" || got[0].Subject != "file:pgraph/pgraph.go" ||

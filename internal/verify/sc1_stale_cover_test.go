@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // Card STALE-COVER1: a gate is stale only where a file it covers was written

@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/test/perf/payload"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/test/perf/payload"
 )
 
 // The recap benchmarks read a session from payload.WriteSession, the same

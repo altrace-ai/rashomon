@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // ssRow is one gate call of TestSS4_AStartTheRecordDoesNotShowReadsNotKnown,

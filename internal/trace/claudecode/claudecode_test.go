@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 func steps(t *testing.T, transcript string) []trace.Step {

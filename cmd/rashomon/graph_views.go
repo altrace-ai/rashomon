@@ -11,11 +11,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/figure"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/engine"
-	"github.com/altrace-ai/rashomon/internal/graph/index"
-	"github.com/altrace-ai/rashomon/internal/xray"
+	"github.com/altrace-ai/rashomon/v2/internal/figure"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/xray"
 )
 
 // xrayUsage is the usage screen's xray entry.

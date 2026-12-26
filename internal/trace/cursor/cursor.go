@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // record is one line of a transcript. Content is a list of blocks, read one at

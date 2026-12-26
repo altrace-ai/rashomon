@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/settings"
+	"github.com/altrace-ai/rashomon/v2/internal/settings"
 )
 
 // editSettings parses its own output before it writes: bytes that are not JSON

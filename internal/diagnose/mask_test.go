@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // everyForm is the report in every form that leaves the package: the --json,

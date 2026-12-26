@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/platform"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // firstRunHeadA and firstRunHeadB are two detached HEADs: headCommit reads

@@ -8,12 +8,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The forbid_code kind (card EDITMARKS-WIRE1): the post counts a rule's

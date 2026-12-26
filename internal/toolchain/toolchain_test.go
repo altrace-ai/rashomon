@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 func writeFile(t *testing.T, root, rel, content string) {

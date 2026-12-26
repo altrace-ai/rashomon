@@ -10,12 +10,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/fault"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/purge"
-	"github.com/altrace-ai/rashomon/internal/selfguard"
-	"github.com/altrace-ai/rashomon/internal/settings"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/purge"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/settings"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The plan's headers. Every path listed under purgeRemovesHeader is removed

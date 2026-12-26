@@ -3,9 +3,9 @@ package verify
 import (
 	"strconv"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 )
 
 // The hook events a VERIFY finding is raised at that STEER never prints

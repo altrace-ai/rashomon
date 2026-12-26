@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // AC-M1.5 (PLAN 7.7, W-M1.19): over an indexed tree, for every task class

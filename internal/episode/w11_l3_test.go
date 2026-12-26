@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // TestW11_AnInterruptFollowsTheMainCallNotASubagents (W11-A2-L3): a subagent's

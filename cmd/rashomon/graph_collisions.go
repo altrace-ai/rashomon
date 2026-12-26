@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // graphCollisionsUsage is the usage screen's graph collisions entry.

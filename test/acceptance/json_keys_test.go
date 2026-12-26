@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/digest"
-	"github.com/altrace-ai/rashomon/internal/spend"
+	"github.com/altrace-ai/rashomon/v2/internal/digest"
+	"github.com/altrace-ai/rashomon/v2/internal/spend"
 )
 
 // docKeyPaths lists every key path in a JSON document, an array's elements

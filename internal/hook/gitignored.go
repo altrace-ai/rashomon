@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/gitignore"
-	"github.com/altrace-ai/rashomon/internal/gitindex"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/gitignore"
+	"github.com/altrace-ai/rashomon/v2/internal/gitindex"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // gitEnvNames are the git variables under which no walk sets a file aside:

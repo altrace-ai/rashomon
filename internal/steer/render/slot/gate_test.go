@@ -3,7 +3,7 @@ package slot
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // TestGI2s_GateAdmitsARunnersRowAndNothingElseItsWordsRefuse: every row of

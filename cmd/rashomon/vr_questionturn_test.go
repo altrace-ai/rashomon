@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/digest"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/digest"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // Rows T53 and T54 (added 12-02, 4:48 PM): the report of a last turn that wrote

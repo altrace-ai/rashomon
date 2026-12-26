@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 )
 
 // rpTree is every file under root with its bytes and modification time.

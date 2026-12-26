@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/purge"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/purge"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestTRU28_ConfirmIsYesOnlyForYes: purge's question takes y or yes, in any

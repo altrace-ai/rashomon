@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
 )
 
 // agentKeys are the Claude Code payload names no core package may read:

@@ -39,8 +39,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/arm"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/arm"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // armSessions is how many synthetic session ids each distribution check draws.

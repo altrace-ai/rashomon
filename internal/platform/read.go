@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // MaxFamilies caps the packages one Read gives a family. The rest are

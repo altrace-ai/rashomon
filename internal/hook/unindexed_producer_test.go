@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/index"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
 )
 
 // TestUnindexedLanguage_AnOlderReadersIndexIsUnindexed: under an index

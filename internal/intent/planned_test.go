@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/intent"
 )
 
 // plannedRoot is a project with internal/graph/g.go, an empty directory

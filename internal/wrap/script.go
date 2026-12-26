@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // ErrHook reports a git hook this package cannot add to or take from.

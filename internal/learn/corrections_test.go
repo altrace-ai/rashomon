@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // said is what the person typed when they corrected the agent: no part of it

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/secretshape"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // The marks file, marks.json: how far the miner read each transcript (mine.go).

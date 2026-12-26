@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestIF1_AGateWithNoRunNeverRan (card INFER-FALSE1, B303, QA-2's FHV on

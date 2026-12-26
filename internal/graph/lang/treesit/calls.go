@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // confCall is the confidence of a call read by its name: the name is bound

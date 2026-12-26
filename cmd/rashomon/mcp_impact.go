@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/engine"
-	"github.com/altrace-ai/rashomon/internal/graph/index"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // The caps of one impact answer: how many symbols of a name are answered,

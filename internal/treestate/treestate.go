@@ -52,7 +52,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // MaxFiles is the most files a walk lists; over it the walk is no table.

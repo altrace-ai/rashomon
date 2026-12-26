@@ -1,8 +1,8 @@
 package disclose
 
 import (
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // knowTrustFiles is the inventory's rows for the knowledge rows a person

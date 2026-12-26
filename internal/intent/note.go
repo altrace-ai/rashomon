@@ -1,11 +1,11 @@
 package intent
 
 import (
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/steer/render"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // The finding's keys: the first prompt's note carries the brief, every

@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 )
 
 // TestRuleKinds_UnenforcedChangeNoVerdictOrFinding pins the known limit

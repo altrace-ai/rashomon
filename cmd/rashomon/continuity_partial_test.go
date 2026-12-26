@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 )
 
 // TestContinuity_APartReadIsSaidToThePerson (W10 M7): where a line that could

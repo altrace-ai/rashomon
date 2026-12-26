@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 )
 
 // The ledger's scope (PF-HD11): a repository's origin, or the checkout.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 const truthTableText = `{"prd": "autosteer-prd-2026-10-21", "tree": "acb1c0d5", "rows": [

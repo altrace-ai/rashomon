@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // TestH44_NoPathEverReachesTheStore is H-44.

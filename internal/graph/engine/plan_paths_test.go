@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // TestConflicts_ProtectedPathFiresOnNewFileUnderPattern: a protect_path

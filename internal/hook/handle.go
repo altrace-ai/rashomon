@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/fault"
-	"github.com/altrace-ai/rashomon/internal/hookio"
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // MaxPayloadBytes bounds how much of stdin is read.

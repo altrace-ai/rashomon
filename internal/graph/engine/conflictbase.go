@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // The post's conflict check (W-M2.4 hook seam, card m2-seam1 D2, D3). The

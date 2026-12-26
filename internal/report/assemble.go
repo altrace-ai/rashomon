@@ -3,8 +3,8 @@ package report
 import (
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/nono"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/nono"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // Input is everything Assemble renders: each session's records as the store

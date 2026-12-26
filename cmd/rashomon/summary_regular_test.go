@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // A named pipe at config.json leaves the Stop hook's summary switch on, and

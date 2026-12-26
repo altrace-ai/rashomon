@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/events"
-	"github.com/altrace-ai/rashomon/internal/events/payload"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/events/payload"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // TestCursorHook_EveryInstalledEventIsCanonical: each hook installed maps to a

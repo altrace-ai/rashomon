@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
 )
 
 // Text renders the summary for a terminal.

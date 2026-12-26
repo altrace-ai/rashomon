@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // tx builds one transcript, line by line, in the shape Claude Code 2.1.280

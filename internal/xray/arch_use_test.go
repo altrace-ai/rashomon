@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/ui/graphview"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 )
 
 // layered is the graph page's data of a small service: web calls api, api

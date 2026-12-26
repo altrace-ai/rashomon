@@ -26,14 +26,14 @@ macOS or Linux, with Claude Code 2.1.280 or later. Pick one route:
 | Script | `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh \| sh` |
 | Homebrew | `brew install altrace-ai/rashomon/rashomon` |
 | Claude Code plugin | `/plugin marketplace add altrace-ai/rashomon`, then `/plugin install rashomon@rashomon` |
-| Go 1.25+ | `go install github.com/altrace-ai/rashomon/cmd/rashomon@latest` |
+| Go 1.25+ | `go install github.com/altrace-ai/rashomon/v2/cmd/rashomon@latest` |
 
 Then, in a terminal and not inside a Claude Code session:
 
     rashomon demo      # watch it catch a false claim; no tokens, nothing installed
     rashomon watch     # shows what installing does, then asks Install? [y/N]
 
-The script puts `rashomon` in `~/.local/bin`; if your shell does not find it, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file. This installs the latest release, v1.3.0: `rashomon version` prints `1.3.0`.
+The script puts `rashomon` in `~/.local/bin`; if your shell does not find it, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file. This installs the latest release, v2.0.0: `rashomon version` prints `2.0.0`.
 
 The plugin needs no `watch`, which refuses beside an enabled plugin. Enabling it is your yes to what it records, so read [What it records, and what it never stores](#what-it-records-and-what-it-never-stores) first. It puts no `rashomon` on your `PATH`; it gives you `/rashomon:watch`, `/rashomon:report`, `/rashomon:status`, `/rashomon:stop` and `/rashomon:forget`, and serves Claude four read-only tools.
 
@@ -133,7 +133,7 @@ The [reference](docs/REFERENCE.md) holds the rest.
 
 ## Status
 
-Early beta. The latest release is v1.3.0, and `main` may be ahead of it. Release binaries are not signed. **Windows is not usable yet**: the release publishes Windows binaries, but `watch` quotes the installed command for a POSIX shell.
+Early beta. The latest release is v2.0.0, and `main` may be ahead of it. Release binaries are not signed. **Windows is not usable yet**: the release publishes Windows binaries, but `watch` quotes the installed command for a POSIX shell.
 
 ## Contributing
 

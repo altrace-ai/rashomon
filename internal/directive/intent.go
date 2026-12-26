@@ -3,7 +3,7 @@ package directive
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // intentOf is the person's intent among ts, the typed lines of the live

@@ -6,13 +6,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/trace/claudecode"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
 )
 
 // errNoTranscript is a session whose record names no transcript to read.

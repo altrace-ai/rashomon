@@ -5,10 +5,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/hookio"
-	"github.com/altrace-ai/rashomon/internal/safe"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // cmdPost handles one PostToolUse invocation, under the same rule as hook: it

@@ -1,6 +1,6 @@
 package hookio
 
-import "github.com/altrace-ai/rashomon/internal/events"
+import "github.com/altrace-ai/rashomon/v2/internal/events"
 
 // EventKind maps a Claude Code hook event and, for SessionStart, its source
 // to the canonical kind and form (events.Event): the one place the agent's

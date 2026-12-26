@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/budget"
-	"github.com/altrace-ai/rashomon/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/budget"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 )
 
 // moduleRoot is the repository root, two levels up from this package.

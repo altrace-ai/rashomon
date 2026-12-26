@@ -1,6 +1,6 @@
 package gateinfer
 
-import "github.com/altrace-ai/rashomon/internal/toolchain"
+import "github.com/altrace-ai/rashomon/v2/internal/toolchain"
 
 // native is argv, a command this package supplied from a manifest or from the
 // names of a project's files, as the project's own environment runs it: the

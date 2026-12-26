@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // wideConsumer is the unit brief of a store unit with a decision and a

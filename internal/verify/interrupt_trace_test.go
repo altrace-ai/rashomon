@@ -3,7 +3,7 @@ package verify
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // traceRun is a go test run a signal ended whose output the hook kept as the

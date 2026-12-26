@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 )
 
 // TestIG16_ACoverageFileSetAsideKeepsTheCallSame (IGN, IG16): pytest writes

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/gopg"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
 )
 
 // envWhy is the reason pylite gives for a directory holding pyvenv.cfg.

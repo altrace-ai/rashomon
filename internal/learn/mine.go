@@ -15,10 +15,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // The miner (docs/autosteer/LEARNING.md, section 5.1): the episodes the

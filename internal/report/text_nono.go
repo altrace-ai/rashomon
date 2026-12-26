@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/nono"
+	"github.com/altrace-ai/rashomon/v2/internal/nono"
 )
 
 // writeNono renders what the sandbox saw.

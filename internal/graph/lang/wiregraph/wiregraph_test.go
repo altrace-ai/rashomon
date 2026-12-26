@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/toolchain"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/toolchain"
 )
 
 func put(t *testing.T, dir string, files map[string]string) {

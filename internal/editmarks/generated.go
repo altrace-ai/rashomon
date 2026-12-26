@@ -1,6 +1,6 @@
 package editmarks
 
-import glang "github.com/altrace-ai/rashomon/internal/graph/lang"
+import glang "github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 
 // GeneratedHead is how much of a file's start GeneratedSource reads.
 const GeneratedHead = glang.MaxGeneratedHead

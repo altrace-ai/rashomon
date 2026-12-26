@@ -3,7 +3,7 @@ package recap
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestBareIncomplete_EachTermDecides: BareIncomplete is true only for the

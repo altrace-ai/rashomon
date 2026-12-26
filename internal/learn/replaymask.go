@@ -8,9 +8,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/secretshape"
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // A statement of fact (EpisodeText) is made of the key's program and verb,

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gitignore"
+	"github.com/altrace-ai/rashomon/v2/internal/gitignore"
 )
 
 // ignoreForm is one way the ignore file is made; a nil ensure is SaveFile,

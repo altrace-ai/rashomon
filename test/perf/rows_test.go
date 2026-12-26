@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/budget"
+	"github.com/altrace-ai/rashomon/v2/internal/budget"
 )
 
 // TestRES28i_ToleranceScheduleIsTheSpecs: the platform tolerances are

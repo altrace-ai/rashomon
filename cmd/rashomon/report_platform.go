@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/intent"
-	"github.com/altrace-ai/rashomon/internal/platform"
-	"github.com/altrace-ai/rashomon/internal/recap"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // platformRead is StopInput.Platform for the ledger verb's replay (card

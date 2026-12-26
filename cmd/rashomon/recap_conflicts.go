@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // conflictsSeen is the conflicts the session was shown, for the Stop's

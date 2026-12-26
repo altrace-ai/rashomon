@@ -8,12 +8,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/gateinfer"
-	"github.com/altrace-ai/rashomon/internal/graph/index"
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/internal/ui/graphview"
-	"github.com/altrace-ai/rashomon/internal/ui/pagetext"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/gateinfer"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
 
 // day0Setup is what the page of a project with no session offers to copy: the

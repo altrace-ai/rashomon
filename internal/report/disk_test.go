@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // This package's tests write transcripts to disk and read each one the way

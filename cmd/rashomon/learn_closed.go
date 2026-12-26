@@ -6,8 +6,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // closedSweep counts what `rashomon learn label --closed` did with the

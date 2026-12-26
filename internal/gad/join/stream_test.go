@@ -4,12 +4,12 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/events"
-	"github.com/altrace-ai/rashomon/internal/events/payload"
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/hookio/codex"
-	"github.com/altrace-ai/rashomon/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/events/payload"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio/codex"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 func ev(t *testing.T, seq int64, kind events.Kind, form string, b payload.Body) events.Event {

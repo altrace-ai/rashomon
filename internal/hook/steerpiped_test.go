@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // pipedRun lands one Bash call at PostToolUse (exit 0, as a pipe leaves it)

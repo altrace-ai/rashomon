@@ -6,15 +6,15 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/digest"
-	"github.com/altrace-ai/rashomon/internal/fault"
-	"github.com/altrace-ai/rashomon/internal/harness"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/recap"
-	"github.com/altrace-ai/rashomon/internal/safe"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/digest"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // recapStdinTimeout bounds how long cmdRecap waits for the Stop/StopFailure

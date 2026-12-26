@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // passListPins is, per shape.RulesVersion, the sha256 of the pass words that

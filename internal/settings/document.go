@@ -19,8 +19,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/fault"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // member is one key of a JSON object, with its value held raw.

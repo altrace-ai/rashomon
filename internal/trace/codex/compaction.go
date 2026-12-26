@@ -3,9 +3,9 @@ package codex
 import (
 	"io"
 
-	"github.com/altrace-ai/rashomon/internal/linescan"
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // CompactionMark is bytes every record Compactions reads holds, its type as

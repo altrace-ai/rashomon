@@ -32,8 +32,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/host"
-	"github.com/altrace-ai/rashomon/internal/linescan"
+	"github.com/altrace-ai/rashomon/v2/internal/host"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 )
 
 // Reasons the trail could not be read. Fixed codes, never free text and never

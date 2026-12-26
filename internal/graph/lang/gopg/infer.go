@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // Manifests is the file that marks a Go module.

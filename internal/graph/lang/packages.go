@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // Packages is what the manifests at a repository's root say it is and what

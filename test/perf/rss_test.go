@@ -20,17 +20,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/budget"
-	"github.com/altrace-ai/rashomon/internal/consent"
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/settings"
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/test/perf/payload"
-	"github.com/altrace-ai/rashomon/test/perf/peakrss"
+	"github.com/altrace-ai/rashomon/v2/internal/budget"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/settings"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/test/perf/payload"
+	"github.com/altrace-ai/rashomon/v2/test/perf/peakrss"
 )
 
 // The harness runs the release-flag binary and reads each child's peak RSS

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
 )
 
 // TestCRIT5_ADottedParentLeavesNoPartOfAPath: a path is a digest alone under

@@ -14,8 +14,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/fault"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // StateFileName is recap's own bookkeeping, a plain file under the store

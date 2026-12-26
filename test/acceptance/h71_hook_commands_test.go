@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 )
 
 // The keys a plugin hook entry may carry, and the subcommands it may run.

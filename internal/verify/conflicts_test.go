@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 func seen(kind, rule, unit string, resolved int64, seqs ...int64) ConflictSeen {

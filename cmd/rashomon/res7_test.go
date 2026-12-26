@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/hookio"
-	"github.com/altrace-ai/rashomon/test/perf/peakrss"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/test/perf/peakrss"
 )
 
 const res7Child = "RASHOMON_RES7_CHILD"

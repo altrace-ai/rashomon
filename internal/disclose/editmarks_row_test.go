@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/editmarks"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/editmarks"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // configRow is the inventory's row for config.json.

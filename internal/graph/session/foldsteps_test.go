@@ -3,8 +3,8 @@ package session
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 func said(o trace.Origin, text string) trace.Step {

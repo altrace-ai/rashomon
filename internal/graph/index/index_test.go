@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/gopg"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/pylite"
-	"github.com/altrace-ai/rashomon/internal/platform"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
 )
 
 // shapes is the Go producer's fixture (two packages under a pgraph sync)

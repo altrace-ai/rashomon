@@ -3,8 +3,8 @@ package lang_test
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph/index"
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // TestWire_EveryIndexedReaderStatesItsProducer: each reader this build's

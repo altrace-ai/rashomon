@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/figure"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/figure"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // rawRecord is one log line whose ids are spelled whole.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/ui/graphview"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 )
 
 var shopFiles = map[string]string{

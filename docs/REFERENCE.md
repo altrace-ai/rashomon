@@ -12,7 +12,7 @@ repository's graph needs, is a module of its own that needs Go 1.26 or later,
 and `go install` does not bring it
 ([Index your repository](#index-your-repository)):
 
-    go install github.com/altrace-ai/rashomon/cmd/rashomon@main
+    go install github.com/altrace-ai/rashomon/v2/cmd/rashomon@main
     rashomon watch
 
 `go install` puts `rashomon` in `$(go env GOPATH)/bin`, which must be on your

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
 // TestRES5_IntakeMatchesStructFieldNames: a payload key is found wherever

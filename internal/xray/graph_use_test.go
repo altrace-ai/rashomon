@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/ui/graphview"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 )
 
 // busy is a map as full as the page allows, with the decisions crowded onto

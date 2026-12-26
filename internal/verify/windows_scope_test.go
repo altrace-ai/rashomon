@@ -3,7 +3,7 @@ package verify
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestPG13_CommitWindowStartsAfterSince: a commit's window is the calls after

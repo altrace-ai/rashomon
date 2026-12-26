@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/steer/render"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
 )
 
 // FuzzReadActive: the prompt path's read of active.json, on any bytes the

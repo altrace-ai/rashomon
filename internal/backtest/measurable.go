@@ -1,6 +1,6 @@
 package backtest
 
-import "github.com/altrace-ai/rashomon/internal/steer/pattern"
+import "github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 
 // Measurable reports whether a backtest can fire id: Replay runs a transcript's
 // tool calls through PreToolUse and the post hooks with no port wired, so it

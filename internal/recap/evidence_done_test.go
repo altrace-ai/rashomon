@@ -3,7 +3,7 @@ package recap
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // withRows is v with its Expected projected into ledger rows, as EvaluateStop

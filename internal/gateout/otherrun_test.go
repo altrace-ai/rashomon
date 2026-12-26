@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // failingLines is one line for each fail pattern of each row a wrapper's

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/steer/render"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
 )
 
 // The brief's ranker (LEARNING.md section 12.2): a linear score over five

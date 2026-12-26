@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // The untracked build-configuration read (PF-PL12). pgraph reads a repository

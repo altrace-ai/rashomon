@@ -10,8 +10,8 @@ package render
 import (
 	"reflect"
 
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // BlastCallersBinding is the caller note: the callers the graph names, and

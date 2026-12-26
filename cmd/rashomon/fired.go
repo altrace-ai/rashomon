@@ -3,8 +3,8 @@ package main
 import (
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/hookio"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // markFired records that an entry ran for event in the session, the marker

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/domainpack"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // The bounds on one walk. A file over maxFile is passed over: what is that

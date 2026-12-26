@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
 // The key order is a contract later PRs index into: they append, never

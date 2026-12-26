@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/altrace-ai/rashomon/internal/hook"
-	"github.com/altrace-ai/rashomon/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // planPort is the post's plan-check port (W-M2.6 hook half): planFacts over

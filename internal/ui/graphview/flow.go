@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/ui/pagetext"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
 
 // The order of work shown: the most frequent acts and the steps between them.

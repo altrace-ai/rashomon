@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // Identifier names (W-M1.13, R0): the form test for a prompt word in

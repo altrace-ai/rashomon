@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestColdCall measures the allocation of exactly one hook or post call in a

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/settings"
+	"github.com/altrace-ai/rashomon/v2/internal/settings"
 )
 
 // shippedHooks is the hooks.json this repository ships in its plugin, read

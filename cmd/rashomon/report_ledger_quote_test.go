@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestLW1q_TheVerbQuotesAFamilyAndAUnitItFindsByDigest (lwRows, TREENAME1):

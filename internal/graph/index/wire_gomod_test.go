@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/gopg"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/pylite"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // wireGo is the Go resolver Wire configures under root for a .go path.

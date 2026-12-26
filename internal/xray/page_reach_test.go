@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/ui/graphview"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 )
 
 // The graph page's drawings hold buttons, so neither is an image: what an

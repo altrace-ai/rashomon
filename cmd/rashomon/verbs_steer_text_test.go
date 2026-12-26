@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/consent"
-	"github.com/altrace-ai/rashomon/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 )
 
 // TestSTC1l_ScreenNamesTheControlsOnceTheyDispatch (D213, card STEER-CLI1):

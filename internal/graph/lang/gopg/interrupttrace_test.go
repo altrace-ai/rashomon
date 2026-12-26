@@ -3,7 +3,7 @@ package gopg
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // TestInterruptTrace_GoStatesTheWordOfItsTestRow: the Go resolver is the

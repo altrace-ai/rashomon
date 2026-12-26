@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // TestInferredName_IsTheRunnersRowAndNothingAfterIt: the name a note to the

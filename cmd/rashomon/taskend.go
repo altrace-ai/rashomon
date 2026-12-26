@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // taskEnd is one background command's end as a task notification states it

@@ -1,8 +1,8 @@
 package digest
 
 import (
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // Fired reports whether the detector id fires on this turn's digest. It is

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // maxHeaderBytes bounds the read of an index's first line: a header names a

@@ -6,7 +6,7 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/altrace-ai/rashomon/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
 )
 
 // fBarrierFsync is fcntl's F_BARRIERFSYNC on darwin (<sys/fcntl.h>: 85). The

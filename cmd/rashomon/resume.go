@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/selfguard"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // cmdResume disengages recording state (Part 2). Where a store exists it

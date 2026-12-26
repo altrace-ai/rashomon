@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/altrace-ai/rashomon/test/perf/peakrss"
+	"github.com/altrace-ai/rashomon/v2/test/perf/peakrss"
 )
 
 func main() {

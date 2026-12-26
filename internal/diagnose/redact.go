@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/secretshape"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 )
 
 // scrubber takes out of a report what may not leave the machine. A word shaped

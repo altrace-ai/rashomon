@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/secretshape"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // The replay's mask (replaymask.go) against a password a person typed. A

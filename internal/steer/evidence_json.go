@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
 // The evidence check reads a steer line and a transcript record with

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // H-71 through H-77 -- Part 1 of the Claude Code integration spec: a plugin

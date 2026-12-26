@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 )
 
 // Detect decides an Identity from one already-scanned intake payload (RES-5:

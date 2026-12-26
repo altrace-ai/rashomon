@@ -34,8 +34,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // EnvClaudeCode is the variable Claude Code sets in the environment of every

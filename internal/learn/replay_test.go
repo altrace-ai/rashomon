@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 var replayT0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

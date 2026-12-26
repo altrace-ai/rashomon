@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 )
 
 // besides is a directory holding the repositories app and ui, app needing the

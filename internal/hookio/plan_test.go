@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/events"
-	"github.com/altrace-ai/rashomon/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 )
 
 // exitPlanInput is an ExitPlanMode tool_input as PLAN.md section 14 (the

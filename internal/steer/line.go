@@ -3,7 +3,7 @@ package steer
 import (
 	"encoding/json"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // Facts carries the record-linkage identifiers a steer.ndjson line can

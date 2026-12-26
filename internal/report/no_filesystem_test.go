@@ -16,7 +16,7 @@ import (
 var filesystemImports = map[string]bool{
 	"os":            true,
 	"path/filepath": true,
-	"github.com/altrace-ai/rashomon/internal/baseline": true,
+	"github.com/altrace-ai/rashomon/v2/internal/baseline": true,
 }
 
 // TestRubricHLD4_NoReportFileReachesTheFilesystem holds report to being the

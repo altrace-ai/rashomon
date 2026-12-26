@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/trace/readers"
-	"github.com/altrace-ai/rashomon/internal/xray"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/readers"
+	"github.com/altrace-ai/rashomon/v2/internal/xray"
 )
 
 // A named pipe where a transcript was listed is not waited on: the head that

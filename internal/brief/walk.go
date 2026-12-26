@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // maxTallies is how many languages one walk counts: a directory carries the

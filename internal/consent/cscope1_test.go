@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 )
 
 // TestCSCOPE1b_AnAlpha1ConsentSeesTheChangedScreen (CONSENT-SCOPE1): an install

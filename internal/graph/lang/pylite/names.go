@@ -3,7 +3,7 @@ package pylite
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // symbols are the ids of defs, the defs of a file in unit whose module is

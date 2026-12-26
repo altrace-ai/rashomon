@@ -5,7 +5,7 @@ package steer
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
 )
 
 // str8BarrierFault is STR-8's fault case: on the hook's deferred store, the

@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // timeoutFired is the exit status timeout(1) gives when the duration ran out

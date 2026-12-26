@@ -13,8 +13,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // FileLock is the lock file of a project's ledger, beside its state files:

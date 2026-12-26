@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/treesit"
-	"github.com/altrace-ai/rashomon/internal/rootio"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/treesit"
+	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
 // source is one file as it stands beside what an index says of it.

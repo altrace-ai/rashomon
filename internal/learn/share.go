@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
 )
 
 // ShareSchema names the form of a shared lesson's file.

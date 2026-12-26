@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/graph/engine"
-	"github.com/altrace-ai/rashomon/internal/recap"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/internal/verify"
-	"github.com/altrace-ai/rashomon/test/perf/payload"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/test/perf/payload"
 )
 
 func seenConflict(kind, rule, path string, resolved int64, seqs ...int64) verify.ConflictSeen {

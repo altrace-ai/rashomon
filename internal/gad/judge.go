@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 )
 
 // DefaultK is how many acts after a line its use is read from

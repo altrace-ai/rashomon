@@ -16,7 +16,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // Where `pgraph sync <root>` writes root's log and digests, and so where the

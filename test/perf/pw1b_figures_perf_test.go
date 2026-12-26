@@ -30,8 +30,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/figure"
-	"github.com/altrace-ai/rashomon/test/perf/peakrss"
+	"github.com/altrace-ai/rashomon/v2/internal/figure"
+	"github.com/altrace-ai/rashomon/v2/test/perf/peakrss"
 )
 
 const (

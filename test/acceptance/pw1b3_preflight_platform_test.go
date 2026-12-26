@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 )
 
 // pw1b3Files is a module whose package a declares CountRows, called from

@@ -4,8 +4,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/steer"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestSTC1n_AnEvidenceLineIsNotAnUnreadableOne: steer.ndjson also holds the

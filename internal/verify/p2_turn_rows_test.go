@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestP2_ARepositoryReadsItsOwnVerdict pins P2 and Advisory over the turn's

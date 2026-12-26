@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/platform"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
 )
 
 // TestOverlay_SymDocEqualsIndexDoc: for every symbol of the shapes fixture's

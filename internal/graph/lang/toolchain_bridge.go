@@ -1,6 +1,6 @@
 package lang
 
-import "github.com/altrace-ai/rashomon/internal/graph/lang/toolchain"
+import "github.com/altrace-ai/rashomon/v2/internal/graph/lang/toolchain"
 
 // This file is the neutral half of internal/graph/lang/toolchain: what a
 // caller outside internal/graph/lang may say about a project's runtimes

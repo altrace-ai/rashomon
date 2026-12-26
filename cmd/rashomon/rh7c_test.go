@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/backtest"
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/backtest"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // Spec rules and the gate the replay fixtures declare, as the hook's own

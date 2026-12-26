@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/safe"
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/xray"
+	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/xray"
 )
 
 // parallel bounds the sessions held in memory whole at once: a long one is

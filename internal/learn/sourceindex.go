@@ -3,7 +3,7 @@ package learn
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
 )
 
 // SourceIndex is source records found by commit and by pull request, each

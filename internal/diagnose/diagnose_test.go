@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/episode"
 )
 
 var now = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)

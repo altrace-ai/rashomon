@@ -1,6 +1,6 @@
 package toolchain
 
-import "github.com/altrace-ai/rashomon/internal/graph/lang"
+import "github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 
 // Dialect is the first form a landed change added that belongs to another
 // major version of a library than the one the project's lockfile resolves, or

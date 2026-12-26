@@ -4,7 +4,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // turnWindow is a turn's declarations and its span in RECORDED TIME.

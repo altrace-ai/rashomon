@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // TestMO1_TheRunStructsDidNotGrow holds what the per-run structs cost to what

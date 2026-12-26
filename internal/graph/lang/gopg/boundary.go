@@ -3,8 +3,8 @@ package gopg
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/platform"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
 )
 
 // The call boundaries on the graph's records (PF-PL11): a file node says in

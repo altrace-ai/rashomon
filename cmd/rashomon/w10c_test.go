@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
 )
 
 // TestReportW10C_ALedgerThatDoesNotOpenIsSaid (M5): where the lesson ledger does

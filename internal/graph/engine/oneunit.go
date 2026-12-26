@@ -1,6 +1,6 @@
 package engine
 
-import "github.com/altrace-ai/rashomon/internal/graph"
+import "github.com/altrace-ai/rashomon/v2/internal/graph"
 
 // An index of one unit, as a repository with one manifest has. Every file is
 // in the unit, so the consumers are read against the target file (consumers).

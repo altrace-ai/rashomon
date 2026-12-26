@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
-	"github.com/altrace-ai/rashomon/internal/seed"
-	"github.com/altrace-ai/rashomon/internal/spend"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/seed"
+	"github.com/altrace-ai/rashomon/v2/internal/spend"
 )
 
 // TestAudit_ANamedPipeIsNotWaitedOn: one that stands where a transcript was

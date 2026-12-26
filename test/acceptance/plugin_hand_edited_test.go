@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 )
 
 // The tests below cover a plugin whose every hooks.json group has been hand

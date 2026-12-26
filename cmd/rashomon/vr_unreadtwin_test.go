@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gateout"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/gateout"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestVR_T60_Case2b_GoTestThenDiffExitsOneOutputOverTheScanCap: the twin of

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/consent"
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 )
 
 // cmdConsentUnit is `rashomon consent <unit> [--yes] [--show] [off]` (card

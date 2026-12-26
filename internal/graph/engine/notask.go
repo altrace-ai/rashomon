@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/harness"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
 )
 
 // The control rule (W-M1.42, PLAN 6.1). The hook briefs every request it

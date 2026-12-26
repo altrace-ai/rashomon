@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/purge"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/purge"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestForget_ANegativeDurationIsRefused (Wave IX M1): `forget --before -24h`

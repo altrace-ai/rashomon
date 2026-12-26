@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 )
 
 // The index tests' clock: idxNow is a fixed instant, dayMS one day.

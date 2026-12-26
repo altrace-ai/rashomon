@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/secretshape"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // Promotion (PF-HD12): an approved lesson is its person's own until they widen

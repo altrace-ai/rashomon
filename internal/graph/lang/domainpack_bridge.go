@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/domainpack"
 )
 
 // Neutral AutoSteer 2.0 domain-guardrail bridge (LANG-0).

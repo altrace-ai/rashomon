@@ -11,7 +11,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // Resolver is what a language supplies, in three phases. Extract is the

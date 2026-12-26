@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/altrace-ai/rashomon/internal/linescan"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 )
 
 // Records reads a session file a record a line and counts the ones it could

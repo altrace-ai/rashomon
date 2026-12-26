@@ -3,7 +3,7 @@ package verify
 import (
 	"cmp"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The unnamed write's platform row (PF-PL11). A package's row is made from

@@ -6,7 +6,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
 // The keys a Payload holds spans for, by index into Payload.Spans. The order

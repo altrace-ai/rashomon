@@ -3,8 +3,8 @@ package hookio
 import (
 	"encoding/json"
 
-	"github.com/altrace-ai/rashomon/internal/events"
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
 // The plan-mode exit as Claude Code reports it (W-M2.6): a PostToolUse of

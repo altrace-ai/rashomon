@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 )
 
 // TestSN1j_AnArmedWriteWithNoIndexAndNoSpecReadsNoRun (card STALE-NOINDEX1,

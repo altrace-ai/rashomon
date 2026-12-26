@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // TestAI1_BlastRadiusRowsSayALowerBoundAndNoOrder: blast-radius's row

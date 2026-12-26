@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/trace/claudecode"
-	"github.com/altrace-ai/rashomon/internal/trace/codex"
-	"github.com/altrace-ai/rashomon/internal/trace/gemini"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/codex"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/gemini"
 )
 
 // grown writes the first cut bytes of text as src's transcript, mines it, then

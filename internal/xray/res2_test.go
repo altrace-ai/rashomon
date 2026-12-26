@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/test/perf"
+	"github.com/altrace-ai/rashomon/v2/test/perf"
 )
 
 // RES-2's own test reads only what the binary links, so a package not yet

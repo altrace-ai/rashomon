@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The words that stand in for a value this program does not have.

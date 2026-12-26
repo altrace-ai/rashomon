@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // tempTries bounds the search for a free temporary name. A name is 64

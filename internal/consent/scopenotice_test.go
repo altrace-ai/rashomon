@@ -3,8 +3,8 @@ package consent
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 )
 
 // TestScopeNotice_AnUpgradeNoticeCoversTheScope: a plugin enable one scope

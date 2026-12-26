@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/graphtest"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/graphtest"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
 )
 
 // consumerOverlayRepo is a Go store unit with one function and one consumer

@@ -1,7 +1,7 @@
 package report
 
 import (
-	"github.com/altrace-ai/rashomon/internal/nono"
+	"github.com/altrace-ai/rashomon/v2/internal/nono"
 )
 
 // Nono is what the sandbox saw: the hosts it allowed and refused inside this

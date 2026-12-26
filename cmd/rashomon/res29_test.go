@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/hookio"
-	"github.com/altrace-ai/rashomon/internal/install"
-	"github.com/altrace-ai/rashomon/internal/store"
-	"github.com/altrace-ai/rashomon/test/perf/pathological"
-	"github.com/altrace-ai/rashomon/test/perf/peakrss"
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/test/perf/pathological"
+	"github.com/altrace-ai/rashomon/v2/test/perf/peakrss"
 )
 
 const res29Child = "RASHOMON_RES29_CHILD"

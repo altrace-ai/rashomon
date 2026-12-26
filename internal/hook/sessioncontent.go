@@ -1,6 +1,6 @@
 package hook
 
-import "github.com/altrace-ai/rashomon/internal/store"
+import "github.com/altrace-ai/rashomon/v2/internal/store"
 
 // ConsentSessionContent is consent.SessionContent, whether the consent on
 // file lets the hook keep the session's content, which cmd/rashomon sets

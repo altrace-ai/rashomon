@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
 )
 
 // learnKept is each item of LEARNING.md section 10 that a learn command keeps:

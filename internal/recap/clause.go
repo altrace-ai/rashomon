@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // The AutoSteer clause (card REPORT1a): one line under the Stop's state

@@ -1,6 +1,6 @@
 package disclose
 
-import "github.com/altrace-ai/rashomon/internal/store"
+import "github.com/altrace-ai/rashomon/v2/internal/store"
 
 // configFiles is the inventory's rows for the settings file `rashomon summary
 // on|off`, `rashomon steer off|on`, `rashomon edit-marks on|off` and `rashomon

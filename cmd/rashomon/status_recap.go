@@ -5,7 +5,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/recap"
 )
 
 // statusRecap reports the exception line's own evaluation history: whether a

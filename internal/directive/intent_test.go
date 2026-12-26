@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // rootAsk is what the person first asks for in the ROOT1 tests: no standing

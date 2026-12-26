@@ -3,7 +3,7 @@ package acceptance
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
 // TestH45_DeterministicAndClosed is H-45.

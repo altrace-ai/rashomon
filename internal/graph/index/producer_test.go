@@ -4,10 +4,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/pylite"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/scip"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/treesit"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/scip"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/treesit"
 )
 
 // TestBuild_PyProducerIsTheReadersOwn: the producer string Build writes

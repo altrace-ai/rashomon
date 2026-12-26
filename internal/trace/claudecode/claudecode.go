@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/report"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // line is the part of a transcript record the reader decodes.

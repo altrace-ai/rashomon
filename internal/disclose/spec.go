@@ -1,6 +1,6 @@
 package disclose
 
-import "github.com/altrace-ai/rashomon/internal/spec"
+import "github.com/altrace-ai/rashomon/v2/internal/spec"
 
 // specFiles is the inventory's rows for the trust bindings `rashomon spec
 // trust` writes (card SPEC-TRUST1), the key they are signed under (D173),

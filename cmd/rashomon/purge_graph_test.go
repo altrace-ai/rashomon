@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/learn"
-	"github.com/altrace-ai/rashomon/internal/purge"
-	"github.com/altrace-ai/rashomon/internal/seed"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/purge"
+	"github.com/altrace-ai/rashomon/v2/internal/seed"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 func writeAnchors(t *testing.T, root string) {

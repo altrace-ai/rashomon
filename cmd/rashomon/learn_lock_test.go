@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
 )
 
 // TestLOCK1_ALearnVerbSaysTheRowsItDropped: a label command that was

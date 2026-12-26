@@ -3,7 +3,7 @@ package engine
 import (
 	"sort"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // KnowledgeBonus is what a candidate gains when a lesson or decision

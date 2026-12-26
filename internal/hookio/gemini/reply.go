@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/altrace-ai/rashomon/internal/events/payload"
+	"github.com/altrace-ai/rashomon/v2/internal/events/payload"
 )
 
 type message struct {

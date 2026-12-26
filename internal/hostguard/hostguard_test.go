@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/harness"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
 )
 
 func identity(id harness.ID) harness.Identity {

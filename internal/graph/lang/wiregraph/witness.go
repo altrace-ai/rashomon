@@ -3,7 +3,7 @@ package wiregraph
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/domainpack"
 )
 
 // maxApps is how many phone app files are read as last committed, for one key.

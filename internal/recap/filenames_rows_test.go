@@ -3,7 +3,7 @@ package recap
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestTREENAME1a_FileNamesCountsWhatItDoesNotName (TREENAME1, cA3): up to

@@ -3,8 +3,8 @@ package recap
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/shape"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // fromOutputRun is gate g with its last run (and its last green, if it is

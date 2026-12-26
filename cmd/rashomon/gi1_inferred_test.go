@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestGI1c_TheStopInfersWhileNoSpecDeclaresATestGate: the Stop's inferred

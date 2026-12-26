@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 )
 
 // readmeURL is where the plugin's description says the full list of what is

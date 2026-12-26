@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/digest"
+	"github.com/altrace-ai/rashomon/v2/internal/digest"
 )
 
 // Part 9 rows T46, T49 and T50: where a shell line's write is placed. The

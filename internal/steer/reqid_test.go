@@ -3,8 +3,8 @@ package steer_test
 import (
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph/session"
-	"github.com/altrace-ai/rashomon/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 )
 
 // TestReqID_EqualsFoldKey: steer.ReqID is the id the session fold gives a

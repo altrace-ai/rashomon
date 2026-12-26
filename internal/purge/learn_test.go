@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/learn"
 )
 
 // TestP6_PurgeLeavesNoLearnerFile: the learner's key, each project's state

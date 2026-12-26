@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // TestW8A4_TheWriteSideReadsOfANamedPipeReturnAtOnce (W8-A4): ReadState,

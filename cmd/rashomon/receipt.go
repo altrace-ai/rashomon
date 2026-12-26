@@ -6,9 +6,9 @@ import (
 	"io"
 	"os"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
-	"github.com/altrace-ai/rashomon/internal/receipt"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/receipt"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // receiptUsage is the usage screen's receipt entries, joined before the

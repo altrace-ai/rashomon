@@ -1,6 +1,6 @@
 package render
 
-import "github.com/altrace-ai/rashomon/internal/steer/pattern"
+import "github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 
 // SampleMessage is a rendered regression-location Message from this
 // package's test table, for the tests in package render_test that need a

@@ -3,7 +3,7 @@ package graphview
 import (
 	_ "embed"
 
-	"github.com/altrace-ai/rashomon/internal/ui/pagetext"
+	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
 
 //go:embed assets/graph.html

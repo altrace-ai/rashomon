@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/altrace-ai/rashomon/internal/selfguard"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The learner's switch (HD10): `rashomon learn off|on`, for the person or for

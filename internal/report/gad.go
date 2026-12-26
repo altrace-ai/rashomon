@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
 )
 
 // writeGAD is the G, A and D section, after the autosteer block: nothing when

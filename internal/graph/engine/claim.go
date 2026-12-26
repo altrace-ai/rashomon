@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // claim is one target phrase's claim on a unit, with why: the unit whose

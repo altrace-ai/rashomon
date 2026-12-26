@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The kept before count (card SEED1-KEEP): `rashomon audit --keep` writes

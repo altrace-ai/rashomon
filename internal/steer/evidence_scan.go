@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/internal/linescan"
-	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // The transcript read of CHANNEL-EVIDENCE1. The Stop path read no transcript

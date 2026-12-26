@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 )
 
 // CONSENT-SHORT1: the screen a yes is asked under is the first thing a

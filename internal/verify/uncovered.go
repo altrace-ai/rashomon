@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // uncoveredView is the view of the turn as if the session's coverage were

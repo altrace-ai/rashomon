@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // MaxScanBytes bounds the runner output scanned for a gate result (D22).

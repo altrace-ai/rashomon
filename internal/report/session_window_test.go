@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/nono"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/nono"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // windowHour is an instant on a fixed day, so a window reads in hours.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/platform"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
 )
 
 // TestGopg_FactsDedupAndTiers (W-DEBT.6): one fact under two build configs

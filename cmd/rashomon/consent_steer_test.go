@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
 )
 
 // TestSC5_ConsentCommandNamesAnUnwrittenSteerMarker: when Append's line is

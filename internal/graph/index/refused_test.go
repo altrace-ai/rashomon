@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // TestBuild_ARefusedFileIsAGapNotAFailure (note (a) e1, e2): a Python

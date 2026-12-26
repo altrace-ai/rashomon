@@ -3,7 +3,7 @@ package recap
 import (
 	"slices"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // ranNoPass are the states of a gate that ran after the edit and has no pass

@@ -12,8 +12,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/linescan"
-	"github.com/altrace-ai/rashomon/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
 )
 
 // Call is one tool call as the transcript holds it: the tool_use block, and

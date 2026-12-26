@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/gad"
 )
 
 // TestNextCommand_EachNextHasOneCommand: every thing a contradiction can ask

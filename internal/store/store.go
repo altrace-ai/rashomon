@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/fault"
 )
 
 const (

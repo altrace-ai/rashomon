@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/internal/report"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/report"
 )
 
 // ErrNoMark is the answer for a transcript that holds user records while no

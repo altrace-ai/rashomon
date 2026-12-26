@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // mineChunk is the most of a transcript read at once.

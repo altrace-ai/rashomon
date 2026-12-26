@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/verify"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestW9C_M2_AFileLinkedIntoTwoPackagesIsVouchedForBoth (Wave IX M2): a Go

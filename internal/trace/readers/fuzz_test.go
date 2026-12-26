@@ -10,11 +10,11 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/internal/trace"
-	"github.com/altrace-ai/rashomon/internal/trace/claudecode"
-	"github.com/altrace-ai/rashomon/internal/trace/codex"
-	"github.com/altrace-ai/rashomon/internal/trace/cursor"
-	"github.com/altrace-ai/rashomon/internal/trace/gemini"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/codex"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/cursor"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/gemini"
 )
 
 // lean is the reader of agent's sessions that fills no content.

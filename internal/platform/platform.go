@@ -22,7 +22,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/safe"
 )
 
 // Lang is the language of the packages the fact log records: pgraph writes

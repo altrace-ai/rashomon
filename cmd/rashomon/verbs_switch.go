@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 )
 
 // switchScope reads the optional scope of a switch from args: --user (the

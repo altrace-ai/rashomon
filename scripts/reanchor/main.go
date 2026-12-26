@@ -134,7 +134,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/budget"
+	"github.com/altrace-ai/rashomon/v2/internal/budget"
 )
 
 // benchLinePattern is scripts/benchgate's, verbatim (a test compares the

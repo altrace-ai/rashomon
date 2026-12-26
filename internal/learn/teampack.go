@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // teamPackLessons is the rows of a team pack (PF-HD7) as the lessons Import

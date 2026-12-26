@@ -1,6 +1,6 @@
 package toolchain
 
-import "github.com/altrace-ai/rashomon/internal/graph/lang"
+import "github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 
 // Concerns reports whether a landed change of the file rel can hold a
 // mismatch, by its name alone: it is source of a runtime that is pinned, or a

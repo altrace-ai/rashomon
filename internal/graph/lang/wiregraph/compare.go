@@ -14,8 +14,8 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
-	"github.com/altrace-ai/rashomon/internal/graph/lang/toolchain"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/domainpack"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/toolchain"
 )
 
 // Class is what a Note says of a key.

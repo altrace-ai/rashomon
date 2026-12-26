@@ -30,7 +30,7 @@ import (
 // target with cgo off.
 
 // modulePath is this module's own path.
-const modulePath = "github.com/altrace-ai/rashomon"
+const modulePath = "github.com/altrace-ai/rashomon/v2"
 
 // releaseTarget is one GOOS/GOARCH pair a release archive is built for.
 type releaseTarget struct{ goos, goarch string }
@@ -45,7 +45,7 @@ type releaseMatrix struct {
 }
 
 // pgraphModulePath is the module pgraph is built from, under pgraph/.
-const pgraphModulePath = modulePath + "/pgraph"
+const pgraphModulePath = "github.com/altrace-ai/rashomon/pgraph"
 
 // releaseBuildShapes are the builds this reader models, by id: the folder
 // each is built from (empty for the repository root) and its main package.

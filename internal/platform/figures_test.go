@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/figure"
+	"github.com/altrace-ai/rashomon/v2/internal/figure"
 )
 
 const dispatchModule = "example.test/dispatch"

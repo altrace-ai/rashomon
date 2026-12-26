@@ -3,7 +3,7 @@ package graphtest
 import (
 	"strconv"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // Synthetic builds a store of about records records shaped like a

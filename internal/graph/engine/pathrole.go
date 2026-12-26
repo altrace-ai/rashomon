@@ -3,7 +3,7 @@ package engine
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // pathClass is what a path's place in the tree says its code is for. The

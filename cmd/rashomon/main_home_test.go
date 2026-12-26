@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 )
 
 // TestMain gives the package a home directory of its own. watch, detach and purge

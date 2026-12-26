@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/internal/safe"
-	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestRubricERRORS8_CloseReasonNamesARecoveredPanic: a capture that ended in

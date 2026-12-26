@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/trace/claudecode"
-	"github.com/altrace-ai/rashomon/internal/trace/codex"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
+	"github.com/altrace-ai/rashomon/v2/internal/trace/codex"
 )
 
 // mineSession is a transcript of one session in which a command failed and

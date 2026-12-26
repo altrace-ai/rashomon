@@ -1,8 +1,8 @@
 package session
 
 import (
-	"github.com/altrace-ai/rashomon/internal/graph"
-	"github.com/altrace-ai/rashomon/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
 // FoldSteps is LEARNING.md section 13's fold over the neutral trace: a pure

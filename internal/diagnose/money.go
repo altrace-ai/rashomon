@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/spend"
+	"github.com/altrace-ai/rashomon/v2/internal/spend"
 )
 
 // money is the sessions joined to what their responses cost. Only one agent's

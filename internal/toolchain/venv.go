@@ -1,6 +1,6 @@
 package toolchain
 
-import "github.com/altrace-ai/rashomon/internal/graph/lang"
+import "github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 
 // TestCommand is argv, a test command inferred from the project at root, as
 // the project's own environment runs it: its environment's runner, its package

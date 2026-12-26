@@ -32,7 +32,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/altrace-ai/rashomon/test/tools/hygiene"
+	"github.com/altrace-ai/rashomon/v2/test/tools/hygiene"
 )
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }

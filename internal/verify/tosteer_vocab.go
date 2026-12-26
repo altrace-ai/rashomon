@@ -4,8 +4,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/altrace-ai/rashomon/internal/spec"
-	"github.com/altrace-ai/rashomon/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 )
 
 // vocabValid checks the closed vocabularies a fact carries, returning the

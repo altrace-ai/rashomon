@@ -1,6 +1,6 @@
 package lang
 
-import "github.com/altrace-ai/rashomon/internal/graph/lang/guardrails"
+import "github.com/altrace-ai/rashomon/v2/internal/graph/lang/guardrails"
 
 // This file is the neutral half of internal/graph/lang/guardrails: what a
 // caller outside internal/graph/lang may ask of a project's generators,

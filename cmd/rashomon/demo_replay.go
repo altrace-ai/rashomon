@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 )
 
 // The replay behind `rashomon demo` is scripts/demo1.sh ported into the
