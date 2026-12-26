@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -23,13 +23,154 @@ const (
 	maxTelemetryFiles = 24
 	maxTelemetryBytes = 128 << 10
 	maxTelemetryDepth = 4
+	maxGraphScanBytes = 4 << 20
+	maxRoomScanFiles  = 8
 )
 
+var (
+	grRecOnce   sync.Once
+	grRecVal    *jsonscan.KeySet
+	grNodeOnce  sync.Once
+	grNodeVal   *jsonscan.KeySet
+	grEdgeOnce  sync.Once
+	grEdgeVal   *jsonscan.KeySet
+	grAttrsOnce sync.Once
+	grAttrsVal  *jsonscan.KeySet
+)
+
+func initGraphKeys() {
+	grRecOnce.Do(func() { grRecVal = jsonscan.NewKeySet("node", "edge") })
+	grNodeOnce.Do(func() { grNodeVal = jsonscan.NewKeySet("id", "attrs") })
+	grEdgeOnce.Do(func() { grEdgeVal = jsonscan.NewKeySet("src", "pred", "dst") })
+	grAttrsOnce.Do(func() {
+		grAttrsVal = jsonscan.NewKeySet("name", "sig", "file", "async", "blocking_sink",
+			"has_auth_mw", "has_tenant_filter", "has_soft_delete", "has_audit_emit")
+	})
+}
+
+type graphSummary struct {
+	roots, sinks, barriers map[string]bool
+	edges                  map[string][]string
+	hasVettedHTTP          bool
+	files                  []string
+	// attrPeers/attrTrue/candHas keyed by closed-vocab O1 attribute name.
+	attrPeers, attrTrue map[string]int
+	candHas             map[string]bool
+}
+
+// loadGraphSummary scans .rashomon/graph.jsonl ONCE using regfile+jsonscan
+// (zero json.Unmarshal / json.NewDecoder — RES-5 clean, FIFO/symlink safe).
+func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
+	b, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(graph.GraphFile)), maxGraphScanBytes)
+	if err != nil || len(b) == 0 {
+		return nil, false
+	}
+	initGraphKeys()
+	gs := &graphSummary{
+		roots:     map[string]bool{},
+		sinks:     map[string]bool{},
+		barriers:  map[string]bool{},
+		edges:     map[string][]string{},
+		attrPeers: map[string]int{},
+		attrTrue:  map[string]int{},
+		candHas:   map[string]bool{},
+	}
+	candID := "file:" + candRel
+	seenFiles := map[string]bool{}
+	attrs := lang.SiblingAttrNames()
+	for _, ln := range bytes.Split(b, []byte("\n")) {
+		ln = bytes.TrimSpace(ln)
+		if len(ln) == 0 || ln[0] != '{' {
+			continue
+		}
+		var top [2]jsonscan.Span
+		if jsonscan.Top(ln, grRecVal, top[:]) != nil {
+			continue
+		}
+		if top[0].Kind == jsonscan.Object {
+			scanGraphNode(ln, top[0], candID, candRel, attrs, gs, seenFiles)
+		} else if top[1].Kind == jsonscan.Object {
+			var es [3]jsonscan.Span
+			if jsonscan.Field(ln, top[1], grEdgeVal, es[:]) == nil {
+				pred, _ := jsonscan.DecodeString(ln, es[1])
+				if pred == string(graph.Calls) {
+					src, _ := jsonscan.DecodeString(ln, es[0])
+					dst, _ := jsonscan.DecodeString(ln, es[2])
+					if src != "" && dst != "" {
+						gs.edges[src] = append(gs.edges[src], dst)
+					}
+				}
+			}
+		}
+	}
+	return gs, true
+}
+
+func scanGraphNode(ln []byte, obj jsonscan.Span, candID, candRel string, attrs []string, gs *graphSummary, seenFiles map[string]bool) {
+	var ns [2]jsonscan.Span
+	if jsonscan.Field(ln, obj, grNodeVal, ns[:]) != nil {
+		return
+	}
+	id, _ := jsonscan.DecodeString(ln, ns[0])
+	if id == "" || ns[1].Kind != jsonscan.Object {
+		return
+	}
+	var as [9]jsonscan.Span
+	if jsonscan.Field(ln, ns[1], grAttrsVal, as[:]) != nil {
+		return
+	}
+	name, _ := jsonscan.DecodeString(ln, as[0])
+	sig, _ := jsonscan.DecodeString(ln, as[1])
+	file, _ := jsonscan.DecodeString(ln, as[2])
+	asyncFlag, _ := jsonscan.DecodeString(ln, as[3])
+	blockFlag, _ := jsonscan.DecodeString(ln, as[4])
+	if lang.VettedHTTPWrapper(name) {
+		gs.hasVettedHTTP = true
+	}
+	if file != "" && filepath.IsLocal(filepath.FromSlash(file)) && !seenFiles[file] && len(gs.files) < 64 {
+		seenFiles[file] = true
+		gs.files = append(gs.files, file)
+	}
+	label := name + " " + sig + " " + id
+	if lang.AsyncSinkHit("root", label) || asyncFlag == "true" {
+		gs.roots[id] = true
+	}
+	if lang.AsyncSinkHit("sink", label) || blockFlag == "true" {
+		gs.sinks[id] = true
+	}
+	if lang.AsyncSinkHit("barrier", label) {
+		gs.barriers[id] = true
+	}
+	isCand := id == candID || file == candRel
+	for i, attr := range attrs {
+		sp := as[5+i]
+		if sp.Kind != jsonscan.String {
+			continue
+		}
+		v, _ := jsonscan.DecodeString(ln, sp)
+		if v == "" || v == "UNKNOWN" {
+			continue
+		}
+		if isCand {
+			gs.candHas[attr] = v == "true"
+			continue
+		}
+		gs.attrPeers[attr]++
+		if v == "true" {
+			gs.attrTrue[attr]++
+		}
+	}
+}
+
 // domainRedirect executes Phase 3B/3C high-precision domain packs, local
-// Telemetry Contract Index checks, graph-backed transitive async-blocking
-// checks, and O1 closed-vocab sibling-invariant parity checks.
+// Telemetry Contract Index checks, and single-pass jsonscan graph invariants.
 func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
+	gs, hasGraph := loadGraphSummary(root, ch.Rel)
 	tr := toolchain.Open(root)
+	roomVer := 0
+	if hasGraph && lang.IsMobileEntityEdit(ch.Rel, ch.To) {
+		roomVer = repoRoomVersion(root, gs.files)
+	}
 	dch := lang.DomainChange{
 		Rel:                 ch.Rel,
 		Src:                 ch.Src,
@@ -37,23 +178,20 @@ func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root str
 		To:                  ch.To,
 		Whole:               ch.Whole,
 		GoUnder122:          lang.GoUnder122(tr),
-		HasVettedHTTPClient: repoHasVettedHTTP(root),
-		RoomSchemaVersion:   repoRoomVersion(root),
+		HasVettedHTTPClient: hasGraph && gs.hasVettedHTTP,
+		RoomSchemaVersion:   roomVer,
 	}
 	if df, ok := lang.ScanDomain(dch); ok {
 		return emitDomainFinding(st, p, call, ch.Rel, df.Rule, df.Clause, lines)
 	}
 	if metric, alertRef, ok := checkTelemetryContract(root, ch); ok {
-		shownMetric := strings.ReplaceAll(metric, "_", ".")
-		shownRef := alertRef
-		if len(shownRef) >= 20 {
-			shownRef = strings.ReplaceAll(shownRef, "/", " / ")
-		}
-		clause := "dropped metric " + shownMetric + " referenced by alert " + shownRef
+		clause := "dropped metric " + clauseSafeNames(metric) + " referenced by alert " + clauseSafeNames(alertRef)
 		return emitDomainFinding(st, p, call, ch.Rel, "obs-alert-blind", clause, lines)
 	}
-	if rule, clause, ok := checkGraphInvariants(root, ch); ok {
-		return emitDomainFinding(st, p, call, ch.Rel, rule, clause, lines)
+	if hasGraph {
+		if rule, clause, ok := checkGraphInvariants(gs, ch); ok {
+			return emitDomainFinding(st, p, call, ch.Rel, rule, clause, lines)
+		}
 	}
 	return steer.Finding{}, false
 }
@@ -83,10 +221,11 @@ func checkTelemetryContract(root string, ch lang.LandedChange) (metric, alertRef
 		return "", "", false
 	}
 	alerts := scanAlertMetrics(root)
-	for _, sib := range workspaceSiblings(root) {
-		for k, v := range scanAlertMetrics(sib) {
+	// Reuse wireTrees's confined besideTree check (no raw os.Stat on arbitrary paths).
+	for _, tree := range wireTrees(root)[1:] {
+		for k, v := range scanAlertMetrics(tree.Dir) {
 			if _, exists := alerts[k]; !exists {
-				alerts[k] = filepath.Base(sib) + "/" + v
+				alerts[k] = filepath.Base(tree.Dir) + "/" + v
 			}
 		}
 	}
@@ -150,137 +289,41 @@ func scanAlertMetrics(root string) map[string]string {
 	return out
 }
 
-var (
-	wsReposOnce sync.Once
-	wsReposVal  *jsonscan.KeySet
-	wsPathOnce  sync.Once
-	wsPathVal   *jsonscan.KeySet
-)
-
-func workspaceSiblings(root string) []string {
-	wsPath := filepath.Join(root, ".rashomon", "workspace.json")
-	b, err := regfile.ReadCapped(wsPath, 64<<10)
-	if err != nil {
-		return nil
-	}
-	wsReposOnce.Do(func() { wsReposVal = jsonscan.NewKeySet("repos") })
-	wsPathOnce.Do(func() { wsPathVal = jsonscan.NewKeySet("path") })
-	var sp [1]jsonscan.Span
-	if jsonscan.Top(b, wsReposVal, sp[:]) != nil || sp[0].Kind != jsonscan.Array {
-		return nil
-	}
-	var out []string
-	_ = jsonscan.Elements(b, sp[0], func(el jsonscan.Span) bool {
-		if el.Kind != jsonscan.Object {
-			return true
-		}
-		var ps [1]jsonscan.Span
-		if jsonscan.Field(b, el, wsPathVal, ps[:]) == nil && ps[0].Kind == jsonscan.String {
-			if p, err := jsonscan.DecodeString(b, ps[0]); err == nil && p != "" && p != root {
-				if info, err := os.Stat(p); err == nil && info.IsDir() {
-					out = append(out, p)
-				}
-			}
-		}
-		return len(out) < 8
-	})
-	return out
-}
-
-func checkGraphInvariants(root string, ch lang.LandedChange) (rule, clause string, ok bool) {
-	gs, hdr, err := graph.LoadFile(root)
-	if err != nil || gs == nil {
-		return "", "", false
-	}
-	rev := graph.RevCommit(hdr.Rev.Commit)
-	nodes := gs.Nodes(rev)
+func checkGraphInvariants(gs *graphSummary, ch lang.LandedChange) (rule, clause string, ok bool) {
 	added := strings.Join(ch.To, "\n")
-	// 1. Transitive blocking-in-async chain on newly added async root/call.
 	if lang.AsyncSinkHit("root", added) || lang.AsyncSinkHit("sink", added) {
-		roots, sinks, barriers := map[string]bool{}, map[string]bool{}, map[string]bool{}
-		edges := map[string][]string{}
-		for _, n := range nodes {
-			if n.Attrs == nil {
-				continue
-			}
-			label := n.Attrs["name"] + " " + n.Attrs["sig"] + " " + string(n.ID)
-			if lang.AsyncSinkHit("root", label) || n.Attrs["async"] == "true" {
-				roots[string(n.ID)] = true
-			}
-			if lang.AsyncSinkHit("sink", label) || n.Attrs["blocking_sink"] == "true" {
-				sinks[string(n.ID)] = true
-			}
-			if lang.AsyncSinkHit("barrier", label) {
-				barriers[string(n.ID)] = true
-			}
-		}
-		for _, e := range gs.Edges(rev) {
-			if e.Pred == graph.Calls {
-				edges[string(e.Src)] = append(edges[string(e.Src)], string(e.Dst))
-			}
-		}
 		if lang.AsyncSinkHit("root", added) && lang.AsyncSinkHit("sink", added) && !lang.AsyncSinkHit("barrier", added) {
 			return "async-blocking-path", "async handler calls blocking sink without offload barrier", true
 		}
-		if chain, hit := lang.TransitiveAsyncBlocking(roots, sinks, barriers, edges); hit && len(chain) > 1 {
-			return "async-blocking-path", "async chain reaches blocking sink: " + chain[0] + " -> " + chain[len(chain)-1], true
+		if chain, hit := lang.TransitiveAsyncBlocking(gs.roots, gs.sinks, gs.barriers, gs.edges); hit && len(chain) > 1 {
+			return "async-blocking-path", "async chain reaches blocking sink across " + itoa(len(chain)) + " calls", true
 		}
 	}
-	// 2. O1 closed-vocab sibling invariant parity (n >= 8 && k == n -> HIGH).
-	cand := "file:" + ch.Rel
 	for _, attr := range lang.SiblingAttrNames() {
-		peers, withAttr := 0, 0
-		candHas := false
-		for _, n := range nodes {
-			if n.Attrs == nil {
-				continue
-			}
-			v, known := n.Attrs[attr]
-			if !known || v == "UNKNOWN" {
-				continue
-			}
-			if string(n.ID) == cand || n.Attrs["file"] == ch.Rel {
-				candHas = v == "true"
-				continue
-			}
-			peers++
-			if v == "true" {
-				withAttr++
-			}
-		}
-		if !candHas && lang.SiblingVerdict(withAttr, peers) == "HIGH" {
+		peers := gs.attrPeers[attr]
+		withAttr := gs.attrTrue[attr]
+		if !gs.candHas[attr] && lang.SiblingVerdict(withAttr, peers) == "HIGH" {
 			return "sibling-parity", "all " + itoa(peers) + " sibling handlers set " + attr + " except this file", true
 		}
 	}
 	return "", "", false
 }
 
-func repoHasVettedHTTP(root string) bool {
-	gs, hdr, err := graph.LoadFile(root)
-	if err != nil || gs == nil {
-		return false
-	}
-	for _, n := range gs.Nodes(graph.RevCommit(hdr.Rev.Commit)) {
-		if lang.VettedHTTPWrapper(n.Attrs["name"]) {
-			return true
+func repoRoomVersion(root string, files []string) int {
+	scanned := 0
+	for _, rel := range files {
+		if scanned >= maxRoomScanFiles {
+			return 0
 		}
-	}
-	return false
-}
-
-func repoRoomVersion(root string) int {
-	gs, hdr, err := graph.LoadFile(root)
-	if err != nil || gs == nil {
-		return 0
-	}
-	for _, n := range gs.Nodes(graph.RevCommit(hdr.Rev.Commit)) {
-		if n.Attrs == nil || n.Attrs["file"] == "" {
+		local := filepath.FromSlash(rel)
+		if !filepath.IsLocal(local) {
 			continue
 		}
-		b, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(n.Attrs["file"])), 32<<10)
+		b, err := regfile.ReadCapped(filepath.Join(root, local), 32<<10)
 		if err != nil {
 			continue
 		}
+		scanned++
 		if v := lang.RoomDBVersion(b); v > 0 {
 			return v
 		}

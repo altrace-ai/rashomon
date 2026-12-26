@@ -14,9 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/internal/regfile"
 )
 
 const (
@@ -71,17 +71,8 @@ func (t *Tree) load(rel string) []byte {
 	if !ok {
 		return nil
 	}
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	b, err := regfile.ReadCapped(p, maxFile)
 	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
-		return nil
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
-	if err != nil || len(b) > maxFile {
 		return nil
 	}
 	if b == nil {
@@ -97,11 +88,7 @@ func (t *Tree) List(dir string) []string {
 	if !ok {
 		return nil
 	}
-	info, err := os.Stat(p)
-	if err != nil || !info.IsDir() {
-		return nil // asked first: opening a pipe to list it would block
-	}
-	f, err := os.Open(p)
+	f, err := regfile.OpenDir(p)
 	if err != nil {
 		return nil
 	}

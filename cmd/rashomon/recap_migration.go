@@ -4,19 +4,24 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strings"
 
+	"github.com/altrace-ai/rashomon/internal/baseline"
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/internal/regfile"
 	"github.com/altrace-ai/rashomon/internal/store"
 	"github.com/altrace-ai/rashomon/internal/verify"
 )
 
-func appendMigrationAdvisory(line string, active bool, root string, run *store.Run) string {
+const (
+	maxMigFiles     = 32
+	maxMigFileBytes = 256 << 10
+)
+
+func appendMigrationAdvisory(line string, active bool, root string, run *store.Run, scopeV5 bool) string {
 	if !active || root == "" {
 		return line
 	}
-	adv, ok := partialMigrationNote(root, sessionEditedRels(run, root))
+	adv, ok := partialMigrationNote(root, sessionEditedRels(run, root), scopeV5)
 	if !ok {
 		return line
 	}
@@ -48,28 +53,24 @@ func sessionEditedRels(run *store.Run, root string) []string {
 	return out
 }
 
-const (
-	maxMigFiles     = 32
-	maxMigFileBytes = 256 << 10
-)
-
-type migSite struct {
-	rel  string
-	line int
-}
-
-// partialMigrationNote scans a bounded set of edited relative paths for an
-// incomplete A -> B identifier move where at least 2 occurrences moved from A
-// to B while >= 1 occurrence of A still remains in the edited files.
-// Returns a concise 1-line Stop advisory citing up to 3 remaining file:line sites.
-func partialMigrationNote(root string, editedRels []string) (string, bool) {
+// partialMigrationNote compares committed base files (via zero-exec
+// lang.LastCommit) against current files on disk across editedRels, reporting
+// an incomplete move only when an identifier lost >=2 refs while keeping >=1
+// and another identifier gained >=2 refs in the same diff.
+func partialMigrationNote(root string, editedRels []string, scopeV5 bool) (string, bool) {
 	if root == "" || len(editedRels) == 0 {
 		return "", false
 	}
+	gitDir, common, ok := baseline.GitDirs(root)
+	if !ok {
+		return "", false
+	}
+	readBase, done := lang.LastCommit(gitDir, common)
+	defer done()
 	seen := map[string]bool{}
 	var rels []string
 	for _, r := range editedRels {
-		if r == "" || seen[r] {
+		if r == "" || seen[r] || !filepath.IsLocal(filepath.FromSlash(r)) {
 			continue
 		}
 		seen[r] = true
@@ -79,74 +80,28 @@ func partialMigrationNote(root string, editedRels []string) (string, bool) {
 		}
 	}
 	sort.Strings(rels)
-
-	var remaining []migSite
-	// Look for explicit paired marker lines or repeated legacy/modern call patterns
-	// inside the session's edited files (zero os/exec, regfile only).
-	type pair struct {
-		oldName, newName string
-		oldCount         int
-		newCount         int
-		sites            []migSite
-	}
-	candidates := []pair{
-		{oldName: "oldClient", newName: "newClient"},
-		{oldName: "legacyClient", newName: "client"},
-		{oldName: "ioutil.", newName: "os."},
-		{oldName: "os.Open(", newName: "regfile.Open("},
-	}
+	var baseTexts, headTexts []string
 	for _, rel := range rels {
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		if !filepath.IsLocal(rel) {
+		base, hasBase := readBase(rel)
+		if !hasBase {
 			continue
 		}
-		b, err := regfile.ReadCapped(full, maxMigFileBytes)
+		head, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(rel)), maxMigFileBytes)
 		if err != nil {
 			continue
 		}
-		lines := strings.Split(string(b), "\n")
-		for idx, ln := range lines {
-			for i := range candidates {
-				c := &candidates[i]
-				if strings.Contains(ln, c.oldName) {
-					c.oldCount++
-					c.sites = append(c.sites, migSite{rel: rel, line: idx + 1})
-				}
-				if strings.Contains(ln, c.newName) && !strings.Contains(ln, c.oldName) {
-					c.newCount++
-				}
-			}
-		}
+		baseTexts = append(baseTexts, string(base))
+		headTexts = append(headTexts, string(head))
 	}
-	for _, c := range candidates {
-		// Detect partial move via calibrated O5 rule: migrated >= 2 && remaining >= 1 && gainedB >= 2.
-		if lang.PartialMigration(c.oldCount+c.newCount, c.oldCount, c.newCount) && len(c.sites) > 0 {
-			remaining = c.sites
-			return formatMigrationAdvisory(c.oldName, c.newName, remaining), true
-		}
-	}
-	return "", false
-}
-
-// partialMigrationFromCounts evaluates an explicit diff pair (baseRefsA, headRefsA, gainedB)
-// and formats a 1-line advisory when the partial-migration ratchet triggers.
-func partialMigrationFromCounts(oldName, newName string, baseRefsA, headRefsA, gainedB int, sites []migSite) (string, bool) {
-	if !lang.PartialMigration(baseRefsA, headRefsA, gainedB) || len(sites) == 0 {
+	if len(baseTexts) == 0 {
 		return "", false
 	}
-	return formatMigrationAdvisory(oldName, newName, sites), true
-}
-
-func formatMigrationAdvisory(oldName, newName string, sites []migSite) string {
-	var parts []string
-	limit := min(3, len(sites))
-	for _, s := range sites[:limit] {
-		parts = append(parts, fmt.Sprintf("%s:%d", s.rel, s.line))
+	oldName, newName, _, headA, _, found := lang.BaseHeadMigrationDelta(baseTexts, headTexts)
+	if !found {
+		return "", false
 	}
-	more := ""
-	if extra := len(sites) - limit; extra > 0 {
-		more = fmt.Sprintf(" +%d more", extra)
+	if !scopeV5 {
+		return fmt.Sprintf("partial migration in progress: %d remaining", headA), true
 	}
-	return fmt.Sprintf("partial migration %s -> %s: %d remaining (%s%s)",
-		oldName, newName, len(sites), strings.Join(parts, ", "), more)
+	return fmt.Sprintf("partial migration %s -> %s: %d remaining", oldName, newName, headA), true
 }

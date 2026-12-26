@@ -34,10 +34,16 @@ func databaseReach(r lang.ShieldRuling, line, dir, root string, read Reader) (st
 	if r.Host != "" && !strings.Contains(r.Host, "$") {
 		return "the command line names" + elsewhere, !localHost(r.Host)
 	}
-	for _, url := range [...]string{r.URL, assigned(line, databaseVar)} {
-		if remote, stated := remoteURL(url); stated {
-			return "the command line names" + elsewhere, remote
+	if remote, stated := remoteURL(r.URL); stated {
+		return "the command line names" + elsewhere, remote
+	}
+	if all := assignedAll(line, databaseVar); len(all) > 0 {
+		for _, url := range all {
+			if remote, stated := remoteURL(url); stated && remote {
+				return "the command line names" + elsewhere, true
+			}
 		}
+		return "the command line names" + elsewhere, false
 	}
 	for _, file := range envPaths(r, line, dir, root) {
 		b, ok := read(file)
@@ -94,13 +100,14 @@ func envNamed(line string) []string {
 	return out
 }
 
-// assigned is the value line assigns to name in front of a command, "" for
-// none: the shell reader drops an assignment from a command's words.
-func assigned(line, name string) string {
+// assignedAll returns every value line assigns to name in front of a command,
+// so a later remote assignment cannot be hidden behind an earlier localhost one.
+func assignedAll(line, name string) []string {
+	var out []string
 	for from := 0; ; {
 		i := strings.Index(line[from:], name+"=")
 		if i < 0 {
-			return ""
+			return out
 		}
 		i += from
 		from = i + len(name) + 1
@@ -109,13 +116,21 @@ func assigned(line, name string) string {
 		}
 		v := line[from:]
 		if v != "" && (v[0] == '"' || v[0] == '\'') {
-			v, _, _ = strings.Cut(v[1:], v[:1])
-			return v
+			q := v[:1]
+			val, _, ok := strings.Cut(v[1:], q)
+			out = append(out, val)
+			if ok {
+				from += len(val) + 2
+			} else {
+				return out
+			}
+			continue
 		}
 		if end := strings.IndexAny(v, " \t\n;&|"); end >= 0 {
 			v = v[:end]
 		}
-		return v
+		out = append(out, v)
+		from += len(v)
 	}
 }
 

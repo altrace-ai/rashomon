@@ -53,3 +53,13 @@ func VettedHTTPWrapper(name string) bool { return domainpack.VettedHTTPWrapper(n
 
 // SiblingAttrNames returns closed-vocab O1 sibling-invariant attribute names.
 func SiblingAttrNames() []string { return domainpack.SiblingAttrNames() }
+
+// IsMobileEntityEdit reports whether an edit touches a mobile persistence entity.
+func IsMobileEntityEdit(rel string, to []string) bool {
+	return domainpack.IsMobileEntityEdit(rel, to)
+}
+
+// BaseHeadMigrationDelta detects a partial identifier move between base and head texts.
+func BaseHeadMigrationDelta(baseTexts, headTexts []string) (oldName, newName string, baseA, headA, gainedB int, ok bool) {
+	return domainpack.BaseHeadMigrationDelta(baseTexts, headTexts)
+}

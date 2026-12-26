@@ -41,18 +41,19 @@ func newHuffman(lengths []uint8) huffman {
 // inflater reads one stream. The first fault is kept in err, and every read
 // after it gives zeros, so a caller checks once per symbol.
 type inflater struct {
-	r    io.ByteReader
-	hold uint32
-	n    uint
-	out  []byte
-	most int
-	err  error
+	r      io.ByteReader
+	hold   uint32
+	n      uint
+	out    []byte
+	most   int
+	inLeft int
+	err    error
 }
 
 // inflate is the content of the zlib stream r holds, refused where it is over
 // most bytes or its checksum does not match.
 func inflate(r io.ByteReader, most int) ([]byte, error) {
-	x := inflater{r: r, most: most}
+	x := inflater{r: r, most: most, inLeft: max(most*2+64, 64<<10)}
 	head := x.bits(8)<<8 | x.bits(8)
 	if x.err != nil || head%31 != 0 || head>>8&15 != 8 || head&0x20 != 0 {
 		return nil, errStream
@@ -99,6 +100,11 @@ func (x *inflater) fail() {
 // bits is the next n bits, n at most 16.
 func (x *inflater) bits(n uint) uint32 {
 	for x.n < n {
+		if x.inLeft <= 0 {
+			x.fail()
+			return 0
+		}
+		x.inLeft--
 		c, err := x.r.ReadByte()
 		if err != nil {
 			x.fail()

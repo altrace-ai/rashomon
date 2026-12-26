@@ -39,10 +39,12 @@ func (p *Post) noteRuntime(in *hookio.Payload, failure bool, deadline time.Time,
 		if err == nil {
 			if w, ok := lang.RuntimeBanner(head); ok {
 				p.lastRuntime, p.hasRuntime = w, true
+				clear(head)
 				clear(buf[:cap(buf)])
 				return
 			}
 		}
+		clear(head)
 		clear(buf[:cap(buf)])
 	}
 }
@@ -135,3 +137,6 @@ func (p *Post) ScopeV5() bool { return p.scopeV5 }
 // TranscriptPath is the file the payload names as the session's transcript, ""
 // where it names none. It is held for the invocation and written nowhere.
 func (p *Post) TranscriptPath() string { return p.transcript }
+
+// PromptID is the current prompt identifier on this invocation, "" if absent.
+func (p *Post) PromptID() string { return p.promptID }

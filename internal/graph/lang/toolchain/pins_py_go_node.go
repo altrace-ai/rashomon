@@ -407,6 +407,9 @@ func plainJSON(body []byte) []byte {
 // jsonText is the string at keys in body, valid JSON, located and never
 // decoded whole (RES-5).
 func jsonText(body []byte, keys ...string) (string, bool) {
+	if !json.Valid(body) {
+		return "", false
+	}
 	at := jsonscan.ValueSpan(body)
 	for _, k := range keys {
 		next, err := jsonscan.Lookup(body, at, k)

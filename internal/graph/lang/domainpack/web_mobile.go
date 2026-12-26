@@ -122,9 +122,10 @@ func checkPublicSecret(added string) (Finding, bool) {
 				continue
 			}
 			if containsAny(name, sensitive) {
+				shown := strings.ReplaceAll(name, "_", ".")
 				return Finding{
 					Rule:   "client-secret-prefix",
-					Clause: name + " exposes server secret semantics via client bundle prefix",
+					Clause: shown + " exposes server secret semantics via client bundle prefix",
 					Line:   i + 1,
 					High:   true,
 				}, true
@@ -198,7 +199,7 @@ func checkMobileMigration(ch Change, added string) (Finding, bool) {
 	if strings.Contains(added, "fallbackToDestructiveMigration") {
 		return Finding{
 			Rule:   "mobile-destructive-migration",
-			Clause: "Room fallbackToDestructiveMigration wipes existing user databases",
+			Clause: "Room destructive migration fallback wipes existing user databases",
 			High:   true,
 		}, true
 	}

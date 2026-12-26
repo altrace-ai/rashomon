@@ -105,3 +105,58 @@ func VettedHTTPWrapper(name string) bool {
 func SiblingAttrNames() []string {
 	return []string{"has_auth_mw", "has_tenant_filter", "has_soft_delete", "has_audit_emit"}
 }
+
+// IsMobileEntityEdit reports whether an edit touches a mobile persistence entity
+// file that warrants checking Room/SwiftData schema version numbers.
+func IsMobileEntityEdit(rel string, to []string) bool {
+	ext := strings.ToLower(path.Ext(rel))
+	if ext != ".kt" && ext != ".java" && ext != ".swift" {
+		return false
+	}
+	added := strings.Join(to, "\n")
+	return strings.Contains(added, "@Entity") || strings.Contains(added, "@Model")
+}
+
+// BaseHeadMigrationDelta compares identifier frequencies between committed base
+// files and current head files across the same edited paths, reporting a
+// partial move when A lost >=2 refs while keeping >=1 and B gained >=2 refs.
+func BaseHeadMigrationDelta(baseTexts, headTexts []string) (oldName, newName string, baseA, headA, gainedB int, ok bool) {
+	base := identCounts(baseTexts)
+	head := identCounts(headTexts)
+	bestLoss, bestGain := 0, 0
+	for id, bc := range base {
+		hc := head[id]
+		loss := bc - hc
+		if loss >= 2 && hc >= 1 && loss > bestLoss {
+			bestLoss, oldName, baseA, headA = loss, id, bc, hc
+		}
+	}
+	for id, hc := range head {
+		if id == oldName {
+			continue
+		}
+		gain := hc - base[id]
+		if gain >= 2 && gain > bestGain {
+			bestGain, newName, gainedB = gain, id, gain
+		}
+	}
+	if oldName != "" && newName != "" && PartialMigration(baseA, headA, gainedB) {
+		return oldName, newName, baseA, headA, gainedB, true
+	}
+	return "", "", 0, 0, 0, false
+}
+
+func identCounts(texts []string) map[string]int {
+	out := map[string]int{}
+	for _, src := range texts {
+		for _, tok := range strings.FieldsFunc(src, func(r rune) bool {
+			return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_')
+		}) {
+			if len(tok) < 5 || (tok[0] >= '0' && tok[0] <= '9') {
+				continue
+			}
+			out[tok]++
+		}
+	}
+	return out
+}

@@ -127,3 +127,57 @@ func TestDomainRedirectTelemetryAndPublicSecret(t *testing.T) {
 		t.Fatalf("expected telemetry contract alert finding, got ok=%v msg=%q", ok, f.Message.Text())
 	}
 }
+
+func TestAuditFixRegressions(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := hook.NewPost(st, time.Now)
+	call := hook.CallFacts{Seq: 1}
+	root := t.TempDir()
+
+	// P0-2: mobile-destructive-migration must NOT be dropped by slot.Approved highEntropy.
+	mobCh := lang.LandedChange{
+		Rel: "app/Db.kt",
+		To:  []string{"Room.databaseBuilder(ctx, Db::class.java, \"a\").fallbackToDestructiveMigration().build()"},
+	}
+	if f, ok := domainRedirect(st, p, call, root, mobCh, nil); !ok || !strings.Contains(f.Record.Text(), "mobile-destructive-migration") {
+		t.Fatalf("mobile-destructive-migration dropped or missing: ok=%v rec=%q", ok, f.Record.Text())
+	}
+
+	// P0-2: >=20-char snake_case identifier survives clauseSafeNames, hex40 stays untouched.
+	safe := clauseSafeNames("dropped subscription_renewal_date in api/v1/billing_service.proto")
+	if strings.Contains(safe, "subscription_renewal_date") || !strings.Contains(safe, "subscription.renewal.date") {
+		t.Fatalf("expected snake_case split, got %q", safe)
+	}
+	hex40 := strings.Repeat("ab", 20)
+	if got := clauseSafeNames(hex40); got != hex40 {
+		t.Fatalf("hex40 must stay untouched, got %q", got)
+	}
+
+	// P1-1: per-turn cap blocks second guardrail redirect for same prompt_id.
+	lines := [][]byte{
+		[]byte(`{"pattern":"declared-fact","state":"delivered","key":"guardrail:toolchain-syntax:abc","prompt_id":"p1","suppressed_by":"","level":"nudge"}`),
+	}
+	if !guardrailGivenForTurn(lines, "p1") {
+		t.Fatal("expected per-turn cap hit for p1")
+	}
+	if guardrailGivenForTurn(lines, "p2") {
+		t.Fatal("different prompt_id must not be capped by p1")
+	}
+	preflightLines := [][]byte{
+		[]byte(`{"pattern":"declared-fact","state":"delivered","key":"preflight:toolchain","prompt_id":"p1","suppressed_by":"","level":"nudge"}`),
+	}
+	if guardrailGivenForTurn(preflightLines, "p1") || guardrailCount(preflightLines) != 0 {
+		t.Fatal("preflight:toolchain must not consume mid-turn guardrail budget")
+	}
+
+	// P1-2: v4 bare toolchain record omits source path.
+	bare := formatToolchainBare(lang.ToolchainNote{
+		Class: lang.NoteSyntax, Runtime: "Python", Floor: "3.8", Since: "3.10", Source: "services/api/pyproject.toml",
+	})
+	if strings.Contains(bare, "services/api/pyproject.toml") {
+		t.Fatalf("v4 bare toolchain text leaked source path: %q", bare)
+	}
+}

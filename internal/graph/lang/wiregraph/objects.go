@@ -389,7 +389,7 @@ func patched(base, d []byte) ([]byte, error) {
 	if !ok1 || !ok2 || from != len(base) {
 		return nil, ErrObjects
 	}
-	out := make([]byte, 0, to)
+	out := make([]byte, 0, min(to, 64<<10))
 	for len(d) > 0 {
 		op := d[0]
 		d = d[1:]

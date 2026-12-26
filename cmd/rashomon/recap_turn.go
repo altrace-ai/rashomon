@@ -371,7 +371,7 @@ func recapTurnWith(router stopRouter, args []string, stdin io.Reader, stdout, st
 	} else if pending {
 		line = recap.PreviousTurn(line)
 	}
-	line = appendMigrationAdvisory(cont.after(line), speak && !pending, stop.key, run)
+	line = appendMigrationAdvisory(cont.after(line), speak && !pending, stop.key, run, hook.PromptRecordScope(st) == store.RecordScopeV5)
 	if note != (steer.Output{}) || notes.wants(line) {
 		return printTurn(nil, stdout, note, client, line, notes)
 	}

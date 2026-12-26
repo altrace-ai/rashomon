@@ -67,6 +67,11 @@ func wireClause(note lang.WireNote) (string, bool) {
 		if san, ok := render.SanitizeClause(text); ok && string(san) == text {
 			return text, true
 		}
+		if safe := clauseSafeNames(text); safe != text {
+			if san, ok := render.SanitizeClause(safe); ok && string(san) == safe {
+				return safe, true
+			}
+		}
 	}
 	return "", false
 }

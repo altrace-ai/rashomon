@@ -29,14 +29,14 @@ const (
 )
 
 var (
-	editKeysOnce   sync.Once
-	editKeysVal    *jsonscan.KeySet
-	cmdKeysOnce    sync.Once
-	cmdKeysVal     *jsonscan.KeySet
-	pairKeysOnce   sync.Once
-	pairKeysVal    *jsonscan.KeySet
-	multiEditsOnce sync.Once
-	multiEditsVal  *jsonscan.KeySet
+	editKeysOnce sync.Once
+	editKeysVal  *jsonscan.KeySet
+	cmdKeysOnce  sync.Once
+	cmdKeysVal   *jsonscan.KeySet
+	pairKeysOnce sync.Once
+	pairKeysVal  *jsonscan.KeySet
+	turnKeysOnce sync.Once
+	turnKeysVal  *jsonscan.KeySet
 )
 
 func editKeySet() *jsonscan.KeySet {
@@ -69,7 +69,7 @@ func guardrailJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 		return nil
 	}
 	lines, _, _ := st.ReadSteer(call.Session)
-	if guardrailCount(lines) >= guardrailMaxSess {
+	if guardrailCount(lines) >= guardrailMaxSess || guardrailGivenForTurn(lines, p.PromptID()) {
 		return nil
 	}
 	switch call.Tool {
@@ -79,6 +79,40 @@ func guardrailJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 		return guardrailRun(st, p, call, root, lines)
 	}
 	return nil
+}
+
+func guardrailGivenForTurn(lines [][]byte, promptID string) bool {
+	if promptID == "" || guardrailMaxTurn <= 0 {
+		return false
+	}
+	turnKeysOnce.Do(func() {
+		turnKeysVal = jsonscan.NewKeySet("pattern", "state", "key", "prompt_id", "suppressed_by", "level")
+	})
+	var sp [6]jsonscan.Span
+	for _, b := range lines {
+		if jsonscan.Top(b, turnKeysVal, sp[:]) != nil {
+			continue
+		}
+		pat, _ := jsonscan.DecodeString(b, sp[0])
+		if pat != string(pattern.DeclaredFact) {
+			continue
+		}
+		key, _ := jsonscan.DecodeString(b, sp[2])
+		if !strings.HasPrefix(key, guardrailKeyPrefix) {
+			continue
+		}
+		pid, _ := jsonscan.DecodeString(b, sp[3])
+		if pid != promptID {
+			continue
+		}
+		state, _ := jsonscan.DecodeString(b, sp[1])
+		sup, _ := jsonscan.DecodeString(b, sp[4])
+		lvl, _ := jsonscan.DecodeString(b, sp[5])
+		if state == string(steer.LineStateDelivered) || (sup == string(steer.SuppressedByArmOff) && lvl == steer.LevelNudge.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 func guardrailCount(lines [][]byte) int {
@@ -109,6 +143,13 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 			key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
 			if !alreadyGiven(lines, key) {
 				if f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key); ok {
+					if !p.ScopeV5() {
+						if rec, rok := guardrailRecord(rule, formatToolchainBare(note)); rok {
+							f.Record = rec
+						} else {
+							return nil
+						}
+					}
 					return []steer.Finding{f}
 				}
 			}
@@ -178,7 +219,7 @@ func longFileHead(path string) []byte {
 
 // guardrailRecord is the path-free form of a guardrail's note.
 func guardrailRecord(rule, clause string) (render.Message, bool) {
-	san, ok := render.SanitizeClause(clause)
+	san, ok := render.SanitizeClause(clauseSafeNames(clause))
 	if !ok {
 		return render.Message{}, false
 	}
@@ -225,6 +266,13 @@ func guardrailRun(st *store.Store, p *hook.Post, call hook.CallFacts, root strin
 	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), "", rule, clause, key)
 	if !ok {
 		return nil
+	}
+	if !p.ScopeV5() {
+		if rec, rok := guardrailRecord(rule, formatToolchainBare(note)); rok {
+			f.Record = rec
+		} else {
+			return nil
+		}
 	}
 	return []steer.Finding{f}
 }
@@ -322,7 +370,7 @@ func buildGuardrailFinding(st *store.Store, call hook.CallFacts, v5 bool, rel, r
 	if guardrailMaxTurn <= 0 {
 		return steer.Finding{}, false
 	}
-	san, ok := render.SanitizeClause(clause)
+	san, ok := render.SanitizeClause(clauseSafeNames(clause))
 	if !ok {
 		return steer.Finding{}, false
 	}

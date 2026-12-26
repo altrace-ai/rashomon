@@ -260,7 +260,7 @@ func wordByte(c byte) bool {
 
 func terraformRuling(tool string, args []string) (Ruling, bool) {
 	r := Ruling{Danger: StackDestroy, Stated: true, StateDir: flagValue(args, "-chdir", "--chdir")}
-	ops := operands(args, "-var", "-var-file", "-target", "-state", "-backup", "-lock-timeout", "-parallelism")
+	ops := operands(args, "-chdir", "--chdir", "-var", "-var-file", "-target", "-state", "-backup", "-lock-timeout", "-parallelism")
 	switch {
 	case starts(ops, "destroy"), starts(ops, "apply") && hasFlag(args, "-destroy", "--destroy"):
 		r.Act, r.Effect = tool+" destroy", "deletes the live resources in its state"
@@ -329,10 +329,17 @@ func apiRuling(r Ruling, args []string, endpoint string) (Ruling, bool) {
 	case strings.HasSuffix(endpoint, "/merge"):
 		r.Act, r.Effect = "gh api on a pull request merge endpoint", "merges under the account of its user"
 	case strings.HasSuffix(endpoint, "/reviews"), strings.Contains(endpoint, "/reviews/") && strings.HasSuffix(endpoint, "/events"):
+		sawEvent, sawApprove := false, false
 		for _, a := range args {
-			if event, ok := strings.CutPrefix(a, "event="); ok && !strings.EqualFold(event, "APPROVE") {
-				return Ruling{}, false // a comment or a request for changes
+			if event, ok := strings.CutPrefix(a, "event="); ok {
+				sawEvent = true
+				if strings.EqualFold(event, "APPROVE") {
+					sawApprove = true
+				}
 			}
+		}
+		if sawEvent && !sawApprove {
+			return Ruling{}, false // only comments or requests for changes
 		}
 		r.Act = "gh api on a pull request reviews endpoint"
 	}
@@ -444,28 +451,47 @@ func ShieldHint(tool, input []byte) bool {
 	return false
 }
 
-// rawField is the still escaped text of the first string value under key,
-// itself quoted: inside another string its closing quote would be escaped, so
-// the edit's own text cannot stand for the key.
+// rawField returns the still-escaped bytes of the first top-level JSON string
+// value under key (quoted, e.g. `"command"`), ignoring matches inside string
+// values or nested objects so an earlier field cannot spoof or mask the key.
 func rawField(input []byte, key string) []byte {
-	i := bytes.Index(input, []byte(key))
-	if i < 0 {
-		return nil
-	}
-	rest := bytes.TrimLeft(input[i+len(key):], " \t\r\n:")
-	if len(rest) == 0 || rest[0] != '"' {
-		return nil
-	}
-	rest = rest[1:]
-	for j := 0; j < len(rest); j++ {
-		switch rest[j] {
-		case '\\':
-			j++
+	depth := 0
+	for i := 0; i < len(input); i++ {
+		switch input[i] {
+		case '{', '[':
+			depth++
+		case '}', ']':
+			depth--
 		case '"':
-			return rest[:j]
+			if depth == 1 && i+len(key) <= len(input) && string(input[i:i+len(key)]) == key {
+				rest := bytes.TrimLeft(input[i+len(key):], " \t\r\n")
+				if len(rest) > 0 && rest[0] == ':' {
+					rest = bytes.TrimLeft(rest[1:], " \t\r\n")
+					if len(rest) > 0 && rest[0] == '"' {
+						rest = rest[1:]
+						for j := 0; j < len(rest); j++ {
+							switch rest[j] {
+							case '\\':
+								j++
+							case '"':
+								return rest[:j]
+							}
+						}
+						return rest
+					}
+					return nil
+				}
+			}
+			for i++; i < len(input); i++ {
+				if input[i] == '\\' {
+					i++
+				} else if input[i] == '"' {
+					break
+				}
+			}
 		}
 	}
-	return rest
+	return nil
 }
 
 func commandHint(command []byte) bool {
@@ -489,7 +515,7 @@ func commandHint(command []byte) bool {
 				return true
 			}
 		case 'g':
-			if starting(rest, "gh ") {
+			if starting(rest, "gh ") || starting(rest, "gh\t") || starting(rest, `gh\t`) {
 				return true
 			}
 		}

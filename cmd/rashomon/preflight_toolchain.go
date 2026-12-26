@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/altrace-ai/rashomon/internal/baseline"
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/internal/hook"
 	"github.com/altrace-ai/rashomon/internal/steer"
 	"github.com/altrace-ai/rashomon/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/internal/steer/render"
@@ -12,16 +11,14 @@ import (
 	"github.com/altrace-ai/rashomon/internal/toolchain"
 )
 
-const preflightToolchainKey = "guardrail:toolchain-preflight"
+const preflightToolchainKey = "preflight:toolchain"
 
 // preflightToolchainFinding emits a compact once-per-session runtime constraint
 // note ONLY when a project has pin disagreements, legacy/strict floors, or
 // legacy v1 lockfile dialects. Modern projects return false with zero output.
+// Uses prefix "preflight:" so it never consumes the 3 mid-turn redirects.
 func preflightToolchainFinding(st *store.Store, cwd string, lines [][]byte, afterSeq int64) (steer.Finding, bool) {
-	if cwd == "" {
-		return steer.Finding{}, false
-	}
-	if alreadyGiven(lines, preflightToolchainKey) {
+	if cwd == "" || alreadyGiven(lines, preflightToolchainKey) {
 		return steer.Finding{}, false
 	}
 	root := baseline.Key(cwd)
@@ -33,7 +30,7 @@ func preflightToolchainFinding(st *store.Store, cwd string, lines [][]byte, afte
 		return steer.Finding{}, false
 	}
 	const rule = "toolchain-preflight"
-	san, ok := render.SanitizeClause(note)
+	san, ok := render.SanitizeClause(clauseSafeNames(note))
 	if !ok {
 		return steer.Finding{}, false
 	}
@@ -48,11 +45,3 @@ func preflightToolchainFinding(st *store.Store, cwd string, lines [][]byte, afte
 		Message: msg, Record: msg, AfterSeq: afterSeq,
 	}, true
 }
-
-// isGuardrailSessionCapped reports whether the session already spent its 3 redirects.
-func isGuardrailSessionCapped(lines [][]byte) bool {
-	return guardrailCount(lines) >= guardrailMaxSess
-}
-
-// ensure unused import stays harmless
-var _ = hook.SteerReadBudget
