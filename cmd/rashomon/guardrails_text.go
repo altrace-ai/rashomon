@@ -1,10 +1,19 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 
+	"github.com/altrace-ai/rashomon/internal/baseline"
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
 )
+
+func resolveFilePath(p string) string {
+	if p == "" {
+		return ""
+	}
+	return filepath.Join(baseline.Resolve(filepath.Dir(p)), filepath.Base(p))
+}
 
 func formatToolchainBare(n lang.ToolchainNote) string {
 	switch n.Class {

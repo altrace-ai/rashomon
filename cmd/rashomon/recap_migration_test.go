@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/internal/store"
 )
 
 func initGitBase(t *testing.T, root string, files map[string]string) {
@@ -73,5 +76,35 @@ func TestPartialMigrationNoteSilentWhenCompleteOrNoDiff(t *testing.T) {
 	}
 	if msg, ok := partialMigrationNote(root, []string{"pkg/a.txt"}, true); ok {
 		t.Fatalf("expected silence when migration complete, got %q", msg)
+	}
+}
+
+func TestSessionEditedRelsResolvesSymlinkedCWD(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	if err := os.MkdirAll(filepath.Join(realDir, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(base, "link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawFile := filepath.Join(linkDir, "pkg", "a.go")
+	decl := store.Declaration{
+		Seq:      1,
+		ToolName: "Edit",
+		Shape:    shape.Shape{VerbClass: shape.VerbWrite},
+	}
+	decl.CWD = &linkDir
+	decl.FilePath = &rawFile
+	decl.Project = &resolvedRoot
+	run := &store.Run{Declarations: []store.Declaration{decl}}
+	rels := sessionEditedRels(run, resolvedRoot)
+	if len(rels) != 1 || rels[0] != "pkg/a.go" {
+		t.Fatalf("expected [pkg/a.go], got %v", rels)
 	}
 }

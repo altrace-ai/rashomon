@@ -13,6 +13,17 @@ import (
 
 const preflightToolchainKey = "preflight:toolchain"
 
+// toolchainStandsFirst reports whether a project has a runtime pin
+// disagreement, legacy floor, or legacy v1 dialect that warrants speaking on
+// a generic first request even when no spec rule or test gate is known yet.
+func toolchainStandsFirst(projKey, cwd string) bool {
+	root := projKey
+	if root == "" {
+		root = baseline.Key(cwd)
+	}
+	return root != "" && lang.ToolchainPreflightNote(toolchain.Open(root)) != ""
+}
+
 // preflightToolchainFinding emits a compact once-per-session runtime constraint
 // note ONLY when a project has pin disagreements, legacy/strict floors, or
 // legacy v1 lockfile dialects. Modern projects return false with zero output.

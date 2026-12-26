@@ -11,6 +11,7 @@ import (
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/internal/hook"
 	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/internal/store"
 )
 
@@ -179,5 +180,27 @@ func TestAuditFixRegressions(t *testing.T) {
 	})
 	if strings.Contains(bare, "services/api/pyproject.toml") {
 		t.Fatalf("v4 bare toolchain text leaked source path: %q", bare)
+	}
+}
+
+func TestAllGuardrailRuleIDsValid(t *testing.T) {
+	rules := []string{
+		"toolchain-preflight", "toolchain-syntax", "toolchain-loop", "toolchain-module",
+		"toolchain-dialect", "toolchain-sunset", "toolchain-pin-raise", "wrong-runtime",
+		"generated-source", "chesterton-fence", "sibling-parity", "obs-alert-blind",
+		"async-blocking-sink", "obs-high-card", "obs-wrapper-bypass", "obs-zero-timeout",
+		"go-loopvar-capture", "go-lost-cancel", "db-for-update-no-tx",
+		"ops-sigterm-removed", "auth-guard-removed",
+		"mcp-stdio-stdout", "mcp-path-confinement", "mcp-path-prefix-sep",
+		"llm-unbounded-loop", "ml-fit-before-split", "ml-missing-zero-grad",
+		"client-secret-prefix", "client-secret-browser", "client-server-import",
+		"a11y-attr-removed", "a11y-clickable-div",
+		"mobile-destructive-migration", "room-entity-drift", "swiftdata-drift",
+		"wire-renamed", "wire-dropped", "wire-omitted", "wire-retyped", "wire-skew",
+	}
+	for _, r := range rules {
+		if err := slot.RuleID(r).Validate(); err != nil {
+			t.Errorf("rule ID %q rejected by slot.RuleID: %v", r, err)
+		}
 	}
 }

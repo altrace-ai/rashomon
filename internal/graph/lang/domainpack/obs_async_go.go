@@ -45,7 +45,7 @@ func checkMetricCardinality(added string) (Finding, bool) {
 		if containsAny(line, metricSinks) {
 			if bad, ok := matchAny(line, badLabels); ok {
 				return Finding{
-					Rule:   "obs-high-cardinality",
+					Rule:   "obs-high-card",
 					Clause: "unbounded metric label " + strings.Trim(bad, `"`) + " causes time-series explosion",
 					Line:   i + 1,
 					High:   true,
@@ -93,7 +93,7 @@ func checkHTTPTimeout(ch Change, ext, added string) (Finding, bool) {
 func checkGoLifecycle(ch Change, added string) (Finding, bool) {
 	if ch.GoUnder122 && strings.Contains(added, "for ") && strings.Contains(added, "range ") &&
 		(strings.Contains(added, "go func(") || strings.Contains(added, "t.Parallel()")) &&
-		!strings.Contains(added, ":= ") {
+		!hasLoopVarShadow(added) {
 		return Finding{
 			Rule:   "go-loopvar-capture",
 			Clause: "go floor under 1.22 shares loop var across goroutine closures",
@@ -229,4 +229,21 @@ func TelemetryContractBroken(alertMetrics map[string]string, removed, added stri
 		}
 	}
 	return "", "", false
+}
+
+// hasLoopVarShadow reports whether added Go code contains an explicit loop
+// variable shadow copy such as `x := x` (as opposed to `for _, x := range xs`).
+func hasLoopVarShadow(added string) bool {
+	for _, stmt := range strings.FieldsFunc(added, func(r rune) bool { return r == '\n' || r == ';' || r == '{' || r == '}' }) {
+		lhs, rhs, ok := strings.Cut(stmt, ":=")
+		if !ok {
+			continue
+		}
+		l := strings.TrimSpace(lhs)
+		r := strings.TrimSpace(rhs)
+		if l != "" && !strings.ContainsAny(l, " ,\t()") && l == r {
+			return true
+		}
+	}
+	return false
 }

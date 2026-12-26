@@ -72,7 +72,7 @@ func shieldNote(st *store.Store, p *hookio.Payload, id harness.Identity, now tim
 // in the project, "" for a command.
 func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Finding, rel string, ok bool) {
 	if line, isCommand := shape.CommandLine(tool, input, store.MaxCommandBytes); isCommand {
-		f, ok = shield.Command(line, cwd, root, readForShield)
+		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
 	}
 	ch, ok := extractLandedChange(root, cwd, tool, input)

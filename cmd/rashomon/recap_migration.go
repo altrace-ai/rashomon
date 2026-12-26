@@ -39,11 +39,17 @@ func sessionEditedRels(run *store.Run, root string) []string {
 	}
 	var out []string
 	for _, tt := range verify.TreeTargets(run) {
+		if (tt.Key.Project == "" || tt.Key.Project == root) && tt.Key.Path != "" &&
+			!filepath.IsAbs(tt.Key.Path) && filepath.IsLocal(filepath.FromSlash(tt.Key.Path)) {
+			out = append(out, filepath.ToSlash(tt.Key.Path))
+			continue
+		}
 		p := tt.File
 		if p == "" {
 			continue
 		}
 		if filepath.IsAbs(p) {
+			p = resolveFilePath(p)
 			rel, err := filepath.Rel(root, p)
 			if err != nil || !filepath.IsLocal(rel) {
 				continue

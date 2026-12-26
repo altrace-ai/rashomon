@@ -206,7 +206,7 @@ func checkMobileMigration(ch Change, added string) (Finding, bool) {
 	if ch.RoomSchemaVersion > 1 && strings.Contains(added, "@Entity") &&
 		!strings.Contains(string(ch.Src), "AutoMigration") && !strings.Contains(string(ch.Src), "Migration(") {
 		return Finding{
-			Rule:   "mobile-unpaired-entity",
+			Rule:   "room-entity-drift",
 			Clause: "Room Entity changed above schema v1 with no paired Migration",
 			High:   false,
 		}, true
@@ -214,7 +214,7 @@ func checkMobileMigration(ch Change, added string) (Finding, bool) {
 	if ch.RoomSchemaVersion > 1 && strings.Contains(added, "@Model") &&
 		!strings.Contains(string(ch.Src), "SchemaMigrationPlan") && !strings.Contains(string(ch.Src), "originalName:") {
 		return Finding{
-			Rule:   "mobile-unpaired-swiftdata",
+			Rule:   "swiftdata-drift",
 			Clause: "SwiftData Model changed above schema v1 with no migration plan",
 			High:   false,
 		}, true

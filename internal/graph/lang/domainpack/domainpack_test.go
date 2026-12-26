@@ -46,8 +46,14 @@ func TestAIMCP_StdioConfinementLoopsML(t *testing.T) {
 }
 
 func TestObsAsyncGoAndSiblings(t *testing.T) {
-	if f, ok := Scan(Change{Rel: "metrics.go", To: []string{`httpRequests.WithLabelValues("user_id", r.Method).Inc()`}}); !ok || f.Rule != "obs-high-cardinality" {
-		t.Fatalf("expected obs-high-cardinality, got %+v (%v)", f, ok)
+	if f, ok := Scan(Change{Rel: "metrics.go", To: []string{`httpRequests.WithLabelValues("user_id", r.Method).Inc()`}}); !ok || f.Rule != "obs-high-card" {
+		t.Fatalf("expected obs-high-card, got %+v (%v)", f, ok)
+	}
+	if f, ok := Scan(Change{Rel: "loop.go", GoUnder122: true, To: []string{"for _, x := range xs { go func() { _ = x }() }"}}); !ok || f.Rule != "go-loopvar-capture" {
+		t.Fatalf("expected go-loopvar-capture, got %+v (%v)", f, ok)
+	}
+	if f, ok := Scan(Change{Rel: "loop.go", GoUnder122: true, To: []string{"for _, x := range xs { x := x; go func() { _ = x }() }"}}); ok {
+		t.Fatalf("shadowed loop var must stay silent, got %+v", f)
 	}
 	if f, ok := Scan(Change{Rel: "trace.go", To: []string{`span.SetAttributes(attribute.String("user_id", uid))`}}); ok {
 		t.Fatalf("trace spans must NOT trigger cardinality alert, got %+v", f)

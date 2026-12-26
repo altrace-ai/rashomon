@@ -249,7 +249,7 @@ func guardrailRun(st *store.Store, p *hook.Post, call hook.CallFacts, root strin
 			}
 		}
 		dir = "."
-		if rel, err := filepath.Rel(root, call.Cwd); err == nil && filepath.IsLocal(rel) && rel != "." {
+		if rel, err := filepath.Rel(root, baseline.Resolve(call.Cwd)); err == nil && filepath.IsLocal(rel) && rel != "." {
 			dir = filepath.ToSlash(rel)
 		}
 		tr := toolchain.Open(root)
@@ -297,6 +297,7 @@ func extractLandedChange(root, cwd, tool string, input []byte) (lang.LandedChang
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(cwd, rawPath)
 	}
+	abs = resolveFilePath(abs)
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || !filepath.IsLocal(rel) {
 		return lang.LandedChange{}, false
