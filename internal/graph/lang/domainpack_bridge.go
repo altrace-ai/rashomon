@@ -80,12 +80,11 @@ func NeedsHTTPWrapperCheck(rel, added string) bool {
 	return strings.HasSuffix(rel, ".go") && (strings.Contains(added, "http.DefaultClient") || strings.Contains(added, "http.Get("))
 }
 
-// GraphLineInteresting reports whether a graph.jsonl line can affect domain invariants.
+// GraphLineInteresting reports whether a graph.jsonl node line can affect domain invariants.
 func GraphLineInteresting(ln []byte) bool {
 	return bytes.Contains(ln, []byte("async")) ||
 		bytes.Contains(ln, []byte("blocking_sink")) ||
 		bytes.Contains(ln, []byte("has_")) ||
-		bytes.Contains(ln, []byte(`"edge"`)) ||
 		bytes.Contains(ln, []byte("httpClient")) ||
 		bytes.Contains(ln, []byte("safeFetch")) ||
 		bytes.Contains(ln, []byte(".kt")) ||

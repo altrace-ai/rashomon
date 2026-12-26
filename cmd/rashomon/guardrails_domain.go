@@ -59,60 +59,75 @@ type graphSummary struct {
 	candHas             map[string]bool
 }
 
-// loadGraphSummary streams .rashomon/graph.jsonl ONCE using regfile.Open +
-// bufio.Scanner + jsonscan (zero json.Unmarshal, zero 4 MiB contiguous read —
-// RES-5 and RES-28 clean, FIFO/symlink safe).
+// loadGraphSummary streams .rashomon/graph.jsonl using regfile.Open +
+// bufio.Scanner + jsonscan (zero json.Unmarshal, lazy map allocation, edge
+// pass only when both async roots and blocking sinks exist).
 func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
 	f, err := regfile.Open(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
 	if err != nil {
 		return nil, false
 	}
 	defer func() { _ = f.Close() }()
-	initGraphKeys()
-	gs := &graphSummary{
-		roots:     map[string]bool{},
-		sinks:     map[string]bool{},
-		barriers:  map[string]bool{},
-		edges:     map[string][]string{},
-		attrPeers: map[string]int{},
-		attrTrue:  map[string]int{},
-		candHas:   map[string]bool{},
-	}
+	var gs *graphSummary
+	var seenFiles map[string]bool
+	var attrs []string
 	candID := "file:" + candRel
-	seenFiles := map[string]bool{}
-	attrs := lang.SiblingAttrNames()
 	sc := bufio.NewScanner(io.LimitReader(f, maxGraphScanBytes))
-	sc.Buffer(make([]byte, 0, 16<<10), 256<<10)
+	sc.Buffer(nil, 256<<10)
 	for sc.Scan() {
 		ln := bytes.TrimSpace(sc.Bytes())
-		if len(ln) == 0 || ln[0] != '{' {
+		if len(ln) == 0 || ln[0] != '{' || !lang.GraphLineInteresting(ln) {
 			continue
 		}
-		if !lang.GraphLineInteresting(ln) {
-			continue
+		if gs == nil {
+			initGraphKeys()
+			gs = &graphSummary{
+				roots:     map[string]bool{},
+				sinks:     map[string]bool{},
+				barriers:  map[string]bool{},
+				edges:     map[string][]string{},
+				attrPeers: map[string]int{},
+				attrTrue:  map[string]int{},
+				candHas:   map[string]bool{},
+			}
+			seenFiles = map[string]bool{}
+			attrs = lang.SiblingAttrNames()
 		}
 		var top [2]jsonscan.Span
-		if jsonscan.Top(ln, grRecVal, top[:]) != nil {
+		if jsonscan.Top(ln, grRecVal, top[:]) != nil || top[0].Kind != jsonscan.Object {
 			continue
 		}
-		if top[0].Kind == jsonscan.Object {
-			scanGraphNode(ln, top[0], candID, candRel, attrs, gs, seenFiles)
-		} else if top[1].Kind == jsonscan.Object {
-			var es [3]jsonscan.Span
-			if jsonscan.Field(ln, top[1], grEdgeVal, es[:]) == nil {
-				pred, _ := jsonscan.DecodeString(ln, es[1])
-				if pred == string(graph.Calls) {
-					src, _ := jsonscan.DecodeString(ln, es[0])
-					dst, _ := jsonscan.DecodeString(ln, es[2])
-					if src != "" && dst != "" {
-						gs.edges[src] = append(gs.edges[src], dst)
+		scanGraphNode(ln, top[0], candID, candRel, attrs, gs, seenFiles)
+	}
+	if gs == nil || (len(gs.roots) == 0 && len(gs.sinks) == 0 && !gs.hasVettedHTTP && len(gs.attrPeers) == 0 && len(gs.files) == 0) {
+		return nil, false
+	}
+	if len(gs.roots) > 0 && len(gs.sinks) > 0 {
+		if _, err := f.Seek(0, io.SeekStart); err == nil {
+			es := bufio.NewScanner(io.LimitReader(f, maxGraphScanBytes))
+			es.Buffer(nil, 256<<10)
+			for es.Scan() {
+				ln := bytes.TrimSpace(es.Bytes())
+				if len(ln) == 0 || ln[0] != '{' || !bytes.Contains(ln, []byte(`"edge"`)) {
+					continue
+				}
+				var top [2]jsonscan.Span
+				if jsonscan.Top(ln, grRecVal, top[:]) != nil || top[1].Kind != jsonscan.Object {
+					continue
+				}
+				var ef [3]jsonscan.Span
+				if jsonscan.Field(ln, top[1], grEdgeVal, ef[:]) == nil {
+					pred, _ := jsonscan.DecodeString(ln, ef[1])
+					if pred == string(graph.Calls) {
+						src, _ := jsonscan.DecodeString(ln, ef[0])
+						dst, _ := jsonscan.DecodeString(ln, ef[2])
+						if src != "" && dst != "" {
+							gs.edges[src] = append(gs.edges[src], dst)
+						}
 					}
 				}
 			}
 		}
-	}
-	if len(gs.roots) == 0 && len(gs.sinks) == 0 && !gs.hasVettedHTTP && len(gs.attrPeers) == 0 && len(gs.files) == 0 {
-		return nil, false
 	}
 	return gs, true
 }

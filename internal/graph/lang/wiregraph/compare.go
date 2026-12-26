@@ -11,6 +11,7 @@
 package wiregraph
 
 import (
+	"bytes"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/internal/graph/lang/domainpack"
@@ -78,6 +79,9 @@ func Drift(r Repo, ch toolchain.Change) (Note, bool) {
 		return Note{}, false
 	}
 	d := dialectOf(ch.Rel)
+	if d == golang && !bytes.Contains(ch.Src, []byte(`json:"`)) && !anyHas(ch.From, `json:"`) && !anyHas(ch.To, `json:"`) {
+		return Note{}, false
+	}
 	now := lex(string(ch.Src), d, 1)
 	file := shapesOf(d, now, false)
 	var ds []drift
@@ -92,6 +96,15 @@ func Drift(r Repo, ch toolchain.Change) (Note, bool) {
 		ds = drifts(pieces(d, ch.From), pieces(d, ch.To), file, jsonV2(now) == 2)
 	}
 	return r.witness(ch.Rel, ds)
+}
+
+func anyHas(texts []string, sub string) bool {
+	for _, s := range texts {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func pieces(d dialect, texts []string) []key {
