@@ -3,7 +3,9 @@ package toolchain
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/internal/graph/lang"
 )
@@ -112,7 +114,7 @@ func FuzzToolchainPins(f *testing.F) {
 	f.Add("package.json", `{"engines":{"node":">=18.0.0"},"type":"module"}`)
 	f.Add("Cargo.toml", "[package]\nedition = \"2021\"\nrust-version = \"1.70\"\n")
 	f.Fuzz(func(t *testing.T, name, body string) {
-		if len(name) == 0 || len(name) > 40 || len(body) > 4096 {
+		if len(name) == 0 || len(name) > 40 || len(body) > 4096 || !utf8.ValidString(name) || strings.ContainsAny(name, "\x00/\\") {
 			return
 		}
 		if !Concerns(name) {
@@ -123,7 +125,9 @@ func FuzzToolchainPins(f *testing.F) {
 		if base == "." || base == ".." || base == "/" {
 			return
 		}
-		writeFile(t, root, base, body)
+		if err := os.WriteFile(filepath.Join(root, base), []byte(body), 0o644); err != nil {
+			return
+		}
 		tr := Open(root)
 		_, _ = Floor(tr, base)
 		_, _ = Mismatch(tr, lang.LandedChange{Rel: base, Src: []byte(body), To: []string{body}})
