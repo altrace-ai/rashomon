@@ -9,6 +9,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/internal/fault"
 	"github.com/altrace-ai/rashomon/internal/gateout"
+	"github.com/altrace-ai/rashomon/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/internal/hookio"
 	"github.com/altrace-ai/rashomon/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/internal/shape"
@@ -215,6 +216,11 @@ type Post struct {
 	// memory for the invocation and written nowhere.
 	errHead     string
 	interrupted bool
+	// lastRuntime is the runtime version banner read transiently from a
+	// passing test run's output (never stored to disk).
+	lastRuntime   lang.RuntimeWitness
+	hasRuntime    bool
+	landedPassRun bool
 }
 
 // NewPost builds a Post. now is injectable for the same reason it is on
@@ -427,6 +433,7 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 		// and the read is kept unread, interrupt_trace (tracedInterrupt).
 		delegate := gateout.Delegated(program)
 		interrupted := rec.Outcome == store.ExecInterrupted
+		p.noteRuntime(payload, failure, deadline, s)
 		// A success event in the foreground whose line hid its runner's
 		// status: the call's exit says nothing of the run's, so a read of a
 		// pass is asked what the hidden status may have cost it, by the

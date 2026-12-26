@@ -1,0 +1,283 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/altrace-ai/rashomon/internal/baseline"
+	"github.com/altrace-ai/rashomon/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/internal/hook"
+	"github.com/altrace-ai/rashomon/internal/intent"
+	"github.com/altrace-ai/rashomon/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/internal/regfile"
+	"github.com/altrace-ai/rashomon/internal/steer"
+	"github.com/altrace-ai/rashomon/internal/steer/pattern"
+	"github.com/altrace-ai/rashomon/internal/steer/render"
+	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
+	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/internal/toolchain"
+)
+
+const (
+	guardrailKeyPrefix = "guardrail:"
+	guardrailMaxTurn   = 1
+	guardrailMaxSess   = 3
+)
+
+var (
+	editKeysOnce   sync.Once
+	editKeysVal    *jsonscan.KeySet
+	cmdKeysOnce    sync.Once
+	cmdKeysVal     *jsonscan.KeySet
+	pairKeysOnce   sync.Once
+	pairKeysVal    *jsonscan.KeySet
+	multiEditsOnce sync.Once
+	multiEditsVal  *jsonscan.KeySet
+)
+
+func editKeySet() *jsonscan.KeySet {
+	editKeysOnce.Do(func() {
+		editKeysVal = jsonscan.NewKeySet("file_path", "old_string", "new_string", "content", "edits")
+	})
+	return editKeysVal
+}
+
+func cmdKeySet() *jsonscan.KeySet {
+	cmdKeysOnce.Do(func() { cmdKeysVal = jsonscan.NewKeySet("command") })
+	return cmdKeysVal
+}
+
+func pairKeySet() *jsonscan.KeySet {
+	pairKeysOnce.Do(func() { pairKeysVal = jsonscan.NewKeySet("old_string", "new_string") })
+	return pairKeysVal
+}
+
+// guardrailJoin runs ephemeral AutoSteer 2.0 PostToolUse checks independent of
+// edit_marks, returning at most 1 model-visible declared-fact redirect per call
+// and at most 3 per session.
+func guardrailJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
+	call, ok := p.Call()
+	if !ok || call.Failed || call.Interrupted || p.Unheard(env) {
+		return nil
+	}
+	root := baseline.Key(call.Cwd)
+	if root == "" {
+		return nil
+	}
+	lines, _, _ := st.ReadSteer(call.Session)
+	if guardrailCount(lines) >= guardrailMaxSess {
+		return nil
+	}
+	switch call.Tool {
+	case "Edit", "MultiEdit", "Write":
+		return guardrailEdit(st, p, call, root, lines)
+	case "Bash":
+		return guardrailRun(st, p, call, root, lines)
+	}
+	return nil
+}
+
+func guardrailCount(lines [][]byte) int {
+	n := 0
+	hook.Given(lines, pattern.DeclaredFact, guardrailKeyPrefix, true, func(string) { n++ })
+	return n
+}
+
+func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root string, lines [][]byte) []steer.Finding {
+	ch, ok := extractLandedChange(root, call.Cwd, call.Tool, call.Input)
+	if !ok || !toolchain.Concerns(ch.Rel) {
+		return nil
+	}
+	tr := toolchain.Open(root)
+	note, found := toolchain.Mismatch(tr, ch)
+	if !found || note.Class == lang.NotePinRaised && promptUpgradesPin(st, call.Session, note.Since) {
+		return nil
+	}
+	rule, clause := formatToolchainNote(note)
+	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
+	if alreadyGiven(lines, key) {
+		return nil
+	}
+	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key)
+	if !ok {
+		return nil
+	}
+	return []steer.Finding{f}
+}
+
+func guardrailRun(st *store.Store, p *hook.Post, call hook.CallFacts, root string, lines [][]byte) []steer.Finding {
+	seen, hasBanner, passRun := p.LastRuntime()
+	if !passRun {
+		return nil
+	}
+	var sp [1]jsonscan.Span
+	var words []string
+	if jsonscan.Top(call.Input, cmdKeySet(), sp[:]) == nil && sp[0].Kind == jsonscan.String {
+		if cmd, err := jsonscan.DecodeString(call.Input, sp[0]); err == nil {
+			words = strings.Fields(cmd)
+		}
+	}
+	dir := "."
+	if rel, err := filepath.Rel(root, call.Cwd); err == nil && filepath.IsLocal(rel) && rel != "." {
+		dir = filepath.ToSlash(rel)
+	}
+	tr := toolchain.Open(root)
+	if !hasBanner {
+		seen = lang.RuntimeWitness{}
+	}
+	w, ok := toolchain.Ran(tr, dir, words, seen)
+	if !ok {
+		return nil
+	}
+	note, bad := toolchain.WrongRuntime(tr, dir, w)
+	if !bad {
+		return nil
+	}
+	rule, clause := formatToolchainNote(note)
+	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), dir+":"+note.Since)
+	if alreadyGiven(lines, key) {
+		return nil
+	}
+	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), "", rule, clause, key)
+	if !ok {
+		return nil
+	}
+	return []steer.Finding{f}
+}
+
+func extractLandedChange(root, cwd, tool string, input []byte) (lang.LandedChange, bool) {
+	var sp [5]jsonscan.Span
+	if jsonscan.Top(input, editKeySet(), sp[:]) != nil || sp[0].Kind != jsonscan.String {
+		return lang.LandedChange{}, false
+	}
+	rawPath, err := jsonscan.DecodeString(input, sp[0])
+	if err != nil || rawPath == "" {
+		return lang.LandedChange{}, false
+	}
+	abs := rawPath
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(cwd, rawPath)
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || !filepath.IsLocal(rel) {
+		return lang.LandedChange{}, false
+	}
+	ch := lang.LandedChange{Rel: filepath.ToSlash(rel), Whole: tool == "Write"}
+	if src, err := regfile.ReadCapped(abs, lang.MaxToolchainSource); err == nil {
+		ch.Src = src
+	}
+	switch tool {
+	case "Write":
+		if sp[3].Kind == jsonscan.String {
+			if c, err := jsonscan.DecodeString(input, sp[3]); err == nil {
+				ch.To = []string{c}
+				if len(ch.Src) == 0 {
+					ch.Src = []byte(c)
+				}
+			}
+		}
+	case "Edit":
+		if sp[1].Kind == jsonscan.String {
+			if old, err := jsonscan.DecodeString(input, sp[1]); err == nil {
+				ch.From = []string{old}
+			}
+		}
+		if sp[2].Kind == jsonscan.String {
+			if nw, err := jsonscan.DecodeString(input, sp[2]); err == nil {
+				ch.To = []string{nw}
+			}
+		}
+	case "MultiEdit":
+		if sp[4].Kind == jsonscan.Array {
+			_ = jsonscan.Elements(input, sp[4], func(el jsonscan.Span) bool {
+				var ps [2]jsonscan.Span
+				if jsonscan.Field(input, el, pairKeySet(), ps[:]) == nil {
+					if ps[0].Kind == jsonscan.String {
+						if old, err := jsonscan.DecodeString(input, ps[0]); err == nil {
+							ch.From = append(ch.From, old)
+						}
+					}
+					if ps[1].Kind == jsonscan.String {
+						if nw, err := jsonscan.DecodeString(input, ps[1]); err == nil {
+							ch.To = append(ch.To, nw)
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	if len(ch.To) == 0 && len(ch.From) == 0 {
+		return lang.LandedChange{}, false
+	}
+	return ch, true
+}
+
+func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
+	switch n.Class {
+	case lang.NoteSyntax:
+		return "toolchain-syntax", n.Runtime + " floor " + n.Floor + " (" + n.Source + ") lacks " + n.Construct + " (added in " + n.Since + ")"
+	case lang.NoteLoopCopy:
+		return "toolchain-loopcopy", n.Runtime + " floor " + n.Floor + " (" + n.Source + ") shares loop var; copy kept before " + n.Since
+	case lang.NoteModule:
+		return "toolchain-module", n.Runtime + " module format mismatch in " + n.Source + ": " + n.Construct
+	case lang.NoteDialect:
+		return "toolchain-dialect", n.Runtime + " " + n.Floor + " (" + n.Source + ") conflicts with " + n.Construct
+	case lang.NoteSunset:
+		return "toolchain-sunset", "retired model id " + n.Construct + " (" + n.Rewrite + ")"
+	case lang.NotePinRaised:
+		return "toolchain-pin-raise", n.Runtime + " floor raised from " + n.Floor + " to " + n.Since + " in " + n.Source
+	case lang.NoteWrongRuntime:
+		return "toolchain-wrong-runtime", n.Runtime + " test passed on " + n.Since + " instead of pinned " + n.Floor + " (" + n.Source + ")"
+	default:
+		return "toolchain-pin", n.Runtime + " floor " + n.Floor + " (" + n.Source + ")"
+	}
+}
+
+func buildGuardrailFinding(st *store.Store, call hook.CallFacts, v5 bool, rel, rule, clause, key string) (steer.Finding, bool) {
+	if guardrailMaxTurn <= 0 {
+		return steer.Finding{}, false
+	}
+	san, ok := render.SanitizeClause(clause)
+	if !ok {
+		return steer.Finding{}, false
+	}
+	rid := slot.RuleID(rule)
+	if rid.Validate() != nil {
+		return steer.Finding{}, false
+	}
+	rec, err := render.New(pattern.DeclaredFact, render.GuardrailBinding{Rule: rid, Clause: san})
+	if err != nil {
+		return steer.Finding{}, false
+	}
+	msg := rec
+	if rel != "" && v5 {
+		if rp := slot.RelPath(rel); rp.Validate() == nil {
+			if pm, perr := render.New(pattern.DeclaredFact, render.GuardrailPathBinding{Path: rp, Rule: rid, Clause: san}); perr == nil {
+				msg = pm
+			}
+		}
+	}
+	prio, _ := pattern.Priority(pattern.DeclaredFact)
+	return steer.Finding{
+		Pattern: pattern.DeclaredFact, Kind: steer.Kind(rule), Key: key, Priority: prio,
+		MaxLevel: steer.LevelNudge, StopForm: steer.StopFormNone, Message: msg, Record: rec,
+		AfterSeq: call.Seq, AgentID: call.AgentID,
+	}, true
+}
+
+func alreadyGiven(lines [][]byte, key string) bool {
+	given := false
+	hook.Given(lines, pattern.DeclaredFact, key, true, func(string) { given = true })
+	return given
+}
+
+func promptUpgradesPin(st *store.Store, session, target string) bool {
+	run, err := st.ReadRunConsistent(session, hook.SteerReadBudget)
+	if err != nil {
+		return false
+	}
+	_ = run
+	return lang.UpgradeIntent("", target)
+}
