@@ -46,6 +46,8 @@ type lessonEnv struct {
 	installID string
 	cwd       string
 	project   string
+	// promptID is the prompt post names, prompt-1 when "".
+	promptID string
 }
 
 func newLessonEnv(t *testing.T) *lessonEnv {
@@ -68,10 +70,16 @@ func newLessonEnv(t *testing.T) *lessonEnv {
 // start is the session's SessionStart probe.
 func (e *lessonEnv) start(sessionID string) {
 	e.t.Helper()
+	e.startFrom(sessionID, benchTranscript, "startup")
+}
+
+// startFrom is the SessionStart probe with the source given.
+func (e *lessonEnv) startFrom(sessionID, transcript, source string) {
+	e.t.Helper()
 	in := benchJSON(e.t, struct {
 		benchHead
 		Source string `json:"source"`
-	}{benchHead{sessionID, benchTranscript, e.cwd, "default", "SessionStart"}, "startup"})
+	}{benchHead{sessionID, transcript, e.cwd, "default", "SessionStart"}, source})
 	var stderr bytes.Buffer
 	if code := cmdProbe([]string{"start", install.Marker, e.installID}, bytes.NewReader(in), io.Discard, &stderr); code != exitOK {
 		e.t.Fatalf("probe start %s: exit %d, stderr %q", sessionID, code, stderr.String())

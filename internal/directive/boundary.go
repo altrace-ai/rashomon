@@ -171,3 +171,83 @@ func LastBoundaryTail(path string) (Boundary, bool, error) {
 	}
 	return Boundary{}, false, nil
 }
+
+// backChunk is how much of a transcript LastBoundaryWithin reads at a step.
+const backChunk = 1 << 20
+
+// LastBoundaryWithin is the last compact_boundary record in the final
+// capBytes of the transcript, for a compaction further back than
+// LastBoundaryTail sees. It reads backwards from the end and stops at the
+// first one it meets, so it costs what was written since that compaction,
+// and capBytes of it where there was none. Like the tail read it takes a
+// regular file alone and counts no lines, so Line is 0.
+func LastBoundaryWithin(path string, capBytes int64) (Boundary, bool, error) {
+	f, err := regfile.Open(path)
+	if err != nil {
+		return Boundary{}, false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Boundary{}, false, err
+	}
+	size := fi.Size()
+	floor := max(size-capBytes, 0)
+	// A step reads its chunk and a line's length on each side, so a record
+	// that lies across two chunks is whole in one of them.
+	buf := make([]byte, min(size, backChunk+2*maxBoundaryLine))
+	for end := size; end > floor; end -= backChunk {
+		start := max(end-backChunk, floor)
+		lo := max(start-maxBoundaryLine, 0)
+		hi := min(end+maxBoundaryLine, size)
+		n, err := f.ReadAt(buf[:hi-lo], lo)
+		if err != nil && err != io.EOF {
+			return Boundary{}, false, err
+		}
+		if id, ok := boundaryIn(buf[:n], int(start-lo), int(end-lo), lo == 0, hi == size); ok {
+			return Boundary{UUID: id}, true, nil
+		}
+	}
+	return Boundary{}, false, nil
+}
+
+// boundaryIn is the uuid of the last compact_boundary record of w whose
+// subtype word begins in [from, to). A line w holds only part of, or one past
+// maxBoundaryLine, is passed over, as LastBoundary passes it: first and last
+// say w begins and ends where the file does.
+func boundaryIn(w []byte, from, to int, first, last bool) (string, bool) {
+	word := []byte("compact_boundary")
+	region := w[:min(to+len(word)-1, len(w))]
+	var hits []int
+	for i := from; i < len(region); {
+		j := bytes.Index(region[i:], word)
+		if j < 0 {
+			break
+		}
+		hits = append(hits, i+j)
+		i += j + len(word)
+	}
+	read := len(w) // the start of the last line looked at: each is, once
+	for k := len(hits) - 1; k >= 0; k-- {
+		h := hits[k]
+		if h >= read {
+			continue
+		}
+		ls := bytes.LastIndexByte(w[:h], '\n') + 1
+		read = ls
+		le := bytes.IndexByte(w[h:], '\n')
+		if ls == 0 && !first || le < 0 && !last {
+			continue
+		}
+		if le < 0 {
+			le = len(w) - h
+		}
+		if h+le-ls >= maxBoundaryLine {
+			continue
+		}
+		if id, ok := boundaryUUID(w[ls : h+le]); ok {
+			return id, true
+		}
+	}
+	return "", false
+}

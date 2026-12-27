@@ -84,3 +84,60 @@ func TestW11_ABoundaryThatBeginsTheTailIsSeen(t *testing.T) {
 		}
 	}
 }
+
+// TestLRNE_LastBoundaryWithinReadsBackOverItsSteps: a record is found however
+// far back it lies within the cap, whole where it straddles two steps of the
+// read, and LastBoundary's choice where there are two; the word inside a
+// message, a record of another type and a line too long are passed over, and a
+// record further back than the cap is none. Break: drop either margin of a
+// step, take the first record of a step, or read past the cap.
+func TestLRNE_LastBoundaryWithinReadsBackOverItsSteps(t *testing.T) {
+	record := func(id string) string {
+		return `{"type":"system","subtype":"compact_boundary","uuid":"` + id + `"}`
+	}
+	pad := func(n int) string { return strings.Repeat("x", n) }
+	write := func(t *testing.T, lines ...string) string {
+		return writeTranscript(t, lines...)
+	}
+	const far = int64(1 << 30)
+	// after is the lines that leave exactly n bytes behind the record, each
+	// shorter than a line may be.
+	after := func(n int) []string {
+		var out []string
+		for ; n > 1000; n -= 1000 {
+			out = append(out, pad(999))
+		}
+		return append(out, pad(n-1))
+	}
+	// The record begins at every place about the first step's edge.
+	for from := backChunk - len(record("b-1")) - 2; from <= backChunk+len(record("b-1"))+2; from++ {
+		p := write(t, append([]string{`{"type":"user"}`, record("b-1")}, after(from-len(record("b-1"))-1)...)...)
+		if b, ok, err := LastBoundaryWithin(p, far); err != nil || !ok || b != (Boundary{UUID: "b-1"}) {
+			t.Fatalf("a record that begins %d bytes from the end: %+v, %v, %v", from, b, ok, err)
+		}
+	}
+	noise := []string{
+		`{"type":"assistant","message":{"content":"the \"compact_boundary\" record"}}`,
+		`{"type":"user","subtype":"compact_boundary","uuid":"b-user"}`,
+		`{"type":"system","subtype":"compact_boundary","uuid":"b-long","pad":"` + pad(maxBoundaryLine) + `"}`,
+		`{"type":"system","subtype":"compact_boundary","uuid":"b-broken"`,
+	}
+	lines := append([]string{record("b-1"), record("b-2")}, noise...)
+	lines = append(lines, after(3*backChunk)...)
+	p := write(t, append(lines, noise...)...)
+	if b, ok, err := LastBoundaryWithin(p, far); err != nil || !ok || b != (Boundary{UUID: "b-2"}) {
+		t.Errorf("LastBoundaryWithin = %+v, %v, %v; want b-2", b, ok, err)
+	}
+	if b, ok, err := LastBoundaryWithin(p, 2*backChunk); err != nil || ok {
+		t.Errorf("a record further back than the cap: %+v, %v, %v; want none", b, ok, err)
+	}
+	if b, ok, err := LastBoundaryWithin(write(t, record("b-9")), far); err != nil || !ok || b.UUID != "b-9" {
+		t.Errorf("a record that is the whole file: %+v, %v, %v", b, ok, err)
+	}
+	if b, ok, err := LastBoundaryWithin(write(t, `{"type":"user"}`), far); err != nil || ok {
+		t.Errorf("no record: %+v, %v, %v", b, ok, err)
+	}
+	if _, ok, err := LastBoundaryWithin(filepath.Join(t.TempDir(), "gone.jsonl"), far); err == nil || ok {
+		t.Errorf("a missing transcript: %v, %v; want an error", ok, err)
+	}
+}

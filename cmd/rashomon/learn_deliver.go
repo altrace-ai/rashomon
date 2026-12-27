@@ -38,7 +38,8 @@ const maxLearnCommand = 8 << 10
 // active.json, then the match in memory over at most learn.MaxProbation
 // probation rows and the proven ones. Only a call that fires a lesson reads
 // config.json, whose learn switch off gives none (learnOff), then the
-// session's steer log and the transcript's compaction mark. One lesson
+// session's steer log and the transcript's compaction mark (compactEpoch,
+// which reads back to the last compaction). One lesson
 // at most is given for a call, proven before probation, the order OnTrial
 // gives; a lesson that fires and was given in this epoch (learn.Armed) is
 // passed over for the next.
@@ -129,18 +130,29 @@ func learnSteps(c hook.CallFacts, root string) []trace.Step {
 	return append(steps, trace.Step{Kind: trace.Result, Session: c.Session, Cwd: cwd, Result: res})
 }
 
+// maxEpochBack is how far back from a transcript's end a compaction is
+// looked for, continuityCap's figure.
+const maxEpochBack = continuityCap
+
 // compactEpoch is the mark of the session's last compaction, "" for none:
-// the first twelve bytes of its compact_boundary's uuid (epochOf), read from the
-// transcript the payload names, from its tail only (a bounded read, whatever the
-// transcript's size). A compaction (events.Boundary, form compact)
-// re-arms every lesson given before it (learn.Armed), and a lesson given
-// again carries the mark in its key (learn.DeliveryKey). A transcript that
-// is missing or holds no boundary in its last directive.TailBytes gives "".
+// the first twelve bytes of its compact_boundary's uuid (epochOf), read from
+// the transcript the payload names. A compaction (events.Boundary, form
+// compact) re-arms every lesson given before it (learn.Armed), and a lesson
+// given again carries the mark in its key (learn.DeliveryKey). The tail is
+// read first; a compaction further back is looked for backwards from the end
+// (directive.LastBoundaryWithin), since the lines a compaction is followed by
+// pass the tail before the next call is made and the text it removed stays
+// removed. So the mark stays the same for the whole of its context, and only
+// a call that fires a lesson pays for it. A transcript that is missing or
+// holds no boundary in its last maxEpochBack gives "".
 func compactEpoch(transcript string) string {
 	if transcript == "" {
 		return ""
 	}
 	b, ok, err := directive.LastBoundaryTail(transcript)
+	if err == nil && !ok {
+		b, ok, err = directive.LastBoundaryWithin(transcript, maxEpochBack)
+	}
 	if err != nil || !ok {
 		return ""
 	}

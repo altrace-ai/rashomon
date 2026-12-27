@@ -180,7 +180,7 @@ func BaseID(key string) string {
 // compaction. A compaction re-arms every lesson given before it, and
 // nothing else does. With no epoch the caller read no compaction: there was
 // none, or its mark was not read (a transcript that is gone, a boundary
-// further back than the tail that is read). A lesson given after an earlier
+// further back than the caller reads). A lesson given after an earlier
 // compaction then has its line under that epoch's key and none under its
 // bare id, so with no epoch a line under any key of the id (BaseID) says it
 // was given, and a mark that is not read re-arms nothing (HD6-1).
