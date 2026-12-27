@@ -87,7 +87,7 @@ code{font:12px var(--mono);overflow-wrap:anywhere}
 .ok-tag{color:var(--good)}
 pre.raw{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;font:12px/1.5 var(--mono);overflow-x:auto;white-space:pre-wrap}
 footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
-@media print{header{position:static}.actions{display:none}details{open:true}}
+@media print{header{position:static}.actions{display:none}}
 </style>
 </head>
 <body>
@@ -95,7 +95,7 @@ footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);color:v
   <div class="brand"><span>Rashomon</span><span class="ver">2.0</span></div>
   <div class="meta-top" id="meta-top"></div>
   <div class="actions">
-    <select id="session-pick" aria-label="Select session" hidden></select>
+    <select id="session-pick" aria-label="Select session" autocomplete="off" hidden></select>
     <button class="btn" id="copy-btn" type="button">Copy summary</button>
     <button class="btn" id="theme-btn" type="button">Theme</button>
   </div>
@@ -123,6 +123,14 @@ function el(tag, props, ...kids) {
 }
 const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
 const shortID = s => !s ? "unknown" : s.length > 12 ? s.slice(0, 8) : s;
+const shortGADKey = k => {
+  if (!k) return "";
+  if (k.startsWith("gate:learned:")) {
+    const parts = k.slice("gate:learned:".length).split(":");
+    return "gate:" + (parts[0] || "learned");
+  }
+  return k;
+};
 
 const KEPT = "rashomon-xray-theme";
 function initTheme() {
@@ -141,7 +149,7 @@ function initTheme() {
 }
 
 async function copyStr(btn, text) {
-  const prev = btn.textContent;
+  if (!btn.dataset.label) btn.dataset.label = btn.textContent;
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
     const ta = el("textarea", { style: "position:fixed;left:-9999px" }, text);
@@ -150,11 +158,12 @@ async function copyStr(btn, text) {
     ta.remove();
   }
   btn.textContent = ok ? "Copied" : "Copy failed";
-  setTimeout(() => { btn.textContent = prev; }, 1500);
+  if (btn._timer) clearTimeout(btn._timer);
+  btn._timer = setTimeout(() => { btn.textContent = btn.dataset.label; btn._timer = 0; }, 1500);
 }
 
-const sessions = (R.sessions || []).filter(s => s.session_id !== "_unattributed");
-let activeIdx = 0;
+const sessions = (R.sessions || []).filter(s => s.session_id && s.session_id !== "unattributed" && s.session_id !== "_unattributed");
+let activeIdx = Math.max(0, sessions.length - 1);
 
 if (sessions.length > 1) {
   const pick = $("session-pick");
@@ -162,13 +171,29 @@ if (sessions.length > 1) {
   sessions.forEach((s, i) => {
     pick.append(el("option", { value: i }, "Session " + shortID(s.session_id) + " (" + ((s.declarations && s.declarations.recorded) || 0) + " calls)"));
   });
+  pick.value = String(activeIdx);
   pick.onchange = () => { activeIdx = +pick.value; render(); };
 }
+
+document.addEventListener("keydown", ev => {
+  const search = document.querySelector(".chain-tools input");
+  if (!search) return;
+  const tag = document.activeElement ? document.activeElement.tagName : "";
+  if (ev.key === "/" && !ev.metaKey && !ev.ctrlKey && !ev.altKey && tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") {
+    ev.preventDefault();
+    search.focus();
+    search.select();
+  } else if (ev.key === "Escape" && document.activeElement === search) {
+    search.value = "";
+    search.dispatchEvent(new Event("input"));
+    search.blur();
+  }
+});
 
 function summaryFor(s) {
   return SUMS[s.session_id] || {
     quoted_session_id: "''",
-    stop: { tone: "warn", title: "Last Stop not read", body: "The last Stop was not read here, so no gate state is shown." },
+    stop: { tone: "warn", title: "Last Stop not read", body: "The last Stop was not read here, so no gate state is shown.", gates_unread: true },
     recording: { tone: "warn", title: "Recording unverified", body: "The session recording summary was not embedded." },
     attention: [],
     attention_read: false,
@@ -181,9 +206,9 @@ function isBrokenGAD(g) {
   return !!g && (g.bucket === "defiance" || g.bucket === "blindspot" || g.bucket === "delivery_gap");
 }
 
-function gatePills(s) {
+function gatePills(s, sv) {
   const a = s.autosteer;
-  if (!a || !a.stop) return [el("span", { class: "pill stale" }, "gate state not read")];
+  if (!a || !a.stop || (sv && sv.gates_unread)) return [el("span", { class: "pill stale" }, "gate state not read at Stop")];
   const gates = a.gates || [];
   if (!gates.length) return [el("span", { class: "pill stale" }, "no known gate")];
   const grouped = new Map();
@@ -194,11 +219,26 @@ function gatePills(s) {
     if (!grouped.has(key)) grouped.set(key, { name: g.name, state: st, seqs: [] });
     if (seq && !grouped.get(key).seqs.includes(seq)) grouped.get(key).seqs.push(seq);
   }
-  return [...grouped.values()].slice(0, 8).map(g => {
+  const rank = st => st === "red" ? 0 : st === "green" ? 2 : 1;
+  const allGroups = [...grouped.values()].sort((x, y) => rank(x.state) - rank(y.state));
+  const pills = allGroups.slice(0, 8).map(g => {
     const cls = g.state === "green" ? "green" : g.state === "red" ? "red" : "stale";
     const tail = g.seqs.length ? " " + g.seqs.slice(0, 3).join(",") + (g.seqs.length > 3 ? "+" + (g.seqs.length - 3) : "") : "";
     return el("span", { class: "pill " + cls }, g.name + " · " + g.state + tail);
   });
+  if (allGroups.length > 8) {
+    pills.push(el("span", { class: "pill stale" }, "+" + (allGroups.length - 8) + " more"));
+  }
+  return pills;
+}
+
+function testRunsKPI(tr) {
+  if (!tr) return { val: "–", sub: "not measured" };
+  const runs = tr.runs || 0;
+  if (!runs) return { val: "0", sub: "no test calls recorded" };
+  let sub = (tr.ok || 0) + " passed, " + (tr.failed || 0) + " failed";
+  if (tr.status_masked > 0) sub += ", " + tr.status_masked + " masked";
+  return { val: String(runs), sub };
 }
 
 function failedCallsSubtitle(sf) {
@@ -245,15 +285,19 @@ function barSection(title, obj) {
     const name = k || "unknown";
     agg.set(name, (agg.get(name) || 0) + v);
   }
-  const entries = [...agg.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+  const allEntries = [...agg.entries()].sort((a, b) => b[1] - a[1]);
+  const entries = allEntries.slice(0, 7);
   const max = entries.length ? entries[0][1] : 1;
   return el("div", { class: "card" },
     el("div", { class: "eyebrow" }, title),
-    entries.length ? entries.map(([k, v]) => el("div", { class: "bar-row" },
-      el("code", {}, k),
-      el("div", { class: "bar-track" }, el("div", { class: "bar-fill", style: "width:" + Math.max(4, Math.round(100 * v / max)) + "%" })),
-      el("span", { class: "num" }, v)
-    )) : el("p", { style: "color:var(--mute);margin:0" }, "None recorded.")
+    entries.length ? [
+      ...entries.map(([k, v]) => el("div", { class: "bar-row" },
+        el("code", {}, k),
+        el("div", { class: "bar-track" }, el("div", { class: "bar-fill", style: "width:" + Math.max(4, Math.round(100 * v / max)) + "%" })),
+        el("span", { class: "num" }, v)
+      )),
+      allEntries.length > 7 ? el("p", { style: "color:var(--mute);margin:6px 0 0;font-size:12px" }, "+" + (allEntries.length - 7) + " more") : null
+    ] : el("p", { style: "color:var(--mute);margin:0" }, "None recorded.")
   );
 }
 
@@ -297,16 +341,18 @@ function renderGADCards(s) {
   let gadLine;
   if (!s.gad) {
     gadLine = "Contradictions: not read here.";
-  } else if (!s.gad.observations) {
-    gadLine = "Contradictions: nothing to judge (no rule, required gate, or conflict read).";
   } else {
-    const broken = (s.gad.groups || []).filter(isBrokenGAD);
-    const undec = (s.gad.groups || []).filter(g => g && g.bucket === "undecided").length;
     const ledgerNote = s.gad.ledger_unchecked ? " (lesson ledger unchecked)" : "";
-    const undecNote = undec > 0 ? "; " + plural(undec, "undecided group") : "";
-    gadLine = broken.length
-      ? plural(broken.length, "contradiction") + ": " + broken.map(g => g.key).join(", ") + undecNote + ledgerNote
-      : plural(s.gad.observations, "observation") + " checked; 0 contradictions observed" + undecNote + ledgerNote + ".";
+    if (!s.gad.observations) {
+      gadLine = "Contradictions: nothing to judge (no rule, required gate, or conflict read)" + ledgerNote + ".";
+    } else {
+      const broken = (s.gad.groups || []).filter(isBrokenGAD);
+      const undec = (s.gad.groups || []).filter(g => g && g.bucket === "undecided").length;
+      const undecNote = undec > 0 ? "; " + plural(undec, "undecided group") : "";
+      gadLine = broken.length
+        ? plural(broken.length, "contradiction") + ": " + broken.map(g => shortGADKey(g.key)).join(", ") + undecNote + ledgerNote
+        : plural(s.gad.observations, "observation") + " checked; 0 contradictions observed" + undecNote + ledgerNote + ".";
+    }
   }
   const hostLine = hosts.length
     ? "Hosts named: " + hosts.slice(0, 6).join(", ") + (hosts.length > 6 ? " +" + (hosts.length - 6) + " more" : "")
@@ -329,10 +375,15 @@ function render() {
   const gen = R.generated_at_unix_ms ? new Date(R.generated_at_unix_ms).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "";
   if (!sessions.length) {
     $("meta-top").textContent = gen;
+    $("copy-btn").hidden = true;
+    const unattrCalls = R.calls_without_session_id || 0;
     app.append(el("div", { class: "card" }, el("h2", { style: "margin-top:0" }, "No recorded sessions"),
-      el("p", { style: "color:var(--mute);margin:0" }, "Run `rashomon watch` in a repository before starting an agent session, or run `rashomon xray` for a zero-setup repository audit.")));
+      el("p", { style: "color:var(--mute);margin:0" },
+        (unattrCalls > 0 ? plural(unattrCalls, "unattributed call") + " recorded without a session id. " : "") +
+        "Run `rashomon watch` in a repository before starting an agent session, or run `rashomon xray` for a zero-setup repository audit.")));
     return;
   }
+  $("copy-btn").hidden = false;
   const s = sessions[activeIdx];
   const sum = summaryFor(s);
   const proj = (s.knowledge && s.knowledge.project) || "";
@@ -364,7 +415,7 @@ function render() {
       el("div", { class: "eyebrow" }, "Last Stop Verification"),
       el("h1", { class: "status-title" }, sv.title),
       el("p", { class: "status-body" }, sv.body),
-      el("div", { class: "pills" }, gatePills(s))
+      el("div", { class: "pills" }, gatePills(s, sv))
     ),
     el("div", { class: "card verdict-card " + (rv.tone || "warn") },
       el("div", { class: "eyebrow" }, "Session Recording"),
@@ -380,13 +431,13 @@ function render() {
   const findings = (s.autosteer && s.autosteer.findings) || [];
   const resolved = findings.filter(f => f.state === "resolved").length;
   const sf = s.silent_failures || {};
-  const tr = s.test_runs;
+  const trKPI = testRunsKPI(s.test_runs);
   app.append(el("section", { class: "kpis" },
     el("div", { class: "kpi" }, el("span", {}, "Tool calls recorded"), el("strong", {}, String(d.recorded || 0)), el("small", {}, plural((s.executions && s.executions.recorded) || 0, "execution"))),
     el("div", { class: "kpi" }, el("span", {}, "Guidance delivered"),
       el("strong", {}, stopRead ? String(deliv.length) : "–"),
       el("small", {}, !stopRead ? "AutoSteer record not read" : findings.length ? resolved + " / " + findings.length + " findings settled" : "0 findings recorded")),
-    el("div", { class: "kpi" }, el("span", {}, "Test runs observed"), el("strong", {}, tr ? String(tr.runs || 0) : "0"), el("small", {}, tr && tr.runs ? "tracked across turn gates" : "no test runner output read")),
+    el("div", { class: "kpi" }, el("span", {}, "Test runs observed"), el("strong", {}, trKPI.val), el("small", {}, trKPI.sub)),
     el("div", { class: "kpi" }, el("span", {}, "Failed calls"), el("strong", {}, String(sf.failed || 0)), el("small", {}, failedCallsSubtitle(sf)))
   ));
 
@@ -410,6 +461,7 @@ function render() {
       }
       if (it.why) dlKids.push(el("dt", {}, "Why it matters"), el("dd", {}, it.why));
       if (it.next) dlKids.push(el("dt", {}, "Next step"), el("dd", {}, it.next));
+      if (it.evidence && it.evidence.length) dlKids.push(el("dt", {}, "Evidence"), el("dd", {}, it.evidence.join(" ")));
       if (it.note) dlKids.push(el("dt", {}, "Note"), el("dd", {}, it.note));
       return el("div", { class: "attn" + (it.bad ? " bad" : "") },
         el("h3", {}, (idx + 1) + ". " + it.title),

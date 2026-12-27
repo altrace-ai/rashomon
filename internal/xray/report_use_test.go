@@ -165,6 +165,7 @@ const cards = all(".hero .verdict-card");
 const toneOf = n => ["good", "warn", "bad", "neutral"].find(c => n.classList.contains(c)) || "none";
 say("stop", toneOf(cards[0]) + ":" + one(".hero .verdict-card:nth-child(1) .status-title").textContent);
 say("rec", toneOf(cards[1]) + ":" + one(".hero .verdict-card:nth-child(2) .status-title").textContent);
+say("greenpills", all(".hero .verdict-card:nth-child(1) .pill.green").length);
 say("attn", all(".attn-list .attn").length);
 say("clean", all(".clean-banner").length);
 const kpis = all(".kpis .kpi small").map(n => n.textContent);
@@ -177,6 +178,9 @@ say("quoted", cmds.includes("'s-find; echo pwn'"));
 				`rec="`+tc.wantRec+`"`,
 				`clean="0"`,
 			)
+			if tc.name == "incomplete stop json:- field fails closed" {
+				holds(t, html, `greenpills="0"`)
+			}
 			if tc.name == "unresolved finding blocks quiet ran_only stop and surfaces attention" {
 				holds(t, html, `attn="5"`, `failkpi="lookups or missing-program probes only"`, `quoted="true"`)
 			}
@@ -194,6 +198,7 @@ func TestReportHTML_UnreadSectionsNeverClaimZeroOrClean(t *testing.T) {
 say("clean", all(".clean-banner").length);
 say("unread", all(".unread-banner").length);
 say("failkpi", all(".kpis .kpi small")[3].textContent);
+say("testkpi", all(".kpis .kpi strong")[2].textContent + ":" + all(".kpis .kpi small")[2].textContent);
 say("guidekpi", all(".kpis .kpi strong")[1].textContent + ":" + all(".kpis .kpi small")[1].textContent);
 const gadText = all(".gad3 .card").map(n => n.textContent).join(" || ");
 say("gad", [
@@ -210,10 +215,41 @@ say("gad", [
 		`clean="0"`,
 		`unread="1"`,
 		`failkpi="final message not read"`,
+		`testkpi="–:not measured"`,
 		`guidekpi="–:AutoSteer record not read"`,
 		`gad="true,true,true,true,true,true,true"`,
 	)
 	if strings.Contains(html, "all accounted for") {
 		t.Error("HTML report still contains 'all accounted for'")
 	}
+}
+
+func TestReportHTML_FiltersUnattributedOpensNewestAndSlashFocusesSearch(t *testing.T) {
+	n3 := 3
+	rep := &report.Report{
+		GeneratedAtUnixMS:     1735200000000,
+		CallsWithoutSessionID: &n3,
+		Sessions: []report.Session{
+			{SessionID: store.UnattributedSession, Declarations: report.Declarations{Recorded: 3}},
+			{SessionID: "older-sess", Declarations: report.Declarations{Recorded: 1}},
+			{SessionID: "newest-sess", Declarations: report.Declarations{Recorded: 2}, Chains: report.Chains{
+				Unattributed: []report.Link{{Seq: 1, ToolUseID: "u1", ToolName: "Read", VerbClass: "read", Outcome: "ok"}},
+			}},
+		},
+	}
+	b, err := reportview.Render(reportview.Page{Report: rep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const helpers = `const one = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
+const say = (k, v) => document.body.setAttribute("data-" + k, v);
+`
+	js := `
+say("opts", all("#session-pick option").length);
+say("shown", one("#meta-top code").textContent);
+document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+say("focused", document.activeElement === one(".chain-tools input"));
+`
+	html := dom(t, bytes.Replace(b, []byte("</body>"), []byte("<script>"+helpers+js+"</script></body>"), 1))
+	holds(t, html, `opts="2"`, `shown="session newest-sess"`, `focused="true"`)
 }

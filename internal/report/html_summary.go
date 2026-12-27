@@ -3,24 +3,26 @@ package report
 // SummaryBox is one verdict card of the HTML session overview, derived from
 // the same fail-closed rules as the terminal overview box.
 type SummaryBox struct {
-	Mark     string `json:"mark"`
-	Tone     string `json:"tone"`
-	Head     string `json:"head"`
-	Title    string `json:"title"`
-	Body     string `json:"body"`
-	Complete bool   `json:"complete,omitempty"`
+	Mark        string `json:"mark"`
+	Tone        string `json:"tone"`
+	Head        string `json:"head"`
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	Complete    bool   `json:"complete,omitempty"`
+	GatesUnread bool   `json:"gates_unread,omitempty"`
 }
 
 // SummaryAttention is one numbered item of NEEDS ATTENTION for the HTML view.
 type SummaryAttention struct {
-	Bad     bool        `json:"bad"`
-	Title   string      `json:"title"`
-	Body    string      `json:"body"`
-	Rows    [][2]string `json:"rows,omitempty"`
-	Why     string      `json:"why"`
-	Next    string      `json:"next"`
-	Note    string      `json:"note,omitempty"`
-	Command string      `json:"command,omitempty"`
+	Bad      bool        `json:"bad"`
+	Title    string      `json:"title"`
+	Body     string      `json:"body"`
+	Rows     [][2]string `json:"rows,omitempty"`
+	Why      string      `json:"why"`
+	Next     string      `json:"next"`
+	Evidence []string    `json:"evidence,omitempty"`
+	Note     string      `json:"note,omitempty"`
+	Command  string      `json:"command,omitempty"`
 }
 
 // SessionSummary carries the Go-computed verdicts and shell-quoted session id
@@ -70,14 +72,15 @@ func summaryTitle(head string) string {
 
 func summaryItemOf(it ovItem, bad bool, cmd string) SummaryAttention {
 	return SummaryAttention{
-		Bad:     bad,
-		Title:   it.title,
-		Body:    it.body,
-		Rows:    it.rows,
-		Why:     it.why,
-		Next:    it.next,
-		Note:    it.note,
-		Command: cmd,
+		Bad:      bad,
+		Title:    it.title,
+		Body:     it.body,
+		Rows:     it.rows,
+		Why:      it.why,
+		Next:     it.next,
+		Evidence: it.evidence,
+		Note:     it.note,
+		Command:  cmd,
 	}
 }
 
@@ -90,6 +93,8 @@ func SummaryOf(s *Session) SessionSummary {
 	quoted := pasteArg(printable(s.SessionID))
 	rec := ovRecordingOf(s)
 	st := ovStopPart(s)
+	a := s.Autosteer
+	gatesUnread := a == nil || a.Stop == nil || a.Stop.Incomplete || a.Stop.From == StopFromUnrebuilt
 	out := SessionSummary{
 		QuotedSessionID: quoted,
 		Recording: SummaryBox{
@@ -98,11 +103,10 @@ func SummaryOf(s *Session) SessionSummary {
 		},
 		Stop: SummaryBox{
 			Mark: st.mark, Tone: summaryTone(st.mark), Head: st.head,
-			Title: summaryTitle(st.head), Body: st.body,
+			Title: summaryTitle(st.head), Body: st.body, GatesUnread: gatesUnread,
 		},
 		Attention: []SummaryAttention{},
 	}
-	a := s.Autosteer
 	read := a != nil && a.Stop != nil
 	out.AttentionRead = read
 	chainCmd := "rashomon report --session " + quoted + " --chain"

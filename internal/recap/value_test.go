@@ -375,3 +375,18 @@ func TestValueLine_FilesEditedElsewhereReplacesNoEditsPrefix(t *testing.T) {
 	}
 }
 
+func TestValueLine_UnverifiedWithZeroFilesEditedOmitsZeroPrefix(t *testing.T) {
+	stale := gateAt("go:test", "test", verify.Stale, verify.WritesAfterGreen, 1, exitCode(0))
+	stale.LastWrite = &verify.WriteRef{Seq: 2, Tool: "Edit"}
+	greenVet := gateAt("go:vet", "lint", verify.Green, verify.OK, 3, exitCode(0))
+	turn := verify.TurnCounts{GateRuns: 1, FirstSeq: 3}
+	got := ValueLine(viewOf(verify.RowUnverified, turn, stale, greenVet), Impact{}, "sess-1", false)
+	if strings.Contains(got, "0 files edited") {
+		t.Fatalf("RowUnverified with zero FilesEdited must omit '0 files edited': %q", got)
+	}
+	unnamedTurn := verify.TurnCounts{Writes: 1, FirstSeq: 3}
+	gotUnnamed := ValueLine(viewOf(verify.RowUnverified, unnamedTurn, stale), Impact{}, "sess-1", false)
+	if strings.Contains(gotUnnamed, "0 files edited") {
+		t.Fatalf("RowUnverified with unnamed write must omit '0 files edited': %q", gotUnnamed)
+	}
+}

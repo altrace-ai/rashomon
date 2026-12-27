@@ -151,7 +151,10 @@ const reportUsage = `  rashomon report [--session S] [--overview | --full | --ht
                                a checkpoint, or the full text if none does.
                                --overview: that overview, or the one of S; it
                                takes no flag but --session and --redact.
-                               --full, --session without --overview, --chain,
+                               --html [FILE]: write a standalone offline HTML
+                               report (default rashomon-report.html); takes
+                               only --session and --redact.
+                               --full, --session alone, --chain,
                                --timeline, --ids and --nono-audit: the full
                                text. --chain lists the calls under each
                                prompt, --timeline every call across agents in

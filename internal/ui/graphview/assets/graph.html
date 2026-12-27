@@ -928,7 +928,7 @@ const calledBy = t => t.outside ? plural(t.outside, "caller") + " in other units
 const archUnit = () => chosen && chosen.unit || SUM && SUM.hotspots.length && byPath.get(SUM.hotspots[0].path)
   || [...units].sort((a, b) => (b.role === "edited") - (a.role === "edited") || b.callers - a.callers)[0];
 function drawArch() {
-  const open = !!archUnit() && (pin ? pin === "arch" : !!(chosen && chosen.unit));
+  const open = !!archUnit() && (pin ? pin === "arch" : chosen ? !!chosen.unit : !frames.length);
   document.body.classList.toggle("arch-on", open);
   arch.hidden = !open;
   $("view-arch").disabled = !archUnit();
@@ -1061,6 +1061,7 @@ function showTests(yes) {
   if (!yes && chosen && chosen.unit && chosen.unit.hidden) select(null);
   else clearFocus();
   show(+scrub.value, false);
+  drawArch();
 }
 if (heldBack.length) {
   $("toggle-tests").hidden = false;
@@ -1084,7 +1085,6 @@ if (heldBack.length) {
 
 scrub.value = frames.length;
 showTests(heldBack.length > 0 && !units.length);
-if (!frames.length && archUnit()) pin = "arch";
 drawArch();
 byHash();
 </script>

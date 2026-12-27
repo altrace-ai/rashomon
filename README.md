@@ -112,7 +112,7 @@ These are what rashomon prints for example events we wrote in Claude Code's form
 | `rashomon learn off` / `rashomon learn on` | Turn learning off or on, for you (`--user`, the default) or for this project (`--project`); read-only inspection still works while it is off |
 | `rashomon mcp` | Serve the project brief, impact, plan checks, and audit card over stdin/stdout as a local MCP server |
 | `rashomon wrap` | Print a shell wrapper (`--print-shell`) or judge a staged change (`pre-commit`) for an agent with no hooks |
-| `rashomon report` | Show what the latest session did, `knew, told, seen` contradictions, and whether a test passed after the last edit |
+| `rashomon report` | Show what the latest session did, `knew, told, seen` contradictions, and whether a test passed after the last edit (`--html` writes `rashomon-report.html`) |
 | `rashomon status` | Say what is installed and what has been recorded |
 | `rashomon steer off` / `rashomon steer on` | Turn the notes rashomon gives your agent off or on; recording goes on either way |
 | `rashomon detach` | Turn recording off by removing what `watch` installed; the record stays |
@@ -133,7 +133,7 @@ The [reference](docs/REFERENCE.md) holds the rest.
 
 ## Status
 
-Early beta. The latest release is v2.0.0, and `main` may be ahead of it. Release binaries are not signed. **Windows is not usable yet**: the release publishes Windows binaries, but `watch` quotes the installed command for a POSIX shell.
+The latest release is v2.0.0, and `main` may be ahead of it. Release binaries are not signed. **Windows is not usable yet**: the release publishes Windows binaries, but `watch` quotes the installed command for a POSIX shell.
 
 ## Contributing
 

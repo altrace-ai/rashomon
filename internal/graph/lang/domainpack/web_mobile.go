@@ -200,7 +200,7 @@ func checkA11yRegression(removed, added string) (Finding, bool) {
 }
 
 func checkMobileMigration(ch Change, added string) (Finding, bool) {
-	if !ch.SkipStaticRules {
+	if !ch.SkipStaticRules || ch.RoomSchemaVersion > 1 {
 		if strings.Contains(added, "fallbackToDestructiveMigration") {
 			return Finding{
 				Rule:   "mobile-destructive-migration",

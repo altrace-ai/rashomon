@@ -107,19 +107,22 @@ func checkGoLifecycle(ch Change, added string) (Finding, bool) {
 			High:   true,
 		}, true
 	}
-	if strings.Contains(added, "context.WithCancel(") && strings.Contains(added, "_, _ :=") {
-		return Finding{
-			Rule:   "go-lost-cancel",
-			Clause: "context.WithCancel cancel function discarded",
-			High:   true,
-		}, true
-	}
-	if strings.Contains(added, "context.WithTimeout(") && strings.Contains(added, "_, _ :=") {
-		return Finding{
-			Rule:   "go-lost-cancel",
-			Clause: "context.WithTimeout cancel function discarded",
-			High:   true,
-		}, true
+	if !ch.SkipStaticRules {
+		for i, line := range strings.Split(added, "\n") {
+			if !strings.Contains(line, ", _ :=") && !strings.Contains(line, ", _ =") {
+				continue
+			}
+			for _, fn := range []string{"context.WithCancel", "context.WithTimeout", "context.WithDeadline"} {
+				if strings.Contains(line, fn+"(") {
+					return Finding{
+						Rule:   "go-lost-cancel",
+						Clause: fn + " cancel function discarded",
+						Line:   i + 1,
+						High:   true,
+					}, true
+				}
+			}
+		}
 	}
 	return Finding{}, false
 }

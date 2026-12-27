@@ -141,6 +141,8 @@ func ScanDialect(t Tree, ch Change) (Note, bool) {
 	if !ok {
 		return Note{}, false
 	}
+	var sunsetNote Note
+	var hasSunset bool
 	for _, d := range dialects() {
 		if d.eco != s.eco {
 			continue
@@ -149,11 +151,22 @@ func ScanDialect(t Tree, ch Change) (Note, bool) {
 			d.imports = []string{d.pkg}
 		}
 		if n, ok := s.dialect(&d); ok {
+			if n.Class == Sunset {
+				if !hasSunset {
+					sunsetNote, hasSunset = n, true
+				}
+				continue
+			}
 			return n, true
 		}
 	}
 	if s.eco == Node {
-		return s.router()
+		if n, ok := s.router(); ok {
+			return n, true
+		}
+	}
+	if hasSunset {
+		return sunsetNote, true
 	}
 	return Note{}, false
 }

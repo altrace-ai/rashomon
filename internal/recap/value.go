@@ -616,26 +616,27 @@ func (t gateSet) unverified(v verify.StopView, k int, files string) string {
 		// before the last edit, and an empty run beside greens, keep the
 		// lines below.
 		if where, before := t.when(v, g); !before {
-			return files + "; " + t.name(g) + " ran" + where + " and ran no checks (call " + seqOf(g) + ")"
+			return filesPrefix(files, "; ", v.Turn.FilesEdited()) + t.name(g) + " ran" + where + " and ran no checks (call " + seqOf(g) + ")"
 		}
 	}
+	edited := v.Turn.FilesEdited()
 	switch {
 	case g == nil && greens != "":
-		return files + "; " + t.passedWhere(v, k, " after the last edit", true) + t.fromOutput()
+		return filesPrefix(files, "; ", edited) + t.passedWhere(v, k, " after the last edit", true) + t.fromOutput()
 	case g != nil && greens != "" && t.greenElsewhere():
 		// A green in another repository is named (9(g)), so "not run after
 		// it" would read as that repository's edit: the gate not run leads,
 		// in its own repository's words, as the owner's item (s) orders the
 		// one not run first.
-		return files + "; " + t.notRunAfter(g) + "; " + t.passedWhere(v, k, " after the last edit", true) + t.fromOutput()
+		return filesPrefix(files, "; ", edited) + t.notRunAfter(g) + "; " + t.passedWhere(v, k, " after the last edit", true) + t.fromOutput()
 	case g != nil && greens != "":
-		return files + "; " + greens + " after the last edit" + t.fromOutput() + ", " + t.name(g) + " not run after it"
+		return filesPrefix(files, "; ", edited) + greens + " after the last edit" + t.fromOutput() + ", " + t.name(g) + " not run after it"
 	case g != nil && g.Source == verify.SourceInferred:
 		// The project's own command, which no rule names otherwise
 		// (GATE-INFER1, W4); a declared gate keeps the line below.
-		return files + ", " + t.name(g) + " not run after the last edit"
+		return filesPrefix(files, ", ", edited) + t.name(g) + " not run after the last edit"
 	}
-	return files + ", no test or build run after the last edit"
+	return filesPrefix(files, ", ", edited) + "no test or build run after the last edit"
 }
 
 // notRun is the gate the unverified row leads with: the first stale gate,

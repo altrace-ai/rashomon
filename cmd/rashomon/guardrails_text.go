@@ -16,6 +16,13 @@ func resolveFilePath(p string) string {
 	return filepath.Join(baseline.Resolve(filepath.Dir(p)), filepath.Base(p))
 }
 
+func dialectLabel(runtime, floor string) string {
+	if strings.HasPrefix(floor, runtime+" ") || floor == runtime {
+		return floor
+	}
+	return runtime + " " + floor
+}
+
 func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
 	switch n.Class {
 	case lang.NoteSyntax:
@@ -25,7 +32,7 @@ func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
 	case lang.NoteModule:
 		return "toolchain-module", n.Runtime + " module format mismatch in " + n.Source + ": " + n.Construct
 	case lang.NoteDialect:
-		return "toolchain-dialect", n.Runtime + " " + n.Floor + " (" + n.Source + ") conflicts with " + n.Construct
+		return "toolchain-dialect", dialectLabel(n.Runtime, n.Floor) + " (" + n.Source + ") conflicts with " + n.Construct
 	case lang.NoteSunset:
 		if os.Getenv("RASHOMON_STATIC_RULES") != "1" {
 			return "", ""
@@ -49,7 +56,7 @@ func formatToolchainBare(n lang.ToolchainNote) string {
 	case lang.NoteModule:
 		return n.Runtime + " module format mismatch"
 	case lang.NoteDialect:
-		return n.Runtime + " " + n.Floor + " library dialect mismatch"
+		return dialectLabel(n.Runtime, n.Floor) + " library dialect mismatch"
 	case lang.NoteSunset:
 		return "retired model id referenced"
 	case lang.NotePinRaised:

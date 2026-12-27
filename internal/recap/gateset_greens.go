@@ -196,3 +196,9 @@ func (t gateSet) uncheckedLine(v verify.StopView, root string) string {
 	return t.noneKnown(root)
 }
 
+func filesPrefix(files, sep string, edited int) string {
+	if edited > 0 {
+		return files + sep
+	}
+	return ""
+}

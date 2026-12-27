@@ -263,7 +263,7 @@ func ovStopItem(s *Session) (it ovItem, formB bool) {
 		}
 		return ovItem{
 			title: fmt.Sprintf("%s gate%s not green at the last Stop", ovCap(ovWord(n)), plural(n)),
-			body:  fmt.Sprintf("At the last Stop (call %d), %s not green: %s.", a.Stop.Seq, these, storyGates(ng)),
+			body:  fmt.Sprintf("At the last Stop (call %d), %s not green: %s.", a.Stop.Seq, these, ovStoryGates(ng)),
 			why:   "A gate that is not green does not show that the final work passes that check.",
 			next:  "Run the gate again after the last edit and read its result.",
 			evidence: ovWrap("rashomon report --session "+pasteArg(printable(s.SessionID))+" --chain shows each call in its prompt context.",

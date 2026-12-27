@@ -323,15 +323,17 @@ func ovStoryGates(gates []AutosteerGate) string {
 		return storyGates(gates)
 	}
 	ordered := slices.Clone(gates)
-	slices.SortStableFunc(ordered, func(a, b AutosteerGate) int {
-		ag, bg := a.State == "green", b.State == "green"
-		if ag != bg {
-			if !ag {
-				return -1
-			}
-			return 1
+	rank := func(st string) int {
+		switch st {
+		case "red":
+			return 0
+		case "green":
+			return 2
 		}
-		return 0
+		return 1
+	}
+	slices.SortStableFunc(ordered, func(a, b AutosteerGate) int {
+		return rank(a.State) - rank(b.State)
 	})
 	if !dup {
 		return storyGates(ordered)

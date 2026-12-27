@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
@@ -16,11 +17,17 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/ui/reportview"
 )
 
-const defaultReportHTML = "rashomon-report.html"
+const (
+	defaultReportHTML     = "rashomon-report.html"
+	unknownNoPlatformSyms = "symbols not matched, no platform graph log"
+)
 
 func withoutGraphSymbols(in intent.Intent, graphNote bool) *intent.Intent {
 	if graphNote {
 		in.Symbols = nil
+		in.Unknown = slices.DeleteFunc(slices.Clone(in.Unknown), func(u string) bool {
+			return u == unknownNoPlatformSyms
+		})
 	}
 	return &in
 }
@@ -34,8 +41,11 @@ func takeHTMLArg(args []string, i int) (string, int, bool, error) {
 		return v, i, true, nil
 	}
 	if args[i] == "--html" {
+		if i+1 < len(args) && args[i+1] == "" {
+			return "", i + 1, true, errors.New("--html needs a file name")
+		}
 		out := defaultReportHTML
-		if i+1 < len(args) && args[i+1] != "" && args[i+1][0] != '-' {
+		if i+1 < len(args) && args[i+1][0] != '-' {
 			out = args[i+1]
 			i++
 		}
@@ -104,6 +114,7 @@ func writeReportHTML(sessionID string, redact bool, out string, other []reportFl
 		if report.Overview(&b, &single) == nil {
 			ov[s.SessionID] = b.String()
 		}
+		s.Account = report.Account{}
 	}
 	htmlBytes, err := reportview.Render(reportview.Page{Report: rep, Overview: ov})
 	if err != nil {
