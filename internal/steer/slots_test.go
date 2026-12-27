@@ -63,6 +63,7 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"Count":     slot.Count(3),
 		"Exit":      slot.Exit(-2),
 		"Minutes":   slot.Minutes(6),
+		"Age":       slot.Age(6),
 		"TaskID":    slot.TaskID("7"),
 		"AgentType": slot.AgentType("reviewer"),
 		"RuleID":    slot.RuleID("no-shell-true"),
@@ -98,7 +99,7 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 	}
 	want := map[string]string{
 		"Program": `"aws"`, "Gate": `"go test"`, "Mechanism": `"AWS_PROFILE"`, "Approved": `"use the staging profile"`,
-		"Count": `3`, "Exit": `-2`, "Minutes": `6`, "TaskID": `"7"`, "AgentType": `"reviewer"`, "RuleID": `"no-shell-true"`,
+		"Count": `3`, "Exit": `-2`, "Minutes": `6`, "Age": `6`, "TaskID": `"7"`, "AgentType": `"reviewer"`, "RuleID": `"no-shell-true"`,
 		"Model": `"claude-sonnet-5[1m]"`, "USD": `1.50`, "Date": `"2026-10-27"`, "Path": `"internal/a.go"`,
 		"PathList": `["a.go"]`, "Enum": `"test, build or lint"`, "FactValue": `"us-east-1"`,
 		"PathSet":     `{"earlier":1,"items":["a.go"],"more":2}`,

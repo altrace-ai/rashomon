@@ -54,7 +54,7 @@ m("RH-7 the refusal names every pattern as measured", C,
   "\t\tif true {\n", PB)
 m("RH-7c a reserved pattern gets the replay's reason", B,
   "\treturn id == pattern.IdenticalRetry || id == pattern.CredSpray ||\n"
-  "\t\tid == pattern.AgentInterference || id == pattern.ModelSwitch\n",
+  "\t\tid == pattern.ModelSwitch\n",
   "\treturn false\n", PB)
 m("RH-7c every refused pattern is called reserved", C,
   "\t\tif backtest.Reserved(pattern.ID(sensor)) {\n",

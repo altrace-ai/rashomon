@@ -162,12 +162,16 @@ func (r rig) unitBriefPost(t *testing.T, size int) (mk func(i int) []byte, contr
 		}
 		return b
 	}
-	held := true
+	held, last := true, ""
 	mk = func(i int) []byte {
 		if !held {
 			i += 0x40
 		}
 		sid, id := session(i), fmt.Sprintf("toolu_ub_%03d", i)
+		if last != "" {
+			r.end(t, last, mod)
+		}
+		last = sid
 		if held {
 			run([]string{"recap", "pending"}, prompt(sid, "make CountRows return 2"))
 		} else {

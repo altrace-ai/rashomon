@@ -85,7 +85,12 @@ func (r rig) blastPost(t *testing.T, size int) (mk func(i int) []byte, control f
 		}
 		return out
 	}
+	last := ""
 	mk = func(i int) []byte {
+		if last != "" {
+			r.end(t, last, mod)
+		}
+		last = session(i)
 		calls++
 		run("hook", event(session(i), "PreToolUse"))
 		return event(session(i), "PostToolUse")

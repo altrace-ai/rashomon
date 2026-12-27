@@ -63,7 +63,7 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		env := steerEnv(id, time.Now(), st.Root())
 		// A conflict outranks the unit brief by priority (card m2-seam1 D6).
-		env.Join = append(conflictJoin(st, p, env), unitBriefJoin(st, p, env)...)
+		env.Join = append(append(conflictJoin(st, p, env), unitBriefJoin(st, p, env)...), interferenceJoin(st, p, env, payload)...)
 		// An approved lesson at its trigger ranks below both (learned-fact's
 		// priority), as at the prompt (learn_deliver.go).
 		transcript, _ := payloadTranscript(payload)
