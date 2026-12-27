@@ -55,11 +55,7 @@ func openName(c OpenCheck) string {
 	exit := " (call " + seq + ", exit " + strconv.Itoa(c.Exit) + ")"
 	switch {
 	case c.CI != "":
-		name := "a CI check whose name is not shown"
-		if n := slot.CheckName(c.CI); n.Validate() == nil {
-			name = "CI check " + n.Text()
-		}
-		return name + " (read at call " + seq + ")"
+		return slot.NewCheckName(c.CI).Text() + " (read at call " + seq + ")"
 	case c.Gate != "":
 		return "gate " + slot.Gate(c.Gate).Text() + " (call " + seq + ")"
 	}

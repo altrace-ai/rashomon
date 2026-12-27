@@ -22,9 +22,8 @@ import (
 // The notes that need what a check printed, which the record never holds:
 // they join the record's calls with the calls of the transcript's tail
 // (checktrail), in memory. The record gives each call its number and says
-// which runs failed; the transcript gives the printed lines and CI's rows.
-// A call of the transcript the run does not hold has no number and is left
-// out.
+// which runs failed; the transcript gives the printed lines, CI's rows and
+// what each edit wrote. No file of the project is opened for them.
 
 // The keys these notes are told once by. A check's name, a file's path and a
 // printed line stand in them as keyed digests alone.
@@ -36,30 +35,63 @@ const (
 	ciPullKey  = "ci-pr:"
 )
 
-// stateFailing is a row's state that is red.
-const stateFailing = "fail"
-
-// Cited is the calls the run holds, in their order, and each call's number in
-// it.
-func Cited(run *store.Run, calls []checktrail.Call) ([]checktrail.Call, map[string]int64) {
-	seq := make(map[string]int64, len(run.Declarations))
-	for i := range run.Declarations {
-		seq[run.Declarations[i].ToolUseID] = run.Declarations[i].Seq
-	}
-	return slices.DeleteFunc(calls, func(c checktrail.Call) bool {
-		_, held := seq[c.ID]
-		return !held
-	}), seq
+// Trail is the calls of a transcript's tail that the run holds, in their
+// order, and each call's number in the record. A call of the transcript the
+// run does not hold has no number and is left out.
+type Trail struct {
+	calls []checktrail.Call
+	seq   map[string]int64
 }
 
-// MayHoldCI is the first look at a run before its transcript is read for CI
-// or for a check's output: a shell call failed, or one ran gh.
-func MayHoldCI(run *store.Run) bool {
+// NewTrail joins calls with run, to none where there is no run. calls is not
+// changed.
+func NewTrail(run *store.Run, calls []checktrail.Call) Trail {
+	if run == nil {
+		return Trail{}
+	}
+	t := Trail{seq: make(map[string]int64, len(run.Declarations))}
+	for i := range run.Declarations {
+		t.seq[run.Declarations[i].ToolUseID] = run.Declarations[i].Seq
+	}
+	for _, c := range calls {
+		if _, held := t.seq[c.ID]; held {
+			t.calls = append(t.calls, c)
+		}
+	}
+	return t
+}
+
+// HoldsFailingCheck is the look at a record before its transcript is read
+// for what a check printed: the newest run of some check failed. A check is a
+// runner's run, a launch, or a python line, which may run a file; a failed
+// grep is none.
+func HoldsFailingCheck(run *store.Run) bool {
 	if run == nil {
 		return false
 	}
-	return slices.ContainsFunc(bashRuns(run, math.MaxInt64), func(c checkRun) bool {
-		return c.failed() || c.d.Shape.Program != nil && *c.d.Shape.Program == "gh"
+	runs := bashRuns(run, math.MaxInt64)
+	for i, c := range runs {
+		python := c.d.Shape.Program != nil && shape.PythonProgram(*c.d.Shape.Program)
+		if c.failed() && (c.runner() != "" || c.d.Launch || python) && !ranSince(runs[i+1:], c) {
+			return true
+		}
+	}
+	return false
+}
+
+// PassedSince reports a later call of the trail that ran the script file the
+// call id ran, under the same program, and did not fail: the check passed
+// since, whatever the two lines' other arguments, which the record's digests
+// tell apart. A later line whose status a pipe hides counts too: where the
+// trail leaves it open, nothing is said to be failing.
+func (t Trail) PassedSince(id string) bool {
+	at := slices.IndexFunc(t.calls, func(c checktrail.Call) bool { return c.ID == id })
+	if at < 0 {
+		return false
+	}
+	script := checktrail.Script(t.calls[at].Command)
+	return script != "" && slices.ContainsFunc(t.calls[at+1:], func(c checktrail.Call) bool {
+		return c.Answered && !c.Failed && checktrail.Script(c.Command) == script
 	})
 }
 
@@ -69,58 +101,61 @@ func EntryFile(rel string) bool {
 	return !codeFile(rel) && !inSet(strings.ToLower(path.Ext(rel)), docsExtensions)
 }
 
-// NearWrite is one landed write as the near-copy note reads it: the file, its
-// project-relative path, and the text before and after the write. Whole says
-// the file was written whole and what it held before is not known.
+// NearWrite is one landed write as the near-copy note reads it from the
+// call's own payload: the file's project-relative path, and the text before
+// and after the write. Added says the two are the whole file, so a line of
+// After and none of Before was added and the file is known; else they are
+// the whole lines the call shows it replaced and wrote.
 type NearWrite struct {
-	Path, Before, After, File string
-	Whole                     bool
+	Path, Before, After string
+	Added               bool
 }
 
-// NearCopy is the note that w added a line which is a shortened copy of a
+// NearCopy is the note that w wrote a line which is a shortened copy of a
 // line a failing check printed, nil for none. A check is failing where its
 // newest run is a failure, or a CI check read as red has its log among the
-// calls. calls is Cited's.
-func NearCopy(run *store.Run, calls []checktrail.Call, seq map[string]int64, w NearWrite, pt Point, key []byte) []steer.Finding {
-	found, ok := checktrail.AddedCopy(w.Before, w.After, w.File, failingOutputs(run, calls, key), key)
+// calls.
+func (t Trail) NearCopy(run *store.Run, w NearWrite, pt Point, key []byte) []steer.Finding {
+	found, ok := checktrail.AddedCopy(w.Before, w.After, t.failing(run, key), key)
 	if !ok {
 		return nil
 	}
-	kept, whole, at := slot.Count(found.Kept), slot.Count(found.Whole), slot.Count(seq[found.Call])
+	kept, whole, at := slot.Count(found.Kept), slot.Count(found.Whole), slot.Count(t.seq[found.Call])
 	record := render.NearCopyRecordBinding{Kept: kept, Whole: whole, Seq: at}
-	var named any = render.NearCopyAddedBinding{Path: slot.Path(w.Path), Kept: kept, Whole: whole, Seq: at}
-	if w.Whole {
-		named = render.NearCopyWrittenBinding{Path: slot.Path(w.Path), Kept: kept, Whole: whole, Seq: at}
+	var named any = render.NearCopyWrittenBinding{Path: slot.Path(w.Path), Kept: kept, Whole: whole, Seq: at}
+	if w.Added {
+		named = render.NearCopyAddedBinding{Path: slot.Path(w.Path), Kept: kept, Whole: whole, Seq: at}
 	}
 	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindNearCopy,
-		Key: nearKey + keyed(key, w.Path) + ":" + found.Key, Evidence: []int64{seq[found.Call]},
+		Key: nearKey + keyed(key, w.Path) + ":" + found.Key, Evidence: []int64{t.seq[found.Call]},
 		Message: firstForm(pattern.DeclaredFact, []any{named, record}), Record: firstForm(pattern.DeclaredFact, []any{record})}
 	return []steer.Finding{trailFinding(f, pt)}
 }
 
-// failingOutputs is the calls whose printed lines belong to a check that is
-// failing now, oldest first: the newest run of a check where it failed, and a
-// log read while a CI check was red and not passed since.
-func failingOutputs(run *store.Run, calls []checktrail.Call, key []byte) []checktrail.Call {
-	command := make(map[string]string, len(calls))
-	for _, c := range calls {
+// failing is the calls whose printed lines belong to a check that is failing
+// now, oldest first: the newest run of a check where it failed and no later
+// line passed its script, and a log read while a CI check was red and not
+// passed since.
+func (t Trail) failing(run *store.Run, key []byte) []checktrail.Call {
+	command := make(map[string]string, len(t.calls))
+	for _, c := range t.calls {
 		command[c.ID] = c.Command
 	}
 	failing := map[string]bool{}
 	runs := bashRuns(run, math.MaxInt64)
-	for i := len(runs) - 1; i >= 0; i-- {
-		c := runs[i]
-		if c.failed() && !ranSince(runs[i+1:], c) && isCheck(c, command[c.d.ToolUseID], key) {
-			failing[c.d.ToolUseID] = true
+	for i, c := range runs {
+		id := c.d.ToolUseID
+		if c.failed() && !ranSince(runs[i+1:], c) && isCheck(c, command[id], key) && !t.PassedSince(id) {
+			failing[id] = true
 		}
 	}
-	for _, l := range checktrail.State(calls).Logs {
+	for _, l := range checktrail.State(t.calls).Logs {
 		if l.WhileRed {
 			failing[l.ID] = true
 		}
 	}
 	var out []checktrail.Call
-	for _, c := range calls {
+	for _, c := range t.calls {
 		if failing[c.ID] {
 			out = append(out, c)
 		}
@@ -143,21 +178,19 @@ func isCheck(c checkRun, command string, key []byte) bool {
 	if err != nil {
 		return false
 	}
-	s := shape.Derive("Bash", in, key)
-	return s.Launch || s.PyLaunch
+	return shape.Derive("Bash", in, key).HookLaunch()
 }
 
 // CILoop is the note for the CI read whose tool_use_id is call: a check read
 // as failing, red in an earlier run with a push between. nil for none, and
-// where the call read a run already read. calls is Cited's, the current call
-// with them (checktrail.With).
-func CILoop(calls []checktrail.Call, seq map[string]int64, call string, pt Point, key []byte) []steer.Finding {
-	ci := checktrail.State(calls)
+// where the call read a run already read. The trail holds the call.
+func (t Trail) CILoop(run *store.Run, call string, pt Point, key []byte) []steer.Finding {
 	var pick *checktrail.Check
+	ci := checktrail.State(t.calls)
 	for i := range ci.Checks {
 		c := &ci.Checks[i]
 		n := len(c.Rounds)
-		if c.State != stateFailing || n < 2 || c.Rounds[n-1].First.ID != call || n > 2 && !repeated(n) {
+		if !c.Red() || n < 2 || c.Rounds[n-1].First.ID != call || n > 2 && !repeated(n) {
 			continue
 		}
 		if pick == nil || n > len(pick.Rounds) {
@@ -167,92 +200,134 @@ func CILoop(calls []checktrail.Call, seq map[string]int64, call string, pt Point
 	if pick == nil {
 		return nil
 	}
-	if len(pick.Rounds) == 2 {
-		return ciSecond(pick, seq, call, pt, key)
-	}
-	return ciAgain(pick, seq, pt, key)
-}
-
-// ciSecond is the note for a check's second failing run.
-func ciSecond(c *checktrail.Check, seq map[string]int64, call string, pt Point, key []byte) []steer.Finding {
-	first, again := seq[c.Rounds[0].First.ID], seq[call]
-	push := c.Rounds[1].Push.ID
-	from, to := slot.Count(first), slot.Count(again)
-	at := slot.PushAt{Call: slot.Count(seq[push]), Same: push == call}
-	name := slot.CheckName(c.Name)
-	var named, record any = render.CILoopBinding{Check: name, First: from, Again: to, Push: at},
-		render.CILoopUnnamedBinding{First: from, Again: to, Push: at}
-	if !c.Rounds[1].Logged {
-		named, record = render.CILoopUnreadBinding{Check: name, First: from, Again: to, Push: at},
-			render.CILoopUnnamedUnreadBinding{First: from, Again: to, Push: at}
-	}
-	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindCILoop, Key: ciLoopKey + keyed(key, c.Name),
-		Evidence: []int64{first, again}, Message: firstForm(pattern.DeclaredFact, []any{named, record}),
-		Record: firstForm(pattern.DeclaredFact, []any{record})}
-	return []steer.Finding{trailFinding(f, pt)}
-}
-
-// ciAgain is the note for a check's third, fifth or ninth failing run.
-func ciAgain(c *checktrail.Check, seq map[string]int64, pt Point, key []byte) []steer.Finding {
-	calls := make(slot.Calls, len(c.Rounds))
-	evidence := make([]int64, len(c.Rounds))
-	logged := false
-	for i, r := range c.Rounds {
-		calls[i], evidence[i] = int(seq[r.First.ID]), seq[r.First.ID]
-		logged = logged || i > 0 && r.Logged
+	rounds := pick.Rounds
+	calls := make(slot.Calls, len(rounds))
+	evidence := make([]int64, len(rounds))
+	logged := t.subagentRanGh(run, t.seq[rounds[0].First.ID])
+	for i, r := range rounds {
+		calls[i], evidence[i] = int(t.seq[r.First.ID]), t.seq[r.First.ID]
+		logged = logged || r.Logged
 	}
 	slices.Sort(evidence)
-	times := slot.Count(len(c.Rounds))
-	name := slot.CheckName(c.Name)
-	var named, record any = render.CIAgainBinding{Check: name, Times: times, Calls: calls},
-		render.CIAgainUnnamedBinding{Times: times, Calls: calls}
-	if !logged {
-		named, record = render.CIAgainUnreadBinding{Check: name, Times: times, Calls: calls},
-			render.CIAgainUnnamedUnreadBinding{Times: times, Calls: calls}
+	f := steer.Finding{Pattern: pattern.DeclaredFact, Evidence: evidence}
+	// form is the note naming the check as name does: the record's form
+	// names none.
+	var form func(name slot.CheckName) any
+	if len(rounds) == 2 {
+		push := rounds[1].Push.ID
+		b := render.CILoopBinding{First: slot.Count(calls[0]), Again: slot.Count(calls[1]),
+			Push: slot.PushAt{Call: slot.Count(t.seq[push]), Same: push == call}}
+		f.Kind, f.Key = steer.KindCILoop, ciLoopKey+keyed(key, pick.Name)
+		form = func(name slot.CheckName) any {
+			if b.Check = name; logged {
+				return b
+			}
+			return render.CILoopUnreadBinding(b)
+		}
+	} else {
+		b := render.CIAgainBinding{Times: slot.Count(len(rounds)), Calls: calls}
+		f.Kind, f.Key = steer.KindFailedAgain, ciAgainKey+keyed(key, pick.Name)+":"+b.Times.Text()
+		form = func(name slot.CheckName) any {
+			if b.Check = name; logged {
+				return b
+			}
+			return render.CIAgainUnreadBinding(b)
+		}
 	}
-	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFailedAgain,
-		Key: ciAgainKey + keyed(key, c.Name) + ":" + times.Text(), Evidence: evidence,
-		Message: firstForm(pattern.DeclaredFact, []any{named, record}), Record: firstForm(pattern.DeclaredFact, []any{record})}
+	f.Message = firstForm(pattern.DeclaredFact, []any{form(slot.NewCheckName(pick.Name))})
+	f.Record = firstForm(pattern.DeclaredFact, []any{form("")})
 	return []steer.Finding{trailFinding(f, pt)}
+}
+
+// subagentRanGh reports a gh call by a subagent after seq. Its calls are not
+// in the session's transcript, so it may have read a run's log unseen.
+func (t Trail) subagentRanGh(run *store.Run, seq int64) bool {
+	return slices.ContainsFunc(run.Declarations, func(d store.Declaration) bool {
+		return d.Seq > seq && d.AgentID != nil && d.Shape.Program != nil && *d.Shape.Program == "gh"
+	})
 }
 
 // CIBoundary is the note before b, a push or a pull request, with a CI check
 // failing in its newest read, nil for none. Before a push it also asks for
-// file edits since that read and no log read since it; logRead says the
-// call's own line reads a log. calls is Cited's.
-func CIBoundary(run *store.Run, calls []checktrail.Call, seq map[string]int64, b Boundary, logRead bool, pt Point, key []byte) []steer.Finding {
-	if !b.PullRequest && logRead {
-		return nil
-	}
-	for _, c := range checktrail.State(calls).Checks {
-		if c.State != stateFailing || len(c.Rounds) == 0 {
+// file edits since that read and for no line since it that may have read a
+// run's log, the call's own among them where logRead is set, nor a subagent's
+// gh call.
+func (t Trail) CIBoundary(run *store.Run, b Boundary, logRead bool, pt Point, key []byte) []steer.Finding {
+	for _, c := range checktrail.State(t.calls).Checks {
+		at := t.seq[c.Last.ID]
+		if !c.Red() {
 			continue
 		}
-		at := seq[c.Last.ID]
-		if !b.PullRequest {
-			if _, edits := editsBetween(run, at, math.MaxInt64); c.LogSince || edits == 0 {
+		name, seq := slot.NewCheckName(c.Name), slot.Count(at)
+		f := steer.Finding{Pattern: pattern.SubtaskGate, Evidence: []int64{at}}
+		var form, record any
+		if b.PullRequest {
+			failing := slot.Count(c.Failing)
+			f.Kind, f.Key = "pr", ciPullKey
+			form, record = render.CIPullBinding{Check: name, Seq: seq, Failing: failing}, render.CIPullBinding{Seq: seq, Failing: failing}
+		} else {
+			if _, edits := editsBetween(run, at, math.MaxInt64); logRead || c.LogSince || edits == 0 || t.subagentRanGh(run, at) {
 				continue
 			}
+			f.Kind, f.Key = "push", ciPushKey
+			form, record = render.CIPushBinding{Check: name, Seq: seq}, render.CIPushBinding{Seq: seq}
 		}
-		return []steer.Finding{trailFinding(ciBoundaryFinding(c, at, b.PullRequest, key), pt)}
+		f.Key += keyed(key, c.Name) + ":" + seq.Text()
+		f.Message, f.Record = firstForm(pattern.SubtaskGate, []any{form}), firstForm(pattern.SubtaskGate, []any{record})
+		return []steer.Finding{trailFinding(f, pt)}
 	}
 	return nil
 }
 
-// ciBoundaryFinding is CIBoundary's note on c, read as failing at call seq.
-func ciBoundaryFinding(c checktrail.Check, seq int64, pull bool, key []byte) steer.Finding {
-	name, at := slot.CheckName(c.Name), slot.Count(seq)
-	kind, once := steer.Kind("push"), ciPushKey
-	var named, record any = render.CIPushBinding{Check: name, Seq: at}, render.CIPushUnnamedBinding{Seq: at}
-	if pull {
-		failing := slot.Count(c.Rounds[len(c.Rounds)-1].Failing)
-		kind, once = "pr", ciPullKey
-		named, record = render.CIPullBinding{Check: name, Seq: at, Failing: failing},
-			render.CIPullUnnamedBinding{Seq: at, Failing: failing}
+// OpenCI is the CI checks failing in their newest read: each one's name, once,
+// and the number of the call that read it.
+func (t Trail) OpenCI() (names []string, seqs []int64) {
+	for _, c := range checktrail.State(t.calls).Checks {
+		if c.Red() && !slices.Contains(names, c.Name) {
+			names, seqs = append(names, c.Name), append(seqs, t.seq[c.Last.ID])
+		}
 	}
-	return steer.Finding{Pattern: pattern.SubtaskGate, Kind: kind, Key: once + keyed(key, c.Name) + ":" + at.Text(),
-		Evidence: []int64{seq}, Message: firstForm(pattern.SubtaskGate, []any{named, record}),
-		Record: firstForm(pattern.SubtaskGate, []any{record})}
+	return names, seqs
+}
+
+// unpassed is how many of the failed runs ids, oldest first, stand at its end
+// with no passing run of the same script after any but the last.
+func (t Trail) unpassed(ids []string) int {
+	for i := len(ids) - 2; i >= 0; i-- {
+		if t.PassedSince(ids[i]) {
+			return len(ids) - 1 - i
+		}
+	}
+	return len(ids)
+}
+
+// near is the sentence for the first file with a line that the calls since
+// the oldest of the failed runs ids added, and none took out again, which is
+// part of a line those runs printed: a line's beginning before a run inside
+// one. name gives a path of a call its name in the project.
+func (t Trail) near(ids []string, name func(path string) string) slot.Shortened {
+	var failed []checktrail.Call
+	since := len(t.calls)
+	for i, c := range t.calls {
+		if slices.Contains(ids, c.ID) {
+			failed, since = append(failed, c), min(since, i)
+		}
+	}
+	var inside slot.Shortened
+	for _, f := range checktrail.Added(t.calls[since:], name) {
+		if !EntryFile(f.Name) || slot.Path(f.Name).Validate() != nil {
+			continue
+		}
+		found, ok := checktrail.PartOf(f.Lines, failed, nil)
+		switch sentence := slot.NewShortened(slot.Path(f.Name), found.Kept, found.Whole, found.Head, f.Written); {
+		case !ok:
+		case found.Head:
+			return sentence
+		case inside.Empty():
+			inside = sentence
+		}
+	}
+	return inside
 }
 
 // trailFinding sets what every one of these notes shares.
@@ -273,11 +348,12 @@ func keyed(key []byte, s string) string {
 }
 
 // OpenFailure is a check the run holds as failed with no pass since: a gate,
-// or a project's script, named where the name is proven.
+// or a project's script, named where the name is proven. Call is a script's
+// failed call.
 type OpenFailure struct {
-	Gate, Script, Program string
-	Seq                   int64
-	Exit                  int
+	Gate, Script, Program, Call string
+	Seq                         int64
+	Exit                        int
 }
 
 // OpenFailures is the failed checks the note before a pull request names,
@@ -287,7 +363,7 @@ func OpenFailures(run *store.Run, gates []GateState, seq int64, script func(prog
 	failed, _ := openGates(gates, false)
 	var out []OpenFailure
 	for _, c := range slices.Concat(failed, openScripts(bashRuns(run, seq), script)) {
-		out = append(out, OpenFailure{Gate: string(c.gate), Script: c.script, Program: string(c.program), Seq: c.seq, Exit: c.exit})
+		out = append(out, OpenFailure{Gate: string(c.gate), Script: c.script, Program: string(c.program), Call: c.call, Seq: c.seq, Exit: c.exit})
 	}
 	return out
 }

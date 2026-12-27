@@ -1,7 +1,6 @@
 package checktrail
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -51,7 +50,10 @@ func ids(calls []Call) string {
 	return strings.Join(out, " ")
 }
 
-// counted counts the bytes a scan reads.
+// read is the calls of the transcript at path.
+func read(path string) []Call { return Calls(Tail(path, nil)) }
+
+// counted counts the bytes a read takes.
 type counted struct {
 	r io.ReaderAt
 	n int64
@@ -78,9 +80,9 @@ func TestCheckTrail_Calls(t *testing.T) {
 			map[string]any{"type": "tool_use", "id": "c5", "name": "Task", "input": map[string]any{"file_path": "/p/x", "command": "git push"}}) +
 		record("assistant", false, map[string]any{"type": "tool_result", "tool_use_id": "c4", "content": "not a result"}) +
 		bashLines("c1", "a replayed id", false, "again")
-	got := Read(transcript(t, text), nil)
+	got := read(transcript(t, text))
 	want := []Call{
-		{ID: "c2", Tool: "Edit", File: "/p/api/list.txt", Answered: true, Output: "ok"},
+		{ID: "c2", Tool: "Edit", File: "/p/api/list.txt", Edits: []Edit{{Old: "a", New: "b"}}, Answered: true, Output: "ok"},
 		{ID: "c3", Tool: "NotebookEdit", File: "/p/n.ipynb", Answered: true, Output: "one\ntwo"},
 		{ID: "c6", Tool: "Read", Answered: true, Failed: true, Output: "no such file"},
 		{ID: "c4", Tool: "Bash", Command: "ls"},
@@ -95,7 +97,7 @@ func TestCheckTrail_Calls(t *testing.T) {
 func TestCheckTrail_OutputCap(t *testing.T) {
 	long := "first line\n" + strings.Repeat("0123456789 middle of the output\n", 9000) + "last line"
 	for name, content := range map[string]any{"string": long, "blocks": []map[string]any{{"type": "text", "text": long}}} {
-		calls := Read(transcript(t, use("c1", "Bash", map[string]any{"command": "x"})+answer("c1", false, content)), nil)
+		calls := read(transcript(t, use("c1", "Bash", map[string]any{"command": "x"})+answer("c1", false, content)))
 		if len(calls) != 1 {
 			t.Fatalf("%s: %d calls", name, len(calls))
 		}
@@ -110,9 +112,41 @@ func TestCheckTrail_OutputCap(t *testing.T) {
 		}
 	}
 	command := strings.Repeat("x", maxCommand+1)
-	calls := Read(transcript(t, bashLines("c1", command, false, "")), nil)
+	calls := read(transcript(t, bashLines("c1", command, false, "")))
 	if len(calls) != 1 || calls[0].Command != "" {
 		t.Errorf("a command over the cap is read: %d calls", len(calls))
+	}
+}
+
+// TestCheckTrail_Edits: an Edit's, a MultiEdit's and a Write's input is
+// what the call put in its file, and an input that does not read is none.
+func TestCheckTrail_Edits(t *testing.T) {
+	pair := func(old, written string) map[string]any {
+		return map[string]any{"old_string": old, "new_string": written}
+	}
+	long := strings.Repeat("x", maxText+1)
+	for _, c := range []struct {
+		name, tool string
+		input      map[string]any
+		want       []Edit
+	}{
+		{"an edit", "Edit", pair("a\nb", "c"), []Edit{{Old: "a\nb", New: "c"}}},
+		{"wherever it stands", "Edit", map[string]any{"old_string": "a", "new_string": "", "replace_all": true}, []Edit{{Old: "a", All: true}}},
+		{"of a new file", "Edit", pair("", "all of it\n"), []Edit{{New: "all of it\n", Whole: true}}},
+		{"a write", "Write", map[string]any{"content": "all\nof it\n"}, []Edit{{New: "all\nof it\n", Whole: true}}},
+		{"several edits", "MultiEdit", map[string]any{"edits": []any{pair("a", "b"), pair("c", "d")}}, []Edit{{Old: "a", New: "b"}, {Old: "c", New: "d"}}},
+		{"an edit with no new text", "Edit", map[string]any{"old_string": "a"}, nil},
+		{"a text too long to read", "Edit", pair("a", long), nil},
+		{"a write of no text", "Write", map[string]any{"content": 7}, nil},
+		{"one edit of several that does not read", "MultiEdit", map[string]any{"edits": []any{pair("a", "b"), "c"}}, nil},
+		{"edits that are no list", "MultiEdit", map[string]any{"edits": pair("a", "b")}, nil},
+		{"another tool's texts", "Read", pair("a", "b"), nil},
+	} {
+		c.input["file_path"] = "/p/f.txt"
+		calls := read(transcript(t, use("c1", c.tool, c.input)))
+		if len(calls) != 1 || calls[0].File != "/p/f.txt" || !reflect.DeepEqual(calls[0].Edits, c.want) {
+			t.Errorf("%s: %+v, want edits %+v", c.name, calls, c.want)
+		}
 	}
 }
 
@@ -139,35 +173,23 @@ func TestCheckTrail_Torn(t *testing.T) {
 		{"a torn record and nothing else", half, ""},
 		{"a list that is JSON and no record", `["tool_use"]` + "\n" + good, "c1"},
 	} {
-		if got := ids(Read(transcript(t, c.text), nil)); got != c.want {
+		if got := ids(read(transcript(t, c.text))); got != c.want {
 			t.Errorf("%s: calls %q, want %q", c.name, got, c.want)
 		}
 	}
-	if got := Read(filepath.Join(t.TempDir(), "none.jsonl"), nil); got != nil {
-		t.Errorf("a missing file: %+v", got)
+	if got := Tail(filepath.Join(t.TempDir(), "none.jsonl"), nil); got != nil {
+		t.Errorf("a missing file: %q", got)
 	}
-	if got := Read(t.TempDir(), nil); got != nil {
-		t.Errorf("a directory: %+v", got)
+	if got := Tail(t.TempDir(), nil); got != nil {
+		t.Errorf("a directory: %q", got)
 	}
-	if got := scan(strings.NewReader(good), int64(len(good))+10, firstBlock, nil); got != nil {
-		t.Errorf("a file that shrank: %+v", got)
-	}
-}
-
-func TestCheckTrail_StopsWhenAnswered(t *testing.T) {
-	var text strings.Builder
-	for i := range 400 {
-		text.WriteString(bashLines(fmt.Sprintf("c%d", i), "ls", i == 397, strings.Repeat("y", 4000)))
-	}
-	r := &counted{r: strings.NewReader(text.String())}
-	got := scan(r, int64(text.Len()), firstBlock, func(c Call) bool { return c.Failed })
-	if ids(got) != "c397 c398 c399" || r.n != firstBlock {
-		t.Errorf("calls %q after %d bytes, want c397 c398 c399 after one block of %d", ids(got), r.n, firstBlock)
+	if got := tailOf(strings.NewReader(good), int64(len(good))+10, nil); got != nil {
+		t.Errorf("a file that shrank: %q", got)
 	}
 }
 
 // TestCheckTrail_Bound: a 6 MiB transcript is answered from its last
-// TailBytes alone.
+// tailBytes alone, in one read.
 func TestCheckTrail_Bound(t *testing.T) {
 	var text strings.Builder
 	n := 0
@@ -175,9 +197,9 @@ func TestCheckTrail_Bound(t *testing.T) {
 		text.WriteString(bashLines(fmt.Sprintf("c%d", n), "ls", false, strings.Repeat("z", 10<<10)))
 	}
 	r := &counted{r: strings.NewReader(text.String())}
-	calls := scan(r, int64(text.Len()), firstBlock, nil)
-	if r.n != TailBytes+1 {
-		t.Errorf("read %d bytes of %d, want %d", r.n, text.Len(), TailBytes+1)
+	calls := Calls(tailOf(r, int64(text.Len()), nil))
+	if r.n != tailBytes+1 {
+		t.Errorf("read %d bytes of %d, want %d", r.n, text.Len(), tailBytes+1)
 	}
 	if len(calls) < 350 || len(calls) > 410 || calls[len(calls)-1].ID != fmt.Sprintf("c%d", n-1) {
 		t.Fatalf("%d of %d calls, last %+.20v", len(calls), n, calls[len(calls)-1].ID)
@@ -187,8 +209,40 @@ func TestCheckTrail_Bound(t *testing.T) {
 			t.Fatalf("call %s: answered %v, %d bytes", c.ID, c.Answered, len(c.Output))
 		}
 	}
-	if got := Read(transcript(t, text.String()), nil); len(got) != len(calls) {
-		t.Errorf("Read gave %d calls, the scan %d", len(got), len(calls))
+	if got := read(transcript(t, text.String())); len(got) != len(calls) {
+		t.Errorf("the file gave %d calls, the reader %d", len(got), len(calls))
+	}
+}
+
+// TestCheckTrail_TailHolds: a tail looked through for a word is given where
+// it holds the word, across two blocks too, and not where it does not or the
+// word lies before the tail; the look reads the tail once and no more.
+func TestCheckTrail_TailHolds(t *testing.T) {
+	word := []byte("gh pr checks")
+	pad := func(n int) string { return strings.Repeat("y", n-1) + "\n" }
+	for _, c := range []struct {
+		name, text string
+		held       bool
+	}{
+		{"in the last block", pad(3*lookBlock) + "gh pr checks 12\n", true},
+		{"across two blocks", pad(lookBlock+len(word)-5) + "gh pr checks 12\n" + pad(lookBlock), true},
+		{"at the tail's first byte", pad(100) + "gh pr checks\n" + pad(tailBytes-13), true},
+		{"not there", pad(3 * lookBlock), false},
+		{"a part of it at the end", pad(lookBlock) + "gh pr che", false},
+		{"before the tail", "gh pr checks 12\n" + pad(tailBytes+100), false},
+		{"an empty file", "", false},
+	} {
+		r := &counted{r: strings.NewReader(c.text)}
+		got := tailOf(r, int64(len(c.text)), word)
+		if (got != nil) != c.held {
+			t.Errorf("%s: a tail of %d bytes, want one %t", c.name, len(got), c.held)
+		}
+		if want := min(int64(len(c.text)), tailBytes+1); !c.held && r.n != want {
+			t.Errorf("%s: read %d bytes for the look, want %d", c.name, r.n, want)
+		}
+	}
+	if got := tailOf(strings.NewReader("abc"), 100, word); got != nil {
+		t.Errorf("a file that shrank: %q", got)
 	}
 }
 
@@ -198,28 +252,16 @@ func TestCheckTrail_Cut(t *testing.T) {
 	first := use("c1", "Read", nil)
 	last := use("c2", "Read", nil)
 	pad := func(n int) string { return strings.Repeat(" ", n-1) + "\n" }
-	at := pad(100) + first + pad(TailBytes-len(first)-len(last)) + last
-	if got := ids(Read(transcript(t, at), nil)); got != "c1 c2" {
+	at := pad(100) + first + pad(tailBytes-len(first)-len(last)) + last
+	if got := ids(read(transcript(t, at))); got != "c1 c2" {
 		t.Errorf("a line beginning at the tail's start: %q", got)
 	}
-	cut := pad(100) + first + pad(TailBytes-len(first)-len(last)+1) + last
-	if got := ids(Read(transcript(t, cut), nil)); got != "c2" {
+	cut := pad(100) + first + pad(tailBytes-len(first)-len(last)+1) + last
+	if got := ids(read(transcript(t, cut))); got != "c2" {
 		t.Errorf("a line the tail cuts: %q", got)
 	}
-	huge := first + bashLines("c3", "ls", false, strings.Repeat("h", TailBytes))
-	if got := Read(transcript(t, huge), nil); got != nil {
+	huge := first + bashLines("c3", "ls", false, strings.Repeat("h", tailBytes))
+	if got := read(transcript(t, huge)); len(got) != 0 {
 		t.Errorf("a line longer than the tail: %d calls", len(got))
-	}
-}
-
-// TestCheckTrail_LongLines: a line longer than a block is whole.
-func TestCheckTrail_LongLines(t *testing.T) {
-	text := bashLines("c1", "ls", false, strings.Repeat("w", 3*firstBlock)) + bashLines("c2", "ls", false, "short")
-	want := scan(strings.NewReader(text), int64(len(text)), 1<<22, nil)
-	for _, block := range []int64{1, 7, 4096, firstBlock} {
-		got := scan(bytes.NewReader([]byte(text)), int64(len(text)), block, nil)
-		if ids(got) != "c1 c2" || !reflect.DeepEqual(got, want) {
-			t.Errorf("blocks from %d: %q", block, ids(got))
-		}
 	}
 }

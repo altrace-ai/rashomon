@@ -23,8 +23,8 @@ type FailedLoopBinding struct {
 	First  slot.Count    `slot:"first"`
 	Paths  slot.PathList `slot:"paths"`
 	Last   slot.Count    `slot:"last"`
-	// Near is set where an edited file holds a shortened copy of a printed
-	// line. A record form leaves it empty.
+	// Near is set where a line added to a file since is a shortened copy of
+	// a printed line. A record form leaves it empty.
 	Near slot.Shortened `slot:"near"`
 }
 

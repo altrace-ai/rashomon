@@ -25,8 +25,12 @@ func TestCheckTrail_Rows(t *testing.T) {
 		{"api-compat", "fail", "https://x/1"}, {"unit tests (3.12)", "pass", "https://x/2"}, {"e2e", "pending", "https://x/3"},
 		{"docs", "skipping", ""}, {"old", "cancel", ""},
 	}
-	if got := rows(out); !slices.Equal(got, want) {
+	if got := rows(out, true); !slices.Equal(got, want) {
 		t.Errorf("rows = %q\nwant %q", got, want)
+	}
+	// Beside another program's output, only a row with a job's URL is one.
+	if got := rows(out, false); !slices.Equal(got, want[:3]) {
+		t.Errorf("rows beside another program = %q\nwant %q", got, want[:3])
 	}
 }
 
@@ -59,23 +63,27 @@ func exited(id, command string, code int, output string) Call {
 	return c
 }
 
-func table(state, url string) string { return "api-compat\t" + state + "\t1m\t" + url + "\t" }
+// table is gh's row for api-compat in state, its job at url of the
+// repository o/r; a url of "" is a row with no URL.
+func table(state, url string) string {
+	if url != "" {
+		url = "https://github.com/o/r/actions/runs/" + url
+	}
+	return "api-compat\t" + state + "\t1m\t" + url + "\t"
+}
 
 // red is a read of api-compat failing at job url.
 func red(id, url string) Call { return exited(id, "gh pr checks 12", 1, table("fail", url)) }
 
 func pushAt(id string) Call { return ran(id, "git push -q origin HEAD", "") }
 
-// summary is a CI state in one line: each check's rounds, and the pushes.
+// summary is a CI state in one line: each check's rounds, and the log reads.
 func summary(ci CI) string {
 	var out []string
 	for _, c := range ci.Checks {
 		s := fmt.Sprintf("%s %s@%s", c.Name, c.State, c.Last.ID)
 		for _, r := range c.Rounds {
 			s += " [" + r.First.ID
-			if r.Last != r.First {
-				s += ".." + r.Last.ID
-			}
 			if r.Push.ID != "" {
 				s += " push=" + r.Push.ID
 			}
@@ -85,9 +93,6 @@ func summary(ci CI) string {
 			s += "]"
 		}
 		out = append(out, s)
-	}
-	for _, p := range ci.Pushes {
-		out = append(out, "p="+p.ID)
 	}
 	for _, l := range ci.Logs {
 		out = append(out, fmt.Sprintf("log=%s,%v", l.ID, l.WhileRed))
@@ -104,84 +109,106 @@ func TestCheckTrail_State(t *testing.T) {
 		{"a first red", []Call{red("c1", "u1")}, "api-compat fail@c1 [c1]"},
 		{"red again after a push, no log read",
 			[]Call{red("c1", "u1"), pushAt("c2"), red("c3", "u2")},
-			"api-compat fail@c3 [c1] [c3 push=c2]; p=c2"},
+			"api-compat fail@c3 [c1] [c3 push=c2]"},
 		{"and with the log read between",
 			[]Call{red("c1", "u1"), ran("c2", "gh run view 1 --log-failed", "job\tstep\tx"), pushAt("c3"), red("c4", "u2")},
-			"api-compat fail@c4 [c1] [c4 push=c3 logged]; p=c3; log=c2,true"},
+			"api-compat fail@c4 [c1] [c4 push=c3 logged]; log=c2,true"},
 		{"a log read before the first red is not between",
 			[]Call{ran("c0", "gh run view 1 --log", "x"), red("c1", "u1"), pushAt("c2"), red("c3", "u2")},
-			"api-compat fail@c3 [c1] [c3 push=c2]; p=c2; log=c0,false"},
-		{"the same run read twice", []Call{red("c1", "u1"), red("c2", "u1")}, "api-compat fail@c2 [c1..c2]"},
+			"api-compat fail@c3 [c1] [c3 push=c2]; log=c0,false"},
+		{"the same run read twice", []Call{red("c1", "u1"), red("c2", "u1")}, "api-compat fail@c2 [c1]"},
 		{"the same run read again after a push",
 			[]Call{red("c1", "u1"), pushAt("c2"), red("c3", "u1")},
-			"api-compat fail@c3 [c1..c3]; p=c2"},
+			"api-compat fail@c3 [c1]"},
 		{"then the new run",
 			[]Call{red("c1", "u1"), pushAt("c2"), red("c3", "u1"), red("c4", "u2")},
-			"api-compat fail@c4 [c1..c3] [c4 push=c2]; p=c2"},
+			"api-compat fail@c4 [c1] [c4 push=c2]"},
 		{"another job with no push is the same round",
-			[]Call{red("c1", "u1"), red("c2", "u2")}, "api-compat fail@c2 [c1..c2]"},
+			[]Call{red("c1", "u1"), red("c2", "u2")}, "api-compat fail@c2 [c1]"},
 		{"and is not a new run after a later push",
 			[]Call{red("c1", "u1"), red("c2", "u2"), pushAt("c3"), red("c4", "u2")},
-			"api-compat fail@c4 [c1..c4]; p=c3"},
+			"api-compat fail@c4 [c1]"},
 		{"no URL: the push decides", []Call{red("c1", ""), red("c2", ""), pushAt("c3"), red("c4", "")},
-			"api-compat fail@c4 [c1..c2] [c4 push=c3]; p=c3"},
+			"api-compat fail@c4 [c1] [c4 push=c3]"},
 		{"three rounds, the newest push of each gap",
 			[]Call{red("c1", "u1"), pushAt("c2"), pushAt("c3"), red("c4", "u2"), pushAt("c5"), red("c6", "u3")},
-			"api-compat fail@c6 [c1] [c4 push=c3] [c6 push=c5]; p=c2; p=c3; p=c5"},
+			"api-compat fail@c6 [c1] [c4 push=c3] [c6 push=c5]"},
 		{"another job after a new run needs its own push",
 			[]Call{red("c1", "u1"), pushAt("c2"), red("c3", "u2"), red("c4", "u3")},
-			"api-compat fail@c4 [c1] [c3..c4 push=c2]; p=c2"},
+			"api-compat fail@c4 [c1] [c3 push=c2]"},
 		{"a log read counts for its own gap alone",
 			[]Call{red("c1", "u1"), ran("l", "gh run view 1", "x"), pushAt("c2"), red("c3", "u2"), pushAt("c4"), red("c5", "u3")},
-			"api-compat fail@c5 [c1] [c3 push=c2 logged] [c5 push=c4]; p=c2; p=c4; log=l,true"},
+			"api-compat fail@c5 [c1] [c3 push=c2 logged] [c5 push=c4]; log=l,true"},
 		{"a log read while nothing was red",
-			[]Call{exited("c1", "gh pr checks", 8, table("pending", "u1")), ran("c2", "gh run view 1", "x"), red("c3", "u1")},
+			[]Call{exited("c1", "gh pr checks 12", 8, table("pending", "u1")), ran("c2", "gh run view 1", "x"), red("c3", "u1")},
 			"api-compat fail@c3 [c3]; log=c2,false"},
-		{"a pass clears", []Call{red("c1", "u1"), pushAt("c2"), ran("c3", "gh pr checks", table("pass", "u2"))},
-			"api-compat pass@c3; p=c2"},
+		{"a pass clears", []Call{red("c1", "u1"), pushAt("c2"), ran("c3", "gh pr checks 12", table("pass", "u2"))},
+			"api-compat pass@c3"},
 		{"and a red after it is a first one",
-			[]Call{red("c1", "u1"), ran("c2", "gh pr checks", table("pass", "u2")), pushAt("c3"), red("c4", "u3")},
-			"api-compat fail@c4 [c4]; p=c3"},
+			[]Call{red("c1", "u1"), ran("c2", "gh pr checks 12", table("pass", "u2")), pushAt("c3"), red("c4", "u3")},
+			"api-compat fail@c4 [c4]"},
 		{"pending then fail in one run",
-			[]Call{exited("c1", "gh pr checks", 8, table("pending", "u1")), red("c2", "u1")},
+			[]Call{exited("c1", "gh pr checks 12", 8, table("pending", "u1")), red("c2", "u1")},
 			"api-compat fail@c2 [c2]"},
 		{"pending, skipping and cancel clear nothing",
-			[]Call{red("c1", "u1"), pushAt("c2"), exited("c3", "gh pr checks", 8, table("pending", "u2")),
-				ran("c4", "gh pr checks", table("skipping", "")), ran("c5", "gh pr checks", table("cancel", "u2"))},
-			"api-compat cancel@c5 [c1]; p=c2"},
-		{"and are never red", []Call{ran("c1", "gh pr checks", table("skipping", "u")+"\nb\tcancel\t0\tv"),
-			exited("c2", "gh pr checks", 8, table("pending", "u"))}, "api-compat pending@c2; b cancel@c1"},
+			[]Call{red("c1", "u1"), pushAt("c2"), exited("c3", "gh pr checks 12", 8, table("pending", "u2")),
+				ran("c4", "gh pr checks 12", table("skipping", "u2")), ran("c5", "gh pr checks 12", table("cancel", "u2"))},
+			"api-compat cancel@c5 [c1]"},
+		{"and are never red", []Call{ran("c1", "gh pr checks 12", table("skipping", "u")+"\nb\tcancel\t0\tv"),
+			exited("c2", "gh pr checks 12", 8, table("pending", "u"))}, "api-compat pending@c2; b cancel@c1"},
 		{"no checks reported is no read",
-			[]Call{red("c1", "u1"), pushAt("c2"), exited("c3", "gh pr checks", 1, "no checks reported on the 'x' branch")},
-			"api-compat fail@c1 [c1]; p=c2"},
+			[]Call{red("c1", "u1"), pushAt("c2"), exited("c3", "gh pr checks 12", 1, "no checks reported on the 'x' branch")},
+			"api-compat fail@c1 [c1]"},
 		{"rows another command printed", []Call{ran("c1", "cat rows.tsv", table("fail", "u"))}, ""},
 		{"a push and a read in one line",
 			[]Call{red("c1", "u1"), exited("c2", "git push -q origin HEAD && gh pr checks 12", 1, table("fail", "u2"))},
-			"api-compat fail@c2 [c1] [c2 push=c2]; p=c2"},
+			"api-compat fail@c2 [c1] [c2 push=c2]"},
 		{"a read and then a push in one line",
 			[]Call{red("c1", "u1"), ran("c2", "gh pr checks 12; git push", table("fail", "u2"))},
-			"api-compat fail@c2 [c1..c2]; p=c2"},
+			"api-compat fail@c2 [c1]"},
 		{"a failed push", []Call{red("c1", "u1"), exited("c2", "git push", 1, "denied"), red("c3", "u2")},
-			"api-compat fail@c3 [c1..c3]"},
+			"api-compat fail@c3 [c1]"},
 		{"a failed push before a read in one line",
-			[]Call{exited("c1", "git push && gh pr checks", 1, "error: failed to push some refs")}, ""},
-		{"a rejected push a pipe hid", []Call{ran("c1", "git push 2>&1 | tail -3", " ! [rejected] a -> a")}, ""},
+			[]Call{red("c0", "u1"), exited("c1", "git push && gh pr checks", 1, "error: failed to push some refs"), red("c2", "u2")},
+			"api-compat fail@c2 [c0]"},
+		{"a rejected push a pipe hid",
+			[]Call{red("c0", "u1"), ran("c1", "git push 2>&1 | tail -3", " ! [rejected] a -> a"), red("c2", "u2")}, "api-compat fail@c2 [c0]"},
 		{"a failed push with a read after it, rejected",
-			[]Call{exited("c1", "git push; gh pr checks", 1, "error: failed to push some refs\n"+table("fail", "u"))},
-			"api-compat fail@c1 [c1]"},
+			[]Call{red("c0", "u1"), exited("c1", "git push; gh pr checks 12", 1, "error: failed to push some refs\n"+table("fail", "u2"))},
+			"api-compat fail@c1 [c0]"},
 		{"a read before a failed push",
-			[]Call{exited("c1", "gh pr checks; git push", 1, table("fail", "u"))}, "api-compat fail@c1 [c1]"},
-		{"a dry run", []Call{ran("c1", "git push --dry-run", "")}, ""},
+			[]Call{exited("c1", "gh pr checks 12; git push", 1, table("fail", "u1")), red("c2", "u2")}, "api-compat fail@c2 [c1]"},
+		{"a push and a read of rows with no URL",
+			[]Call{exited("c1", "git push && gh pr checks 12", 1, table("fail", ""))}, "api-compat fail@c1 [c1]"},
+		{"a log read, a push and a read in one line",
+			[]Call{red("c1", "u1"), exited("c2", "gh run view 1 --log; git push; gh pr checks 12", 1, "x\n"+table("fail", "u2"))},
+			"api-compat fail@c2 [c1] [c2 push=c2 logged]; log=c2,true"},
+		{"a dry run", []Call{red("c0", "u1"), ran("c1", "git push --dry-run", ""), red("c2", "u2")}, "api-compat fail@c2 [c0]"},
 		{"a log read with nothing printed", []Call{red("c1", "u"), exited("c2", "gh run view 1 --log", 1, "")},
 			"api-compat fail@c1 [c1]"},
 		{"a log read before a pass",
-			[]Call{red("c1", "u"), ran("c2", "gh run view 1", "x"), ran("c3", "gh pr checks", table("pass", "v"))},
+			[]Call{red("c1", "u"), ran("c2", "gh run view 1", "x"), ran("c3", "gh pr checks 12", table("pass", "v"))},
 			"api-compat pass@c3; log=c2,false"},
 		{"a log read before a pass that a new red followed",
-			[]Call{red("c1", "u"), ran("c2", "gh run view 1", "x"), ran("c3", "gh pr checks", table("pass", "v")), red("c4", "w")},
+			[]Call{red("c1", "u"), ran("c2", "gh run view 1", "x"), ran("c3", "gh pr checks 12", table("pass", "v")), red("c4", "w")},
 			"api-compat fail@c4 [c4]; log=c2,false"},
-		{"a call with no result", []Call{{ID: "c1", Tool: "Bash", Command: "git push"}}, ""},
-		{"not a shell call", []Call{{ID: "c1", Tool: "Task", Command: "git push", Answered: true}}, ""},
+		{"a call with no result", []Call{red("c0", "u1"), {ID: "c1", Tool: "Bash", Command: "git push"}, red("c2", "u2")}, "api-compat fail@c2 [c0]"},
+		{"not a shell call",
+			[]Call{red("c0", "u1"), {ID: "c1", Tool: "Task", Command: "git push", Answered: true}, red("c2", "u2")}, "api-compat fail@c2 [c0]"},
+		{"a row with no URL beside another program's output",
+			[]Call{ran("c1", "gh pr checks 12; cat notes.txt", "notes\tfail\t1s\t\n"+table("pass", "u1"))}, "api-compat pass@c1"},
+		{"a pass on another pull request clears nothing",
+			[]Call{red("c1", "u1"), ran("c2", "gh pr checks 13", table("pass", "u2"))}, "api-compat fail@c1 [c1]; api-compat pass@c2"},
+		{"nor one in another repository",
+			[]Call{red("c1", "u1"), ran("c2", "gh pr checks 12 -R o/other", "api-compat\tpass\t1m\thttps://github.com/o/other/actions/runs/9\t")},
+			"api-compat fail@c1 [c1]; api-compat pass@c2"},
+		{"a pass of the branch's own pull request clears the one named, which may be it",
+			[]Call{red("c1", "u1"), ran("c2", "gh pr checks", table("pass", "u2"))}, "api-compat pass@c1; api-compat pass@c2"},
+		{"and a pass of a named one clears the branch's own",
+			[]Call{exited("c1", "gh pr checks", 1, table("fail", "u1")), ran("c2", "gh pr checks 12 --watch", table("pass", "u2"))},
+			"api-compat pass@c1; api-compat pass@c2"},
+		{"a work tree rewritten is neither a push nor a read", []Call{red("c0", "u1"), ran("c1", "git checkout -- .", ""), red("c2", "u2")},
+			"api-compat fail@c2 [c0]"},
 	} {
 		if got := summary(State(c.calls)); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
@@ -189,8 +216,9 @@ func TestCheckTrail_State(t *testing.T) {
 	}
 }
 
-// TestCheckTrail_LogSince: a name knows whether a log was read after its
-// newest read, in the line's order.
+// TestCheckTrail_LogSince: a check knows whether a line after its newest read
+// may have read a log, in whatever form the line runs gh: a note says no log
+// was read only where none could have been.
 func TestCheckTrail_LogSince(t *testing.T) {
 	log := ran("l", "gh run view 1 --log", "x")
 	for _, c := range []struct {
@@ -201,26 +229,37 @@ func TestCheckTrail_LogSince(t *testing.T) {
 		{"none", []Call{red("c1", "u")}, false},
 		{"after the read", []Call{red("c1", "u"), log}, true},
 		{"before the newest read", []Call{red("c1", "u"), log, red("c2", "u")}, false},
-		{"later in the read's line", []Call{ran("c1", "gh pr checks; gh run view 1", table("fail", "u"))}, true},
-		{"earlier in it", []Call{ran("c1", "gh run view 1; gh pr checks", table("fail", "u"))}, false},
+		{"later in the read's line", []Call{ran("c1", "gh pr checks; gh run view 1", table("fail", ""))}, true},
+		{"earlier in it, where the line may hold another", []Call{ran("c1", "gh run view 1; gh pr checks", table("fail", ""))}, true},
+		{"through xargs", []Call{red("c1", "u"), ran("c2", "gh run list -q . | xargs -I{} gh run view {} --log-failed", "x")}, true},
+		{"in a shell's line", []Call{red("c1", "u"), ran("c2", "bash -c 'gh run view 1 --log'", "x")}, true},
+		{"with gh's flags between its words", []Call{red("c1", "u"), ran("c2", "gh run -R o/r view 1", "x")}, true},
+		{"that printed nothing", []Call{red("c1", "u"), exited("c2", "gh run view 1 --log", 1, "")}, true},
+		{"another gh command", []Call{red("c1", "u"), ran("c2", "gh run list", "x")}, false},
 	} {
 		if got := State(c.calls).Checks[0].LogSince; got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
+	// Between two runs it is the same: the unread form needs no such line.
+	between := State([]Call{red("c1", "u1"), ran("c2", "echo 1 | xargs gh run view", ""), pushAt("c3"), red("c4", "u2")})
+	if r := between.Checks[0].Rounds; len(r) != 2 || !r[1].Logged {
+		t.Errorf("a log read through xargs between two runs: %s", summary(between))
+	}
 }
 
 func TestCheckTrail_Counts(t *testing.T) {
-	two := "api-compat\tfail\t1m\tu1\nlint\tfail\t1m\tu2\nunit\tpass\t1m\tu3"
-	ci := State([]Call{ran("c1", "ls", ""), exited("c2", "gh pr checks", 1, two), exited("c3", "gh pr checks | grep api", 1, table("fail", "u1"))})
+	const job = "\t1m\thttps://github.com/o/r/actions/runs/"
+	two := "api-compat\tfail" + job + "1\nlint\tfail" + job + "2\nunit\tpass" + job + "3"
+	ci := State([]Call{ran("c1", "ls", ""), exited("c2", "gh pr checks", 1, two), exited("c3", "gh pr checks | grep api", 1, table("fail", "1"))})
 	if len(ci.Checks) != 3 {
 		t.Fatalf("checks: %s", summary(ci))
 	}
 	api, lint, unit := ci.Checks[0], ci.Checks[1], ci.Checks[2]
-	if !api.Red() || api.Rounds[0].Failing != 1 || api.Last != (Mark{ID: "c3", At: 2}) || api.Rounds[0].First != (Mark{ID: "c2", At: 1}) {
+	if !api.Red() || api.Failing != 1 || api.Last != (Mark{ID: "c3", At: 2}) || api.Rounds[0].First != (Mark{ID: "c2", At: 1}) {
 		t.Errorf("api-compat: %+v", api)
 	}
-	if !lint.Red() || lint.Rounds[0].Failing != 2 || unit.Red() {
+	if !lint.Red() || lint.Failing != 2 || unit.Red() {
 		t.Errorf("lint %+v, unit %+v", lint, unit)
 	}
 	var many strings.Builder

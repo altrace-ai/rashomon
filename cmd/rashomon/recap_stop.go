@@ -189,11 +189,16 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 		notice, marker = coverageNotice(st, run, p.SessionID, &v.Snap)
 	}
 	shown, doneShown := recap.StopShown(st.Root(), p.SessionID)
-	return stopTurn{view: v, notes: notes, impact: impact, shown: shown, doneShown: doneShown,
+	t := stopTurn{view: v, notes: notes, impact: impact, shown: shown, doneShown: doneShown,
 		stops: event == install.EventStop, summary: summaryOn(st.Root(), key), speaks: event == install.EventStop || pending,
 		notice: notice, marker: marker, stands: stands, owed: owedNote(v, in.Inferred),
-		open: openAtStop(st, run, v.Snap.Gates, seq, key, p.Harness.TranscriptPath),
-		sp:   sp, key: key, named: in.Inferred != nil && in.Inferred.Declared}, nil
+		sp: sp, key: key, named: in.Inferred != nil && in.Inferred.Declared}
+	if t.summary {
+		// With the summary off the line names no open check, so the
+		// transcript is not read for one.
+		t.open = openAtStop(st, run, v.Snap.Gates, seq, key, p.Harness.TranscriptPath)
+	}
+	return t, nil
 }
 
 // coverageNotice is the Stop's coverage notice and the marker that says it

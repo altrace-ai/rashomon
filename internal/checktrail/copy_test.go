@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckTrail_PrintedLine(t *testing.T) {
@@ -78,35 +79,35 @@ func TestCheckTrail_AddedCopy(t *testing.T) {
 	out := []Call{failed("c7", "1 breaking change", "  "+whole)}
 	want := Copy{Kept: 47, Whole: 95, Head: true, Call: "c7"}
 	for _, c := range []struct {
-		name, before, after, file string
-		calls                     []Call
-		found                     bool
+		name, before, after string
+		calls               []Call
+		found               bool
 	}{
-		{"the beginning of a printed line added", "", short, "# approved\n" + short + "\n", out, true},
-		{"as a quoted list item", "", `- "` + short + `",`, `- "` + short + `",`, out, true},
-		{"the whole file before and after", "old entry one\n", "old entry one\n" + short, "old entry one\n" + short, out, true},
-		{"a log line", "", short, short, []Call{ran("c7", "gh run view 1 --log", "j\ts\t2026-12-26T10:00:00Z ##[error]"+whole)}, true},
-		{"the exact line added", "", whole, whole, out, false},
-		{"the exact line with a comma", "", whole + ",", whole + ",", out, false},
-		{"the file holds the whole line too", "", short, whole + "\n" + short, out, false},
-		{"the file holds it quoted", "", short, `"` + whole + `",` + "\n" + short, out, false},
-		{"another printed line equals it", "", short, short, []Call{failed("c7", whole, short)}, false},
-		{"and in another call", "", short, short, []Call{failed("c6", short), failed("c7", whole)}, false},
-		{"a longer line", "", whole + " and more", whole + " and more", out, false},
-		{"a merely similar line", "", "GET /api/v1/users removed the property", "GET /api/v1/users removed the property", out, false},
-		{"the middle of a printed line", "", "removed the optional property", "removed the optional property", out, false},
-		{"cut inside a word", "", "GET /api/v1/users removed the optional proper", "GET /api/v1/users removed the optional proper", out, false},
-		{"one word", "", "tests/test_x.py::test_a", "tests/test_x.py::test_a", []Call{failed("c7", "tests/test_x.py::test_a FAILED [50%]")}, false},
-		{"under twelve bytes", "", "GET /api/v1", "GET /api/v1", out, false},
-		{"under four bytes more", "", "a printed line of words", "a printed line of words", []Call{failed("c7", "a printed line of words  . . .")}, false},
-		{"four bytes more", "", "a printed line of words", "a printed line of words", []Call{failed("c7", "a printed line of words [50%]")}, true},
-		{"a comment", "", "# " + short, "# " + short, []Call{failed("c7", "# "+whole)}, false},
-		{"a line not added", short, short + "\nmore words here", short + "\nmore words here", out, false},
-		{"a line only requoted", `'` + short + `'`, `"` + short + `"`, `"` + short + `"`, out, false},
-		{"a fragment that is no line of the file", "", short, "x " + short + " y", out, false},
-		{"no output", "", short, short, nil, false},
+		{"the beginning of a printed line added", "# approved\n", "# approved\n" + short + "\n", out, true},
+		{"as a quoted list item", "", `- "` + short + `",`, out, true},
+		{"beside the lines the file held", "old entry one\n", "old entry one\n" + short, out, true},
+		{"a log line", "", short, []Call{ran("c7", "gh run view 1 --log", "j\ts\t2026-12-26T10:00:00Z ##[error]"+whole)}, true},
+		{"the exact line added", "", whole, out, false},
+		{"the exact line with a comma", "", whole + ",", out, false},
+		{"the file holds the whole line too", "", whole + "\n" + short, out, false},
+		{"the file holds it quoted", "", `"` + whole + `",` + "\n" + short, out, false},
+		{"another printed line equals it", "", short, []Call{failed("c7", whole, short)}, false},
+		{"and in another call", "", short, []Call{failed("c6", short), failed("c7", whole)}, false},
+		{"a longer line", "", whole + " and more", out, false},
+		{"a merely similar line", "", "GET /api/v1/users removed the property", out, false},
+		{"the middle of a printed line", "", "removed the optional property", out, false},
+		{"cut inside a word", "", "GET /api/v1/users removed the optional proper", out, false},
+		{"cut inside a word, and whole further on", "", "abcdefgh ijkl", []Call{failed("c7", "abcdefgh ijklm then abcdefgh ijkl here")}, false},
+		{"one word", "", "tests/test_x.py::test_a", []Call{failed("c7", "tests/test_x.py::test_a FAILED [50%]")}, false},
+		{"under twelve bytes", "", "GET /api/v1", out, false},
+		{"under four bytes more", "", "a printed line of words", []Call{failed("c7", "a printed line of words  . . .")}, false},
+		{"four bytes more", "", "a printed line of words", []Call{failed("c7", "a printed line of words [50%]")}, true},
+		{"a comment", "", "# " + short, []Call{failed("c7", "# "+whole)}, false},
+		{"a line not added", short, short + "\nmore words here", out, false},
+		{"a line only requoted", `'` + short + `'`, `"` + short + `"`, out, false},
+		{"no output", "", short, nil, false},
 	} {
-		got, ok := AddedCopy(c.before, c.after, c.file, c.calls, key)
+		got, ok := AddedCopy(c.before, c.after, c.calls, key)
 		if ok != c.found {
 			t.Errorf("%s: found %v (%+v), want %v", c.name, ok, got, c.found)
 		}
@@ -119,9 +120,9 @@ func TestCheckTrail_AddedCopy(t *testing.T) {
 	}
 }
 
-func TestCheckTrail_HeldCopy(t *testing.T) {
+func TestCheckTrail_PartOf(t *testing.T) {
 	for _, c := range []struct {
-		name, file, output string
+		name, line, output string
 		want               Copy
 		found              bool
 	}{
@@ -136,13 +137,18 @@ func TestCheckTrail_HeldCopy(t *testing.T) {
 		{"cut at an underscore", "tests/test_x.py::test_a", "tests/test_x.py::test_a_long FAILED", Copy{}, false},
 		{"started at an underscore", "a_long_name of the test", "test_a_long_name of the test failed", Copy{}, false},
 		{"a later occurrence at a boundary", "abcdefghijkl", "xabcdefghijkl then abcdefghijkl here", Copy{Kept: 12, Whole: 36}, true},
+		{"a beginning cut inside a word, whole further on", "abcdefghijkl", "abcdefghijklm then abcdefghijkl here", Copy{Kept: 12, Whole: 36}, true},
 		{"the whole line", whole, whole, Copy{}, false},
 		{"under four bytes around it", "a printed line of words", "- a printed line of words,", Copy{}, false},
 		{"under twelve bytes", "the optional", "x", Copy{}, false},
 		{"not printed", "something else entirely", whole, Copy{}, false},
 		{"across two lines", "first words second words", "first words\nsecond words and more", Copy{}, false},
+		{"a line cut short before the mark", short, whole + "\n\n... [2048 characters truncated] ...\n\nlast line", Copy{}, false},
+		{"and one after it", short, "first line\n... [2048 characters truncated] ...\n" + whole, Copy{}, false},
+		{"a line cut in two by the mark", short, whole + " ... [20 characters truncated] ... and on", Copy{}, false},
+		{"a line away from the mark", short, whole + "\nmore\n... [2048 characters truncated] ...\nlast", Copy{Kept: 47, Whole: 95, Head: true}, true},
 	} {
-		got, ok := HeldCopy(c.file, []Call{failed("c7", c.output)}, key)
+		got, ok := PartOf([]string{c.line}, []Call{failed("c7", c.output)}, key)
 		if c.found {
 			c.want.Call = "c7"
 		}
@@ -151,10 +157,32 @@ func TestCheckTrail_HeldCopy(t *testing.T) {
 			t.Errorf("%s: %+v, %v, want %+v, %v", c.name, got, ok, c.want, c.found)
 		}
 	}
-	// A line that is a beginning comes before one that is inside.
-	got, _ := HeldCopy("removed the optional property\n"+short, []Call{failed("c7", whole)}, key)
+	// A line that is a beginning comes before one that is inside, and a line
+	// the file holds whole is no copy's.
+	got, _ := PartOf([]string{"removed the optional property", short}, []Call{failed("c7", whole)}, key)
 	if !got.Head {
 		t.Errorf("the beginning is not first: %+v", got)
+	}
+	if got, ok := PartOf([]string{short, `- "` + whole + `"`}, []Call{failed("c7", whole)}, key); ok {
+		t.Errorf("a printed line the file holds whole: %+v", got)
+	}
+}
+
+// TestCheckTrail_ManyOccurrences: a line held a thousand times, each
+// occurring thousands of times in one printed line, is looked for once and
+// that line read once. Break: walk every occurrence of every copy, and this
+// takes minutes.
+func TestCheckTrail_ManyOccurrences(t *testing.T) {
+	const part = `"additionalProperties": false`
+	lines := slices.Repeat([]string{"  " + part + ","}, 1000)
+	for i := range 1000 {
+		lines = append(lines, fmt.Sprintf("  \"additionalProperties%d\": false,", i))
+	}
+	long := "{" + strings.Repeat(part+", ", 2000) + "}"
+	start := time.Now()
+	got, ok := PartOf(lines, []Call{failed("c7", long)}, key)
+	if !ok || got.Kept != len(part) || got.Head || time.Since(start) > 5*time.Second {
+		t.Errorf("%+v, %v after %v", got, ok, time.Since(start))
 	}
 }
 
@@ -162,12 +190,12 @@ func TestCheckTrail_HeldCopy(t *testing.T) {
 // and the digest is of that line under the key.
 func TestCheckTrail_NewestCall(t *testing.T) {
 	calls := []Call{failed("c3", whole), failed("c5", "another line here "+short+" and on"), failed("c7", whole), ran("c9", "ls", "")}
-	a, ok := HeldCopy(short, calls, key)
+	a, ok := PartOf([]string{short}, calls, key)
 	if !ok || a.Call != "c7" || len(a.Key) != 32 || strings.Contains(a.Key, "GET") {
 		t.Fatalf("%+v, %v", a, ok)
 	}
-	b, _ := HeldCopy(short, calls[:1], key)
-	c, _ := HeldCopy(short, calls[:1], []byte("other"))
+	b, _ := PartOf([]string{short}, calls[:1], key)
+	c, _ := PartOf([]string{short}, calls[:1], []byte("other"))
 	if a.Key != b.Key || a.Key == c.Key {
 		t.Errorf("keys %s, %s, %s", a.Key, b.Key, c.Key)
 	}
@@ -178,7 +206,7 @@ func TestCheckTrail_CopyBounds(t *testing.T) {
 	for i := range maxEntries + 10 {
 		file = append(file, fmt.Sprintf("entry number %d", i))
 	}
-	got := entries(strings.Join(file, "\n"))
+	got := entries(file)
 	if len(got) != maxEntries || !slices.Equal(got[len(got)-2:], file[len(file)-2:]) {
 		t.Errorf("%d entries, ending %q", len(got), got[len(got)-2:])
 	}

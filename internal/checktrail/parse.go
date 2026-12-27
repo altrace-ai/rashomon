@@ -3,6 +3,7 @@ package checktrail
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -15,6 +16,7 @@ const (
 	maxCommand = 64 << 10
 	maxFile    = 4 << 10
 	maxOutput  = 128 << 10
+	maxText    = 256 << 10
 	maxBlocks  = 1 << 10
 )
 
@@ -41,6 +43,11 @@ const (
 	inputCommand = iota
 	inputFile
 	inputNotebook
+	inputContent
+	inputEdits
+	inputOld
+	inputNew
+	inputAll
 	inputKeys
 )
 
@@ -54,38 +61,43 @@ func buildKeys() {
 	keySets.record = jsonscan.NewKeySet("type", "isSidechain", "message")
 	keySets.message = jsonscan.NewKeySet("content")
 	keySets.block = jsonscan.NewKeySet("type", "id", "name", "input", "tool_use_id", "is_error", "content")
-	keySets.input = jsonscan.NewKeySet("command", "file_path", "notebook_path")
+	keySets.input = jsonscan.NewKeySet("command", "file_path", "notebook_path", "content", "edits", "old_string", "new_string", "replace_all")
 	keySets.text = jsonscan.NewKeySet("type", "text")
 }
 
-// result is a tool_result met before its call, the scan running backwards.
-type result struct {
-	failed bool
-	output string
+// parser is the state of one read of a tail: the calls met, and each one's
+// place by its id. A call met again (a replayed record) takes the place of
+// the one before it, whose ID is emptied.
+type parser struct {
+	calls []Call
+	at    map[string]int
 }
 
-// scanner is the state of one backward scan. calls is newest first.
-type scanner struct {
-	done    func(Call) bool
-	results map[string]result
-	seen    map[string]bool
-	calls   []Call
-	torn    bool
+// Calls is the tool calls tail holds, oldest first, none for a tail holding a
+// torn record: a line that ends in its line feed and is no JSON, after which
+// nothing in the tail is believed. A last line still being written is passed
+// over, and so is a subagent's record.
+func Calls(tail []byte) []Call {
+	p := parser{at: map[string]int{}}
+	for len(tail) > 0 {
+		line, rest, whole := bytes.Cut(tail, []byte("\n"))
+		if !p.line(line, whole) {
+			return nil
+		}
+		tail = rest
+	}
+	return slices.DeleteFunc(p.calls, func(c Call) bool { return c.ID == "" })
 }
 
-// line reads one record, and false ends the scan. whole says the line ends in
-// its line feed: one that does and is no JSON is a torn record, and the whole
-// tail is then not believed, while a last line still being written is passed
-// over. A subagent's record is passed over.
-func (s *scanner) line(line []byte, whole bool) bool {
+// line reads one record, and false says it is torn.
+func (p *parser) line(line []byte, whole bool) bool {
 	if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"tool_result"`)) {
 		return true
 	}
 	keySets.Do(buildKeys)
 	var rec [recKeys]jsonscan.Span
 	if err := jsonscan.Top(line, keySets.record, rec[:]); err != nil {
-		s.torn = whole && errors.Is(err, jsonscan.ErrInvalid)
-		return !s.torn
+		return !whole || !errors.Is(err, jsonscan.ErrInvalid)
 	}
 	kind := str(line, rec[recType], maxID)
 	if rec[recSidechain].Kind == jsonscan.True || kind != "assistant" && kind != "user" {
@@ -95,63 +107,98 @@ func (s *scanner) line(line []byte, whole bool) bool {
 	if jsonscan.Field(line, rec[recMessage], keySets.message, content[:]) != nil || content[0].Kind != jsonscan.Array {
 		return true
 	}
-	var blocks []jsonscan.Span
+	n := 0
 	_ = jsonscan.Elements(line, content[0], func(sp jsonscan.Span) bool {
-		blocks = append(blocks, sp)
-		return len(blocks) < maxBlocks
+		p.block(line, sp, kind)
+		n++
+		return n < maxBlocks
 	})
-	for i := len(blocks) - 1; i >= 0; i-- {
-		if !s.block(line, blocks[i], kind) {
-			return false
-		}
-	}
 	return true
 }
 
 // block reads one content block: a call is the agent's, and its result stands
-// in a user record.
-func (s *scanner) block(line []byte, sp jsonscan.Span, kind string) bool {
+// in a user record, after it.
+func (p *parser) block(line []byte, sp jsonscan.Span, kind string) {
 	var b [blockKeys]jsonscan.Span
 	if sp.Kind != jsonscan.Object || jsonscan.Field(line, sp, keySets.block, b[:]) != nil {
-		return true
+		return
 	}
 	switch t := str(line, b[blockType], maxID); {
 	case t == "tool_result" && kind == "user":
-		id := str(line, b[blockUseID], maxID)
-		if _, ok := s.results[id]; !ok && id != "" {
-			s.results[id] = result{failed: b[blockError].Kind == jsonscan.True, output: resultText(line, b[blockContent])}
+		if i, ok := p.at[str(line, b[blockUseID], maxID)]; ok {
+			c := &p.calls[i]
+			c.Answered, c.Failed, c.Output = true, b[blockError].Kind == jsonscan.True, resultText(line, b[blockContent])
 		}
 	case t == "tool_use" && kind == "assistant":
-		return s.use(line, b[:])
+		id := str(line, b[blockID], maxID)
+		if id == "" {
+			return
+		}
+		if i, ok := p.at[id]; ok {
+			p.calls[i].ID = ""
+		}
+		p.at[id] = len(p.calls)
+		p.calls = append(p.calls, callOf(line, id, str(line, b[blockName], maxID), b[blockInput]))
 	}
-	return true
 }
 
-// use takes a call, joined to its result, and false says the caller's
-// question is answered.
-func (s *scanner) use(line []byte, b []jsonscan.Span) bool {
-	id := str(line, b[blockID], maxID)
-	if id == "" || s.seen[id] {
-		return true
-	}
-	s.seen[id] = true
-	c := Call{ID: id, Tool: str(line, b[blockName], maxID)}
+// callOf is the call a tool_use block makes, with what its input holds.
+func callOf(line []byte, id, tool string, input jsonscan.Span) Call {
+	c := Call{ID: id, Tool: tool}
 	var in [inputKeys]jsonscan.Span
-	if b[blockInput].Kind == jsonscan.Object && jsonscan.Field(line, b[blockInput], keySets.input, in[:]) == nil {
-		if c.Tool == "Bash" {
-			c.Command = str(line, in[inputCommand], maxCommand)
+	if input.Kind != jsonscan.Object || jsonscan.Field(line, input, keySets.input, in[:]) != nil {
+		return c
+	}
+	if tool == "Bash" {
+		c.Command = str(line, in[inputCommand], maxCommand)
+	}
+	c.File = str(line, in[inputFile], maxFile)
+	if c.File == "" {
+		c.File = str(line, in[inputNotebook], maxFile)
+	}
+	switch tool {
+	case "Write":
+		if text, ok := text(line, in[inputContent]); ok {
+			c.Edits = []Edit{{New: text, Whole: true}}
 		}
-		c.File = str(line, in[inputFile], maxFile)
-		if c.File == "" {
-			c.File = str(line, in[inputNotebook], maxFile)
+	case "Edit":
+		if e, ok := edit(line, in[:]); ok {
+			c.Edits = []Edit{e}
+		}
+	case "MultiEdit":
+		ok := in[inputEdits].Kind == jsonscan.Array
+		_ = jsonscan.Elements(line, in[inputEdits], func(el jsonscan.Span) bool {
+			var one [inputKeys]jsonscan.Span
+			var e Edit
+			if ok = len(c.Edits) < maxBlocks && el.Kind == jsonscan.Object && jsonscan.Field(line, el, keySets.input, one[:]) == nil; ok {
+				e, ok = edit(line, one[:])
+			}
+			c.Edits = append(c.Edits, e)
+			return ok
+		})
+		if !ok {
+			c.Edits = nil
 		}
 	}
-	if r, ok := s.results[id]; ok {
-		c.Answered, c.Failed, c.Output = true, r.failed, r.output
-		delete(s.results, id)
+	return c
+}
+
+// edit is the replacement an Edit's input, or one of a MultiEdit's, holds.
+// An empty old text writes a new file.
+func edit(line []byte, in []jsonscan.Span) (Edit, bool) {
+	old, ok := text(line, in[inputOld])
+	written, has := text(line, in[inputNew])
+	return Edit{Old: old, New: written, All: in[inputAll].Kind == jsonscan.True, Whole: old == ""}, ok && has
+}
+
+// text is a string value of at most maxText encoded bytes, and whether it is
+// one.
+func text(line []byte, sp jsonscan.Span) (string, bool) {
+	if sp.Kind != jsonscan.String || int(sp.Len)-2 > maxText {
+		return "", false
 	}
-	s.calls = append(s.calls, c)
-	return s.done == nil || !s.done(c)
+	v, err := jsonscan.DecodeString(line, sp)
+	return v, err == nil
 }
 
 // str is a string value of at most max encoded bytes, "" for any other.

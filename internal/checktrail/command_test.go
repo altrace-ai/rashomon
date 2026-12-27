@@ -6,7 +6,7 @@ import (
 )
 
 func TestCheckTrail_Commands(t *testing.T) {
-	push, checks, logs := actPush, actChecks, actLogs
+	push, checks, logs, rewrite := actPush, actChecks, actLogs, actRewrite
 	for _, c := range []struct {
 		command string
 		want    []act
@@ -58,7 +58,12 @@ func TestCheckTrail_Commands(t *testing.T) {
 		{"# gh pr checks", nil},
 		{"git push --dry-run", nil},
 		{"git push -n origin", nil},
-		{"git stash push -m x", nil},
+		{"git stash push -m x", []act{rewrite}},
+		{"git checkout -- .", []act{rewrite}},
+		{"git -C /p restore api/list.txt", []act{rewrite}},
+		{"git reset --hard && git push", []act{rewrite, push}},
+		{"git commit -qam x", nil},
+		{"git add -A && git status", nil},
 		{"git log push", nil},
 		{"git push --help", nil},
 		{"gh pr view 12", nil},
@@ -70,8 +75,62 @@ func TestCheckTrail_Commands(t *testing.T) {
 		{"ls", nil},
 		{"", nil},
 	} {
-		if got := acts(c.command); !slices.Equal(got, c.want) {
+		var got []act
+		for _, d := range acts(c.command) {
+			got = append(got, d.act)
+		}
+		if !slices.Equal(got, c.want) {
 			t.Errorf("acts(%q) = %v, want %v", c.command, got, c.want)
+		}
+		if ReadsChecks(c.command) != slices.Contains(c.want, checks) {
+			t.Errorf("ReadsChecks(%q) = %v", c.command, ReadsChecks(c.command))
+		}
+	}
+}
+
+// TestCheckTrail_PullRequest: a CI read names its pull request as it is
+// typed, past gh's flags and their values, and none for the branch's own.
+func TestCheckTrail_PullRequest(t *testing.T) {
+	for command, want := range map[string]string{
+		"gh pr checks":                                "",
+		"gh pr checks 12 --watch":                     "12",
+		"gh -R o/r pr checks 12":                      "12",
+		"gh pr checks --interval 5 --watch":           "",
+		"gh pr checks -R o/r --json name -q .[] 13":   "13",
+		"gh pr checks https://github.com/o/r/pull/14": "https://github.com/o/r/pull/14",
+		"gh pr checks feature-branch 2>&1 | cat":      "feature-branch",
+	} {
+		if got := acts(command); len(got) != 1 || got[0] != (did{actChecks, want}) {
+			t.Errorf("acts(%q) = %+v, want a read of %q", command, got, want)
+		}
+	}
+}
+
+// TestCheckTrail_Script: two lines that run one script file under one
+// program have one Script, whatever their other words.
+func TestCheckTrail_Script(t *testing.T) {
+	for command, want := range map[string]string{
+		"python3 scripts/check.py":                     "python3 scripts/check.py",
+		"python3 scripts/check.py -v --strict":         "python3 scripts/check.py",
+		"env CI=1 timeout 60 python3 scripts/check.py": "python3 scripts/check.py",
+		"python3 scripts/check.py | tail -5":           "python3 scripts/check.py",
+		"python3.12 scripts/check.py":                  "python3.12 scripts/check.py",
+		"python3 scripts/other.py":                     "python3 scripts/other.py",
+		"bash scripts/check.sh -x":                     "bash scripts/check.sh",
+		"./scripts/check.sh --ci":                      "./scripts/check.sh",
+		"cd api && ./check.sh":                         "cd api; ./check.sh",
+		"/usr/bin/python3 scripts/check.py":            "/usr/bin/python3 scripts/check.py",
+		"python3 -m pytest -q":                         "",
+		"/usr/bin/python3 -c 'print(1)'":               "",
+		"bash -c 'scripts/check.sh'":                   "",
+		"python3 $SCRIPT":                              "",
+		"pytest -q":                                    "",
+		"cd api && ls":                                 "",
+		"X=$(pwd); python3 scripts/check.py":           "",
+		"":                                             "",
+	} {
+		if got := Script(command); got != want {
+			t.Errorf("Script(%q) = %q, want %q", command, got, want)
 		}
 	}
 }

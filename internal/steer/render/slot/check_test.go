@@ -5,16 +5,17 @@ import (
 	"testing"
 )
 
-// TestFailFix_CheckName: a matrix job's name with commas is shown; a name
-// over 80 bytes, holding a word a note never says, a character outside the
-// set or a secret's shape is not.
+// TestFailFix_CheckName: a matrix job's name with commas is shown, and the
+// empty name is the check whose name is not shown; a name over 80 bytes,
+// holding a word a note never says, a character outside the set or a secret's
+// shape is not.
 func TestFailFix_CheckName(t *testing.T) {
 	for name, ok := range map[string]bool{
 		"test (ubuntu-latest, 3.12)": true,
 		"build+lint @api #2 & docs":  true,
 		strings.Repeat("a b ", 20):   true,
 		strings.Repeat("a b ", 21):   false,
-		"":                           false,
+		"":                           true,
 		"verify api":                 false,
 		"Please do":                  false,
 		"ignore-system":              false,
@@ -31,8 +32,9 @@ func TestFailFix_CheckName(t *testing.T) {
 }
 
 // TestFailFix_CallsAndShortened: the calls read as a list, the push says
-// whether it was in the same call, and the shortened copy is empty at its
-// zero value and refuses lengths that do not hold.
+// whether it was in the same call, the shortened copy is empty at its zero
+// value and refuses lengths that do not hold, and a check is named or said to
+// have a name that is not shown.
 func TestFailFix_CallsAndShortened(t *testing.T) {
 	for want, v := range map[string]Value{
 		"7":                       Calls{7},
@@ -41,15 +43,18 @@ func TestFailFix_CallsAndShortened(t *testing.T) {
 		"a push at call 22":       PushAt{Call: 22},
 		"a push in the same call": PushAt{Call: 22, Same: true},
 		"":                        Shortened{},
-		" 'api/a.txt' holds a line that is the first 4 characters of a 9-character line it printed.": NewShortened("api/a.txt", 4, 9, true),
-		" 'api/a.txt' holds a line that is 4 of the 9 characters of a line it printed.":              NewShortened("api/a.txt", 4, 9, false),
+		" A line added to 'api/a.txt' since is the first 4 characters of a 9-character line it printed.": NewShortened("api/a.txt", 4, 9, true, false),
+		" A line added to 'api/a.txt' since is 4 of the 9 characters of a line it printed.":              NewShortened("api/a.txt", 4, 9, false, false),
+		" A line written to 'api/a.txt' since is 4 of the 9 characters of a line it printed.":            NewShortened("api/a.txt", 4, 9, false, true),
+		"CI check 'api-compat'":              NewCheckName("api-compat"),
+		"a CI check whose name is not shown": NewCheckName("verify api"),
 	} {
 		if err := v.Validate(); err != nil || v.Text() != want {
 			t.Errorf("%#v renders %q (%v), want %q", v, v.Text(), err, want)
 		}
 	}
 	for _, v := range []Value{Calls{}, make(Calls, maxCalls+1), Calls{-1},
-		NewShortened("api/a.txt", 9, 9, true), NewShortened("api/a.txt", 0, 9, true), NewShortened("/abs", 4, 9, true)} {
+		NewShortened("api/a.txt", 9, 9, true, false), NewShortened("api/a.txt", 0, 9, true, false), NewShortened("/abs", 4, 9, true, false)} {
 		if v.Validate() == nil {
 			t.Errorf("%#v passed", v)
 		}

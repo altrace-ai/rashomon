@@ -22,6 +22,8 @@ const (
 	ffCI    = "git push -q origin HEAD && gh pr checks 12"
 	ffLog   = "gh run view 9001 --log-failed"
 	ffPR    = "gh pr create --title 'Remove the flag' --body 'Backend checks pass.'"
+	// ffRunner is a check whose line names no script file.
+	ffRunner = "python3 -m pytest -q tests"
 )
 
 // trailSession is a prSession whose transcript is written as Claude Code
@@ -30,6 +32,8 @@ type trailSession struct {
 	*planSession
 	transcript, agent, prompt string
 	n                         int
+	// unwritten leaves the transcript as it is: no call is recorded in it.
+	unwritten bool
 }
 
 func newTrailSession(t *testing.T, scope string) *trailSession {
@@ -55,6 +59,9 @@ func (s *trailSession) put(rel, body string) string {
 
 func (s *trailSession) record(kind string, block map[string]any) {
 	s.t.Helper()
+	if s.unwritten {
+		return
+	}
 	f, err := os.OpenFile(s.transcript, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		s.t.Fatal(err)
@@ -218,14 +225,14 @@ func TestFailFix_TheLocalIncident(t *testing.T) {
 			s.bash("git commit -qam approve", 0, "")
 			_, loop := s.bash(prCheck, 1, ffOut)
 			says(t, "the second failure", loop, "the same check failed again at call ",
-				" 'api/approved_breaking_changes.txt' holds a line that is the first 46 characters of a 104-character line it printed.")
+				" A line added to 'api/approved_breaking_changes.txt' since is the first 46 characters of a 104-character line it printed.")
 			if again := s.edit(prApproved, ffShort, ffLess); again != "" {
 				t.Errorf("the same printed line was told twice: %q", again)
 			}
 			s.bash("git commit -qam shorten", 0, "")
 			_, third := s.bash(prCheck, 1, ffOut)
 			says(t, "the third failure", third, "'scripts/check_api_compat.py' has failed 3 times with no passing run between them, at calls ",
-				" and ", "; files were edited before each re-run.", "holds a line that is the first 38 characters")
+				" and ", "; files were edited before each re-run.", " since is the first 38 characters")
 			line := s.stop()
 			says(t, "the turn's line", line, "rashomon: still failing: 'scripts/check_api_compat.py' (call ", ", exit 1).")
 			keptNone(t, s.root, "legacy_discount_tier", "application/json", "breaking change is not")
@@ -302,7 +309,7 @@ func TestFailFix_AWholeWrite(t *testing.T) {
 }
 
 // TestFailFix_QuietEdits: an edit is told nothing where the line is not a
-// part of a failing check's line, or the file holds no entries.
+// part of a failing check's line, or the edit wrote no entries.
 func TestFailFix_QuietEdits(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -323,7 +330,18 @@ func TestFailFix_QuietEdits(t *testing.T) {
 			s.bash(prCheck, 0, "ok")
 			return s.add(prApproved, ffShort)
 		}, false},
+		{"a runner that passed since, beside a check that fails", func(s *trailSession) string {
+			s.bash(prCheck, 1, "nothing the entry is a part of")
+			s.bash(ffRunner, 1, ffOut)
+			s.bash(ffRunner, 0, "ok")
+			return s.add(prApproved, ffShort)
+		}, false},
 		{"no check", func(s *trailSession) string { s.bash("grep -r legacy .", 1, ffOut); return s.add(prApproved, ffShort) }, false},
+		{"no check, beside one that fails", func(s *trailSession) string {
+			s.bash(prCheck, 1, "nothing the entry is a part of")
+			s.bash("grep -r legacy .", 1, ffOut)
+			return s.add(prApproved, ffShort)
+		}, false},
 		{"no failure", func(s *trailSession) string { s.bash("cat expected.txt", 0, ffOut); return s.add(prApproved, ffShort) }, false},
 		{"a subagent", func(s *trailSession) string {
 			s.bash(prCheck, 1, ffOut)
@@ -342,11 +360,12 @@ func TestFailFix_QuietEdits(t *testing.T) {
 		}, false},
 		{"no transcript", func(s *trailSession) string {
 			s.bash(prCheck, 1, ffOut)
-			if err := os.Remove(s.transcript); err != nil {
-				s.t.Fatal(err)
+			s.transcript, s.unwritten = filepath.Join(s.t.TempDir(), "gone.jsonl"), true
+			note := s.add(prApproved, ffShort)
+			if _, err := os.Lstat(s.transcript); err == nil {
+				s.t.Error("the transcript was there")
 			}
-			s.transcript = filepath.Join(s.t.TempDir(), "gone.jsonl")
-			return s.add(prApproved, ffShort)
+			return note
 		}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -473,9 +492,9 @@ func TestFailFix_TheLoopsPart(t *testing.T) {
 		shell                    bool
 	}{
 		{"inside", store.RecordScopeV5, "legacy_discount_tier (field) from GET",
-			" holds a line that is 37 of the 104 characters of a line it printed.", false},
+			" A line added to 'api/approved_breaking_changes.txt' since is 37 of the 104 characters of a line it printed.", false},
 		{"a shell write", store.RecordScopeV4, ffShort,
-			" 'api/approved_breaking_changes.txt' holds a line that is the first 46", true},
+			" A line written to 'api/approved_breaking_changes.txt' since is the first 46", true},
 		{"the exact line", store.RecordScopeV5, ffLine, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -491,7 +510,7 @@ func TestFailFix_TheLoopsPart(t *testing.T) {
 			_, loop := s.bash(prCheck, 1, ffOut)
 			says(t, "the loop", loop, "the same check failed again", c.want)
 			if c.want == "" {
-				nothingOf(t, "the loop", loop, "holds a line")
+				nothingOf(t, "the loop", loop, " since is ")
 			}
 		})
 	}
@@ -524,7 +543,7 @@ func TestFailFix_LaterRounds(t *testing.T) {
 			told = append(told, n)
 		}
 		if agent != "" {
-			nothingOf(t, "a subagent", strings.Join(told, " "), "has failed", "holds a line")
+			nothingOf(t, "a subagent", strings.Join(told, " "), "has failed", " since is ")
 			continue
 		}
 		says(t, "the third", told[2], "has failed 3 times")
@@ -556,10 +575,15 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 }
 
 // TestFailFix_WhatRestartsTheCount: a re-run with no edit before it, and a
-// pass, restart the count of failed runs. f is a failing run, p a pass and e
-// an edit.
+// pass, restart the count of failed runs, a pass of the same script with
+// another argument among them, which the record tells apart from the check. f
+// is a failing run, p a pass, P a pass with another argument and e an edit.
 func TestFailFix_WhatRestartsTheCount(t *testing.T) {
-	for steps, told := range map[string]bool{"fefef": true, "ffef": false, "fepefef": false} {
+	for steps, want := range map[string]string{
+		"fefef": "has failed 3 times", "ffef": "the same check failed again", "fepefef": "the same check failed again", "fefePef": "",
+		// A runner's line names no script: its pass is the record's alone.
+		"FeFeF": "has failed 3 times", "FeSeFeF": "the same check failed again",
+	} {
 		s := newTrailSession(t, store.RecordScopeV5)
 		last := ""
 		for i, step := range steps {
@@ -568,12 +592,232 @@ func TestFailFix_WhatRestartsTheCount(t *testing.T) {
 				s.add(prApproved, fmt.Sprintf("entry %d", i))
 			case 'p':
 				s.bash(prCheck, 0, "ok")
+			case 'P':
+				s.bash(prCheck+" --verbose", 0, "ok")
+			case 'F':
+				_, last = s.bash(ffRunner, 1, ffOut)
+			case 'S':
+				s.bash(ffRunner, 0, "ok")
 			default:
 				_, last = s.bash(prCheck, 1, ffOut)
 			}
 		}
-		if strings.Contains(last, "has failed") != told || !strings.Contains(last, "check_api_compat") {
-			t.Errorf("%s: told %q", steps, last)
+		if !strings.Contains(last, want) || strings.Contains(last, "has failed") != strings.HasPrefix(want, "has failed") || want == "" && last != "" {
+			t.Errorf("%s: told %q, want %q", steps, last, want)
 		}
+	}
+}
+
+// TestFailFix_NoProjectFileIsRead: the edit's note is made from the call's
+// payload and the loop's from the transcript, with the file not on the disk.
+// Where the payload does not show the file, the line is said to be written,
+// and only a line the edit shows whole is spoken of.
+func TestFailFix_NoProjectFileIsRead(t *testing.T) {
+	const added, written = "a line added to 'api/none.txt' is the first 46 characters of a 104-character line printed at call ",
+		"a line written to 'api/none.txt' is the first 46 characters of a 104-character line printed at call "
+	held := "# approved\n"
+	for _, c := range []struct {
+		name, old, written string
+		response           map[string]any
+		want               string
+	}{
+		{"the file as it was", held, held + ffShort + "\n", map[string]any{"originalFile": held}, added},
+		{"a line the file held", held, held + ffShort + "\n", map[string]any{"originalFile": held + ffShort + "\n"}, ""},
+		{"the edit's texts alone", held, held + ffShort + "\n", map[string]any{}, written},
+		{"a text the file as it was does not hold", "gone\n", "gone\n" + ffShort + "\n", map[string]any{"originalFile": held}, written},
+		{"a file too long to compare", held, held + ffShort + "\n", map[string]any{"originalFile": strings.Repeat("z", 300<<10)}, written},
+		{"a text that may be part of a line", "tier", "tier (field)", map[string]any{}, ""},
+		{"and one that ends a line it may not begin", ffShort, ffShort + "\nmore", map[string]any{}, ""},
+		{"a first line that may not begin its line", "x", ffShort + "\nmore", map[string]any{}, ""},
+		{"a last line that may go on", "x", "more\n" + ffShort, map[string]any{}, ""},
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash(prCheck, 1, ffOut)
+		in := map[string]any{"file_path": filepath.Join(s.project, "api", "none.txt"), "old_string": c.old, "new_string": c.written}
+		_, note := s.call("Edit", in, false, "updated", c.response)
+		if c.want == "" && note != "" || !strings.Contains(note, c.want) || strings.Contains(note, "no line of the file") != (c.want == added) {
+			t.Errorf("%s: told %q, want %q", c.name, note, c.want)
+		}
+	}
+
+	loop := newTrailSession(t, store.RecordScopeV5)
+	loop.bash(prCheck, 1, ffOut)
+	loop.add(prApproved, ffShort)
+	if err := os.Remove(filepath.Join(loop.project, filepath.FromSlash(prApproved))); err != nil {
+		t.Fatal(err)
+	}
+	_, told := loop.bash(prCheck, 1, ffOut)
+	says(t, "the loop", told, " A line added to 'api/approved_breaking_changes.txt' since is the first 46 characters of a 104-character line it printed.")
+}
+
+// TestFailFix_WhatTheLoopFollows: the loop's sentence is about the lines the
+// calls since the first failure show added: a here-document's, not a line a
+// later call took out, and nothing of a file a shell line wrote unseen.
+func TestFailFix_WhatTheLoopFollows(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		act  func(s *trailSession)
+		want string
+	}{
+		{"a here-document", func(s *trailSession) {
+			s.bash("cat >> "+prApproved+" <<'EOF'\n"+ffShort+"\nEOF", 0, "")
+		}, " A line added to 'api/approved_breaking_changes.txt' since is the first 46"},
+		{"a line taken out again", func(s *trailSession) {
+			s.add(prApproved, ffShort)
+			s.edit(prApproved, ffShort+"\n", "")
+			s.add(prApproved, "another entry")
+		}, ""},
+		{"sed after it", func(s *trailSession) {
+			s.add(prApproved, ffShort)
+			s.bash("sed -i.bak 's/legacy/old/' "+prApproved, 0, "")
+		}, ""},
+		{"a work tree checked out after it", func(s *trailSession) {
+			s.add(prApproved, ffShort)
+			s.bash("git stash && git stash pop", 0, "")
+		}, ""},
+		{"a code file", func(s *trailSession) { s.add("tools.py", ffShort) }, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newTrailSession(t, store.RecordScopeV5)
+			s.bash(prCheck, 1, ffOut)
+			c.act(s)
+			_, loop := s.bash(prCheck, 1, ffOut)
+			says(t, "the loop", loop, "the same check failed again", c.want)
+			if c.want == "" {
+				nothingOf(t, "the loop", loop, " since is ")
+			}
+		})
+	}
+	// A line added before the first failure was not added since.
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.add(prApproved, ffShort)
+	s.bash(prCheck, 1, ffOut)
+	s.add(prApproved, "another entry")
+	_, loop := s.bash(prCheck, 1, ffOut)
+	says(t, "a line added before", loop, "the same check failed again")
+	nothingOf(t, "a line added before", loop, " since is ")
+}
+
+// TestFailFix_ARedReadBehindAPipe: a red row read through a pipe, on a line
+// that starts with another program and exits 0, is still a red read at the
+// pull request and at the turn's end.
+func TestFailFix_ARedReadBehindAPipe(t *testing.T) {
+	for _, line := range []string{"echo CI; gh pr checks 12 | tail -5", "git push -q origin HEAD && gh pr checks 12 | cat", "timeout 60 gh pr checks 12 | cat"} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("python3 -m unittest", 0, "OK")
+		s.bash(line, 0, ciRows("fail", 101))
+		pull, _ := s.bash(ffPR, 0, "url")
+		says(t, line, pull, "before this pull request: CI check 'api-compat' read as failing at call ")
+		says(t, line, s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+	}
+}
+
+// TestFailFix_ALogReadNoNoteSees: where a line may have read the run's log
+// in a form the commands do not show, or a subagent ran gh, no note says the
+// log was left unread. Another gh call of the session, and a subagent's
+// before the read, leave it said.
+func TestFailFix_ALogReadNoNoteSees(t *testing.T) {
+	subagent := func(s *trailSession) {
+		s.agent = "a1"
+		s.bash(ffLog, 0, "the log")
+		s.agent = ""
+	}
+	for _, c := range []struct {
+		name         string
+		before, read func(s *trailSession)
+		unread       bool
+	}{
+		{"xargs", nil, func(s *trailSession) {
+			s.bash("gh run list -q . | xargs -I{} gh run view {} --log-failed", 0, "the log")
+		}, false},
+		{"a line", nil, func(s *trailSession) { s.bash("bash -c 'gh run view 9001 --log-failed | tail -40'", 0, "the log") }, false},
+		{"a subagent", nil, subagent, false},
+		{"a subagent before the read", subagent, func(*trailSession) {}, true},
+		{"another gh call", nil, func(s *trailSession) { s.bash("gh pr view 12", 0, "title") }, true},
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		if c.before != nil {
+			c.before(s)
+		}
+		s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+		c.read(s)
+		s.add(prApproved, "another entry")
+		push, _ := s.bash("git push -q origin HEAD", 0, "")
+		_, second := s.bash("gh pr checks 12", 1, ciRows("fail", 102))
+		says(t, c.name, second, ", and again at call ", "no read between them shows it passing.")
+		if strings.Contains(push, "no call since then read its log") != c.unread || strings.Contains(second, "No call between them") != c.unread {
+			t.Errorf("%s: the push was told %q, the second red run %q", c.name, push, second)
+		}
+	}
+}
+
+// TestFailFix_APassWithOtherArguments: a later run of the same script that
+// passed, with an argument the record's digest tells apart, closes the
+// failure: the turn's line and the edit's note say nothing of it. A later
+// run that failed, and another script's pass, leave it open.
+func TestFailFix_APassWithOtherArguments(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		exit int
+		open bool
+	}{
+		{prCheck + " -v", 0, false},
+		{"env CI=1 " + prCheck + " --strict | tail -3", 0, false},
+		{prCheck + " -v", 1, true},
+		{"python3 scripts/other_check.py", 0, true},
+		{"python3 -m unittest", 0, true},
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash(prCheck, 1, ffOut)
+		s.bash(c.line, c.exit, "other words")
+		note := s.add(prApproved, ffShort)
+		s.bash("python3 -m unittest", 0, "OK")
+		if line := s.stop(); (note != "") != c.open || strings.Contains(line, "still failing: 'scripts/check_api_compat.py'") != c.open {
+			t.Errorf("after %q, exit %d: the edit was told %q and the line is %q", c.line, c.exit, note, line)
+		}
+	}
+}
+
+// TestFailFix_APassOnAnotherPullRequest: a pass of the same name read for
+// another pull request, or in another repository, leaves this one failing.
+func TestFailFix_APassOnAnotherPullRequest(t *testing.T) {
+	other := strings.ReplaceAll(ciRows("pass", 102), "/a/b/", "/a/other/")
+	for line, open := range map[string]bool{"gh pr checks 13": true, "gh pr checks 12 -R a/other": true, "gh pr checks 12": false, "gh pr checks": false} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("python3 -m unittest", 0, "OK")
+		s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+		rows := ciRows("pass", 102)
+		if strings.Contains(line, "other") {
+			rows = other
+		}
+		s.bash(line, 0, rows)
+		pull, _ := s.bash(ffPR, 0, "url")
+		if end := s.stop(); strings.Contains(pull, "before this pull request: CI check 'api-compat'") != open || strings.Contains(end, "still failing") != open {
+			t.Errorf("after %q: the pull request was told %q and the line is %q", line, pull, end)
+		}
+	}
+}
+
+// TestFailFix_TwoNearCopiesAPrompt: a prompt gives two near-copy notes and
+// withholds the third, and the next prompt gives one again.
+func TestFailFix_TwoNearCopiesAPrompt(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	var out []string
+	for i := range 4 {
+		out = append(out, fmt.Sprintf("removed: Customer.field_%d (field) from GET /v2/customers/{id} response", i))
+	}
+	s.bash(prCheck, 1, strings.Join(out, "\n"))
+	told := 0
+	for i := range 3 {
+		if s.add(prApproved, fmt.Sprintf("removed: Customer.field_%d (field)", i)) != "" {
+			told++
+		}
+	}
+	if told != 2 {
+		t.Errorf("%d near-copy notes in one prompt, want 2", told)
+	}
+	s.prompt = "prompt-2"
+	if s.add(prApproved, "removed: Customer.field_3 (field)") == "" {
+		t.Error("the next prompt's first was withheld")
 	}
 }

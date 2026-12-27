@@ -63,8 +63,8 @@ type SteerEnv struct {
 	// Join is the findings cmd read for the call before the step (the unit
 	// brief), routed beside the blast draft; nil joins nothing.
 	Join []steer.Finding
-	// Trail is the failed loop's read of the edited files against what the
-	// check printed (verify.LoopTrail), cmd's; nil reads nothing.
+	// Trail is the failed loop's read of the transcript's tail
+	// (verify.LoopTrail), cmd's; nil reads nothing.
 	Trail verify.LoopTrail
 }
 

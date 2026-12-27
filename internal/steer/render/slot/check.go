@@ -8,16 +8,26 @@ import (
 )
 
 // The slots of the notes about a check that keeps failing: a CI check's name,
-// the calls it failed at, the push between two of its runs, and a line of a
-// file that is a shortened copy of one it printed.
+// the calls it failed at, the push between two of its runs, and a line added
+// to a file that is a shortened copy of one it printed.
 
-// CheckName is a CI check's name as `gh pr checks` prints it, a matrix's
-// commas with it. A repository names it, so it renders inside a quote, holds
-// none of the words a note never says nor any an approved text refuses, and
-// passes the deny list, with the entropy test run over each of its words.
+// CheckName is a CI check as a note names it: by its name as `gh pr checks`
+// prints it, a matrix's commas with it, or, for the empty value, as a check
+// whose name is not shown. A repository names it, so it renders inside a
+// quote, holds none of the words a note never says nor any an approved text
+// refuses, and passes the deny list, with the entropy test run over each of
+// its words. No store file holds a name: a record's form holds the empty one.
 type CheckName string
 
-var checkNameRE = &lazyRegexp{pattern: `^[A-Za-z0-9 ._/():,+@#&-]{1,80}$`}
+// NewCheckName is name where a note may show it, else the empty value.
+func NewCheckName(name string) CheckName {
+	if c := CheckName(name); c.Validate() == nil {
+		return c
+	}
+	return ""
+}
+
+var checkNameRE = &lazyRegexp{pattern: `^[A-Za-z0-9 ._/():,+@#&-]{0,80}$`}
 
 // checkNameBanned are the words a note never says outside a quote (tech
 // 4.2.7), refused in a name too.
@@ -47,7 +57,16 @@ func (c CheckName) Validate() error {
 	return nil
 }
 
-func (c CheckName) Text() string         { return quoted(string(c)) }
+// Shown reports a name, which no record's form holds.
+func (c CheckName) Shown() bool { return c != "" }
+
+func (c CheckName) Text() string {
+	if !c.Shown() {
+		return "a CI check whose name is not shown"
+	}
+	return "CI check " + quoted(string(c))
+}
+
 func (c CheckName) bind() (Value, error) { return checked(c, c.Validate()) }
 
 // maxCalls bounds the calls one note lists.
@@ -103,20 +122,22 @@ func (p PushAt) Text() string {
 
 func (p PushAt) bind() (Value, error) { return checked(p, p.Validate()) }
 
-// Shortened is the sentence that a file holds a line which is part, and not
-// the whole, of a line a check printed: its path and the two lengths, never
-// either line. The zero value is no sentence, and renders nothing.
+// Shortened is the sentence that a line the calls added to a file is part,
+// and not the whole, of a line a check printed: the file's path and the two
+// lengths, never either line. The zero value is no sentence, and renders
+// nothing.
 type Shortened struct {
-	path        Path
-	kept, whole int
-	head        bool
+	path          Path
+	kept, whole   int
+	head, written bool
 }
 
 // NewShortened is the sentence for path: a line of kept characters, the first
 // of a printed line of whole characters where head is set, else a run inside
-// it.
-func NewShortened(path Path, kept, whole int, head bool) Shortened {
-	return Shortened{path: path, kept: kept, whole: whole, head: head}
+// it. written says the file was written whole, so the line is not said to
+// have been added.
+func NewShortened(path Path, kept, whole int, head, written bool) Shortened {
+	return Shortened{path: path, kept: kept, whole: whole, head: head, written: written}
 }
 
 // Empty reports the zero value.
@@ -136,11 +157,14 @@ func (s Shortened) Text() string {
 	if s.Empty() {
 		return ""
 	}
-	part := "is the first " + strconv.Itoa(s.kept) + " characters of a " + strconv.Itoa(s.whole) + "-character line"
-	if !s.head {
-		part = "is " + strconv.Itoa(s.kept) + " of the " + strconv.Itoa(s.whole) + " characters of a line"
+	verb, part := "added", "the first "+strconv.Itoa(s.kept)+" characters of a "+strconv.Itoa(s.whole)+"-character line"
+	if s.written {
+		verb = "written"
 	}
-	return " " + s.path.Text() + " holds a line that " + part + " it printed."
+	if !s.head {
+		part = strconv.Itoa(s.kept) + " of the " + strconv.Itoa(s.whole) + " characters of a line"
+	}
+	return " A line " + verb + " to " + s.path.Text() + " since is " + part + " it printed."
 }
 
 func (s Shortened) bind() (Value, error) { return checked(s, s.Validate()) }

@@ -114,6 +114,12 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			if !v.Empty() {
 				err = fmt.Errorf("%w: %q holds a file's path", errSlot, s.Name)
 			}
+		case slot.CheckName:
+			// No store file holds a CI check's name: a record's form holds
+			// the empty one.
+			if v.Shown() {
+				err = fmt.Errorf("%w: %q holds a CI check's name", errSlot, s.Name)
+			}
 		case slot.GraphLine:
 			err = putJSON(put, s.Name, graphLineForm(v))
 		default:

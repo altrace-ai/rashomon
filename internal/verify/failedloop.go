@@ -3,6 +3,7 @@ package verify
 import (
 	"slices"
 
+	"github.com/altrace-ai/rashomon/internal/checktrail"
 	"github.com/altrace-ai/rashomon/internal/steer"
 	"github.com/altrace-ai/rashomon/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/internal/steer/render"
@@ -15,8 +16,8 @@ import (
 // project's own script (`python3 scripts/check_api_compat.py`) is on no
 // runner list, and its second failure is the first moment the record can say
 // that the edit did not clear it. The third, fifth and ninth failures of the
-// same run are told again (repeated), and a note says where an edited file
-// holds only a part of a line the check printed (LoopTrail).
+// same run are told again (repeated), and a note says where a line added to
+// a file since is only a part of a line the check printed (LoopTrail).
 
 // failedLoopKey opens a loop's steer key, the check's digest after it, so a
 // check is told once per prompt.
@@ -102,12 +103,10 @@ func bashRuns(run *store.Run, at int64) []checkRun {
 	return out
 }
 
-// LoopTrail reads, outside the record, whether a file edited between a
-// check's failures holds a shortened copy of a line it printed: edited is the
-// files the record names, failures the tool_use_ids of the failed runs,
-// oldest first, the last of them the call being judged. The empty value says
-// none does.
-type LoopTrail func(edited, failures []string) slot.Shortened
+// LoopTrail reads the transcript's tail for a loop that closed: its calls, the
+// call being judged among them, and the name in the project of a path a call
+// spells. It is asked only once the record shows the loop.
+type LoopTrail func() (calls []checktrail.Call, name func(path string) string)
 
 // FailedLoop is the loop the call whose tool_use_id is toolUseID closed, nil
 // for none: it failed, the last run of the same check before it failed too,
@@ -144,13 +143,16 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTr
 	if trail == nil {
 		return loopFinding(runs[first], runs[last], paths, edits, pt, script, slot.Shortened{})
 	}
+	calls, name := trail()
+	t := NewTrail(run, calls)
+	// A passing run of the same script that the record tells apart by its
+	// arguments ends the count (Trail.PassedSince).
 	chain := failureChain(run, runs, first, last)
+	chain = chain[len(chain)-t.unpassed(idsOf(chain)):]
 	if !repeated(len(chain)) {
-		near := nearLine(trail, paths, []checkRun{runs[first], runs[last]})
-		return loopFinding(runs[first], runs[last], paths, edits, pt, script, near)
+		return loopFinding(runs[first], runs[last], paths, edits, pt, script, t.near(idsOf(chain[max(len(chain)-2, 0):]), name))
 	}
-	all, _ := editsBetween(run, chain[0].d.Seq, runs[last].d.Seq)
-	return againFinding(chain, pt, script, nearLine(trail, all, chain))
+	return againFinding(chain, pt, script, t.near(idsOf(chain), name))
 }
 
 // repeated reports the failure counts a check is told again at.
@@ -179,21 +181,17 @@ func failureChain(run *store.Run, runs []checkRun, first, last int) []checkRun {
 	return chain
 }
 
-// nearLine is trail's answer over the edited paths and the failed runs.
-func nearLine(trail LoopTrail, paths []slot.Path, failed []checkRun) slot.Shortened {
-	edited := make([]string, len(paths))
-	for i, p := range paths {
-		edited[i] = string(p)
-	}
-	ids := make([]string, len(failed))
-	for i, c := range failed {
+// idsOf is the runs' tool_use_ids.
+func idsOf(runs []checkRun) []string {
+	ids := make([]string, len(runs))
+	for i, c := range runs {
 		ids[i] = c.d.ToolUseID
 	}
-	return trail(edited, ids)
+	return ids
 }
 
 // againFinding is the note for a chain of failures at a count it is told at.
-// Its kind passes the note window (steer.KindFailedAgain).
+// Its kind passes the note window (steer.PassesWindow).
 func againFinding(chain []checkRun, pt Point, script string, near slot.Shortened) []steer.Finding {
 	last := chain[len(chain)-1]
 	var program slot.Program

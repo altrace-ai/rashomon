@@ -1,8 +1,11 @@
 package checktrail
 
 import (
+	"path"
 	"slices"
 	"strings"
+
+	"github.com/altrace-ai/rashomon/internal/shape"
 )
 
 // The states a row of `gh pr checks` holds. Only fail is red; pass alone
@@ -23,11 +26,9 @@ type Mark struct {
 
 // CI is what the trail says of the checks run elsewhere.
 type CI struct {
-	// Checks are the names read, in the order first seen.
+	// Checks are the checks read, in the order first seen.
 	Checks []Check
-	// Pushes are the calls that pushed, oldest first.
-	Pushes []Mark
-	// Logs are the calls that read a run's log, oldest first.
+	// Logs are the calls that read a run's log and printed it, oldest first.
 	Logs []Log
 }
 
@@ -39,41 +40,42 @@ type Log struct {
 	red      []int
 }
 
-// Check is one name's state.
+// Check is one check's state: a name of one repository's rows, read for one
+// pull request. A pass of the name on another pull request or in another
+// repository is another check's.
 type Check struct {
 	Name string
-	// Last is the newest read holding a row of the name, and State that row's
-	// state. A pending, skipping or cancel row clears no red.
-	Last  Mark
-	State string
-	// LogSince says a run's log was read after Last.
+	// Last is the newest read holding a row of it, State that row's state
+	// and Failing how many checks that read showed failing. A pending,
+	// skipping or cancel row clears no red.
+	Last    Mark
+	State   string
+	Failing int
+	// LogSince says a line after Last may have read a run's log.
 	LogSince bool
-	// Rounds are the runs read as failing since the name was last read as
+	// Rounds are the runs read as failing since the check was last read as
 	// passing, oldest first. A run read twice is one.
 	Rounds []Round
 
-	passed int             // At of the newest pass, -1 for none
-	urls   map[string]bool // the jobs read as failing since then
-	push   Mark            // the newest push since the newest round began
-	logged bool            // a log was read since the newest round began
+	repo, pr string          // the repository of its rows' URL, and the pull request as typed
+	passed   int             // At of the newest pass, -1 for none
+	urls     map[string]bool // the jobs read as failing since then
+	push     Mark            // the newest push since the newest round began
+	logged   bool            // a line may have read a log since the newest round began
 }
 
-// Red reports a name with a failing run and no pass since.
-func (c Check) Red() bool { return len(c.Rounds) > 0 }
+// Red reports a check whose newest read shows it failing.
+func (c Check) Red() bool { return c.State == stateFail }
 
 // Round is one run of a check read as failing.
 type Round struct {
-	// First and Last are the first and the newest read of it.
-	First, Last Mark
-	// URL is the job's, "" where the row held none.
-	URL string
+	// First is the first read of it.
+	First Mark
 	// Push is the push between the round before and this one, and Logged
-	// says a log was read between their first reads. Both are zero for the
-	// first round.
+	// says a line between their first reads may have read a log. Both are
+	// zero for the first round.
 	Push   Mark
 	Logged bool
-	// Failing is how many checks the read at Last showed failing.
-	Failing int
 }
 
 // State is the CI state the calls hold, read in order. A call with no result
@@ -87,7 +89,7 @@ func State(calls []Call) CI {
 	}
 	for i := range t.ci.Logs {
 		l := &t.ci.Logs[i]
-		// Red at the read and not passed since is red still.
+		// Failing at the read and not passed since is failing still.
 		l.WhileRed = slices.ContainsFunc(l.red, func(n int) bool { return t.ci.Checks[n].passed < l.At })
 		l.red = nil
 	}
@@ -97,29 +99,40 @@ func State(calls []Call) CI {
 // tracker is State's walk.
 type tracker struct {
 	ci CI
-	at map[string]int // a name's index in ci.Checks
+	at map[string]int // a check's index in ci.Checks, by repository, pull request and name
 }
 
 // call takes what one call did, in its line's order, so a push before the
 // read in the same line is a push before it. A push counts where the call did
 // not fail; a failed call holding rows failed by the read's own status, which
-// gh gives for a red and for a pending run.
+// gh gives for a red and for a pending run. A line holding logWords may have
+// read a log before and after all else it did: a note says no log was read
+// only where no line could have.
 func (t *tracker) call(c *Call, m Mark) {
-	did := acts(c.Command)
+	ran := acts(c.Command)
+	has := func(ran []did, a act) bool {
+		return slices.ContainsFunc(ran, func(d did) bool { return d.act == a })
+	}
 	var table []row
-	if slices.Contains(did, actChecks) {
-		table = merged(rows(c.Output))
+	if has(ran, actChecks) {
+		table = merged(rows(c.Output, !printsBesideGh(c.Command)))
+	}
+	mayLog := has(ran, actLogs) || strings.Contains(c.Command, logWords)
+	if mayLog {
+		t.logged()
 	}
 	read := false
-	for i, a := range did {
-		switch a {
+	for i, d := range ran {
+		switch d.act {
 		case actPush:
-			if !rejected(c.Output) && (!c.Failed || len(table) > 0 && slices.Contains(did[i:], actChecks)) {
-				t.push(m)
+			if !rejected(c.Output) && (!c.Failed || len(table) > 0 && has(ran[i:], actChecks)) {
+				for n := range t.ci.Checks {
+					t.ci.Checks[n].push = m
+				}
 			}
 		case actChecks:
 			if !read {
-				t.read(table, m)
+				t.read(table, d.pr, m)
 				read = true
 			}
 		case actLogs:
@@ -128,28 +141,30 @@ func (t *tracker) call(c *Call, m Mark) {
 			}
 		}
 	}
+	if mayLog {
+		t.logged()
+	}
 }
 
-func (t *tracker) push(m Mark) {
-	t.ci.Pushes = append(t.ci.Pushes, m)
+func (t *tracker) logged() {
 	for i := range t.ci.Checks {
-		t.ci.Checks[i].push = m
+		t.ci.Checks[i].logged, t.ci.Checks[i].LogSince = true, true
 	}
 }
 
 func (t *tracker) log(m Mark) {
 	l := Log{Mark: m}
 	for i := range t.ci.Checks {
-		if t.ci.Checks[i].Red() {
+		if len(t.ci.Checks[i].Rounds) > 0 {
 			l.red = append(l.red, i)
 		}
-		t.ci.Checks[i].logged, t.ci.Checks[i].LogSince = true, true
 	}
 	t.ci.Logs = append(t.ci.Logs, l)
 }
 
-// read takes one table of rows. A table with none is no read.
-func (t *tracker) read(table []row, m Mark) {
+// read takes one table of rows, read for the pull request pr. A table with
+// none is no read.
+func (t *tracker) read(table []row, pr string, m Mark) {
 	failing := 0
 	for _, r := range table {
 		if r.state == stateFail {
@@ -157,22 +172,40 @@ func (t *tracker) read(table []row, m Mark) {
 		}
 	}
 	for _, r := range table {
-		n, ok := t.at[r.name]
+		repo := repository(r.url)
+		key := repo + "\x00" + pr + "\x00" + r.name
+		n, ok := t.at[key]
 		if !ok {
 			if len(t.ci.Checks) == maxChecks {
 				continue
 			}
 			n = len(t.ci.Checks)
-			t.at[r.name] = n
-			t.ci.Checks = append(t.ci.Checks, Check{Name: r.name, passed: -1})
+			t.at[key] = n
+			t.ci.Checks = append(t.ci.Checks, Check{Name: r.name, repo: repo, pr: pr, passed: -1})
 		}
 		c := &t.ci.Checks[n]
-		c.Last, c.State, c.LogSince = m, r.state, false
+		c.Last, c.State, c.Failing, c.LogSince = m, r.state, failing, false
 		switch r.state {
 		case statePass:
-			c.Rounds, c.urls, c.passed = nil, nil, m.At
+			t.pass(c, m)
 		case stateFail:
-			c.fail(r.url, m, failing)
+			c.fail(r.url, m)
+		}
+	}
+}
+
+// pass clears the check read as passing, and with it the same name of the
+// same repository read for the current branch, or, where this read names no
+// pull request, for any: the branch's own may be that one.
+func (t *tracker) pass(read *Check, m Mark) {
+	for n := range t.ci.Checks {
+		c := &t.ci.Checks[n]
+		if c.Name != read.Name || c.repo != read.repo || c.pr != read.pr && c.pr != "" && read.pr != "" {
+			continue
+		}
+		c.Rounds, c.urls, c.passed = nil, nil, m.At
+		if c.State == stateFail {
+			c.State = statePass
 		}
 	}
 }
@@ -180,11 +213,9 @@ func (t *tracker) read(table []row, m Mark) {
 // fail takes a failing row. It is a new run where a push lies since the
 // newest round began and its job's URL is not one already read as failing;
 // with no URL the push decides.
-func (c *Check) fail(url string, m Mark, failing int) {
-	if n := len(c.Rounds); n > 0 && (c.push.ID == "" || c.urls[url]) {
-		c.Rounds[n-1].Last, c.Rounds[n-1].Failing = m, failing
-	} else {
-		r := Round{First: m, Last: m, URL: url, Failing: failing}
+func (c *Check) fail(url string, m Mark) {
+	if n := len(c.Rounds); n == 0 || c.push.ID != "" && !c.urls[url] {
+		r := Round{First: m}
 		if n > 0 {
 			r.Push, r.Logged = c.push, c.logged
 		}
@@ -197,6 +228,27 @@ func (c *Check) fail(url string, m Mark, failing int) {
 		}
 		c.urls[url] = true
 	}
+}
+
+// repository is the host and the two path elements after it of a job's URL
+// (github.com/OWNER/REPO), "" for no URL.
+func repository(url string) string {
+	_, rest, _ := strings.Cut(url, "://")
+	parts := strings.SplitN(rest, "/", 4)
+	return strings.Join(parts[:min(len(parts), 3)], "/")
+}
+
+// printsBesideGh reports a line that runs a program which may print rows of
+// its own: any but gh, a push, a change of directory and a wait.
+func printsBesideGh(command string) bool {
+	cmds, whole := shape.Commands(command)
+	return !whole || slices.ContainsFunc(cmds, func(c shape.Command) bool {
+		words := unprefixed(c.Words)
+		if len(words) == 0 || words[0] == "cd" || words[0] == "sleep" || path.Base(words[0]) == "gh" {
+			return false
+		}
+		return actOf(words).act != actPush
+	})
 }
 
 // row is one line of `gh pr checks` as it prints to a pipe: the name, the
@@ -222,8 +274,10 @@ func rank(state string) int {
 }
 
 // rows are output's check rows. A line of a run's log is tab-separated too,
-// and its third column is a time stamp.
-func rows(output string) []row {
+// and its third column is a time stamp. A row with no job URL in its fourth
+// column is one only where bare is set: the line ran nothing that prints but
+// gh, so the row is not a line of a file another command printed.
+func rows(output string, bare bool) []row {
 	var out []row
 	for line := range strings.SplitSeq(output, "\n") {
 		f := strings.Split(strings.TrimRight(line, "\r"), "\t")
@@ -237,7 +291,9 @@ func rows(output string) []row {
 		if len(f) > 3 {
 			r.url = strings.TrimSpace(f[3])
 		}
-		out = append(out, r)
+		if bare || strings.HasPrefix(r.url, "https://") || strings.HasPrefix(r.url, "http://") {
+			out = append(out, r)
+		}
 	}
 	return out
 }

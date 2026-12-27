@@ -47,6 +47,7 @@ type openCheck struct {
 	gate    slot.Gate
 	program slot.Program
 	script  string
+	call    string // a script's failed call
 }
 
 // AtBoundary is the one note before b: the check the record holds open that
@@ -150,7 +151,7 @@ func openScripts(runs []checkRun, script func(program, digest string) string) []
 		if name == "" && !c.d.Launch {
 			continue
 		}
-		out = append(out, openCheck{seq: c.d.Seq, exit: *c.x.ExitCode, program: slot.Program(*c.d.Shape.Program), script: name})
+		out = append(out, openCheck{seq: c.d.Seq, exit: *c.x.ExitCode, program: slot.Program(*c.d.Shape.Program), script: name, call: c.d.ToolUseID})
 	}
 	return out
 }
