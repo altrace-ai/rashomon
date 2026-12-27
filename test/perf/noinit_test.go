@@ -24,11 +24,11 @@ var noInitPackages = []string{
 	"internal/xray/outage",
 }
 
-// TestRES2_ColdPackagesHaveNoInit: the runtime's own trace of the release
+// TestRES28v_ColdPackagesHaveNoInit: the runtime's own trace of the release
 // binary names no package of noInitPackages. A package it traces has gained a
 // package-level value that needs code at start: a map literal, a
 // sync.OnceValue, a string built by a call.
-func TestRES2_ColdPackagesHaveNoInit(t *testing.T) {
+func TestRES28v_ColdPackagesHaveNoInit(t *testing.T) {
 	cmd := exec.Command(rashomonBin, "version")
 	cmd.Env = append(newRig(t).env, "GODEBUG=inittrace=1")
 	var stderr bytes.Buffer
