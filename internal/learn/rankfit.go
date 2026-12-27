@@ -2,7 +2,9 @@ package learn
 
 import (
 	"errors"
+	"fmt"
 	"math"
+	"slices"
 )
 
 // RankRidge is the ridge penalty of the fit: it keeps the system solvable and
@@ -10,9 +12,18 @@ import (
 const RankRidge = 0.1
 
 // FitRank fits the weights by ridge-regularised least squares over labelled
-// rows (Label 1: the fact was later needed): it solves (X'X + lambda I) w =
-// X'y by Gaussian elimination with partial pivoting. No randomness: the same
-// rows give the same weights.
+// rows (Label 1: the fact was later needed), with an intercept the ridge does
+// not penalise, so that a feature that is never near zero does not take the
+// base rate as its weight. It solves (X'X + lambda I) w = X'y over features
+// measured from their means, which is that fit with the intercept solved out,
+// by Gaussian elimination with partial pivoting. The intercept is not kept:
+// it is the same for every row, so under Score it orders none. The prompt
+// brief keeps a share of a test's or a document's score (engine's weighRole),
+// so there the order between those and other code is without it. No
+// randomness: the same rows give the same weights.
+//
+// Rows of one label, or alike in every feature, are refused: there is nothing
+// in them to fit.
 func FitRank(rows []RankRow, lambda float64) (RankWeights, error) {
 	var w RankWeights
 	if len(rows) == 0 {
@@ -21,9 +32,20 @@ func FitRank(rows []RankRow, lambda float64) (RankWeights, error) {
 	if !(lambda > 0) || math.IsInf(lambda, 0) {
 		return w, errors.New("learn: the ridge penalty must be positive")
 	}
+	if !slices.ContainsFunc(rows, func(r RankRow) bool { return r.Label != rows[0].Label }) {
+		return w, fmt.Errorf("learn: every row is labelled %d; a fit needs rows labelled 0 and 1", rows[0].Label)
+	}
+	mean, varies := rankMeans(rows)
+	if !varies {
+		return w, errors.New("learn: no feature differs between rows, so there is nothing to fit")
+	}
+	first := rows[0].Features()
 	var a [RankFeatures][RankFeatures + 1]float64
 	for _, r := range rows {
 		f := r.Features()
+		for i := range f {
+			f[i] = f[i] - first[i] - mean[i]
+		}
 		for i := range f {
 			for j := range f {
 				a[i][j] += f[i] * f[j]
@@ -35,6 +57,25 @@ func FitRank(rows []RankRow, lambda float64) (RankWeights, error) {
 		a[i][i] += lambda
 	}
 	return solveRank(a)
+}
+
+// rankMeans is each feature's mean, measured from the first row's value so
+// that a feature no row changes is exactly zero away from it and gets a
+// weight of exactly zero, and whether any feature of any row differs.
+func rankMeans(rows []RankRow) (mean [RankFeatures]float64, varies bool) {
+	first := rows[0].Features()
+	for _, r := range rows {
+		f := r.Features()
+		for i := range f {
+			d := f[i] - first[i]
+			mean[i] += d
+			varies = varies || d != 0
+		}
+	}
+	for i := range mean {
+		mean[i] /= float64(len(rows))
+	}
+	return mean, varies
 }
 
 // solveRank is Gaussian elimination with partial pivoting on the augmented
