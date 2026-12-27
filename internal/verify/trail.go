@@ -248,7 +248,9 @@ func (t Trail) subagentRanGh(run *store.Run, seq int64) bool {
 }
 
 // CIBoundary is the note before b, a push or a pull request, with a CI check
-// failing in its newest read, nil for none. Before a push it also asks for
+// failing in its newest read, nil for none. Before a pull request the read is
+// one of that pull request: a new one has no read, and a read of another says
+// nothing of this one. Before a push it also asks for
 // file edits since that read and for no line since it that may have read a
 // run's log, the call's own among them where logRead is set, nor a subagent's
 // gh call.
@@ -262,6 +264,9 @@ func (t Trail) CIBoundary(run *store.Run, b Boundary, logRead bool, pt Point, ke
 		f := steer.Finding{Pattern: pattern.SubtaskGate, Evidence: []int64{at}}
 		var form, record any
 		if b.PullRequest {
+			if b.Opens || !c.ReadFor(b.PR) {
+				continue
+			}
 			failing := slot.Count(c.Failing)
 			f.Kind, f.Key = "pr", ciPullKey
 			form, record = render.CIPullBinding{Check: name, Seq: seq, Failing: failing}, render.CIPullBinding{Seq: seq, Failing: failing}

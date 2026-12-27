@@ -413,6 +413,12 @@ m("CHK-2 a CI read of an earlier turn is named at every later end", T,
   "if c.Red() && !named && madeUnder(run, c.Last.ID, prompt) {", "if c.Red() && !named {", "TestFailFix_ACIReadOfAnEarlierTurn")
 m("CHK-2 a read whose prompt the record holds is of every turn", T,
   "return prompt == \"\" || d.PromptID == nil || *d.PromptID == prompt", "return true", "TestFailFix_ACIReadOfAnEarlierTurn")
+m("CHK-2 a new pull request is told of another's check", T,
+  "if b.Opens || !c.ReadFor(b.PR) {", "if !c.ReadFor(b.PR) {", "TestFailFix_ThePullRequestTheReadWasOf")
+m("CHK-2 a pull request is told of a check read for another", T,
+  "if b.Opens || !c.ReadFor(b.PR) {", "if b.Opens {", "TestFailFix_ThePullRequestTheReadWasOf")
+m("CHK-2 a pull request named by its URL is another", I,
+  "pullOf(c.pr) == pullOf(selector)", "c.pr == selector", "TestFailFix_ThePullRequestTheReadWasOf")
 m("CHK-2 a check edited since it failed is still failing", T,
   "Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled", "Seq: c.seq, Exit: c.exit, Unsettled", "TestFailFix_TheTurnsLine")
 m("CHK-2 a run inside is told as a beginning", T,

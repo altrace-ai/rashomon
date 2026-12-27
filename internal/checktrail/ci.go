@@ -69,6 +69,18 @@ type Check struct {
 // Red reports a check whose newest read shows it failing.
 func (c Check) Red() bool { return c.State == stateFail }
 
+// ReadFor reports a check read for the pull request a later line names by
+// selector: the same number, or either naming none, which is the current
+// branch's pull request.
+func (c Check) ReadFor(selector string) bool {
+	return c.pr == "" || selector == "" || pullOf(c.pr) == pullOf(selector)
+}
+
+// pullOf is a selector's last part, the number of a URL or of "#12".
+func pullOf(selector string) string {
+	return strings.TrimPrefix(selector[strings.LastIndex(selector, "/")+1:], "#")
+}
+
 // Round is one run of a check read as failing.
 type Round struct {
 	// First is the first read of it.

@@ -21,7 +21,7 @@ const (
 	ffOut   = "1 breaking change is not approved:\n  " + ffLine + "\napi compat: FAILED"
 	ffCI    = "git push -q origin HEAD && gh pr checks 12"
 	ffLog   = "gh run view 9001 --log-failed"
-	ffPR    = "gh pr create --title 'Remove the flag' --body 'Backend checks pass.'"
+	ffPR    = "gh pr edit 12 --title 'Remove the flag' --body 'Backend checks pass.'"
 	// ffRunner is a check whose line names no script file.
 	ffRunner = "python3 -m pytest -q tests"
 )
@@ -272,7 +272,7 @@ func TestFailFix_TheIncidentInCI(t *testing.T) {
 	_, third := s.bash(ffCI, 1, ciRows("fail", 103))
 	says(t, "the third red run", third, "CI check 'api-compat' has read as failing 3 times, at calls ",
 		" with a push before each new run and no passing read between them.")
-	pull, _ := s.bash(ffPR, 0, "https://github.com/a/b/pull/1")
+	pull, _ := s.bash(ffPR, 0, "https://github.com/a/b/pull/12")
 	says(t, "the pull request", pull, "before this pull request: CI check 'api-compat' read as failing at call ",
 		", and no later read shows it passing. Checks failing in that read: 1.")
 	says(t, "the turn's line", s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
@@ -808,6 +808,29 @@ func TestFailFix_ARedReadBehindAPipe(t *testing.T) {
 		pull, _ := s.bash(ffPR, 0, "url")
 		says(t, line, pull, "before this pull request: CI check 'api-compat' read as failing at call ")
 		says(t, line, s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+	}
+}
+
+// TestFailFix_ThePullRequestTheReadWasOf: the note before a pull request is
+// given where the red read was of that pull request, named by its number, its
+// URL or the current branch. A new pull request has no read, and one named by
+// another number is another's: both are told nothing of the check.
+func TestFailFix_ThePullRequestTheReadWasOf(t *testing.T) {
+	for line, told := range map[string]bool{
+		"gh pr edit 12 --body 'Backend checks pass.'":                                                    true,
+		"gh pr edit --body 'Backend checks pass.'":                                                       true,
+		"gh pr edit https://github.com/a/b/pull/12 --body 'Backend checks pass.'":                        true,
+		"gh pr edit 13 --body 'Backend checks pass.'":                                                    false,
+		"gh pr create --title 'Next' --body 'Backend checks pass.'":                                      false,
+		"gh pr create --head next --title 'Next' --body \"$(cat <<'EOF'\nBackend checks pass.\nEOF\n)\"": false,
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("python3 -m unittest", 0, "OK")
+		s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+		pull, _ := s.bash(line, 0, "url")
+		if strings.Contains(pull, "before this pull request: CI check 'api-compat' read as failing at call ") != told {
+			t.Errorf("%s: told %q, want the note %t", line, pull, told)
+		}
 	}
 }
 
