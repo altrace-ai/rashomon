@@ -281,7 +281,7 @@ func (h *Handler) capture(payload *hookio.Payload) error {
 	// scope v5 only, as the post's table is (TREEGATE1). For any other call
 	// that may write, the rows its landed mutations are read against (C1).
 	if scope == store.RecordScopeV5 {
-		h.takeBefore(&p, &decl.Shape, declared, written, complete)
+		h.takeBefore(&p, &decl.Shape, physical, declared, written, complete)
 	}
 
 	fault.Inject(fault.PointHookAfterDeclaration)

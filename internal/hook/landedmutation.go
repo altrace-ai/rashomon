@@ -35,19 +35,24 @@ import (
 //   - a Bash line that names every file it may write has those files compared
 //     (store.MutSourceLexical);
 //   - a Bash line that may write files it does not name -- a script, a Python
-//     body, a launch -- has the project's listed files compared
-//     (store.MutSourceTreeDiff, but for a file the line does name).
+//     body, a launch, a folder moved or removed -- has the project's listed
+//     files compared (store.MutSourceTreeDiff), and beside them each file it
+//     does name, listed or not (store.MutSourceLexical).
 //
-// Its PreToolUse keeps the before rows of the same files (takeBefore), at
-// record scope v5 only (TREEGATE1), and its post always removes them.
+// Its PreToolUse keeps the before state of the same files (takeBefore), at
+// record scope v5 only (TREEGATE1), and its post always removes it. An edit
+// of a file that has to be there already keeps none: it modified the file.
 //
-// Known limits: a folder a line removes whole is one word and no file, so the
-// files under it are not named; a target that is itself a link is not a
-// regular file, and no mutation; a Python body whose writes are inside a
-// module it imports reads as writing nothing (shape's may_write), so nothing
-// is looked for; a change git ignores is dropped from a tree
-// diff by name but, with no name left, not from its delete count; and a
-// change another process made while the call ran reads as the call's.
+// Known limits: the files under a folder a line removes or moves whole are
+// counted and not named, and the list then says it is not whole; a target
+// that is itself a link is not a regular file, and no mutation; a Python body
+// whose writes are inside a module it imports reads as writing nothing
+// (shape's may_write), so nothing is looked for; a file a tree diff finds
+// that the walk does not list (TreeFilter: documents, CI files) is named only
+// where the line names it; a change git ignores is dropped from a tree diff by
+// name but, with no name left, not from its delete count, except on a gate
+// run's line, whose walk set the ignored files aside; and a change another
+// process made while the call ran reads as the call's.
 
 // factPlaceholder stands for a fact id until its execution's seq is known
 // (stampLanded): one id's length, so the caps measure the line as it lands.
@@ -57,9 +62,9 @@ const factPlaceholder = "fact:mut:000000000000000000000000"
 // built for; the store's own overlay cap (store.MaxOverlayBytes) holds too.
 const maxMutationOverlays = 8
 
-// declTail is how much of the end of the records file declSeq reads before
-// it reads the whole: a call's declaration is among the last lines.
-const declTail = 256 << 10
+// declWindow is how much of the records file declSeq reads at a time, from its
+// end: a call's declaration is among the last lines.
+const declWindow = 4096
 
 // resolvedTarget is path as a call names it, absolute (joined to cwd) with
 // its folder's links resolved, so it is spelled as baseline.Key spells a
@@ -77,32 +82,39 @@ func resolvedTarget(path, cwd string) string {
 }
 
 // toolTarget is a file tool's file: its resolved path, the root of its
-// project (the call's own where the file is in it, else the file's) and its
-// slash path under that root; false where there is none.
-func toolTarget(path, cwd string) (abs, root, rel string, ok bool) {
-	if abs = resolvedTarget(path, cwd); abs == "" {
+// project and its slash path under that root, by the rule the declaration's
+// project is found by (project): the nearest repository over the file, or the
+// call's own; false for a file outside the cwd and under no .git, whose path
+// under a guessed root would name another file. physical is the cwd as its
+// caller resolved it, once (baseline.Resolve), and a file under it, with no
+// link between, takes its spelling from that.
+func toolTarget(path, cwd, physical string) (abs, root, rel string, ok bool) {
+	at := overlayPath(&path, cwd)
+	if at == "" {
 		return "", "", "", false
 	}
-	if root = baseline.Key(cwd); root != "" {
-		if rel, ok = underRoot(root, abs); ok {
-			return abs, root, rel, true
+	dir, own := filepath.Dir(at), baseline.KeyOf(physical)
+	if root, ok = underCWD(dir, cwd, physical, own); ok {
+		abs = at
+		if n := len(physical); !strings.HasPrefix(dir, physical) || len(dir) > n && !os.IsPathSeparator(dir[n]) {
+			abs = physical + at[len(filepath.Clean(cwd)):] // under the cwd as it is spelled
 		}
-	}
-	if root = baseline.Key(filepath.Dir(abs)); root == "" {
-		return "", "", "", false
+	} else {
+		on := existingDir(dir)
+		d := baseline.Resolve(on)
+		if root, ok = walkUp(d, physical, own); !ok {
+			return "", "", "", false
+		}
+		abs = filepath.Join(d, dir[len(on):], filepath.Base(at))
 	}
 	rel, ok = underRoot(root, abs)
 	return abs, root, rel, ok
 }
 
-// lexicalTargets are the files a line names, as slash paths under the root of
-// the project cwd lies in, each once; one outside it is no project file.
-// whole is false past store.MaxLandedWrites names, where the rest are not
-// read.
-func lexicalTargets(written []string, cwd string) (root string, rels []string, whole bool) {
-	if root = baseline.Key(cwd); root == "" {
-		return "", nil, false
-	}
+// lexicalTargets are the files a line names, as slash paths under root, the
+// project cwd lies in, each once; one outside it is no project file. whole is
+// false past store.MaxLandedWrites names, where the rest are not read.
+func lexicalTargets(written []string, cwd, root string) (rels []string, whole bool) {
 	n := min(len(written), store.MaxLandedWrites)
 	for _, w := range written[:n] {
 		abs := resolvedTarget(w, cwd)
@@ -113,7 +125,7 @@ func lexicalTargets(written []string, cwd string) (root string, rels []string, w
 			rels = append(rels, rel)
 		}
 	}
-	return root, rels, n == len(written)
+	return rels, n == len(written)
 }
 
 // mayLand reports a Bash line whose writes are looked for. may_write alone
@@ -126,167 +138,145 @@ func mayLand(tool string, s *shape.Shape) bool {
 }
 
 // namesWrites reports a line that may write and names every file it may; one
-// that may write and is not this is compared by a walk (treeDiffs).
+// that may write and is not this is compared by a walk, a line with an echo
+// in it among them, its redirections named or not (shape.WrittenPaths).
 func namesWrites(tool string, s *shape.Shape, complete bool) bool {
 	return mayLand(tool, s) && complete && !s.HookLaunch()
 }
 
-// treeDiffs reports a line that may write files it does not name. A line
-// with an echo in it is one, its redirections named or not
-// (shape.WrittenPaths).
-func treeDiffs(tool string, s *shape.Shape, complete bool) bool {
-	return mayLand(tool, s) && (!complete || s.HookLaunch())
+// mayCreate reports a file tool's call that may make a file: a Write, and an
+// Edit of an empty old_string, which is how one names a file that is not
+// there. Any other edits a file that has to be there, so its post needs no
+// before state: the file was modified.
+func mayCreate(tool string, input []byte) bool {
+	return tool == "Write" || (tool == "Edit" || tool == "MultiEdit") && bytes.Contains(input, []byte(`"old_string":""`))
 }
 
 // takeBefore is PreToolUse's half: before a call that may write runs, the
-// rows of the files its post will compare, under its before-call name; for a
-// gate run or a wrapper's that no walk of rows covers, takePreTable's digest,
-// which rule 9 reads (callState reads either). A payload that names no
-// session has no execution for the rows to be read for. The caller asks it at
-// record scope v5 only.
-func (h *Handler) takeBefore(p *Payload, s *shape.Shape, declared *string, written []string, complete bool) {
+// state of the files its post will compare, under its before-call name; for
+// a gate run or a wrapper's that writes nothing itself, takePreTable's
+// digest. Rule 9 reads either (callState). A payload that names no session
+// has no execution for the state to be read for. The caller asks it at record
+// scope v5 only, with the cwd as it resolved it (physical).
+func (h *Handler) takeBefore(p *Payload, s *shape.Shape, physical string, declared *string, written []string, complete bool) {
 	if p.ToolUseID == "" {
 		return
 	}
-	key, named := h.st.Key(), p.SessionID != ""
-	keep := func(root string, w treestate.Walked) {
-		_ = h.st.WriteTreeState(h.sessionID, treestate.FileName(key, treestate.RolePre, p.ToolUseID),
-			treestate.EncodePreRows(treestate.RootKey(key, root), w))
-	}
-	if named && declared != nil {
-		if _, root, rel, ok := toolTarget(*declared, p.CWD); ok {
-			keep(root, treestate.StatTargets(root, key, []string{rel}))
-		}
-		return
-	}
-	if named && treeDiffs(p.ToolName, s, complete) {
-		if w, root, ok := TreeWalkNoAside(key, p.CWD, h.now, mutationWalkBudget); ok {
-			keep(root, w)
+	gate := s.RunnerDigest != nil || shape.WrapperRun(p.ToolName, s.HookLaunch(), s.RunnerDigest, s.StatusMasked, s.VerbClass)
+	var st treestate.PreState
+	keep, key := false, h.st.Key()
+	switch named := p.SessionID != ""; {
+	case named && declared != nil:
+		if !mayCreate(p.ToolName, p.ToolInput) {
 			return
 		}
-	}
-	if s.RunnerDigest != nil || shape.WrapperRun(p.ToolName, s.HookLaunch(), s.RunnerDigest, s.StatusMasked, s.VerbClass) {
+		var root, rel string
+		if _, root, rel, keep = toolTarget(*declared, p.CWD, physical); keep {
+			st = treestate.PreState{Root: treestate.PreRootKey(key, root), Lexical: true, Named: treestate.StatTargets(root, key, []string{rel}).Table}
+		}
+	case named && mayLand(p.ToolName, s):
+		st, keep = h.beforeLine(p, s, key, baseline.KeyOf(physical), gate, written, complete)
+	case gate:
 		takePreTable(h.st, h.sessionID, p.ToolUseID, p.CWD, h.now)
-		return
 	}
-	if named && namesWrites(p.ToolName, s, complete) {
-		if root, rels, _ := lexicalTargets(written, p.CWD); len(rels) > 0 {
-			keep(root, treestate.StatTargets(root, key, rels))
-		}
+	if keep {
+		_ = h.st.WriteTreeState(h.sessionID, treestate.PreFileName(key, p.ToolUseID), treestate.EncodePreState(st))
 	}
 }
 
-// readBefore is the call's before-call file, nil for none: read before
-// takeRunTable, which removes it. A call takeBefore keeps none for reads
-// nothing.
-func (p *Post) readBefore(pl *PostPayload) []byte {
-	if !p.scopeV5 || pl.ToolUseID == "" || pl.ToolName != "Bash" && shape.DeclaredPath(pl.ToolName, pl.ToolInput) == nil {
-		return nil
+// beforeLine is the state before a Bash line that may write: the files it
+// names, and, where it may write others or runs a gate, a walk. A gate run's
+// walk asks what git ignores (TreeWalk), since rule 9 decides by the rows it
+// leaves; any other is treeWalkNoAside's, on its shorter budget. False where
+// it has neither a walk nor a name to keep. root is the project cwd lies in.
+func (h *Handler) beforeLine(p *Payload, s *shape.Shape, key []byte, root string, gate bool, written []string, complete bool) (st treestate.PreState, ok bool) {
+	line := readLine(p.ToolInput)
+	rels, _ := lexicalTargets(slices.Concat(written, line.named), p.CWD, root)
+	st.Named, st.Dirs = treestate.StatTargets(root, key, rels).Table, treestate.StatDirs(root, key, rels)
+	st.Lexical = namesWrites(p.ToolName, s, complete) && !line.tree && len(st.Dirs) == 0
+	switch {
+	case gate:
+		st.AsideAsked = true
+		st.Walk, _, st.WalkOK = TreeWalk(key, p.CWD, h.now, treeWalkBudget)
+	case !st.Lexical:
+		st.Walk, st.WalkOK = treeWalkNoAside(key, root, h.now, mutationWalkBudget)
 	}
-	b, err := p.st.ReadTreeState(p.sessionID, treestate.FileName(p.st.Key(), treestate.RolePre, pl.ToolUseID), treestate.MaxEncoded)
-	if err != nil {
-		return nil
+	st.Root = treestate.PreRootKey(key, root)
+	return st, st.WalkOK || len(rels) > 0
+}
+
+// readBefore is the call's before-call file and its name, read before
+// takeRunTable, which removes it: "" where the call keeps none (takeBefore)
+// or none is there, so nothing is removed. Below record scope v5 a file an
+// earlier scope left is named, to be removed, and not read back.
+func (p *Post) readBefore(pl *PostPayload) (before []byte, name string) {
+	if pl.ToolUseID == "" || pl.ToolName != "Bash" && !mayCreate(pl.ToolName, pl.ToolInput) {
+		return nil, ""
 	}
-	return b
-}
-
-// beforeRows is what a call's PreToolUse kept (EncodePreRows), known false
-// where it kept no rows.
-type beforeRows struct {
-	root  treestate.Key
-	walk  treestate.Walked
-	known bool
-}
-
-// of reports whether the rows are of root's files.
-func (b beforeRows) of(key []byte, root string) bool {
-	return b.known && b.root == treestate.RootKey(key, root)
-}
-
-// held reports whether rel was a regular file before the call.
-func (b beforeRows) held(key []byte, rel string) bool {
-	k := treestate.PathKey(key, rel)
-	return slices.ContainsFunc(b.walk.Table, func(r treestate.Row) bool { return r.Key == k })
-}
-
-// goneOf are the files of rels that were there before the call and are not on
-// disk now.
-func (b beforeRows) goneOf(key []byte, root string, rels []string) []string {
-	var gone []string
-	for _, rel := range rels {
-		if !b.held(key, rel) {
-			continue
-		}
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); errors.Is(err, fs.ErrNotExist) {
-			gone = append(gone, rel)
-		}
+	name = treestate.PreFileName(p.st.Key(), pl.ToolUseID)
+	before, err := p.st.ReadTreeState(p.sessionID, name, treestate.MaxPreState)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		p.undeclared = p.scopeV5
+		return nil, ""
+	case err != nil || !p.scopeV5:
+		return nil, name
 	}
-	return gone
+	return before, name
 }
 
 // landedChange is one file a call changed: its path, and the store's Op and
 // Source words.
 type landedChange struct{ rel, op, source string }
 
-// changesOf is a comparison's three lists as one, in path order, each of
-// source, or of store.MutSourceLexical where the line names it.
-func changesOf(source string, named, created, modified, deleted []string) []landedChange {
+// changesOf is a comparison's three lists as one, each of source.
+func changesOf(source string, created, modified, deleted []string) []landedChange {
 	var cs []landedChange
 	for _, l := range []struct {
 		op   string
 		rels []string
 	}{{store.MutCreate, created}, {store.MutModify, modified}, {store.MutDelete, deleted}} {
 		for _, rel := range l.rels {
-			from := source
-			if slices.Contains(named, rel) {
-				from = store.MutSourceLexical
-			}
-			cs = append(cs, landedChange{rel, l.op, from})
+			cs = append(cs, landedChange{rel, l.op, source})
 		}
 	}
-	slices.SortFunc(cs, func(a, b landedChange) int { return strings.Compare(a.rel, b.rel) })
 	return cs
 }
 
 // landMutations sets rec's landed fields and the post's own list of the same
 // mutations (LandedMutations) from before, the call's before-call file, which
-// it removes whatever the call was. A call that ended in the background is
-// still writing, and lands nothing here.
-func (p *Post) landMutations(rec *store.Execution, pl *PostPayload, s *shape.Shape, before []byte) {
+// it removes under name whatever the call was. A call that ended in the
+// background is still writing, and lands nothing here.
+func (p *Post) landMutations(rec *store.Execution, pl *PostPayload, s *shape.Shape, before []byte, name string) {
+	if name != "" {
+		defer p.st.RemoveTreeState(p.sessionID, name)
+	}
 	if pl.ToolUseID == "" {
 		return
 	}
-	key := p.st.Key()
-	defer p.st.RemoveTreeState(p.sessionID, treestate.FileName(key, treestate.RolePre, pl.ToolUseID))
-	var b beforeRows
-	b.root, b.walk, b.known = treestate.DecodePreRows(before)
 	if path := shape.DeclaredPath(pl.ToolName, pl.ToolInput); path != nil {
-		p.landTool(rec, *path, key, b)
-		return
-	}
-	if !mayLand(pl.ToolName, s) || rec.Backgrounded {
-		return
-	}
-	written, complete := shape.WrittenPaths(pl.ToolName, pl.ToolInput)
-	if namesWrites(pl.ToolName, s, complete) {
-		p.landLexical(rec, written, key, b)
-	} else {
-		p.landTreeDiff(rec, written, key, b)
+		p.landTool(rec, *path, before)
+	} else if mayLand(pl.ToolName, s) && !rec.Backgrounded {
+		p.landLine(rec, pl, s, before)
 	}
 }
 
 // landTool lands a file tool's one file, on a success event only: a failed
-// Edit changed nothing. With no rows from before, a file there was modified.
-func (p *Post) landTool(rec *store.Execution, path string, key []byte, b beforeRows) {
+// Edit changed nothing. With no state from before, a file there was modified.
+func (p *Post) landTool(rec *store.Execution, path string, before []byte) {
 	if rec.Outcome != store.ExecOK {
 		return
 	}
-	abs, root, rel, ok := toolTarget(path, p.cwd)
+	abs, root, rel, ok := toolTarget(path, p.cwd, resolvedCWD(p.cwd))
 	if !ok {
 		return
 	}
-	known := b.of(key, root)
-	had := known && b.held(key, rel)
+	known, had := false, false
+	if st, ok := treestate.DecodePreState(before); ok {
+		key := p.st.Key()
+		known = st.Root == treestate.PreRootKey(key, root)
+		had = known && st.Named.Holds(treestate.PathKey(key, rel))
+	}
 	fi, err := os.Lstat(abs)
 	op := ""
 	switch {
@@ -303,65 +293,79 @@ func (p *Post) landTool(rec *store.Execution, path string, key []byte, b beforeR
 	p.setLanded(rec, root, []landedChange{{rel, op, store.MutSourceTool}}, 0, true)
 }
 
-// landLexical lands the files a line names, compared with their rows from
-// before. With no such rows -- record scope v4, or a gate run's line, whose
-// before-call file is a digest -- a named file that is there after a success
-// was modified, and nothing else is known.
-func (p *Post) landLexical(rec *store.Execution, written []string, key []byte, b beforeRows) {
-	root, rels, whole := lexicalTargets(written, p.cwd)
-	if len(rels) == 0 {
+// landLine lands a Bash line's files. The ones it names are compared with
+// their rows from before, whether or not the walk lists them; where it may
+// write others, the walks add theirs (landTreeDiff). The list is not whole
+// where a walk was wanted and none was had, and where a folder the line names
+// is gone or the line removes folders: what was in one is counted at most.
+// With no state from before -- record scope v4 -- a file named by a line that
+// names them all, and there after a success, was modified, and nothing else
+// is known.
+func (p *Post) landLine(rec *store.Execution, pl *PostPayload, s *shape.Shape, before []byte) {
+	key := p.st.Key()
+	written, complete := shape.WrittenPaths(pl.ToolName, pl.ToolInput)
+	line, root := readLine(pl.ToolInput), baseline.KeyOf(resolvedCWD(p.cwd))
+	if root == "" {
 		return
 	}
+	rels, whole := lexicalTargets(slices.Concat(written, line.named), p.cwd, root)
+	lexical := namesWrites(pl.ToolName, s, complete)
 	now := treestate.StatTargets(root, key, rels)
-	var cs []landedChange
-	switch {
-	case b.of(key, root):
-		created, modified, _ := treestate.DiffPreRows(b.walk, now, false)
-		cs = changesOf(store.MutSourceLexical, nil, created, modified, b.goneOf(key, root, rels))
-	case rec.Outcome == store.ExecOK:
-		cs = changesOf(store.MutSourceLexical, nil, nil, now.Rels, nil)
+	st, ok := treestate.DecodePreState(before)
+	if !ok || st.Root != treestate.PreRootKey(key, root) {
+		if lexical && rec.Outcome == store.ExecOK && len(now.Rels) > 0 {
+			p.landChanges(rec, root, changesOf(store.MutSourceLexical, nil, now.Rels, nil), 0, whole)
+		}
+		return
 	}
-	if len(cs) > 0 {
-		p.setLanded(rec, root, cs, 0, whole)
+	created, modified, _ := treestate.DiffPreRows(treestate.Walked{Table: st.Named}, now, false)
+	cs, gone := changesOf(store.MutSourceLexical, created, modified, st.Named.Gone(root, key, rels)), 0
+	if !lexical || line.tree || !st.Lexical {
+		cs, gone, ok = p.landTreeDiff(st, key, root, rels, cs)
+		whole = whole && ok
 	}
+	if line.recursive || len(st.Dirs) > 0 && dirGone(st.Dirs, treestate.StatDirs(root, key, rels)) {
+		whole = false
+	}
+	p.landChanges(rec, root, cs, gone, whole)
 }
 
-// landTreeDiff lands what a walk after the call finds against the rows from
-// before it. The files git ignores are asked of the difference alone
-// (gitIgnored), so the decision costs what changed and not the tree. A
-// deleted file has no name in the rows: it is named where the line names it
-// (written), and else only counted. Where the walks skipped other folders,
-// only a file read at both is named by the walks, and the list is not whole
-// where either skipped any or the difference is over the cap.
-func (p *Post) landTreeDiff(rec *store.Execution, written []string, key []byte, b beforeRows) {
-	if !b.known {
-		return
-	}
-	now, root, ok := TreeWalkNoAside(key, p.cwd, p.now, mutationWalkBudget)
-	if !ok || !b.of(key, root) {
-		return
-	}
-	created, modified, gone := treestate.DiffPreRows(b.walk, now, !slices.Equal(b.walk.Skipped, now.Skipped))
-	_, named, _ := lexicalTargets(written, p.cwd)
-	deleted := b.goneOf(key, root, named)
-	gone = max(gone-len(deleted), 0)
-	cs := changesOf(store.MutSourceTreeDiff, named, created, modified, deleted)
-	if len(cs) > 0 {
-		delta := make([]string, len(cs))
-		for i, c := range cs {
-			delta[i] = c.rel
-		}
-		if ignored := gitIgnored(root, delta, p.now().Add(mutationWalkBudget), p.now); len(ignored) == len(cs) {
-			kept := cs[:0]
-			for i, c := range cs {
-				if !ignored[i] {
-					kept = append(kept, c)
+// landTreeDiff is named, the changes of the files the line names (rels), and
+// what a walk after the call finds beside them against the walk before it. The
+// files git ignores are asked of the difference alone (withoutIgnored), so
+// the decision costs what changed and not the tree. A file deleted and not
+// named has no name in the rows, and is counted in gone. whole is false, and
+// the list the named files alone, where either walk did not end in time;
+// false too where either skipped a folder, only a file read at both then
+// being named, and where git's rules could not be asked.
+func (p *Post) landTreeDiff(st treestate.PreState, key []byte, root string, rels []string, named []landedChange) (cs []landedChange, gone int, whole bool) {
+	cs = named
+	if st.WalkOK {
+		if now, ok := treeWalkNoAside(key, root, p.now, mutationWalkBudget); ok {
+			whole = len(st.Walk.Skipped) == 0 && len(now.Skipped) == 0
+			var created, modified []string
+			created, modified, gone = st.Diff(now)
+			for _, c := range named {
+				if c.op == store.MutDelete && st.Walk.Table.Holds(treestate.PathKey(key, c.rel)) {
+					gone--
 				}
 			}
-			cs = kept
+			gone = max(gone, 0)
+			for _, c := range changesOf(store.MutSourceTreeDiff, created, modified, nil) {
+				if !slices.Contains(rels, c.rel) {
+					cs = append(cs, c)
+				}
+			}
 		}
 	}
-	complete := len(b.walk.Skipped) == 0 && len(now.Skipped) == 0
+	cs, asked := withoutIgnored(root, cs, p.now)
+	return cs, gone, whole && asked
+}
+
+// landChanges lands cs in path order, cut at the record's cap, where there is
+// anything to say: a change, a delete, or a list that is not whole.
+func (p *Post) landChanges(rec *store.Execution, root string, cs []landedChange, gone int, complete bool) {
+	slices.SortFunc(cs, func(a, b landedChange) int { return strings.Compare(a.rel, b.rel) })
 	if len(cs) > store.MaxLandedWrites {
 		for _, c := range cs[store.MaxLandedWrites:] {
 			if c.op == store.MutDelete {
@@ -378,8 +382,8 @@ func (p *Post) landTreeDiff(rec *store.Execution, written []string, key []byte, 
 // setLanded puts the changes cs under root on rec and on the post's own
 // list, entry for entry: the two share one order, which stampLanded relies
 // on. gone counts deletes cs does not name. A file's content is digested as
-// the call left it; a file tool's at record scope v5 is the one the record
-// holds already.
+// the call left it, at record scope v5 only, as the record's own digest is; a
+// file tool's is the one the record holds already.
 func (p *Post) setLanded(rec *store.Execution, root string, cs []landedChange, gone int, complete bool) {
 	var ws []store.LandedWrite
 	if len(cs) > 0 {
@@ -390,8 +394,8 @@ func (p *Post) setLanded(rec *store.Execution, root string, cs []landedChange, g
 		for _, c := range cs {
 			var sum *string
 			switch {
-			case c.op == store.MutDelete:
-			case c.source == store.MutSourceTool && p.scopeV5:
+			case c.op == store.MutDelete || !p.scopeV5:
+			case c.source == store.MutSourceTool:
 				sum = rec.ContentSHA256
 			default:
 				if hs == nil {
@@ -428,9 +432,12 @@ var declKeys struct {
 
 // declSeq is the seq the call's declaration landed at, its last where the
 // call was declared twice; 0 where the ordered stream holds none (it spilled,
-// or no PreToolUse ran).
+// or no PreToolUse ran), which a call with no before-call file where its
+// PreToolUse leaves one says without a read (undeclared). The lines are read
+// from the last back, a window at a time, so a declaration near the end costs
+// one read of declWindow bytes; a line longer than the window is read alone.
 func (p *Post) declSeq() int64 {
-	if p.toolUseID == "" {
+	if p.toolUseID == "" || p.undeclared {
 		return 0
 	}
 	f, err := regfile.Open(filepath.Join(p.st.RunDir(p.sessionID), store.FileRecords))
@@ -442,38 +449,94 @@ func (p *Post) declSeq() int64 {
 	if err != nil {
 		return 0
 	}
-	// A tail starts inside a line, which reads as no record.
-	if from := fi.Size() - declTail; from > 0 {
-		if seq := lastDeclSeq(io.NewSectionReader(f, from, declTail), p.toolUseID); seq > 0 {
+	var window [declWindow]byte
+	buf := window[:]
+	// end is where the lines not yet read end, just past a newline or at the
+	// end of the file.
+	for end := fi.Size(); end > 0; {
+		from := max(end-declWindow, 0)
+		b := buf[:end-from]
+		if _, err := f.ReadAt(b, from); err != nil {
+			return 0
+		}
+		head := 0 // where the window's first whole line starts
+		if from > 0 {
+			head = bytes.IndexByte(b, '\n') + 1
+		}
+		if from > 0 && (head == 0 || head == len(b)) {
+			start, ok := lineStart(f, buf, end)
+			if !ok {
+				return 0
+			}
+			sc := linescan.New(io.NewSectionReader(f, start, end-start), declWindow, store.MaxLine)
+			if sc.Scan() {
+				if seq := declaredSeq(sc.Bytes(), p.toolUseID); seq > 0 {
+					return seq
+				}
+			}
+			end = start
+			continue
+		}
+		if seq := lastDeclared(b[head:], p.toolUseID); seq > 0 {
 			return seq
 		}
+		end = from + int64(head)
 	}
-	return lastDeclSeq(io.NewSectionReader(f, 0, fi.Size()), p.toolUseID)
+	return 0
 }
 
-// lastDeclSeq is the seq of the last declaration of id among r's lines. Each
-// is located by span and not decoded (RES-5).
-func lastDeclSeq(r io.Reader, id string) int64 {
-	declKeys.Do(func() { declKeys.v = jsonscan.NewKeySet("type", "tool_use_id", "seq") })
-	var last int64
-	for sc := linescan.New(r, 64<<10, store.MaxLine); sc.Scan(); {
-		line := sc.Bytes()
-		var out [3]jsonscan.Span
-		if !bytes.Contains(line, []byte(store.TypeDeclaration)) || jsonscan.Top(line, declKeys.v, out[:]) != nil ||
-			out[0].Kind != jsonscan.String || out[1].Kind != jsonscan.String || out[2].Kind != jsonscan.Number {
-			continue
+// lineStart is where the line that ends at end starts, one longer than buf,
+// which it reads f back through.
+func lineStart(f *os.File, buf []byte, end int64) (int64, bool) {
+	for end--; end > 0; { // past the line's own newline
+		from := max(end-int64(len(buf)), 0)
+		b := buf[:end-from]
+		if _, err := f.ReadAt(b, from); err != nil {
+			return 0, false
 		}
-		if typ, err := jsonscan.DecodeString(line, out[0]); err != nil || typ != store.TypeDeclaration {
-			continue
+		if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
+			return from + int64(i) + 1, true
 		}
-		if got, err := jsonscan.DecodeString(line, out[1]); err != nil || got != id {
-			continue
-		}
-		if seq, err := strconv.ParseInt(string(out[2].Raw(line)), 10, 64); err == nil {
-			last = seq
-		}
+		end = from
 	}
-	return last
+	return 0, true
+}
+
+// lastDeclared is declaredSeq of the last of lines that has one.
+func lastDeclared(lines []byte, id string) int64 {
+	if !bytes.Contains(lines, []byte(store.TypeDeclaration)) {
+		return 0
+	}
+	for len(lines) > 0 {
+		at := bytes.LastIndexByte(lines[:len(lines)-1], '\n') + 1
+		if seq := declaredSeq(lines[at:], id); seq > 0 {
+			return seq
+		}
+		lines = lines[:at]
+	}
+	return 0
+}
+
+// declaredSeq is line's seq where it is a declaration of id, else 0. Its
+// fields are located by span and not decoded (RES-5).
+func declaredSeq(line []byte, id string) int64 {
+	declKeys.Do(func() { declKeys.v = jsonscan.NewKeySet("type", "tool_use_id", "seq") })
+	var out [3]jsonscan.Span
+	if !bytes.Contains(line, []byte(store.TypeDeclaration)) || jsonscan.Top(line, declKeys.v, out[:]) != nil ||
+		out[0].Kind != jsonscan.String || out[1].Kind != jsonscan.String || out[2].Kind != jsonscan.Number {
+		return 0
+	}
+	if typ, err := jsonscan.DecodeString(line, out[0]); err != nil || typ != store.TypeDeclaration {
+		return 0
+	}
+	if got, err := jsonscan.DecodeString(line, out[1]); err != nil || got != id {
+		return 0
+	}
+	seq, err := strconv.ParseInt(string(out[2].Raw(line)), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return seq
 }
 
 // landExecution appends rec, its landed mutations stamped with the seq it

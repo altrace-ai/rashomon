@@ -102,20 +102,18 @@ func DecodePreRows(b []byte) (root Key, w Walked, ok bool) {
 	return root, w, true
 }
 
-// IsPreTable reports whether b is a before-call file of either form: a
-// gate run's digest (DecodePre) or a row table (DecodePreRows). A run
-// table (Decode) never is, so the Stop's sweep of orphaned before-call
-// files (hook.RemovePreTables) keeps every gate run's snapshot.
+// IsPreTable reports whether b is a before-call file of any form: a gate
+// run's digest (DecodePre), a row table (DecodePreRows) or a before-call
+// state (DecodePreState, which reads a row table too). A run table (Decode)
+// never is, so the Stop's sweep of orphaned before-call files
+// (hook.RemovePreTables) keeps every gate run's snapshot.
 func IsPreTable(b []byte) bool {
 	if _, _, _, ok := DecodePre(b); ok {
 		return true
 	}
-	_, _, ok := DecodePreRows(b)
+	_, ok := DecodePreState(b)
 	return ok
 }
-
-// PathKey is the key a walk gives the file at rel, a clean slashed path.
-func PathKey(key []byte, rel string) Key { return keyed(domainMAC(key, pathDomain), rel) }
 
 // maxStatTargets is the most files StatTargets reads.
 const maxStatTargets = 64

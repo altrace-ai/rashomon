@@ -233,6 +233,10 @@ type Post struct {
 	// and mutations the project files the call changed (LandedMutations).
 	agentType string
 	mutations []events.LandedMutation
+	// undeclared is a call at record scope v5 whose PreToolUse leaves a
+	// before-call file and left none: none ran, or it declared nothing
+	// (readBefore), so declSeq looks for no declaration.
+	undeclared bool
 }
 
 // NewPost builds a Post. now is injectable for the same reason it is on
@@ -396,11 +400,11 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	// as a direct run's does. At record scope v5 only, as content_sha256 is
 	// (TREEGATE1).
 	wrapper := shape.WrapperRun(pl.ToolName, s.HookLaunch(), s.RunnerDigest, s.StatusMasked, s.VerbClass)
-	before := p.readBefore(&pl)
+	before, beforeName := p.readBefore(&pl)
 	p.takeRunTable(&rec, &pl, s.RunnerDigest != nil, wrapper, p.scopeV5)
 	fillEditMarks(&rec, p.st, pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
 	p.markWrongRuntime(&rec, &pl)
-	p.landMutations(&rec, &pl, &s, before)
+	p.landMutations(&rec, &pl, &s, before, beforeName)
 	// The record-scope gate, then the caps, as on the declaration path
 	// (store.GateExecution; REC-52).
 	store.GateExecution(&rec, scope)

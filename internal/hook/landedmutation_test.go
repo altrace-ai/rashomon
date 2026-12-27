@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/events"
@@ -189,19 +190,26 @@ func lmCounts(t *testing.T, x store.Execution, complete bool, deleted int) {
 
 // TestLandedMutation_FileTools: a Write of a new file creates it, in a folder
 // it makes too, and an Edit modifies; a relative path is read from the cwd;
-// a failed Edit lands nothing and still drops its before-call file.
+// a failed Edit lands nothing. A call that may make its file keeps a
+// before-call file, an Edit of no old text among them, and any other Edit
+// none.
 func TestLandedMutation_FileTools(t *testing.T) {
 	f := newLMFix(t, store.RecordScopeV5, map[string]string{"a.go": "package a\n"})
-	for _, c := range []struct{ id, tool, path, rel, want string }{
-		{"toolu_new", "Write", filepath.Join(f.repo, "n.go"), "n.go", "create n.go"},
-		{"toolu_dir", "Write", filepath.Join(f.repo, "x/y/n.go"), "x/y/n.go", "create x/y/n.go"},
-		{"toolu_edit", "Edit", filepath.Join(f.repo, "a.go"), "a.go", "modify a.go"},
-		{"toolu_rel", "Edit", "a.go", "a.go", "modify a.go"},
+	for _, c := range []struct {
+		id, tool, path, rel, old, want string
+		kept                           int
+	}{
+		{"toolu_new", "Write", filepath.Join(f.repo, "n.go"), "n.go", "", "create n.go", 1},
+		{"toolu_dir", "Write", filepath.Join(f.repo, "x/y/n.go"), "x/y/n.go", "", "create x/y/n.go", 1},
+		{"toolu_over", "Write", filepath.Join(f.repo, "n.go"), "n.go", "", "modify n.go", 1},
+		{"toolu_edit", "Edit", filepath.Join(f.repo, "a.go"), "a.go", "o", "modify a.go", 0},
+		{"toolu_rel", "Edit", "a.go", "a.go", "o", "modify a.go", 0},
+		{"toolu_made", "Edit", filepath.Join(f.repo, "e.go"), "e.go", "", "create e.go", 1},
 	} {
-		in := map[string]any{"file_path": c.path, "content": "c", "old_string": "o", "new_string": "n"}
+		in := map[string]any{"file_path": c.path, "content": "c", "old_string": c.old, "new_string": "n"}
 		f.pre(c.id, c.tool, in)
-		if len(f.treeStates()) != 1 {
-			t.Fatalf("%s: before-call files %v, want one", c.id, f.treeStates())
+		if len(f.treeStates()) != c.kept {
+			t.Fatalf("%s: before-call files %v, want %d", c.id, f.treeStates(), c.kept)
 		}
 		ignWrite(t, f.repo, c.rel, "package landed // "+c.id+"\n")
 		x, ms := f.agree(f.post("PostToolUse", c.id, c.tool, in), c.id, store.MutSourceTool, c.want)
@@ -427,7 +435,8 @@ func TestLandedMutation_RemovePreTables(t *testing.T) {
 // TestLandedMutation_BelowV5KeepsNothing: at record scope v4 no call writes a
 // tree-state file, before or after, and no execution holds a landed key
 // (Ruling 5); the post still hands its own invocation the mutations it can
-// tell, marked as below v5.
+// tell, marked as below v5 and with no digest of their content, which is
+// read at v5 only.
 func TestLandedMutation_BelowV5KeepsNothing(t *testing.T) {
 	f := newLMFix(t, store.RecordScopeV4, map[string]string{"a.go": "package a\n", "script.sh": "#!/bin/sh\n"})
 	path := filepath.Join(f.repo, "a.go")
@@ -463,15 +472,17 @@ func TestLandedMutation_BelowV5KeepsNothing(t *testing.T) {
 			}
 			continue
 		}
-		if len(ms) != 1 || ms[0].RelPath != c.want || ms[0].Op != store.MutModify || ms[0].ScopeV5 || ms[0].ContentSHA256 != *hexSHA([]byte(body)) {
+		if len(ms) != 1 || ms[0].RelPath != c.want || ms[0].Op != store.MutModify || ms[0].ScopeV5 || ms[0].ContentSHA256 != "" {
 			t.Errorf("%s: %+v; want one modify of %s below v5", id, ms, c.want)
 		}
 	}
 }
 
 // TestLandedMutation_DeclSeqPastTheTail: a declaration further back than the
-// tail declSeq reads first is still found, the last of two is taken, and an
-// id no declaration names is 0.
+// window declSeq reads first is still found, past a line longer than many
+// windows and in one, the last of two is taken, and an id no declaration
+// names is 0; and wherever a window's edge falls in the lines, each is read
+// whole and once.
 func TestLandedMutation_DeclSeqPastTheTail(t *testing.T) {
 	line := func(typ, id string, seq int, pad int) string {
 		return `{"type":"` + typ + `","tool_use_id":"` + id + `","seq":` + strconv.Itoa(seq) + `,"pad":"` + strings.Repeat("p", pad) + "\"}\n"
@@ -480,17 +491,307 @@ func TestLandedMutation_DeclSeqPastTheTail(t *testing.T) {
 	if err := os.MkdirAll(f.st.RunDir(lmSess), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body := line("declaration", "far", 1, 0) + line("declaration", "far", 2, 0) + line("execution", "far", 3, 0) +
-		line("declaration", "other", 4, declTail) + line("declaration", "near", 5, 0)
-	if err := os.WriteFile(filepath.Join(f.st.RunDir(lmSess), store.FileRecords), []byte(body), 0o600); err != nil {
+	check := func(name, body string, want map[string]int64) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(f.st.RunDir(lmSess), store.FileRecords), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for id, seq := range want {
+			p := NewPost(f.st, ignNow)
+			p.sessionID, p.toolUseID = lmSess, id
+			if got := p.declSeq(); got != seq {
+				t.Errorf("%s: declSeq(%q) = %d, want %d", name, id, got, seq)
+			}
+		}
+	}
+	early := line("declaration", "far", 1, 0) + line("declaration", "far", 2, 0) + line("execution", "far", 3, 0)
+	check("a long line", early+line("declaration", "other", 4, 256<<10)+line("declaration", "near", 5, 0),
+		map[string]int64{"far": 2, "near": 5, "other": 4, "none": 0, "": 0})
+	base := len(line("execution", "pad", 9, 0))
+	for d := -3; d <= 3; d++ {
+		check("a line of the window's length and "+strconv.Itoa(d), early+line("execution", "pad", 9, declWindow-base+d),
+			map[string]int64{"far": 2, "pad": 0})
+		check("a last line with no newline", early+strings.TrimSuffix(line("declaration", "pad", 9, declWindow-base+d), "\n"),
+			map[string]int64{"far": 2, "pad": 9})
+	}
+	for pad := declWindow - 2*base - len(early); pad < declWindow; pad += 7 {
+		check("an edge at "+strconv.Itoa(pad), early+line("execution", "pad", 9, pad), map[string]int64{"far": 2})
+	}
+}
+
+// TestResolvedCWD_IsResolve: the cwd reads as baseline.Resolve reads it, with
+// a link at its end or on the way, spelled with a dot or a closing slash, a
+// file, not on disk, relative, the root and empty.
+func TestResolvedCWD_IsResolve(t *testing.T) {
+	dir := baseline.Resolve(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(dir, "a/b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]int64{"far": 2, "near": 5, "other": 4, "none": 0, "": 0} {
-		p := NewPost(f.st, ignNow)
-		p.sessionID, p.toolUseID = lmSess, id
-		if got := p.declSeq(); got != want {
-			t.Errorf("declSeq(%q) = %d, want %d", id, got, want)
+	ignWrite(t, dir, "f", "x")
+	if err := os.Symlink(filepath.Join(dir, "a"), filepath.Join(dir, "l")); err != nil {
+		t.Skip(err)
+	}
+	for _, cwd := range []string{dir, dir + "/a/b", dir + "/l", dir + "/l/b", dir + "/a/b/", dir + "/a/./b", dir + "/a/../l/b",
+		dir + "/f", dir + "/f/x", dir + "/none", dir + "/l/none", "a/b", ".", "/", ""} {
+		if got, want := resolvedCWD(cwd), baseline.Resolve(cwd); got != want {
+			t.Errorf("%q: %q, want %q", cwd, got, want)
 		}
+	}
+}
+
+// lmWrites is x's landed list, "op path source" each.
+func lmWrites(x store.Execution) []string {
+	var ws []string
+	for _, w := range x.Landed {
+		ws = append(ws, w.Op+" "+w.Path+" "+w.Source)
+	}
+	return ws
+}
+
+// lands checks what the execution of id landed, "op path source" each, and
+// that no before-call file is left.
+func (f *lmFix) lands(id string, want ...string) store.Execution {
+	f.t.Helper()
+	x := f.exec(id)
+	if got := lmWrites(x); !slices.Equal(got, want) {
+		f.t.Errorf("%s landed %v, want %v", id, got, want)
+	}
+	if slices.Contains(f.treeStates(), treestate.FileName(f.st.Key(), treestate.RolePre, id)) {
+		f.t.Errorf("%s left its before-call file", id)
+	}
+	return x
+}
+
+// TestLandedMutation_AnIgnoredDeleteIsNoChange: a gate run's line that
+// removes a file git ignores, by name or by a script, moved nothing and
+// landed nothing, its delete count among them.
+func TestLandedMutation_AnIgnoredDeleteIsNoChange(t *testing.T) {
+	for _, name := range []string{"coverage.json", "gen.py"} {
+		for i, line := range []string{"rm -f " + name + " && pytest", "./clean.sh && pytest"} {
+			f := newLMFix(t, store.RecordScopeV5, map[string]string{".gitignore": name + "\n", name: "{}\n", "a.py": "x = 1\n", "clean.sh": "#!/bin/sh\n"})
+			id := "toolu_" + strconv.Itoa(i)
+			f.bash("PostToolUse", id, line, func() { f.remove(name) })
+			x := f.lands(id)
+			if x.CallState == nil || *x.CallState != store.CallStateSame {
+				t.Errorf("%q: call_state %v, want same", line, x.CallState)
+			}
+			if x.LandedDeleted != nil || x.LandedComplete != nil {
+				t.Errorf("%q: complete %v, deleted %v; want null", line, x.LandedComplete, x.LandedDeleted)
+			}
+		}
+	}
+}
+
+// TestLandedMutation_AGateRunsLineThatNamesFiles: a fixer's line that is a
+// gate run is judged by its files: one that changed nothing landed nothing,
+// one that failed part way landed what it changed; and a copy before a run
+// lands the copy and moves the run's state.
+func TestLandedMutation_AGateRunsLineThatNamesFiles(t *testing.T) {
+	const fix = "ruff check --fix a.py"
+	f := newLMFix(t, store.RecordScopeV5, map[string]string{"a.py": "import os\n", "a.go": "package a\n"})
+	f.bash("PostToolUse", "toolu_noop", fix, func() {})
+	if x := f.lands("toolu_noop"); x.RunnerDigest == nil || x.LandedComplete != nil {
+		t.Errorf("runner %v, complete %v; want a gate run and null", x.RunnerDigest, x.LandedComplete)
+	}
+	f.bash(FailureEvent, "toolu_part", fix, func() { ignWrite(t, f.repo, "a.py", "fixed in part\n") })
+	lmCounts(t, f.lands("toolu_part", "modify a.py lexical"), true, 0)
+	f.bash("PostToolUse", "toolu_cp", "cp a.go b.go && go test ./...", func() { ignWrite(t, f.repo, "b.go", "package a\n") })
+	x := f.lands("toolu_cp", "create b.go lexical")
+	if x.CallState == nil || *x.CallState != store.CallStateMoved {
+		t.Errorf("call_state %v, want moved", x.CallState)
+	}
+}
+
+// TestLandedMutation_MovesAndFolders: a moved file is deleted and created by
+// name; what was in a folder a line moves or removes is counted, and the list
+// is not whole.
+func TestLandedMutation_MovesAndFolders(t *testing.T) {
+	files := map[string]string{"a.go": "package a\n", "pkg/sub.go": "package pkg\n", "docs/x.md": "x\n", "in/m.go": "package in\n", "README.md": "r\n"}
+	move := func(from, to string) func(f *lmFix) {
+		return func(f *lmFix) {
+			if err := os.Rename(filepath.Join(f.repo, from), filepath.Join(f.repo, to)); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		line    string
+		do      func(f *lmFix)
+		whole   bool
+		deleted int
+		want    []string
+	}{
+		{"mv a.go b.go", move("a.go", "b.go"), true, 1, []string{"delete a.go lexical", "create b.go lexical"}},
+		{"mv -f -- a.go b.go", move("a.go", "b.go"), true, 1, []string{"delete a.go lexical", "create b.go lexical"}},
+		{"cd in && mv m.go n.go", move("in/m.go", "in/n.go"), true, 1, []string{"delete in/m.go lexical", "create in/n.go lexical"}},
+		{"mv -t docs README.md", move("README.md", "docs/README.md"), true, 1, []string{"delete README.md lexical", "create docs/README.md lexical"}},
+		{"mv README.md docs", move("README.md", "docs/README.md"), true, 1, []string{"delete README.md lexical", "create docs/README.md lexical"}},
+		{"mv pkg moved", move("pkg", "moved"), false, 1, []string{"create moved/sub.go tree_diff"}},
+		{"rm -rf pkg && touch a.go n.go", func(f *lmFix) {
+			f.remove("pkg/sub.go")
+			f.remove("pkg")
+			ignWrite(f.t, f.repo, "a.go", "package changed\n")
+			ignWrite(f.t, f.repo, "n.go", "package n\n")
+		}, false, 1, []string{"modify a.go lexical", "create n.go lexical"}},
+		{"rm --recursive docs", func(f *lmFix) { f.remove("docs/x.md"); f.remove("docs") }, false, 0, nil},
+	} {
+		f := newLMFix(t, store.RecordScopeV5, files)
+		f.bash("PostToolUse", "toolu_mv", c.line, func() { c.do(f) })
+		t.Log(c.line)
+		lmCounts(t, f.lands("toolu_mv", c.want...), c.whole, c.deleted)
+	}
+}
+
+// lmSteps is a clock a minute on after its first n readings: every budget
+// begun by then is over.
+func lmSteps(n int) (now func() time.Time, read *int) {
+	read = new(int)
+	return func() time.Time {
+		if *read++; *read > n {
+			return ignNow().Add(time.Minute)
+		}
+		return ignNow()
+	}, read
+}
+
+// TestLandedMutation_ANamedFileTheWalkDoesNotList: a file the line names
+// lands whatever the walk lists, a document and a CI file, and where the
+// walk before the call or after it did not end, when the list says it is not
+// whole.
+func TestLandedMutation_ANamedFileTheWalkDoesNotList(t *testing.T) {
+	f := newLMFix(t, store.RecordScopeV5, map[string]string{"z.go": "package z\n"})
+	for i, name := range []string{"README.md", ".github/workflows/ci.yml"} {
+		if TreeFilter().Listed(name) {
+			t.Fatalf("the walk lists %s, so it is no case here", name)
+		}
+		for j, op := range []string{"create", "modify"} {
+			id := "toolu_" + strconv.Itoa(i) + strconv.Itoa(j)
+			f.bash("PostToolUse", id, "echo hi > "+name, func() { ignWrite(t, f.repo, name, strings.Repeat("hi\n", j+1)) })
+			lmCounts(t, f.lands(id, op+" "+name+" lexical"), true, 0)
+		}
+	}
+	in := map[string]any{"command": "echo hi > a.go"}
+	for _, half := range []string{"pre", "post"} {
+		f := newLMFix(t, store.RecordScopeV5, map[string]string{"z.go": "package z\n"})
+		preClock, postClock := ignNow, ignNow
+		if late := lateAfterFirst(); half == "pre" {
+			preClock = late
+		} else {
+			postClock = late
+		}
+		h := New(f.st, preClock)
+		h.Close(&Signals{}, h.Capture(f.payload("PreToolUse", "toolu_late", "Bash", in)))
+		ignWrite(t, f.repo, "a.go", "hi\n")
+		p := NewPost(f.st, postClock)
+		p.Close(&Signals{}, p.Capture(f.payload("PostToolUse", "toolu_late", "Bash", in)))
+		lmCounts(t, f.lands("toolu_late", "create a.go lexical"), false, 0)
+	}
+}
+
+// lateAfterFirst is a clock a second later at each reading, so no walk ends
+// within its budget.
+func lateAfterFirst() func() time.Time {
+	at := ignNow()
+	return func() time.Time { at = at.Add(time.Second); return at }
+}
+
+// TestLandedMutation_AFileOfNoProject: a file tool's file outside the cwd and
+// under no .git lands nothing, as its declaration names no project; one in
+// another repository lands under that repository's root, in a nested one
+// under its own.
+func TestLandedMutation_AFileOfNoProject(t *testing.T) {
+	f := newLMFix(t, store.RecordScopeV5, map[string]string{"a.go": "package a\n", "nested/.git/HEAD": "ref: refs/heads/main\n", "nested/n.go": "package n\n"})
+	outside, repoB := t.TempDir(), ignRepo(t, map[string]string{"main.go": "package main\n"}, nil)
+	ignWrite(t, outside, "main.go", "package main\n")
+	for i, c := range []struct{ tool, path, root, rel string }{
+		{"Edit", filepath.Join(outside, "main.go"), "", ""},
+		{"Write", filepath.Join(outside, "new/main.go"), "", ""},
+		{"Edit", filepath.Join(repoB, "main.go"), baseline.Key(repoB), "main.go"},
+		{"Write", filepath.Join(repoB, "sub/main.go"), baseline.Key(repoB), "sub/main.go"},
+		{"Edit", filepath.Join(f.repo, "nested/n.go"), filepath.Join(baseline.Key(f.repo), "nested"), "n.go"},
+		{"Edit", filepath.Join(baseline.Resolve(f.repo), "a.go"), baseline.Key(f.repo), "a.go"},
+	} {
+		id := "toolu_" + strconv.Itoa(i)
+		in := map[string]any{"file_path": c.path, "content": "c", "old_string": "o", "new_string": "n"}
+		f.pre(id, c.tool, in)
+		ignWrite(t, filepath.Dir(c.path), filepath.Base(c.path), "package changed // "+id+"\n")
+		ms := f.post("PostToolUse", id, c.tool, in).LandedMutations()
+		run, err := f.st.ReadRun(lmSess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		project := ""
+		if p := run.Declarations[len(run.Declarations)-1].Project; p != nil {
+			project = *p
+		}
+		if project != c.root {
+			t.Errorf("%s: declared in %q, want %q", c.path, project, c.root)
+		}
+		if c.root == "" {
+			if x := f.lands(id); x.LandedComplete != nil || ms != nil {
+				t.Errorf("%s: landed %+v", c.path, ms)
+			}
+			continue
+		}
+		if len(ms) != 1 || ms[0].ProjectRoot != c.root || ms[0].RelPath != c.rel {
+			t.Errorf("%s: landed %+v, want %s under %s", c.path, ms, c.rel, c.root)
+		}
+	}
+}
+
+// TestLandedMutation_GitsRulesNotRead: where git's rules could not be asked,
+// for an ignore file that is a link or for time, no change of the walk's is
+// landed as git's, the files the line names are, and the list is not whole.
+func TestLandedMutation_GitsRulesNotRead(t *testing.T) {
+	files := map[string]string{"rules": "ignored.*\n", "a.go": "package a\n", "script.sh": "#!/bin/sh\n"}
+	const line = `python3 -c 'open("a.go", "w")' && echo x > n.go`
+	do := func(f *lmFix) {
+		ignWrite(t, f.repo, "a.go", "package changed\n")
+		ignWrite(t, f.repo, "ignored.go", "package i\n")
+		ignWrite(t, f.repo, "n.go", "x\n")
+	}
+	f := newLMFix(t, store.RecordScopeV5, files)
+	ignLink(t, "rules", filepath.Join(f.repo, ".gitignore"))
+	f.bash("PostToolUse", "toolu_link", line, func() { do(f) })
+	lmCounts(t, f.lands("toolu_link", "create n.go lexical"), false, 0)
+
+	// The clock runs out after each of its readings in turn: a list that says
+	// it is whole is, and no other names the ignored file.
+	files[".gitignore"] = files["rules"]
+	in := map[string]any{"command": line}
+	refused := 0
+	for n := 0; ; n++ {
+		f := newLMFix(t, store.RecordScopeV5, files)
+		f.pre("toolu_late", "Bash", in)
+		do(f)
+		now, read := lmSteps(n)
+		p := NewPost(f.st, now)
+		p.Close(&Signals{}, p.Capture(f.payload("PostToolUse", "toolu_late", "Bash", in)))
+		x := f.exec("toolu_late")
+		switch got := lmWrites(x); {
+		case x.LandedComplete == nil:
+			t.Fatalf("after %d readings: nothing landed", n)
+		case *x.LandedComplete:
+			if !slices.Equal(got, []string{"modify a.go tree_diff", "create n.go lexical"}) {
+				t.Errorf("after %d readings: a whole list of %v", n, got)
+			}
+		default:
+			refused++
+			if !slices.Equal(got, []string{"create n.go lexical"}) {
+				t.Errorf("after %d readings: %v, want the named file alone", n, got)
+			}
+		}
+		if *read <= n {
+			break
+		}
+	}
+	if refused == 0 {
+		t.Error("no reading of the clock refused the decision")
+	}
+	cs := []landedChange{{"a.go", store.MutModify, store.MutSourceTreeDiff}, {"n.go", store.MutCreate, store.MutSourceLexical}}
+	now, _ := lmSteps(1)
+	if kept, asked := withoutIgnored(f.repo, cs, now); asked || !slices.Equal(kept, cs[1:]) {
+		t.Errorf("past the deadline: %v, asked %v", kept, asked)
 	}
 }
 

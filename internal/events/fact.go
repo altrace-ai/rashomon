@@ -1,7 +1,6 @@
 package events
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 )
@@ -34,37 +33,41 @@ const factDomain = "\x00rashomon-fact-v2\x00"
 const factHexLen = 24
 
 // NewFactID is the FactID of kind over parts under installKey: the HMAC of
-// factDomain, kind and the parts each led by a NUL byte, streamed through
-// one stack buffer of at most 4096 bytes at a time, so a long part costs no
-// allocation of its own. Equal inputs give equal IDs under one install.
+// factDomain, kind and the parts each led by a NUL byte. The two hashes of
+// the HMAC (RFC 2104) are each taken of one buffer, of 256 bytes on the
+// stack, so an id costs its own string alone, and a message too long for the
+// buffer a copy on the heap; crypto/hmac's states cost eight allocations an
+// id. Equal inputs give equal IDs under one install.
 func NewFactID(installKey []byte, kind FactKind, parts ...string) FactID {
-	m := hmac.New(sha256.New, installKey)
-	var buf [4096]byte
-	b := append(buf[:0], factDomain...)
+	var pad [sha256.BlockSize]byte
+	if len(installKey) > len(pad) {
+		short := sha256.Sum256(installKey)
+		copy(pad[:], short[:])
+	} else {
+		copy(pad[:], installKey)
+	}
+	const inner, outer = 0x36, 0x5c
+	for i := range pad {
+		pad[i] ^= inner
+	}
+	var buf [256]byte
+	b := append(buf[:0], pad[:]...)
+	b = append(b, factDomain...)
 	b = append(b, kind...)
 	for _, p := range parts {
-		if len(b) == len(buf) {
-			m.Write(b)
-			b = buf[:0]
-		}
 		b = append(b, 0)
-		for len(p) > 0 {
-			if len(b) == len(buf) {
-				m.Write(b)
-				b = buf[:0]
-			}
-			n := copy(buf[len(b):], p)
-			b = buf[:len(b)+n]
-			p = p[n:]
-		}
+		b = append(b, p...)
 	}
-	m.Write(b)
-	var sum [sha256.Size]byte
+	sum := sha256.Sum256(b)
+	for i := range pad {
+		pad[i] ^= inner ^ outer
+	}
+	sum = sha256.Sum256(append(append(buf[:0], pad[:]...), sum[:]...))
 	var out [len("fact:") + len(FactObligation) + 1 + factHexLen + 2]byte
 	o := append(out[:0], "fact:"...)
 	o = append(o, kind...)
 	o = append(o, ':')
-	o = hex.AppendEncode(o, m.Sum(sum[:0])[:factHexLen/2])
+	o = hex.AppendEncode(o, sum[:factHexLen/2])
 	return FactID(o)
 }
 
