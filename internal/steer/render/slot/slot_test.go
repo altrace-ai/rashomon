@@ -15,7 +15,7 @@ import (
 // bound into a message.
 var _ = []Value{
 	Program(""), Gate(""), Path(""), PathList{}, FactValue{}, Mechanism(""),
-	Approved(""), Count(0), Exit(0), Minutes(0), TaskID(""), AgentType(""),
+	Approved(""), Count(0), Exit(0), Minutes(0), Age(0), TaskID(""), AgentType(""),
 	RuleID(""), Enum{}, Model(""), USD(0), Date(""),
 }
 
@@ -122,6 +122,15 @@ func TestSTR11b_ExitRange(t *testing.T) {
 
 func TestSTR11b_MinutesRange(t *testing.T) {
 	checkSlot(t, []Minutes{0, 6, 1441, 10_080}, []Minutes{-1, 10_081})
+}
+
+func TestSTR11b_AgeIsSaidInWords(t *testing.T) {
+	checkSlot(t, []Age{0, 1, 10_080}, []Age{-1, 10_081})
+	for age, want := range map[Age]string{0: "less than a minute ago", 1: "1 minute ago", 2: "2 minutes ago"} {
+		if got := age.Text(); got != want {
+			t.Errorf("Age(%d) = %q, want %q", int(age), got, want)
+		}
+	}
 }
 
 func TestSTR11b_TaskIDCharset(t *testing.T) {

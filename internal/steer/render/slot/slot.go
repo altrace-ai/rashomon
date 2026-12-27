@@ -327,6 +327,22 @@ func (m Minutes) Validate() error      { return inRange("minutes", int(m), 0, ma
 func (m Minutes) Text() string         { return strconv.Itoa(int(m)) }
 func (m Minutes) bind() (Value, error) { return checked(m, m.Validate()) }
 
+// Age is how long ago something was, in whole minutes, said as a phrase so
+// that none and one read as English.
+type Age int
+
+func (a Age) Validate() error { return inRange("age", int(a), 0, maxMinutes) }
+func (a Age) Text() string {
+	switch a {
+	case 0:
+		return "less than a minute ago"
+	case 1:
+		return "1 minute ago"
+	}
+	return strconv.Itoa(int(a)) + " minutes ago"
+}
+func (a Age) bind() (Value, error) { return checked(a, a.Validate()) }
+
 // TaskID names a task (archive 40.3.8: `^[A-Za-z0-9._-]{1,64}$`).
 type TaskID string
 
