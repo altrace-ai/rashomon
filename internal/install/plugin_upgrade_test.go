@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,9 @@ import (
 // shippedLauncher is the launcher this repository ships in its plugin, read
 // from the source tree as shippedHooks is.
 const shippedLauncher = "../../plugin/bin/rashomon"
+
+// shippedPgraphLauncher is pgraph's launcher beside it, read the same way.
+const shippedPgraphLauncher = "../../plugin/bin/pgraph"
 
 // upgradeManifest is an installed plugin's manifest from an older release,
 // with a nested value and a key an upgrade does not set, in the shipped
@@ -34,7 +38,9 @@ const upgradeManifest = `{
 // directory of its own, as an older release left it and a person's mistake
 // worsened it: a recorder was copied over the launcher. It holds the recorder
 // of the platform the tests upgrade (darwin-arm64), another platform's, and a
-// pgraph binary. It returns the settings layers and the plugin's root.
+// pgraph binary with no bin/pgraph to launch it, as a copy from before that
+// launcher shipped has none. It returns the settings layers and the plugin's
+// root.
 func upgradeFixture(t *testing.T) (settings.Locations, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -118,13 +124,15 @@ func upgradeSameTree(t *testing.T, what string, before, after map[string]string)
 	}
 }
 
-// TestPluginUpgrade_TheConstantsAreTheShippedFiles: the launcher and the
+// TestPluginUpgrade_TheConstantsAreTheShippedFiles: the two launchers and the
 // hooks.json an upgrade writes are the files the plugin ships, byte for byte,
 // so an upgraded copy is the copy a fresh install of this build would be.
-// Break: edit plugin/bin/rashomon or plugin/hooks/hooks.json and not the
-// constant, and this fails.
+// Break: edit plugin/bin/rashomon, plugin/bin/pgraph or plugin/hooks/hooks.json
+// and not the constant, and this fails.
 func TestPluginUpgrade_TheConstantsAreTheShippedFiles(t *testing.T) {
-	for path, constant := range map[string]string{shippedLauncher: PluginLauncher, shippedHooks: PluginHooksJSON} {
+	for path, constant := range map[string]string{
+		shippedLauncher: PluginLauncher, shippedPgraphLauncher: PluginPgraphLauncher, shippedHooks: PluginHooksJSON,
+	} {
 		shipped, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("reading the shipped file: %v", err)
@@ -136,19 +144,165 @@ func TestPluginUpgrade_TheConstantsAreTheShippedFiles(t *testing.T) {
 	if !strings.HasPrefix(PluginLauncher, "#!/bin/sh\n") || !strings.Contains(PluginLauncher, `bin="$dir/rashomon-$os-$arch"`) {
 		t.Error("the launcher constant is not the POSIX launcher that picks rashomon-<os>-<arch>")
 	}
+	if !strings.HasPrefix(PluginPgraphLauncher, "#!/bin/sh\n") || !strings.Contains(PluginPgraphLauncher, `bin="$dir/`+PluginPgraphName+`-$os-$arch"`) {
+		t.Error("pgraph's launcher constant is not the POSIX launcher that picks pgraph-<os>-<arch>")
+	}
 	var doc pluginHooksDoc
 	if err := json.Unmarshal([]byte(PluginHooksJSON), &doc); err != nil || len(doc.Hooks) == 0 {
 		t.Errorf("the hooks constant does not parse as a plugin's hooks.json: %v", err)
 	}
 }
 
+// TestPluginUpgrade_EveryCommandOfTheHooksIsALauncherItWrites: each command
+// the hooks.json an upgrade writes names is bin/rashomon or bin/pgraph under
+// the plugin's root, the two launchers the same upgrade writes, and pgraph's
+// is the command at session start and on Stop. Break: give hooks.json an entry
+// that runs a third file of bin and UpgradePlugin no row for it, and a copy
+// upgraded from before that file shipped has an entry with nothing to run.
+func TestPluginUpgrade_EveryCommandOfTheHooksIsALauncherItWrites(t *testing.T) {
+	var doc pluginHooksDoc
+	if err := json.Unmarshal([]byte(PluginHooksJSON), &doc); err != nil {
+		t.Fatal(err)
+	}
+	bin := pluginRootVar + "/" + pluginBinDir + "/"
+	recorder, pgraph := bin+PluginName, bin+PluginPgraphName
+	events := map[string][]string{}
+	for event, groups := range doc.Hooks {
+		for _, raw := range groups {
+			var g pluginGroup
+			if err := json.Unmarshal(raw, &g); err != nil {
+				t.Fatalf("%s: %v", event, err)
+			}
+			for _, h := range g.Hooks {
+				if h.Command != recorder && h.Command != pgraph {
+					t.Errorf("%s runs %q, which is no launcher an upgrade writes", event, h.Command)
+				}
+				events[h.Command] = append(events[h.Command], event)
+			}
+		}
+	}
+	slices.Sort(events[pgraph])
+	if got := strings.Join(events[pgraph], " "); got != "SessionStart Stop" {
+		t.Errorf("pgraph's launcher is the command on %q, want SessionStart and Stop", got)
+	}
+	if len(events[recorder]) == 0 {
+		t.Error("no entry runs the recorder's launcher")
+	}
+}
+
+// upgradeMade is the mode a file created with perm has under this process's
+// umask, which is the mode an upgrade leaves on a file it writes with perm:
+// 0o755 itself where the umask takes nothing from it.
+func upgradeMade(t *testing.T, perm os.FileMode) os.FileMode {
+	t.Helper()
+	probe := filepath.Join(t.TempDir(), "probe")
+	f, err := os.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+// upgradePgraphBinaries is every pgraph-<os>-<arch> under root with its bytes,
+// by its path under root: what an upgrade leaves as it was.
+func upgradePgraphBinaries(t *testing.T, root string) map[string]string {
+	t.Helper()
+	held := map[string]string{}
+	for path, body := range upgradeTree(t, root) {
+		if strings.HasPrefix(filepath.Base(path), PluginPgraphName+"-") {
+			held[path] = body
+		}
+	}
+	return held
+}
+
+// TestPluginUpgrade_WritesPgraphsLauncherWhateverIsThere: the hooks.json an
+// upgrade writes runs bin/pgraph at session start and on Stop, so the upgrade
+// leaves that file the shipped POSIX launcher, made with 0o755 as bin/rashomon
+// is: where a copy from before the launcher shipped has none, where a pgraph
+// binary was copied over it, where it is a link out of the plugin (replaced,
+// never written through), and where bin is not there at all. pgraph's
+// binaries beside it, this platform's and another's, stay as they were.
+// Break: take pgraph's row out of UpgradePlugin, and an upgraded older copy
+// names in two entries a launcher that is not there.
+func TestPluginUpgrade_WritesPgraphsLauncherWhateverIsThere(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), PluginPgraphName)
+	writeTestFile(t, outside, []byte("outside the plugin"))
+	made := upgradeMade(t, 0o755)
+	if runtime.GOOS != "windows" && made&0o100 == 0 {
+		t.Fatalf("a file made with 0o755 has mode %v here, so no launcher written could run", made)
+	}
+	// arranged is what a case does to the fixture's bin, and how many pgraph
+	// binaries bin holds once it has.
+	type arranged struct {
+		arrange  func(t *testing.T, bin string)
+		binaries int
+	}
+	cases := map[string]arranged{
+		"none is there, as in a copy from before it shipped": {func(*testing.T, string) {}, 2},
+		"a pgraph binary was copied over it": {func(t *testing.T, bin string) {
+			writeTestFile(t, filepath.Join(bin, PluginPgraphName), []byte("\x7fELF a pgraph binary copied over the launcher"))
+		}, 2},
+		"bin is not there": {func(t *testing.T, bin string) {
+			if err := os.RemoveAll(bin); err != nil {
+				t.Fatal(err)
+			}
+		}, 0},
+	}
+	if runtime.GOOS != "windows" {
+		cases["it is a link out of the plugin"] = arranged{func(t *testing.T, bin string) {
+			if err := os.Symlink(outside, filepath.Join(bin, PluginPgraphName)); err != nil {
+				t.Fatal(err)
+			}
+		}, 2}
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			loc, root := upgradeFixture(t)
+			bin := filepath.Join(root, pluginBinDir)
+			writeTestFile(t, filepath.Join(bin, "pgraph-linux-amd64"), []byte("another platform's pgraph"))
+			c.arrange(t, bin)
+			before := upgradePgraphBinaries(t, root)
+			if len(before) != c.binaries {
+				t.Fatalf("the fixture holds %d pgraph binaries before the upgrade, want %d", len(before), c.binaries)
+			}
+			if _, err := UpgradePlugin(PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), GOOS: "darwin", GOARCH: "arm64"}); err != nil {
+				t.Fatal(err)
+			}
+			launcher := filepath.Join(bin, PluginPgraphName)
+			info, err := os.Lstat(launcher)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !info.Mode().IsRegular() || info.Mode().Perm() != made {
+				t.Errorf("bin/pgraph has mode %v, want a regular file with %v, what 0o755 makes here", info.Mode(), made)
+			}
+			if got := upgradeRead(t, launcher); got != PluginPgraphLauncher {
+				t.Errorf("bin/pgraph holds %d bytes that are not the launcher's %d", len(got), len(PluginPgraphLauncher))
+			}
+			upgradeSameTree(t, "pgraph's binaries after the upgrade", before, upgradePgraphBinaries(t, root))
+			if got := upgradeRead(t, outside); got != "outside the plugin" {
+				t.Errorf("the file outside the plugin holds %q after the upgrade", got)
+			}
+		})
+	}
+}
+
 // TestPluginUpgrade_ReplacesOneRecorderAndRestoresTheLauncher: an upgrade
 // replaces the recorder of the platform named, executable, puts the shell
 // launcher back at bin/rashomon though a recorder had been copied over it,
-// leaves another platform's recorder and pgraph's binary as they were, writes
-// this build's hooks.json, and sets the manifest's version and description
-// while every other key keeps its value and its place. A second upgrade
-// changes nothing, and no temporary file is left in the plugin.
+// writes pgraph's launcher at bin/pgraph, executable, where the older copy
+// had none, leaves another platform's recorder and pgraph's binary as they
+// were, writes this build's hooks.json, and sets the manifest's version and
+// description while every other key keeps its value and its place. A second
+// upgrade changes nothing, and no temporary file is left in the plugin.
 func TestPluginUpgrade_ReplacesOneRecorderAndRestoresTheLauncher(t *testing.T) {
 	loc, root := upgradeFixture(t)
 	spec := PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), Version: "2.0.0",
@@ -175,6 +329,7 @@ func TestPluginUpgrade_ReplacesOneRecorderAndRestoresTheLauncher(t *testing.T) {
 `
 	want := map[string]string{
 		filepath.Join(pluginBinDir, "rashomon"):              PluginLauncher,
+		filepath.Join(pluginBinDir, "pgraph"):                PluginPgraphLauncher,
 		filepath.Join(pluginBinDir, "rashomon-darwin-arm64"): "the new recorder",
 		filepath.Join(pluginBinDir, "rashomon-linux-amd64"):  "another platform's recorder",
 		filepath.Join(pluginBinDir, "pgraph-darwin-arm64"):   "pgraph",
@@ -183,8 +338,9 @@ func TestPluginUpgrade_ReplacesOneRecorderAndRestoresTheLauncher(t *testing.T) {
 	}
 	upgradeSameTree(t, "after the upgrade", want, upgradeTree(t, root))
 	for name, executable := range map[string]bool{
-		filepath.Join(pluginBinDir, "rashomon"): true, filepath.Join(pluginBinDir, "rashomon-darwin-arm64"): true,
-		filepath.Join("hooks", "hooks.json"): false, filepath.Join(".claude-plugin", "plugin.json"): false,
+		filepath.Join(pluginBinDir, "rashomon"): true, filepath.Join(pluginBinDir, "pgraph"): true,
+		filepath.Join(pluginBinDir, "rashomon-darwin-arm64"): true,
+		filepath.Join("hooks", "hooks.json"):                 false, filepath.Join(".claude-plugin", "plugin.json"): false,
 	} {
 		info, err := os.Lstat(filepath.Join(root, name))
 		if err != nil {
@@ -253,7 +409,7 @@ func TestPluginUpgrade_TheRunningRecorderMayBeTheOneReplaced(t *testing.T) {
 }
 
 // TestPluginUpgrade_MakesAMissingBinAndHooks: a plugin copy with no bin and no
-// hooks directory gets both, as real directories, with the launcher, the
+// hooks directory gets both, as real directories, with the two launchers, the
 // recorder and hooks.json in them, and gets neither from an upgrade that is
 // refused for its recorder: a refusal makes no directory.
 func TestPluginUpgrade_MakesAMissingBinAndHooks(t *testing.T) {
@@ -276,6 +432,7 @@ func TestPluginUpgrade_MakesAMissingBinAndHooks(t *testing.T) {
 	}
 	upgradeSameTree(t, "after the upgrade", map[string]string{
 		filepath.Join(pluginBinDir, "rashomon"):             PluginLauncher,
+		filepath.Join(pluginBinDir, "pgraph"):               PluginPgraphLauncher,
 		filepath.Join(pluginBinDir, "rashomon-linux-amd64"): "the new recorder",
 		filepath.Join("hooks", "hooks.json"):                PluginHooksJSON,
 		filepath.Join(".claude-plugin", "plugin.json"):      upgradeManifest,

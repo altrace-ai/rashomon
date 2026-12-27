@@ -24,11 +24,14 @@ const upgradeAlone = "watch " + flagUpgradePlugin + " takes no other arguments"
 // cmdUpgradePlugin is `rashomon watch --upgrade-plugin` (contract C6 section
 // 2.2 item 4): this binary takes the place of the installed plugin's recorder
 // for this platform, bin/rashomon-<os>-<arch> under the plugin's directory,
-// and the plugin's launcher, its hooks.json and its manifest's version and
-// description are brought to this build's (install.UpgradePlugin, which holds
-// every write inside that directory). It is a person's command: an agent
-// session is refused before anything is read, as watch refuses one, since the
-// file replaced is the program every hook of the plugin runs. It writes no
+// and the plugin's two launchers (bin/rashomon and bin/pgraph), its hooks.json
+// and its manifest's version and description are brought to this build's
+// (install.UpgradePlugin, which holds every write inside that directory). It
+// is a person's command: an agent session is refused before anything is read,
+// as watch refuses one, since the file replaced is the program every hook of
+// the plugin runs, and with no agent's variable set it is refused still while
+// the store holds a recent call that names rashomon (refuseRecent), so an
+// agent that cleared its variables replaces nothing either. It writes no
 // settings.json and no consent record: the entries are the plugin's own, and
 // what a newer build does beyond the screen agreed to is the plugin route's
 // to say at its next session start.
@@ -42,8 +45,13 @@ func upgradePlugin(rest []string, exe func() (string, error), stdout io.Writer) 
 	if len(rest) > 0 {
 		return errors.New(upgradeAlone)
 	}
+	const why = "upgrading the installed plugin replaces its recorder binary"
+	const command = "watch " + flagUpgradePlugin
 	if signal := selfguard.AgentSignal(os.Getenv); signal != "" {
-		return selfguard.Refusal(signal, "upgrading the installed plugin replaces its recorder binary", "watch "+flagUpgradePlugin, "written")
+		return selfguard.Refusal(signal, why, command, "written")
+	}
+	if err := refuseRecent(why, command, "written"); err != nil {
+		return err
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

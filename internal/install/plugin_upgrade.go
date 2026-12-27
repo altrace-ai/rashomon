@@ -17,227 +17,23 @@ import (
 
 // The plugin's self-upgrade (contract C6 section 2.2 item 4). An installed
 // plugin is a copy under Claude Code's plugins directory: a POSIX launcher at
-// bin/rashomon that every hook entry runs, one recorder per platform beside it
-// (bin/rashomon-<goos>-<goarch>), hooks/hooks.json and the manifest. A newer
-// build replaces its own platform's recorder there and nothing else of bin/:
-// the launcher stays the shell script (a recorder written over it would run
-// on one platform and break the copy for every other), another platform's
-// recorder and pgraph's binaries stay as they are. Every write goes through a
-// root opened on the plugin's own directory, by a temporary renamed over the
-// file, so a link cannot carry it out and a reader never sees a part.
-
-// PluginLauncher is plugin/bin/rashomon, byte for byte
-// (TestPluginUpgrade_TheConstantsAreTheShippedFiles): the launcher an upgrade
-// writes back at bin/rashomon whatever is there.
-const PluginLauncher = `#!/bin/sh
-# Every hook entry in hooks.json runs this file. It picks the recorder built
-# for this machine and replaces itself with it, so the recorder sees the same
-# arguments and stdin Claude Code sent.
-#
-# A plugin cannot compile Go when it is installed, so the release ships one
-# binary per platform beside this launcher (scripts/build-plugin.sh). The
-# binary keeps living in this bin/ directory, which is what lets it recognise
-# itself as the plugin's recorder.
-#
-# A platform with no binary here exits 0 with a note on stderr, which Claude
-# Code keeps in its debug log. A missing binary must not put a hook error on
-# every tool call, and it must never block one.
-dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 0
-os=$(uname -s | tr '[:upper:]' '[:lower:]')
-case $(uname -m) in
-	x86_64 | amd64) arch=amd64 ;;
-	arm64 | aarch64) arch=arm64 ;;
-	*) arch=$(uname -m) ;;
-esac
-bin="$dir/rashomon-$os-$arch"
-if [ ! -f "$bin" ]; then
-	echo "rashomon: this plugin has no recorder for $os-$arch, so nothing is recorded" >&2
-	exit 0
-fi
-# An archive install is not documented to keep executable bits.
-[ -x "$bin" ] || chmod +x "$bin" 2>/dev/null
-exec "$bin" "$@"
-`
-
-// PluginHooksJSON is plugin/hooks/hooks.json, byte for byte
-// (TestPluginUpgrade_TheConstantsAreTheShippedFiles): the entries this build's
-// recorder answers, which an upgrade writes at hooks/hooks.json.
-const PluginHooksJSON = `{
-  "description": "rashomon recorder -- ten entries: declarations, executions, the liveness probe, the turn-end recap on Stop and StopFailure, and, on UserPromptSubmit, a read of each new prompt in memory (never stored) to add a short factual note to the agent's context when the record shows something it may not have in view, and its catch-up for a turn a refused permission prompt interrupted (no matcher on the last three: Claude Code documents none for them); and, on SubagentStart and SubagentStop, a mark that the event ran in the session, with nothing printed and nothing else recorded. Two more run the platform graph's writer, pgraph sync -hook, in the background (async): at session start and when Claude finishes a reply (Stop), never per tool call; it writes only in a Git repository whose root holds go.mod, and prints nothing. Two more run rashomon graph sync -hook in the background (async), at session start and on Stop, to write and refresh the repository graph at the git root; it prints nothing. Exec form (args, no shell): the command is the executable itself and Claude Code spawns it directly, which is what lets ${CLAUDE_PLUGIN_ROOT} sit inside a path with a space or a quote and still run.",
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["hook"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["post"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["post"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["probe", "start"],
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["graph", "sync", "-hook"],
-            "timeout": 90,
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/pgraph",
-            "args": ["sync", "-hook"],
-            "timeout": 90,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["probe", "end"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["recap"],
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["graph", "sync", "-hook"],
-            "timeout": 90,
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/pgraph",
-            "args": ["sync", "-hook"],
-            "timeout": 90,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "StopFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["recap"],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["recap", "pending"],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "SubagentStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["probe", "subagent"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/bin/rashomon",
-            "args": ["probe", "subagent"],
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
-`
+// bin/rashomon that every recorder hook entry runs, one recorder per platform
+// beside it (bin/rashomon-<goos>-<goarch>), pgraph's launcher and binaries in
+// the same shape (bin/pgraph, bin/pgraph-<goos>-<goarch>), hooks/hooks.json
+// and the manifest. A newer build replaces its own platform's recorder there
+// and no other binary of bin/: each launcher stays the shell script (a
+// recorder written over one would run on one platform and break the copy for
+// every other), another platform's recorder and pgraph's binaries stay as
+// they are. Both launchers are written, there before or not: the hooks.json
+// an upgrade writes names bin/pgraph at session start and on Stop, and a copy
+// from before pgraph shipped has no such file for those two entries to run.
+// Every write goes through a root opened on the plugin's own directory, by a
+// temporary renamed over the file, so a link cannot carry it out and a reader
+// never sees a part. What is written is in plugin_assets.go.
 
 // Where an installed plugin keeps its manifest and its hook entries, under
-// its root; pluginBinDir is where it keeps the launcher and the recorders.
+// its root; pluginBinDir is where it keeps the two launchers, the recorders
+// and pgraph's binaries.
 const (
 	pluginManifestDir  = ".claude-plugin"
 	pluginManifestFile = "plugin.json"
@@ -283,16 +79,19 @@ type PluginUpgradeResult struct {
 }
 
 // UpgradePlugin replaces the installed rashomon plugin's recorder for one
-// platform with spec.Executable and brings the launcher, hooks.json and the
-// manifest's version and description to this build's. It refuses, having
-// written nothing, where no rashomon plugin is installed, where the directory
-// installed_plugins.json names is not a directory of its own (a link is not
-// followed) or its manifest names another plugin, where bin, hooks or
-// .claude-plugin under it is anything but a real directory, and where the
-// manifest there is not a JSON object. The recorder is read whole before the
-// first write, so the running binary may be the very file replaced. It writes
-// the recorder first and the manifest last: a write that fails part way
-// leaves a manifest that still names the version whose files are whole.
+// platform with spec.Executable and brings the two launchers (bin/rashomon and
+// bin/pgraph, each executable), hooks.json and the manifest's version and
+// description to this build's. It refuses, having written nothing, where no
+// rashomon plugin is installed, where the directory installed_plugins.json
+// names is not a directory of its own (a link is not followed) or its
+// manifest names another plugin, where bin, hooks or .claude-plugin under it
+// is anything but a real directory, and where the manifest there is not a
+// JSON object. The recorder is read whole before the first write, so the
+// running binary may be the very file replaced. It writes the recorder first,
+// both launchers before the hooks.json that names them, and the manifest
+// last: a write that fails part way leaves no entry naming a launcher that is
+// not there, and a manifest that still names the version whose files are
+// whole.
 func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 	goos, goarch, err := upgradePlatform(spec.GOOS, spec.GOARCH)
 	if err != nil {
@@ -337,6 +136,7 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 	}{
 		{pluginBinDir, name, 0o755, recorder},
 		{pluginBinDir, PluginName, 0o755, []byte(PluginLauncher)},
+		{pluginBinDir, PluginPgraphName, 0o755, []byte(PluginPgraphLauncher)},
 		{pluginHooksDir, pluginHooksFile, 0o644, []byte(PluginHooksJSON)},
 		{pluginManifestDir, pluginManifestFile, 0o644, manifest},
 	} {
