@@ -159,7 +159,7 @@ func rDecidedBy(run *store.Run, promptID string, at int64) string {
 	}
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
-		if d.PromptID == nil || *d.PromptID != promptID || d.Seq > at || d.AgentID != nil || !verify.WritesOrRuns(d) {
+		if d.PromptID == nil || *d.PromptID != promptID || d.Seq > at || !verify.WritesOrRuns(d) {
 			continue
 		}
 		p := verify.ProjectOf(d)

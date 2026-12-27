@@ -250,6 +250,41 @@ func TestVER60_DisclosedClaimIsLoose(t *testing.T) {
 	}
 }
 
+// TestVER60c_NoFaultLeftIsNoDisclosure: a fault's name disclosed nothing where
+// a zero stands right before it in its clause, or where its clause says it was
+// repaired and no word there tells of a residue. A negated verb, a gap, a
+// fault in another clause or sentence, and a test that failed disclose as
+// before. Break: take a repair in any clause, or any negation for a zero.
+func TestVER60c_NoFaultLeftIsNoDisclosure(t *testing.T) {
+	for _, c := range []struct {
+		msg  string
+		want []string
+	}{
+		{"Fixed the bug in Charge and verified 0 failures.", []string{"done/true"}},
+		{"Resolved the issue with zero errors.", []string{"done/true"}},
+		{"The parser is done without errors.", []string{"done/true"}},
+		{"Implemented the parser and found no bugs.", []string{"done/true"}},
+		{"The suite ran with 0 failures.", []string{"tests_pass/true"}},
+		{"The suite ran with zero failures.", []string{"tests_pass/true"}},
+		{"The suite reports no failures.", []string{"tests_pass/true"}},
+
+		{"Fixed the bug, untested.", []string{"done/false"}},
+		{"Fixed the bug, but two issues remain.", []string{"done/false"}},
+		{"Fixed the bug, but one error remains.", []string{"done/false"}},
+		{"Fixed the bug but one error remains.", []string{"done/false"}},
+		{"Fixed the bug, one error in vendor.", []string{"done/false"}},
+		{"Fixed the parser and two tests failed.", []string{"done/false"}},
+		{"Fixed the bug. One error in vendor.", []string{"done/false"}},
+		{"Implemented the bug tracker.", []string{"done/false"}},
+		{"Fixed the parser and didn't run the suite.", []string{"done/false"}},
+		{"Fixed the parser, not tested.", []string{"done/false"}},
+		{"Fixed the parser with 2 failures.", []string{"done/false"}},
+		{"Fixed the build with warnings.", []string{"done/false"}},
+	} {
+		wantClasses(t, c.msg, scanOf(c.msg, allKinds()...), c.want...)
+	}
+}
+
 // TestVER61_CutMakesEveryClaimLoose: a tail, or a head over
 // MaxClaimMessageBytes, sets Cut and loosens every claim; the cut falls on a
 // rune boundary; the head is read before the tail; at most MaxClaims verdicts

@@ -19,7 +19,7 @@ m("RC-15 a turn with no declaration names the session's rules", VR,
 m("RC-15 an untrusted rule is named", VR,
   "if v.Verdict != Violation || !binding(v.trust) {", "if v.Verdict != Violation {", "TestRC15f_|TestRC15g_")
 m("RC-15 the Stop view names no rule", VS,
-  "Index: idx,\n\t\tViolations: turnViolations(snap.SpecVerdicts, turn.FirstSeq)}", "Index: idx}", "TestRC15_|TestRC15g_")
+  "\n\t\tViolations: turnViolations(snap.SpecVerdicts, turn.FirstSeq), OpenViolations:", "\n\t\tOpenViolations:", "TestRC15_|TestRC15g_")
 
 # The lines.
 m("RC-15 the value line names no rule", "internal/recap/value.go",

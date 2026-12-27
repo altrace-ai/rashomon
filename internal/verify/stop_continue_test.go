@@ -89,6 +89,7 @@ func TestStopContinue_CauseOfOneTurn(t *testing.T) {
 		{name: "a first-run convention test command never ran", calls: []call{first}, head: done, in: inferred(false, false), want: ContinueUntested, gate: "go test", exit: -1},
 		{name: "an incomplete record", calls: []call{first, fail}, head: done, edit: func(r *store.Run) { r.Skipped = 1 }},
 		{name: "a failure of an earlier prompt", calls: []call{first, fail, {seq: 3, tool: "Read", class: "read", outcome: store.ExecOK}}, head: "All tests pass.",
+			want: ContinueFailed, gate: "go", exit: 1,
 			edit: func(r *store.Run) { r.Declarations[0].PromptID, r.Declarations[1].PromptID = ptr("p0"), ptr("p0") }},
 	}
 	cases = append(cases,

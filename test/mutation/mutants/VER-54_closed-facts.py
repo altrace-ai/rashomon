@@ -40,10 +40,10 @@ m("VER-54 unrecovered failures never become silent-failure", "internal/verify/to
 m("VER-54 a done claim over absent is not done-unverified", "internal/verify/tosteer.go",
   '\t\tcase f.Claim.Class == ClaimDone && (k == "stale" || k == "absent"):\n', "\t\tcase false:\n", "TestVER54e_")
 m("VER-54 an untrusted rule is not capped at flag", "internal/verify/tosteer_card.go",
-  "\tcapped := f.Rule != nil && ((f.Rule.Trust != spec.Trusted && f.Rule.Trust != spec.Managed) || f.Rule.Rewritten)\n",
+  "\tcapped := f.Rule != nil && (!steers(f.Rule.Trust) || f.Rule.Rewritten)\n",
   "\tcapped := f.Rule != nil && ((f.Rule.Trust == spec.Managed) || f.Rule.Rewritten)\n", "TestVER54e_")
 m("VER-54 a proposed fact field loses its mark", "internal/verify/finding.go",
-  "\t// Added is how many matches the edit added (P-07 proposal: archive\n", "\t// Added is how many matches the edit added (archive\n", "TestVER54j_")
+  "\t// (C4 1.2), which was how many the edit added (P-07 proposal: archive\n", "\t// (C4 1.2), which was how many the edit added (archive\n", "TestVER54j_")
 # Only the TaskUpdate form has the deny and the teammate flag names its task
 # (P07N-3, archive 40.4.1); every fact id is checked, and a rule fact carries
 # only its kind's fields (P07N-13).
@@ -73,7 +73,7 @@ m("VER-54 a code rule may name no file", "internal/verify/tosteer.go",
 # masked verdict never crosses as silent-failure (ED-3); a rewritten input
 # caps a rule at flag (40.4.6, 40.4.10).
 m("VER-54 a rule's unknown trust maps as trusted", "internal/verify/tosteer_vocab.go",
-  "\tif r := f.Rule; r != nil && !slices.Contains(spec.Trusts, r.Trust) {\n",
+  "\tif r := f.Rule; r != nil && !slices.Contains(spec.Trusts, r.Trust) && r.Trust != spec.Builtin {\n",
   "\tif r := f.Rule; r != nil && !slices.Contains(append(spec.Trusts, r.Trust), r.Trust) {\n", "TestVER54l_")
 m("VER-54 a claim class outside the lexicon becomes the key", "internal/verify/tosteer_vocab.go",
   "\t\tcase !slices.Contains(ClaimClasses, c.Class):\n", "\t\tcase false:\n", "TestVER54l_")

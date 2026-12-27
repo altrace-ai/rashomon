@@ -18,11 +18,11 @@ m("OL-1 a call with no then_check reads no", VO,
 m("OL-1 a line not read keeps its unread after", VO,
   "\t\t\tthen, after = t, triOf(false, hasHit(hits, l.seq))\n", "\t\t\tthen = t\n", "TestOL1a_")
 m("OL-1 a check of an earlier spec digest counts", VO,
-  "\t\tif c.RuleID != id || c.SourceDigest != digest || c.LandedSeq <= 0 || c.LandedSeq > at {\n",
-  "\t\tif c.RuleID != id || c.LandedSeq <= 0 || c.LandedSeq > at {\n", "TestOL1e_")
+  "\t\tif !sameRuleID(c.RuleID, id) || c.SourceDigest != digest || c.LandedSeq <= 0 || c.LandedSeq > at {\n",
+  "\t\tif !sameRuleID(c.RuleID, id) || c.LandedSeq <= 0 || c.LandedSeq > at {\n", "TestOL1e_")
 m("OL-1 a check past the point counts", VO,
-  "\t\tif c.RuleID != id || c.SourceDigest != digest || c.LandedSeq <= 0 || c.LandedSeq > at {\n",
-  "\t\tif c.RuleID != id || c.SourceDigest != digest || c.LandedSeq <= 0 {\n", "TestOL1e_")
+  "\t\tif !sameRuleID(c.RuleID, id) || c.SourceDigest != digest || c.LandedSeq <= 0 || c.LandedSeq > at {\n",
+  "\t\tif !sameRuleID(c.RuleID, id) || c.SourceDigest != digest || c.LandedSeq <= 0 {\n", "TestOL1e_")
 m("OL-1 two checks that disagree keep the last", VO,
   "\t\tif old, ok := out[seq]; ok && old != t {\n",
   "\t\tif old, ok := out[seq]; ok && old != t && false {\n", "TestOL1e_")

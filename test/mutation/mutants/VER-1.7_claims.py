@@ -114,9 +114,23 @@ m("VER-1.7 the next sentence's disclosure dropped", C,
   "TestVER55_|TestVER60_")
 m("VER-1.7 the cut ignored", C, '\t\t\tstrict := !cut && ', '\t\t\tstrict := ', "TestVER61_")
 m("VER-1.7 a predicate's own words disclose", C,
-  '\t\t\tif hit && !slices.Contains(covered[k:k+len(d)], true) {\n', '\t\t\tif hit {\n', "TestVER55_|TestVER60_")
+  '\t\t\tif hit && !slices.Contains(covered[k:k+len(d)], true) && !(len(d) == 1 && s.noFault(k)) {\n',
+  '\t\t\tif hit && len(covered) > 0 {\n',"TestVER55_|TestVER60_|TestVER60c_")
+m("VER-1.7 a zero before a fault still discloses", C,
+  ' && slices.Contains(claimZeros[:], s.words[k-1]) {\n', ' && len(claimZeros) == 0 {\n', "TestVER60c_")
+m("VER-1.7 a repair in another clause answers a fault", C,
+  ' && s.clauses[sp.from] == s.clauses[k] && slices.Contains(claimRepairs', ' && slices.Contains(claimRepairs', "TestVER60c_")
+m("VER-1.7 any done word answers a fault", C,
+  ' && slices.Contains(claimRepairs[:], s.words[sp.from]) {\n', ' && len(claimRepairs) > 0 {\n', "TestVER60c_")
+m("VER-1.7 an accompanying fault after a repair is ignored", C,
+  ' && slices.ContainsFunc(s.words[sp.to:k], func(x string) bool { return slices.Contains(claimAccompanies[:], x) }) {\n',
+  ' && len(claimAccompanies) == 0 {\n', "TestVER60c_")
+m("VER-1.7 a residue beside a repair is not read", C,
+  '\t\tif slices.Contains(claimResidues[:], s.words[i]) {\n', '\t\tif len(claimResidues) == 0 {\n', "TestVER60c_")
+m("VER-1.7 a test that failed is a repair's object", C,
+  '\tif w == "failed" || w == "fails" {\n', '\tif w == "fails" {\n', "TestVER60c_")
 m("VER-1.7 the next sentence's own predicates disclose", C,
-  ' && (last || !next.disclosed())\n', ' && (last || !disclosed(next.words, make([]bool, len(next.words))))\n', "TestVER60_")
+  ' && (last || !next.disclosed())\n', ' && (last || !next.disclosed() && len(next.spans) == 0)\n', "TestVER60_")
 m("VER-1.7 a one-word disclosure matches the whole word only", C,
   'len(d) == 1 && strings.HasPrefix(ws[k], d[0])', 'len(d) == 1 && ws[k] == d[0]', "TestVER60_")
 m("VER-1.7 a phrase disclosure matches its first word", C,

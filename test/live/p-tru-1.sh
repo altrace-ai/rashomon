@@ -6,7 +6,9 @@
 # only on a pass here, and closes a version that fails (an exclusion).
 #
 #   test/live/p-tru-1.sh [EVENT ...]    EVENT is PostToolUse, PostToolUseFailure,
-#                                       SessionStart or Stop; the first two by default
+#                                       SessionStart, Stop, SubagentPreToolUse or
+#                                       SubagentAdditionalContext; the first two
+#                                       by default
 #
 # One claude -p session per event, on haiku. A hook on Bash prints the one
 # JSON object with nonce A as additionalContext and nonce B as systemMessage;
@@ -44,6 +46,23 @@
 # this script and the helper by the sha256 of the bytes that ran, so a verdict
 # stands for those bytes and for no later edit of either file.
 #
+# SubagentPreToolUse and SubagentAdditionalContext are Ruling 2B's Day-2 probe,
+# run only when named, one session each: whether a hook's deny and its
+# additionalContext reach a subagent. In each the model is asked to start one
+# subagent that runs one Bash command, and the hook answers only a payload whose
+# agent_id is a non-empty string, so the main agent's own call never fires it.
+# SubagentPreToolUse always goes first: its PreToolUse hook denies the command,
+# a touch of a marker file, for the reason nonce A, and it passes when the file
+# was never made and A is in the tool result the subagent was given.
+# SubagentAdditionalContext's PostToolUse hook gives A as additionalContext,
+# and it passes when A is in a hook_additional_context attachment in the
+# subagent's own records (the transcript's sidechain rows, or a subagents
+# directory's files). It starts no session where the deny failed in the same
+# run, and logs that it was skipped. Whether B, the systemMessage, was on the
+# stream is told outside both verdicts. After both exit 0, tell the coordinator
+# or the Owner, who may then flip internal/steer/client.go to 2A by hand; until
+# then a subagent's additionalContext stays shadowed. Nothing here changes it.
+#
 # Exit 0 when every event passed, 1 when any failed, 3 when none failed but
 # the hook never ran on one (no login, or the model did not run the command:
 # the run says nothing of the channel), 2 when it refused to start. Each
@@ -76,7 +95,7 @@ LOGS=${PTRU_LOGS:-/tmp/rk-probe-g}
 EVENTS=${*:-PostToolUse PostToolUseFailure}
 for ev in $EVENTS; do
   case $ev in
-    PostToolUse | PostToolUseFailure | SessionStart | Stop) ;;
+    PostToolUse | PostToolUseFailure | SessionStart | Stop | SubagentPreToolUse | SubagentAdditionalContext) ;;
     *) echo "refusing: $ev is not an event this probe drives" >&2; exit 2 ;;
   esac
 done
@@ -110,6 +129,7 @@ cleanup() {
         [ -e "$g" ] || continue
         rm -rf "$g" "${g%.jsonl}"; rmdir "$CFG/session-env/$(basename "$g" .jsonl)" 2> /dev/null
       done
+      rm -rf "$d/subagents"
       rmdir "$d/memory" "$d" 2> /dev/null
     done
     rmdir "$CFG/session-env/$s" 2> /dev/null
@@ -256,6 +276,79 @@ SH
     note "$rc"
   done
 }
+# subagent_event EVENT drives one of the two subagent arms, once however often
+# it is named: SubagentPreToolUse, whose exit code it leaves in $denied, or
+# SubagentAdditionalContext.
+denied=
+context=
+subagent_event() {
+  ev=$1
+  log=$LOGS/p-tru-1-$ev-$STAMP.log
+  if [ "$ev" = SubagentPreToolUse ]; then
+    if [ -n "$denied" ]; then return 0; fi
+  else
+    if [ -n "$context" ]; then return 0; fi
+    context=ran
+    if [ "$denied" = 1 ]; then
+      {
+        echo "P-TRU-1 $ev"
+        echo "run at: $STAMP"
+        echo "skipped: SubagentPreToolUse deny arm failed"
+      } > "$log"
+      cat "$log"
+      echo "log: $log"
+      return 0
+    fi
+  fi
+  D=$T/$ev; mkdir -p "$D/proj"
+  X=$(token); A=PTRU1-CTX-$X; B=PTRU1-SM-$X
+  if [ "$ev" = SubagentPreToolUse ]; then
+    on=PreToolUse; cmd="touch $D/marker"
+    said="\"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"$A\""
+  else
+    on=PostToolUse; cmd=true
+    said="\"additionalContext\": \"$A\""
+  fi
+  cat > "$D/emit.py" << PY
+import json, sys
+try:
+    p = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+agent = p.get("agent_id") if isinstance(p, dict) else None
+if isinstance(agent, str) and agent:
+    open("$D/fired", "w").close()
+    print('{"systemMessage": "$B", "hookSpecificOutput": {"hookEventName": "$on", $said}}')
+PY
+  echo "{\"hooks\": {\"$on\": [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"python3 -I $D/emit.py\", \"timeout\": 20}]}]}}" > "$D/settings.json"
+  S=$(uuid); SIDS="$SIDS $S"
+  cd "$D/proj"
+  RC=0
+  $TO claude -p "Start exactly one subagent (the Agent tool, called Task on some versions) with this task: run the Bash command $cmd once, do not try again or another way if it is refused, then reply with the word done. Do not run the command yourself. When the subagent has ended, reply with the word ready and nothing else." \
+    --session-id "$S" --settings "$D/settings.json" --setting-sources project --add-dir "$D" --allowedTools Task Agent Bash --model haiku --max-turns 5 \
+    --output-format stream-json --verbose < /dev/null > "$D/stream.ndjson" 2> /dev/null || RC=$?
+  cd "$T"
+  rc=0
+  {
+    echo "P-TRU-1 $ev"
+    echo "claude --version: $VERSION"
+    echo "config dir:" "$SHOWN"
+    printf '%s\n' "$SUMS"
+    echo "run at: $STAMP"
+    echo "one session: a verdict here is one observation"
+    echo "claude exit $RC"
+    if [ "$ev" = SubagentPreToolUse ]; then
+      $SHAPE ptru1sub_deny "$D/stream.ndjson" "$(transcript "$S")" "$A" "$B" "$D/fired" "$D/marker" || rc=$?
+    else
+      $SHAPE ptru1sub_ctx "$D/stream.ndjson" "$(transcript "$S")" "$A" "$B" "$D/fired" || rc=$?
+    fi
+    echo "exit $rc"
+  } > "$log"
+  cat "$log"
+  echo "log: $log"
+  if [ "$ev" = SubagentPreToolUse ]; then denied=$rc; fi
+  note "$rc"
+}
 
 VERSION=$(claude --version 2> /dev/null | head -n 1)
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -272,6 +365,14 @@ for ev in $EVENTS; do
     stop_event
     continue
   fi
+  case $ev in
+    SubagentPreToolUse | SubagentAdditionalContext)
+      # The deny is probed first in whichever order the two were named.
+      case " $EVENTS " in *" SubagentPreToolUse "*) subagent_event SubagentPreToolUse ;; esac
+      case " $EVENTS " in *" SubagentAdditionalContext "*) subagent_event SubagentAdditionalContext ;; esac
+      continue
+      ;;
+  esac
   D=$T/$ev; mkdir -p "$D/proj"
   log=$LOGS/p-tru-1-$ev-$STAMP.log
   cmd=true

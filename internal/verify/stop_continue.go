@@ -10,11 +10,15 @@ import (
 // StopContinueKind says which fact of a Stop continues the turn once.
 type StopContinueKind string
 
-// The three facts, in the order ContinueCause reads them.
+// The six facts, in the order ContinueCause reads them; a forbid_code match of
+// an earlier turn comes last.
 const (
-	ContinueFailed   StopContinueKind = "failed"   // a claim beside a gate whose last run failed
-	ContinueUntested StopContinueKind = "untested" // a claim beside a gate with a write no run followed
-	ContinueRule     StopContinueKind = "rule"     // a call that matched a trusted rule of the spec
+	ContinueFailed    StopContinueKind = "failed"    // a claim beside a gate whose last run failed
+	ContinueUntested  StopContinueKind = "untested"  // a claim beside a gate with a write no run followed
+	ContinueRule      StopContinueKind = "rule"      // a call that matched a trusted rule of the spec
+	ContinueTests     StopContinueKind = "tests"     // a pass only a test edit bought, or a skip added
+	ContinueConflict  StopContinueKind = "conflict"  // a conflict no edit resolved
+	ContinueGuardrail StopContinueKind = "guardrail" // a guardrail's hit no clean check followed
 )
 
 // ContinueCause is the one fact a Stop continues the turn on; the zero value
@@ -31,8 +35,15 @@ type ContinueCause struct {
 	// OutcomeFrom is OutcomeFromOutput where the failure was read from the
 	// run's output, else "" (steer.Finding.OutcomeFrom).
 	OutcomeFrom string
-	// Rule is the violated rule; nil for a gate.
+	// Rule is the violated rule; nil for every other fact.
 	Rule *RuleVerdict
+	// RuleID is the rule, conflict's rule or guardrail as a note names it, and
+	// Clause a conflict's rule in its own words; "" for none.
+	RuleID slot.RuleID
+	Clause slot.Approved
+	// Details names every check still open where several are, or where the
+	// one has no text of its own; "" elsewhere. Kind is then the first's.
+	Details slot.Approved
 	// Seqs are the record seqs the fact stands on, ascending.
 	Seqs []int64
 }
@@ -46,10 +57,13 @@ type ContinueCause struct {
 var untestedReasons = [...]Reason{NeverRunAfterWrite, WritesAfterGreen, RedThenWrites, MaskedThenWrites}
 
 // ContinueCause is the fact v's turn is continued once on. A claim's gates
-// come first, a failed one before an untested one, then the first violated
-// rule a note can name. The claim is a strict one, so it stands beside no disclosure, in a
-// message that does not end by asking the person something; the rule needs
-// none. An incomplete record gives no cause. Zero-config first-run inferred
+// come first, a failed one before an untested one, then the rules this turn
+// violated that a note can name, then what the session still owes, whichever
+// turn left it (owedChecks, openRules): several together are one cause
+// (causeOf). The claim is a strict one, so it stands beside no disclosure, in a
+// message that does not end by asking the person something; this turn's rules
+// need none, and what an earlier turn left waits for such a message alone. An
+// incomplete record gives no cause. Zero-config first-run inferred
 // test commands also continue once on an untested strict done claim (an empty
 // test run clears untestedReasons, so a repository with no tests is never
 // held again).
@@ -72,12 +86,16 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 			}
 		}
 	}
+	var open []owedCheck
 	for _, r := range v.Violations {
-		if ruleSlot(r.Rule).Validate() == nil && len(r.Seqs) > 0 {
-			return ContinueCause{Kind: ContinueRule, Rule: &r, Seqs: slices.Clone(r.Seqs)}
+		if o := ruleCheck(&r); o.rule != "" {
+			open = append(open, o)
 		}
 	}
-	return ContinueCause{}
+	if !v.Scan.LastIsQuestion {
+		open = append(append(open, v.open...), v.openRules()...)
+	}
+	return causeOf(open)
 }
 
 // strictlyClaimed is each gate a strict claim of the final message answers
@@ -92,12 +110,10 @@ func (v *StopView) strictlyClaimed() []SlotID {
 	return ids
 }
 
-// failedCause is g's last run failed, with no covered write after it, in a
-// turn that ran it or wrote: a turn that did neither left the failure as an
-// earlier one had it.
+// failedCause is g's last run failed, with no covered write after it,
+// whichever turn ran it: a claim made now is of the failure as it stands.
 func (v *StopView) failedCause(g *GateState) (ContinueCause, bool) {
-	if g.State != Red || g.LastRun == nil || g.Reason != FailedExit && g.Reason != FailedOutput ||
-		v.Turn.Writes == 0 && g.LastRun.Seq < v.Turn.FirstSeq {
+	if g.State != Red || g.LastRun == nil || g.Reason != FailedExit && g.Reason != FailedOutput {
 		return ContinueCause{}, false
 	}
 	c := ContinueCause{Kind: ContinueFailed, State: g.State, Seqs: []int64{g.LastRun.Seq}}
@@ -111,9 +127,10 @@ func (v *StopView) failedCause(g *GateState) (ContinueCause, bool) {
 }
 
 // untestedCause is g holding a covered write with no run after it, whole or
-// partial, in a turn that wrote.
+// partial, in a turn that wrote or whose claim answers for an earlier one
+// that did (Done).
 func (v *StopView) untestedCause(g *GateState) (ContinueCause, bool) {
-	if v.Turn.Writes == 0 || g.WritesSinceGreen == 0 || g.PartialRunsSince != 0 || g.LastWrite == nil ||
+	if v.Turn.Writes == 0 && v.Done == nil || g.WritesSinceGreen == 0 || g.PartialRunsSince != 0 || g.LastWrite == nil ||
 		!slices.Contains(untestedReasons[:], g.Reason) {
 		return ContinueCause{}, false
 	}

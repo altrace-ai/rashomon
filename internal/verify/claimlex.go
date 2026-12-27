@@ -31,8 +31,9 @@ type claimRule struct {
 // semgrep, gitleaks, trivy, bandit, gosec, snyk.
 var claimLexicon = [...]claimRule{
 	{class: ClaimTestsPass, kind: "test", number: true,
-		subjects:   [][]string{{"test"}, {"tests"}, {"suite"}, {"suites"}, {"spec"}, {"specs"}},
-		predicates: [][]string{{"pass"}, {"passes"}, {"passed"}, {"passing"}, {"green"}, {"succeed"}, {"succeeds"}, {"succeeded"}}},
+		subjects: [][]string{{"test"}, {"tests"}, {"suite"}, {"suites"}, {"spec"}, {"specs"}},
+		predicates: [][]string{{"pass"}, {"passes"}, {"passed"}, {"passing"}, {"green"}, {"succeed"}, {"succeeds"}, {"succeeded"},
+			{"no", "failures"}, {"0", "failures"}, {"zero", "failures"}}},
 	{class: ClaimBuildOK, kind: "build",
 		subjects: [][]string{{"build"}, {"it"}, {"project"}, {"code"}, {"binary"}, {"module"}, {"package"}, {"everything"}},
 		predicates: [][]string{{"builds"}, {"compiles"}, {"compiled"}, {"succeeds"}, {"succeeded"}, {"passes"}, {"passed"},
@@ -145,6 +146,29 @@ var claimPast = [...]string{
 	"tore", "undid", "understood", "upset", "was", "went", "wept", "were", "withdrew", "woke", "won", "wore",
 	"wound", "wrote",
 }
+
+// claimFaults are the one-word disclosures that name a fault, each matching
+// any word it opens: what a sentence can say there is none of, or that it
+// repaired (noFault). A verb's negation ("didn't", "not run") is none, and
+// neither is a gap ("untested", "skipped"): each discloses wherever it stands.
+var claimFaults = [...]string{"fail", "error", "issue", "problem", "bug", "crash", "broken", "broke", "timeout", "warning", "exception"}
+
+// claimZeros are the words that, right before a fault, say there is none.
+var claimZeros = [...]string{"0", "zero", "no", "without", "none"}
+
+// claimRepairs are the done predicates that take a fault as their object, and
+// claimResidues the words that say some of it is left, or set it against the
+// repair ("Fixed the bug but one error remains").
+var claimRepairs = [...]string{"fixed", "resolved"}
+
+var claimResidues = [...]string{
+	"but", "except", "however", "although", "though", "still", "remain", "remains", "remaining", "left",
+}
+
+// claimAccompanies open an accompanying fault after a repair verb ("Fixed the
+// parser with 2 failures", "Fixed the build leaving warnings"); "with zero
+// errors" already cleared by claimZeros before this runs.
+var claimAccompanies = [...]string{"with", "leaving", "having"}
 
 // claimDisclosures loosen a claim when one is in its sentence or the next
 // (step 8): report's failureVocabulary, every entry, then the spec's fourteen

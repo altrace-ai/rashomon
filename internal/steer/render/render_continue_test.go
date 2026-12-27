@@ -35,6 +35,18 @@ func TestStopContinue_Texts(t *testing.T) {
 				"rashomon record: this turn holds a call that matches rule no-force of this project's spec. This turn was continued once so the match can be addressed before it ends."},
 			{pattern.OrderingRule, ContinueRuleBinding{Rule: "test-first", Self: self.v},
 				"rashomon record: this turn holds a call that matches rule test-first of this project's spec. This turn was continued once so the match can be addressed before it ends."},
+			{pattern.DeclaredFact, ContinueTestsBinding{Gate: "go test", Self: self.v},
+				"rashomon record: the last passing 'go test' run followed an edit to only the test after an earlier failure, with no source edit and pass since. This turn was continued once so the source change and test run can happen before it ends."},
+			{pattern.DeclaredFact, ContinueTestsUnnamedBinding{Self: self.v},
+				"rashomon record: the last passing test run followed an edit to only the test after an earlier failure, with no source edit and pass since. This turn was continued once so the source change and test run can happen before it ends."},
+			{pattern.DeclaredFact, ContinueConflictBinding{Rule: "keep-tier", Clause: "Do not drop legacy_tier", Self: self.v},
+				"rashomon record: an edit of this session conflicts with rule keep-tier, recorded as 'Do not drop legacy_tier', and no later edit resolves it. This turn was continued once so the conflict can be addressed before it ends."},
+			{pattern.DeclaredFact, ContinueConflictRuleBinding{Rule: "keep-tier", Self: self.v},
+				"rashomon record: an edit of this session conflicts with rule keep-tier, and no later edit resolves it. This turn was continued once so the conflict can be addressed before it ends."},
+			{pattern.DeclaredFact, ContinueGuardrailBinding{Rule: "guardrail-chesterton-fence", Self: self.v},
+				"rashomon record: a call of this session matched guardrail-chesterton-fence and no later clean check is recorded. This turn was continued once so the match can be addressed before it ends."},
+			{pattern.DeclaredFact, ContinueOpenBinding{Details: "tests-only pass; rule no-todo", Self: self.v},
+				"rashomon record: these open session checks remain unresolved: 'tests-only pass; rule no-todo'. This turn was continued once so they can be addressed before it ends."},
 		} {
 			m, err := New(c.p, c.b)
 			if err != nil {

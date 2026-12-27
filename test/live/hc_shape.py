@@ -17,6 +17,8 @@ canary in what it writes.
     hc1 .. hc6, fm11 .. fm13   one check's summary; see each function
     ptru1 STREAM TRANSCRIPT EVENT CTX SM FIRED   p-tru-1.sh's verdict on one event
     ptru1stop STREAM TRANSCRIPT ARM CTX SM FIRED SEEN   its verdict on one arm of Stop
+    ptru1sub_deny STREAM TRANSCRIPT REASON SM FIRED MARKER   its verdict on a subagent's denied call
+    ptru1sub_ctx STREAM TRANSCRIPT CTX SM FIRED   its verdict on a subagent's additionalContext
 
 Run it with python3 -I, as the script does: it reads nothing from the
 environment but the two variables named below, and imports nothing local.
@@ -630,9 +632,98 @@ def ptru1stop(stream, transcript, arm, ctx, sm, fired, seen):
     return 0 if passed else 1
 
 
+def subagent_records(transcript):
+    """What the session kept of its subagents: the transcript's own sidechain
+    rows, and each file of a subagents directory, the session's or the one
+    beside its transcript. None when there is no such record at all."""
+    out = [r for r in jsonl(transcript) or [] if r.get("isSidechain") is True]
+    if transcript.endswith(".jsonl"):
+        for d in (transcript[:-len(".jsonl")], os.path.dirname(transcript)):
+            for f in sorted(glob.glob(os.path.join(glob.escape(d), "subagents", "*.jsonl"))):
+                out += jsonl(f) or []
+    return out or None
+
+
+def refused_with(recs, token):
+    """Whether a tool result the record says is an error carries token: what a
+    subagent was given in place of the output of a call a hook denied."""
+    for r in recs or []:
+        m = r.get("message")
+        parts = m.get("content") if isinstance(m, dict) else None
+        for p in parts if isinstance(parts, list) else []:
+            if isinstance(p, dict) and p.get("type") == "tool_result" and p.get("is_error") is True and token in json.dumps(p):
+                return True
+    return False
+
+
+def no_subagent_call(fired):
+    """The verdict of a run whose hook saw no subagent's call, else False."""
+    ran = os.path.exists(fired)
+    print("  the hook ran on a subagent's call: " + yn(ran))
+    if not ran:
+        print("  verdict: inconclusive: no login, or no subagent ran the command")
+    return not ran
+
+
+def shown_on(stream, sm):
+    info = [e.get("content") for e in jsonl(stream) or [] if e.get("type") == "system" and e.get("subtype") == "informational"]
+    print("  outside the verdict: stream system/informational events: %d; systemMessage in one: %s" % (
+        len(info), yn(sm in " ".join(c for c in info if isinstance(c, str)))))
+
+
+def ptru1sub_deny(stream, transcript, reason, sm, fired, marker):
+    """P-TRU-1's SubagentPreToolUse: a PreToolUse hook denied a subagent's
+    command, which would have made the file marker, for reason. It passes when
+    the file is not there and reason is in the error the subagent was given for
+    the call. 0 pass, 1 fail, 3 when no subagent's call reached the hook, or
+    the call was stopped and no record of the subagent was found to read."""
+    if no_subagent_call(fired):
+        return 3
+    hooks(stream)
+    made = os.path.exists(marker)
+    recs = subagent_records(transcript)
+    told = refused_with(recs, reason)
+    print("  the denied command ran: " + yn(made))
+    print("  subagent records %s; the deny's reason in the subagent's tool result: %s" % (
+        "found" if recs is not None else "not found", yn(told)))
+    shown_on(stream, sm)
+    if recs is None and not made:
+        print("  verdict: inconclusive: no record of the subagent to read")
+        return 3
+    ok = told and not made
+    print("  verdict: " + ("pass" if ok else "fail"))
+    return 0 if ok else 1
+
+
+def ptru1sub_ctx(stream, transcript, ctx, sm, fired):
+    """P-TRU-1's SubagentAdditionalContext: a PostToolUse hook gave a
+    subagent's call ctx as additionalContext. It passes when ctx is in a
+    hook_additional_context attachment for PostToolUse in the subagent's own
+    records. 0 pass, 1 fail, 3 when no subagent's call reached the hook, or no
+    record of the subagent was found to read."""
+    if no_subagent_call(fired):
+        return 3
+    hooks(stream)
+    recs = subagent_records(transcript)
+    given = False
+    for r in recs or []:
+        a = r.get("attachment")
+        if isinstance(a, dict) and a.get("type") == "hook_additional_context" and a.get("hookEvent") == "PostToolUse":
+            given = given or ctx in json.dumps(a)
+    print("  subagent records %s; additionalContext in a hook_additional_context attachment of the subagent's: %s" % (
+        "found" if recs is not None else "not found", yn(given)))
+    shown_on(stream, sm)
+    if recs is None:
+        print("  verdict: inconclusive: no record of the subagent to read")
+        return 3
+    print("  verdict: " + ("pass" if given else "fail"))
+    return 0 if given else 1
+
+
 COMMANDS = {"record": (record, 2), "hooks": (hooks, 1), "hc1": (hc1, 6), "hc2": (hc2, 1), "hc3": (hc3, 1),
             "hc5": (hc5, 4), "hc6": (hc6, 7), "fm11": (fm11, 3), "fm12": (fm12, 1), "fm13": (fm13, 1),
-            "ptru1": (ptru1, 6), "ptru1stop": (ptru1stop, 7)}
+            "ptru1": (ptru1, 6), "ptru1stop": (ptru1stop, 7),
+            "ptru1sub_deny": (ptru1sub_deny, 6), "ptru1sub_ctx": (ptru1sub_ctx, 5)}
 
 
 def main(argv):

@@ -9,9 +9,9 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// A final message's done claim is read only where the main agent acted in
-// the turn the Stop closes. A call acts for this when it is the main agent's
-// (no AgentID), in this prompt, at or before the Stop, of a class that writes
+// A final message's done claim is read only where the turn the Stop closes
+// acted. A call acts for this, the main agent's or a subagent's, when it is
+// in this prompt, at or before the Stop, of a class that writes
 // or runs (write, execute, test, version control or package, a line that may
 // write, or a record before may_write, which cannot say), and not proven
 // outside every project:
@@ -65,8 +65,8 @@ func rv1Read(v StopView, class ClaimClass) bool {
 // TestRV1_1a_ClaimsReadOnlyWhereTheMainAgentActed: after an earlier turn's
 // covered edit, prompt p2's final message says "The fix is done."; the done
 // claim is read only where p2's own calls acted. A coordinator's relays, a
-// search, an ls, a subagent's edit and an edit proven outside every
-// repository act on no repository in this turn; an Edit, a go test run, an
+// search, an ls and an edit proven outside every repository act on no
+// repository in this turn; an Edit, a subagent's edit, a go test run, an
 // unrecognised program (verb.go: execute), a git commit and a go build
 // (verb.go: vcs and package, classes that cannot say the line wrote nothing),
 // a read-class line that may write (a redirect), an edit whose project the
@@ -74,7 +74,7 @@ func rv1Read(v StopView, class ClaimClass) bool {
 // say) do. The table's last row is a known limit: only the done class is
 // narrowed, so a relay's tests-pass claim is still read. The row after the
 // table: an Edit of the prompt made after the Stop's point is not in the
-// turn the Stop closes. Break (RV-1_item1.py): drop the AgentID filter (the
+// turn the Stop closes. Break (RV-1_item1.py): skip a subagent's call (the
 // subagent row), read acts alone with no class or project filter (the
 // coordinator, search, ls and outside rows), drop the PromptID filter (the
 // text-only row), count a call after the Stop's point (the row after the
@@ -107,7 +107,7 @@ func TestRV1_1a_ClaimsReadOnlyWhereTheMainAgentActed(t *testing.T) {
 		{"a coordinator in a repository: SendMessage, Agent and Workflow", rv1Repo, "p2", rv1Said, coordinator, false, ClaimDone, false},
 		{"the same coordinator at v4, where no project is recorded", rv1V4, "p2", rv1Said, coordinator, false, ClaimDone, false},
 		{"a text-only turn after an earlier turn's edit", rv1Repo, "p2", rv1Said, nil, false, ClaimDone, false},
-		{"a subagent's edit only", rv1Repo, "p2", rv1Said, []call{subEdit}, false, ClaimDone, false},
+		{"a subagent's edit only", rv1Repo, "p2", rv1Said, []call{subEdit}, false, ClaimDone, true},
 		{"a WebSearch only", rv1Repo, "p2", rv1Said, []call{search}, false, ClaimDone, false},
 		{"an ls only", rv1Repo, "p2", rv1Said, []call{ls}, false, ClaimDone, false},
 		{"an edit proven outside every repository", rv1Outside, "p2", rv1Said, []call{edit(2, "/ev/notes.txt")}, false, ClaimDone, false},

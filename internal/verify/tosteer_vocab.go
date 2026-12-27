@@ -17,7 +17,7 @@ import (
 // user flags only"). A gate's reason must explain its state (reasonState),
 // so a fact never says red for a reason that means green or stale.
 func vocabValid(f Finding) string {
-	if r := f.Rule; r != nil && !slices.Contains(spec.Trusts, r.Trust) {
+	if r := f.Rule; r != nil && !slices.Contains(spec.Trusts, r.Trust) && r.Trust != spec.Builtin {
 		return "rule trust outside its vocabulary"
 	}
 	if c := f.Claim; c != nil {

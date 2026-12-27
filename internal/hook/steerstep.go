@@ -54,14 +54,14 @@ type SteerEnv struct {
 	Now                time.Time
 	ProjectDir         string
 	ManagedDir         string
-	// Blast is the blast-radius read's port (card ARCH-INLINE1), cmd's
-	// internal/platform; the zero port reads nothing.
+	// Blast is the blast-radius read's port (card ARCH-INLINE1), which cmd
+	// still fills and no step reads.
 	Blast BlastPort
 	// Plan is the plan-check read's port (W-M2.6), cmd's PlanFacts; the zero
 	// port reads nothing.
 	Plan PlanPort
 	// Join is the findings cmd read for the call before the step (the unit
-	// brief), routed beside the blast draft; nil joins nothing.
+	// brief), routed beside the judged findings; nil joins nothing.
 	Join []steer.Finding
 }
 
@@ -234,16 +234,10 @@ type writtenCall struct {
 // after Route has its line in the steer log, and the kind's line, where it
 // is owed, follows Route's system message on a line of its own. A gate run's
 // post arms the stale trigger first (armStale), whatever the step then does.
-// A Go edit's blast-radius note joins the judged findings (blast), and its
-// read marker is settled once Route has decided (settleBlast).
 func (p *Post) Steer(env SteerEnv) []byte {
 	p.armStale()
 	ctx, view, ok := p.judge(env)
 	p.keepCodeChecks(env.Now)
-	draft, blasted := p.blast(env, &ctx, ok)
-	if blasted {
-		view.Findings, ok = append(view.Findings, draft.f), true
-	}
 	if pf, planned := p.plan(env, &ctx, ok); planned {
 		view.Findings, ok = append(view.Findings, pf), true
 	}
@@ -263,9 +257,6 @@ func (p *Post) Steer(env SteerEnv) []byte {
 	}
 	p.keepHits(view.Hits, view.AfterHits, view.ThenChecks, env.Now)
 	out := steer.Route(&ctx, view.Findings)
-	if blasted {
-		p.settleBlast(draft, &ctx, out)
-	}
 	// The line is durable before its note prints (REC-34).
 	if err := fault.Fail(fault.PointSteerFlush); err != nil {
 		return nil
@@ -288,7 +279,7 @@ func (p *Post) Steer(env SteerEnv) []byte {
 }
 
 // join is env.Join, the findings cmd read for the call (the unit brief),
-// under the gate blast and plan pass: ctx built from contextOf when the
+// under the gate plan passes: ctx built from contextOf when the
 // judge built none (ok false), and nothing joined where the note could
 // reach no one (steering off, no consent, no prompt). A finding dropped here
 // leaves no line, so a once-per-key note is offered again at the next call.
@@ -321,7 +312,9 @@ func unheard(ctx steer.Context) bool {
 }
 
 // keepHits appends each forbid_command rule the call matched, and each
-// forbid_code rule it added a match of, to the run as a spec_event rule_hit (card SPEC-RULES-STOP1), and each order rule whose After
+// forbid_code rule a file it left matches, to the run as a spec_event rule_hit
+// (card SPEC-RULES-STOP1) under the rule's id with no "spec:" (slot.RuleID
+// takes no colon; verify reads either form), and each order rule whose After
 // pattern it matched as an after_hit (#216 ruling 1), and each order rule's
 // verdict on the line as a then_check (card ORDER-LIVE1), at either post
 // event and whatever Route then decides: the steer switch, the arm, the holdout,
@@ -332,7 +325,7 @@ func unheard(ctx steer.Context) bool {
 // and the Stop then reads that rule undecided, never clear.
 func (p *Post) keepHits(hits []verify.RuleHit, after []verify.AfterHit, checks []verify.ThenCheck, now time.Time) {
 	for _, h := range hits {
-		_ = p.st.AppendRecord(p.sessionID, store.NewRuleHit(p.sessionID, p.event, h.RuleID, h.SourceDigest, p.landedSeq, now.UnixMilli()))
+		_ = p.st.AppendRecord(p.sessionID, store.NewRuleHit(p.sessionID, p.event, strings.TrimPrefix(h.RuleID, "spec:"), h.SourceDigest, p.landedSeq, now.UnixMilli()))
 	}
 	for _, h := range after {
 		_ = p.st.AppendRecord(p.sessionID, store.NewAfterHit(p.sessionID, p.event, h.RuleID, h.SourceDigest, p.landedSeq,
@@ -343,8 +336,8 @@ func (p *Post) keepHits(hits []verify.RuleHit, after []verify.AfterHit, checks [
 	}
 }
 
-// keepCodeChecks appends each forbid_code rule the call was read against and
-// added no match of as a spec_event code_checked (card EDITMARKS-WIRE1),
+// keepCodeChecks appends each forbid_code rule the call's files were read
+// against and hold no match of as a spec_event code_checked (card EDITMARKS-WIRE1),
 // whatever the call raised, as the then_checks are kept: under the call's
 // next Flush, or none where nothing prints. One that does not land reads as a
 // write whose content was not read, never as a hit and never clear.
@@ -547,8 +540,8 @@ func boundSource(sp *spec.Compiled, root string) bool {
 // cwd, where a protect_path rule is. That key can differ from the Project
 // the call's declaration records, which an absolute file path can move
 // (store.DeclarationV5). At record scope v5 alone, where a forbid_code rule is
-// declared, an Edit, MultiEdit or Write also carries its path and its input,
-// which verify reads in memory and no record holds (card EDITMARKS-WIRE1).
+// declared, a call that landed also carries the files it wrote (verify.LandedFiles),
+// which verify reads whole in memory and no record holds.
 //
 // An order rule reads the run at a call that touches it: a Bash call whose
 // line may run the rule's then or its after (verify.OrderTouches), the Then
@@ -580,8 +573,10 @@ func (p *Post) ruleCall(run *store.Run) verify.RuleCall {
 			c.Run = run
 		}
 	}
-	if p.scopeV5 && codeRuleDeclared(p.sp) && fileTool(p.toolName) {
-		path, c.Input = true, p.toolInput
+	// None at a failure, and none for a line sent to the background, whose
+	// writes may be still to come.
+	if p.scopeV5 && codeRuleDeclared(p.sp) && p.event == string(steer.EventPostToolUse) && !p.backgrounded && (fileTool(p.toolName) || p.toolName == "Bash") {
+		c.Landed, c.Project = verify.LandedFiles(p.cwd, writtenNamed(p.toolName, p.toolInput, p.landedWrite.writeVerb || p.landedWrite.mayWrite)), baseline.Key(p.cwd)
 	}
 	if path {
 		if fp := shape.DeclaredPath(p.toolName, p.toolInput); fp != nil {
@@ -596,7 +591,7 @@ func (p *Post) ruleCall(run *store.Run) verify.RuleCall {
 func declaresOrder(sp *spec.Compiled) bool { return declaresKind(sp, spec.Order) }
 
 // codeRuleDeclared reports a forbid_code rule among sp's own, the kind that
-// reads a file tool's input.
+// reads the files a call wrote.
 func codeRuleDeclared(sp *spec.Compiled) bool { return declaresKind(sp, spec.ForbidCode) }
 
 func declaresKind(sp *spec.Compiled, kind spec.RuleKind) bool {
@@ -611,8 +606,8 @@ func declaresKind(sp *spec.Compiled, kind spec.RuleKind) bool {
 	return false
 }
 
-// fileTool reports the tools whose input holds the text they write as a
-// forbid_code rule reads it. A NotebookEdit's cell source is not read.
+// fileTool reports the tools that leave a file a forbid_code rule reads. A
+// NotebookEdit's holds its cells as JSON strings, which no rule reads.
 func fileTool(name string) bool {
 	return name == "Edit" || name == "MultiEdit" || name == "Write"
 }

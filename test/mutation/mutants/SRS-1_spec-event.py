@@ -22,9 +22,9 @@ m("SRS-1 the Stop compares the merged spec digest", R,
   "ruleHitSeqs(run, dr.ID, sourceDigest(sp, dr.Source), at)", "ruleHitSeqs(run, dr.ID, sp.Digest, at)",
   "TestSRS1_ARuleHitIsAViolationAtStop|TestSRS1d_")
 m("SRS-1 a hit's reason is not read", R,
-  "h.Reason == store.SpecEventRuleHit && h.RuleID == id", "h.RuleID == id", "TestSRS1d_")
+  "h.Reason == store.SpecEventRuleHit && sameRuleID(h.RuleID, id)", "sameRuleID(h.RuleID, id)", "TestSRS1d_")
 m("SRS-1 a hit counts under any digest of its file", R,
-  "h.RuleID == id && h.SourceDigest == digest && h.LandedSeq > 0", "h.RuleID == id && h.LandedSeq > 0", "TestSRS1d_")
+  "sameRuleID(h.RuleID, id) && h.SourceDigest == digest && h.LandedSeq > 0", "sameRuleID(h.RuleID, id) && h.LandedSeq > 0", "TestSRS1d_")
 m("SRS-1 a hit past the point counts", R,
   "h.LandedSeq > 0 && h.LandedSeq <= at {", "h.LandedSeq > 0 {", "TestSRS1d_")
 m("SRS-1 a hit cites its landed seq, not its declaration's", R,

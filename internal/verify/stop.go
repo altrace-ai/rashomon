@@ -172,6 +172,13 @@ type StopView struct {
 	// names them, where Summary's k counts the session's and names none
 	// (D40; 1.8 Gate B F1; card RECALL-15). Nil for none.
 	Violations []RuleVerdict
+	// OpenViolations is each such rule's violation over the whole session up
+	// to the point, its Seqs whole, in spec order. A Stop is continued on an
+	// earlier turn's only where a later write could have settled it (openRules).
+	OpenViolations []RuleVerdict
+	// open is what the session still owes beside its gates and rules
+	// (owedChecks), which ContinueCause names. Nil for nothing.
+	open []owedCheck
 	// Conflicts is each unmet conflict group's row, in the ledger's order,
 	// paired one to one with the unmet conflict rows of Obligations as
 	// Platform pairs with platform rows (W-M2.4): recap names them. Nil for
@@ -279,7 +286,9 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	turn, turnSpan := countTurnSpan(run, counted, in.PromptID, pt.Seq, roots)
 	turn.earlierCall = earlierCall(run, &counted, snap.Gates, pt.Seq)
 	v := StopView{Snap: snap, Summary: TurnSummary(snap, turn), Turn: turn, Programs: programs(snap.Gates, c.runs), Produced: in.Produced, Index: idx,
-		Violations: turnViolations(snap.SpecVerdicts, turn.FirstSeq)}
+		Violations: turnViolations(snap.SpecVerdicts, turn.FirstSeq), OpenViolations: turnViolations(snap.SpecVerdicts, 1)}
+	groups := conflictGroups(in.Conflicts)
+	v.open = owedChecks(run, &c, &snap, sp, groups, pt.Seq)
 	v.Uncovered = uncoveredView(run, idx, sp, pt, now, in, &v)
 	v.Owed = owedGates(run, counted, &snap, turnSpan)
 	w, doneSpan, ok, owed := doneWindow(run, counted, turn, pt.Seq, onTurnRoots(&snap, roots, projects))
@@ -330,11 +339,13 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	// its projects covers, or, on a turn with no gate of its own, one in a
 	// project of the turn, named or not (doneWindow's owed, onTurnRoots, card
 	// STOP-PROJECT1 C2 and its follow-up), and the main agent acted in this
-	// turn; for the expected evidence route alone, also where the session
-	// wrote a relevant file and the main agent acted (unowed); expected's
+	// turn or a subagent of it, or the session still owes something (open,
+	// openRules): what is said to be done then is that, however little this
+	// turn did. For the expected evidence route alone, also where the session
+	// wrote a relevant file and one of them acted (unowed); expected's
 	// rows read the session's relevant write alone.
 	wrote := WroteRelevant(run, pt.Seq)
-	read := (owed || wrote) && turnActed(run, in.PromptID, pt.Seq)
+	read := (owed || wrote) && (turnActed(run, in.PromptID, pt.Seq) || len(v.open) > 0 || len(v.openRules()) > 0)
 	v.Scan = Claims(in.Head, in.Tail, in.Key, snap.Gates, read, claimSourceFor(pt.Kind), in.Delivered)
 	// The record keeps every claim the scan read. unowed filters Scan in
 	// place, so where it may withhold one the record takes a copy first.
@@ -344,7 +355,6 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	}
 	v.DoneExpected = unowed(&v.Scan, owed)
 	v.Expected = expected(snap, evidenceIn{sp: sp, atStop: true, unread: in.MessageUnread, disclosed: v.Scan.Disclosed, wrote: wrote})
-	groups := conflictGroups(in.Conflicts)
 	v.Obligations = ledgerOf(snap, &c, v.Expected, groups...)
 	v.Conflicts = unmetConflictRows(groups)
 	evaluateStopPlatform(&v, snap, &c, run, in, pt.Seq)

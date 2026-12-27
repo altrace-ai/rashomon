@@ -81,7 +81,6 @@ m("sr1 the post raises a forbidden command that failed", "internal/verify/rules_
   "\t\t\tif event != string(steer.EventPostToolUse) {\n\t\t\t\tcontinue\n\t\t\t}\n",
   "",
   "TestSR1_|TestSRS1h_")
-IMPORTS["sr1 the post raises a forbidden command that failed"] = ("internal/verify/rules_raise.go", '\t"github.com/altrace-ai/rashomon/v2/internal/steer"\n', "")
 m("sr1 protectOver cleans each path again inside the rule", "internal/verify/rules.go",
   "\t\trel, inside := rels[i].rel, rels[i].inside\n",
   "\t\trel, inside := projectPath(*w.Path)\n",
@@ -180,11 +179,11 @@ m("sr1b order reads a maybe hit as qualifying", O,
   "\tcase h.maybe:\n\t\treturn triYes\n",
   "TestSR1am_")
 m("sr1b order counts a hit under any digest of its file", O,
-  "h.RuleID == id && h.SourceDigest == digest && h.LandedSeq > 0",
-  "h.RuleID == id && h.LandedSeq > 0",
+  "sameRuleID(h.RuleID, id) && h.SourceDigest == digest && h.LandedSeq > 0",
+  "sameRuleID(h.RuleID, id) && h.LandedSeq > 0",
   "TestSR1am_")
 m("sr1b order counts another rule's hit", O,
-  "h.RuleID == id && h.SourceDigest == digest && h.LandedSeq > 0",
+  "sameRuleID(h.RuleID, id) && h.SourceDigest == digest && h.LandedSeq > 0",
   "h.SourceDigest == digest && h.LandedSeq > 0",
   "TestSR1am_")
 m("sr1b order counts a hit that is not before the then", O,

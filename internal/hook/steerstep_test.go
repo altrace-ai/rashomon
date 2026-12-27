@@ -156,6 +156,66 @@ func printsFlag(t *testing.T, b []byte) bool {
 	return strings.Contains(msg, "rashomon record: gate 'go' exited 0 earlier in this session") && !model
 }
 
+// TestST_AForbidCodeRuleReadsTheFileEachCallLeft (C4 1.2): at record scope v5
+// a call is judged on the whole file it left, a shell line's as a file
+// tool's, and a removed file holds no match. Each record names the rule with
+// no "spec:". A line that failed leaves none: what it wrote is not known to be
+// all there is.
+// Break: judge file tools alone, or keep the declared id.
+func TestST_AForbidCodeRuleReadsTheFileEachCallLeft(t *testing.T) {
+	f := newSRFix(t, srSpec(`{"id": "no-todo", "kind": "forbid_code", "why": "w", "hard_control": "none", "pattern": "TODO", "paths": ["src/**"]}`))
+	file := filepath.Join(f.cwd, "src", "a.go")
+	if err := os.Mkdir(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const bad, good = "package a // TODO\n", "package a\n"
+	edit := map[string]any{"file_path": file, "old_string": "x", "new_string": "y"}
+	shell := func(line string) map[string]any { return map[string]any{"command": line} }
+	events := func() []store.SpecEvent {
+		run, err := f.st.ReadRun(stSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.SpecEvents
+	}
+	had := 0
+	for i, c := range []struct {
+		name, tool string
+		input      map[string]any
+		left       string // "" for no file
+		exit       int
+		want       string // the reason of the one record; "" for none
+	}{
+		{"an edit beside an old match", "Edit", edit, bad, 0, store.SpecEventRuleHit},
+		{"a shell line that leaves one", "Bash", shell("echo x > src/a.go"), bad, 0, store.SpecEventRuleHit},
+		{"a shell line that leaves none", "Bash", shell("echo x > src/a.go"), good, 0, store.SpecEventCodeChecked},
+		{"a shell line that failed", "Bash", shell("echo x > src/a.go"), bad, 1, ""},
+		{"a shell line that wrote nothing", "Bash", shell("ls src"), bad, 0, ""},
+		{"a shell line that removed it", "Bash", shell("rm src/a.go"), "", 0, store.SpecEventCodeChecked},
+	} {
+		if c.left == "" {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(file, []byte(c.left), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.call("toolu_code_"+strconv.Itoa(i), c.tool, c.input, c.exit).Steer(stEnv(1))
+		all := events()
+		got := all[had:]
+		had = len(all)
+		if c.want == "" {
+			if len(got) != 0 {
+				t.Errorf("%s: %+v, want no record", c.name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0].Reason != c.want || got[0].RuleID != "no-todo" || got[0].LandedSeq == 0 {
+			t.Errorf("%s: %+v, want one %s of no-todo", c.name, got, c.want)
+		}
+	}
+}
+
 // TestST_StepsIsTheTriggerTable: the step runs only on an execution that
 // landed in the ordered stream, at a failure event that carried a runner
 // (card 2.3 R3), at a post whose output read red (a piped runner's at

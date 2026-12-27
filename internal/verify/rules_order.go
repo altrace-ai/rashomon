@@ -14,9 +14,10 @@ import (
 
 // codeOver is a forbid_code rule over the writes at or before at. The record
 // holds no edit content, only what the posts found in it (codeSeenAt, card
-// EDITMARKS-WIRE1): a recorded hit is a violation at its call, whatever else
-// went unread; a write the rule's paths match that a post read and found
-// clean holds; any other such write, or one that may be (a Bash target, a
+// EDITMARKS-WIRE1): a recorded hit no later clean write of its files settled
+// is a violation at its call, whatever else went unread; a write the rule's
+// paths match that a post read and found clean holds, and so does one whose
+// file's last write was; any other such write, or one that may be (a Bash target, a
 // store at record scope v4, an input over the cap), is undecided with reason
 // ReasonContentNotRead. With no such write the rule holds. A write whose call
 // did not land, and one to a file the rule's languages leave out for certain,
@@ -123,7 +124,7 @@ func afterHits(run *store.Run, after *spec.CommandMatch, lines []ruleLine, id, d
 	var out []afterHit
 	for i := range run.AfterHits {
 		h := &run.AfterHits[i]
-		if h.RuleID == id && h.SourceDigest == digest && h.LandedSeq > 0 && h.LandedSeq <= at {
+		if sameRuleID(h.RuleID, id) && h.SourceDigest == digest && h.LandedSeq > 0 && h.LandedSeq <= at {
 			seq, hidden := afterCall(run, h.LandedSeq)
 			hidden = hidden || lineHides(after, lines, seq)
 			out = append(out, afterHit{seq: seq, landed: h.LandedSeq, exit: h.ExitCode, fg: h.Foreground, cwd: h.CWDDigest, maybe: h.Maybe || hidden})
@@ -185,7 +186,7 @@ func thenChecks(run *store.Run, id, digest string, at int64) map[int64]tri {
 	out := map[int64]tri{}
 	for i := range run.ThenChecks {
 		c := &run.ThenChecks[i]
-		if c.RuleID != id || c.SourceDigest != digest || c.LandedSeq <= 0 || c.LandedSeq > at {
+		if !sameRuleID(c.RuleID, id) || c.SourceDigest != digest || c.LandedSeq <= 0 || c.LandedSeq > at {
 			continue
 		}
 		t := triMaybe

@@ -192,21 +192,22 @@ func acts(d *store.Declaration) bool {
 	return d.SchemaVersion < 3 || d.Shape.VerbClass != shape.VerbRead || d.Shape.MayWrite
 }
 
-// turnActed reports whether the main agent acted in the turn of promptID
-// at or before at: a call of the turn (the window projectsOf reads) with no
-// AgentID, which writesOrRuns, and which the hook did not prove in no project
-// (projectOf: one whose project the record does not say counts, fail
+// turnActed reports whether the turn of promptID acted at or before at: a
+// call of the turn (the window projectsOf reads), the main agent's or a
+// subagent's, which writesOrRuns, and which the hook did not prove in no
+// project (projectOf: one whose project the record does not say counts, fail
 // closed). The Stop reads a done claim only on such a turn: one that only
-// relayed, delegated, searched or looked, or whose work a subagent did, did
-// none the claim could be about. An empty prompt id names no turn and reads
-// as acted, as before. Cost: O(D) over the declarations, no allocation.
+// relayed, searched or looked did none the claim could be about. Work the
+// turn delegated is the turn's: a subagent's edit under its prompt is what
+// the main agent's "Done." is about. An empty prompt id names no turn and
+// reads as acted, as before. Cost: O(D) over the declarations, no allocation.
 func turnActed(run *store.Run, promptID string, at int64) bool {
 	if promptID == "" {
 		return true
 	}
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
-		if d.PromptID == nil || *d.PromptID != promptID || d.Seq > at || d.AgentID != nil || !writesOrRuns(d) {
+		if d.PromptID == nil || *d.PromptID != promptID || d.Seq > at || !writesOrRuns(d) {
 			continue
 		}
 		if p := projectOf(d); p == nil || *p != noProject {

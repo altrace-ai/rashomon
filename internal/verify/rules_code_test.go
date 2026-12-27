@@ -1,8 +1,9 @@
 package verify
 
 import (
-	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,54 +14,79 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// codeCall is the post of a file tool's call on src/a.go with input.
-func codeCall(t *testing.T, tool string, input map[string]any) RuleCall {
+// codeFiles is a project on disk holding files, each path to its content.
+func codeFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
-	b, err := json.Marshal(input)
-	if err != nil {
-		t.Fatal(err)
+	root := t.TempDir()
+	for rel, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return RuleCall{Seq: 3, ToolName: tool, FilePath: "src/a.go", Input: b}
+	return root
 }
 
-func replaced(from, to string) map[string]any {
-	return map[string]any{"old_string": from, "new_string": to}
+// codeCall is the post of a file tool's call that left src/a.go holding
+// content.
+func codeCall(t *testing.T, tool, content string) RuleCall {
+	t.Helper()
+	root := codeFiles(t, map[string]string{"src/a.go": content})
+	return RuleCall{Seq: 3, ToolName: tool, FilePath: filepath.Join(root, "src", "a.go"), Project: root, CWD: root, Input: []byte(`{}`)}
 }
 
-// TestEM2_TheCallIsJudgedOnWhatItAdded (card EDITMARKS-WIRE1): an Edit
-// counts its new text less its old, a MultiEdit the sum of that over its
-// edits, a Write its whole content. More matches than before is a hit and a
-// finding; none more is a clean check and raises nothing; an input that
-// lacks the tool's text, or is over the cap, leaves neither.
-func TestEM2_TheCallIsJudgedOnWhatItAdded(t *testing.T) {
+// TestEM2_TheCallIsJudgedOnTheWholeFile (C4 1.2): a call is judged on each
+// covered file as it left it, whatever tool wrote it and whatever part it
+// touched. A match in one is a hit and a finding for that file; none in any
+// is one clean check; a deleted file holds none; a covered file not read
+// (gone, over the cap, no regular file) leaves neither, unless another holds
+// a match. A rule is never both on one call. Break: read the call's input for
+// the file, record a file not read as clean, or keep a clean check beside a
+// hit.
+func TestEM2_TheCallIsJudgedOnTheWholeFile(t *testing.T) {
+	root := codeFiles(t, map[string]string{
+		"src/bad.go": "package a // TODO\n", "src/two.go": "// TODO\n// TODO\n", "src/ok.go": "package a\n",
+		"src/big.go": strings.Repeat("a", maxCodeScanBytes+1), "src/full.go": strings.Repeat("a", maxCodeScanBytes),
+		"docs/bad.go": "// TODO\n", "src/dir.go/x": "",
+	})
+	at := func(rel string) LandedFile { return LandedFile{AbsPath: filepath.Join(root, filepath.FromSlash(rel))} }
+	gone := func(rel string) LandedFile { f := at(rel); f.Deleted = true; return f }
+	held := func(rel, content string) LandedFile {
+		return LandedFile{Rel: rel, Content: []byte(content), ContentRead: true}
+	}
 	const hit, clean, unread = "hit", "clean", "unread"
-	edits := func(es ...map[string]any) map[string]any { return map[string]any{"edits": es} }
 	for _, c := range []struct {
 		name, tool string
-		input      map[string]any
+		landed     []LandedFile
 		want       string
+		findings   int
 	}{
-		{"an edit that adds one", "Edit", replaced("a", "a // TODO"), hit},
-		{"an edit that adds a second", "Edit", replaced("TODO", "TODO TODO"), hit},
-		{"an edit that moves one", "Edit", replaced("TODO a", "a TODO"), clean},
-		{"an edit that takes one out", "Edit", replaced("TODO", "done"), clean},
-		{"an edit with none", "Edit", replaced("a", "b"), clean},
-		{"an escaped match is decoded", "Edit", replaced("a", "\"\n\tTODO\""), hit},
-		{"an edit with no old text", "Edit", map[string]any{"new_string": "TODO"}, hit},
-		{"a write that holds one", "Write", map[string]any{"content": "TODO"}, hit},
-		{"a write that holds none", "Write", map[string]any{"content": "a"}, clean},
-		{"a multi-edit whose last edit adds one", "MultiEdit", edits(replaced("a", "b"), replaced("c", "TODO")), hit},
-		{"a multi-edit that moves one", "MultiEdit", edits(replaced("TODO", "a"), replaced("b", "TODO")), clean},
-		{"an edit with no new text", "Edit", map[string]any{"old_string": "a"}, unread},
-		{"an edit whose old text is a number", "Edit", map[string]any{"old_string": 1, "new_string": "TODO"}, unread},
-		{"a write with no content", "Write", map[string]any{"new_string": "TODO"}, unread},
-		{"a multi-edit with no edits", "MultiEdit", edits(), unread},
-		{"a multi-edit with an unreadable edit", "MultiEdit", edits(replaced("a", "TODO"), map[string]any{"old_string": "a"}), unread},
-		{"a notebook edit", "NotebookEdit", map[string]any{"new_source": "TODO"}, unread},
-		{"an input over the cap", "Write", map[string]any{"content": "TODO" + strings.Repeat("a", maxCodeScanBytes)}, unread},
+		{"a file that holds one", "Edit", []LandedFile{at("src/bad.go")}, hit, 1},
+		{"a file that holds two", "MultiEdit", []LandedFile{at("src/two.go")}, hit, 1},
+		{"a file that holds none", "Write", []LandedFile{at("src/ok.go")}, clean, 0},
+		{"a shell's file that holds one", "Bash", []LandedFile{at("src/bad.go")}, hit, 1},
+		{"a shell's file that holds none", "Bash", []LandedFile{at("src/ok.go")}, clean, 0},
+		{"a deleted file", "Bash", []LandedFile{gone("src/was.go")}, clean, 0},
+		{"a missing file not said to be deleted", "Bash", []LandedFile{at("src/was.go")}, unread, 0},
+		{"a file at the cap", "Write", []LandedFile{at("src/full.go")}, clean, 0},
+		{"a file over the cap", "Write", []LandedFile{at("src/big.go")}, unread, 0},
+		{"a directory", "Bash", []LandedFile{at("src/dir.go")}, unread, 0},
+		{"a file the rule does not cover", "Edit", []LandedFile{at("docs/bad.go")}, unread, 0},
+		{"a file outside the project", "Edit", []LandedFile{{AbsPath: "/elsewhere/src/bad.go"}}, unread, 0},
+		{"one matched, one clean", "Bash", []LandedFile{at("src/ok.go"), at("src/bad.go")}, hit, 1},
+		{"two matched", "Bash", []LandedFile{at("src/bad.go"), at("src/two.go")}, hit, 2},
+		{"one matched, one not read", "Bash", []LandedFile{at("src/big.go"), at("src/bad.go")}, hit, 1},
+		{"one clean, one not read", "Bash", []LandedFile{at("src/ok.go"), at("src/big.go")}, unread, 0},
+		{"one clean, one not covered", "Bash", []LandedFile{at("src/ok.go"), at("docs/bad.go")}, clean, 0},
+		{"content the caller read", "Edit", []LandedFile{held("src/a.go", "TODO")}, hit, 1},
+		{"clean content the caller read", "Edit", []LandedFile{held("src/a.go", "a")}, clean, 0},
 	} {
-		view := RulesAtCall(ruleSpec(spec.Trusted, noTodo()), codeCall(t, c.tool, c.input), atPost(3), postEvent)
-		want := []RuleHit{{RuleID: "spec:no-todo", SourceDigest: testFirstDigest}}
+		view := RulesAtCall(ruleSpec(spec.Trusted, noTodo()),
+			RuleCall{Seq: 3, ToolName: c.tool, Project: root, CWD: root, Landed: c.landed}, atPost(3), postEvent)
+		want := []RuleHit{{RuleID: "no-todo", SourceDigest: testFirstDigest}}
 		var hits, checks []RuleHit
 		switch c.want {
 		case hit:
@@ -68,9 +94,9 @@ func TestEM2_TheCallIsJudgedOnWhatItAdded(t *testing.T) {
 		case clean:
 			checks = want
 		}
-		if !slices.Equal(view.Hits, hits) || !slices.Equal(view.CodeChecks, checks) || len(view.Findings) != len(hits) || view.Dropped != 0 {
-			t.Errorf("%s: hits %+v, checks %+v, %d findings, %d dropped; want %s",
-				c.name, view.Hits, view.CodeChecks, len(view.Findings), view.Dropped, c.want)
+		if !slices.Equal(view.Hits, hits) || !slices.Equal(view.CodeChecks, checks) || len(view.Findings) != c.findings || view.Dropped != 0 {
+			t.Errorf("%s: hits %+v, checks %+v, %d findings, %d dropped; want %s and %d findings",
+				c.name, view.Hits, view.CodeChecks, len(view.Findings), view.Dropped, c.want, c.findings)
 		}
 	}
 }
@@ -90,8 +116,12 @@ func TestEM2_OnlyACoveredLandedWriteIsRead(t *testing.T) {
 		{"covered", nil, nil, postEvent, true},
 		{"its extension", func(r *spec.Rule) { r.Languages = []string{"py", "GO"} }, nil, postEvent, true},
 		{"another extension", func(r *spec.Rule) { r.Languages = []string{"py"} }, nil, postEvent, false},
-		{"no extension", func(r *spec.Rule) { r.Languages = []string{""} }, func(c *RuleCall) { c.FilePath = "src/Makefile" }, postEvent, false},
-		{"another path", nil, func(c *RuleCall) { c.FilePath = "docs/a.go" }, postEvent, false},
+		{"no extension", func(r *spec.Rule) { r.Languages = []string{""} }, func(c *RuleCall) {
+			c.Landed = []LandedFile{{Rel: "src/Makefile", Content: []byte("TODO"), ContentRead: true}}
+		}, postEvent, false},
+		{"another path", nil, func(c *RuleCall) {
+			c.Landed = []LandedFile{{Rel: "docs/a.go", Content: []byte("TODO"), ContentRead: true}}
+		}, postEvent, false},
 		{"an excluded path", func(r *spec.Rule) { r.ExcludePaths = []string{"src/a.go"} }, nil, postEvent, false},
 		{"outside the project", nil, func(c *RuleCall) { c.FilePath = "../src/a.go" }, postEvent, false},
 		{"a pattern that does not compile", func(r *spec.Rule) { r.Pattern = "(" }, nil, postEvent, false},
@@ -102,7 +132,7 @@ func TestEM2_OnlyACoveredLandedWriteIsRead(t *testing.T) {
 		if c.rule != nil {
 			c.rule(&rule)
 		}
-		call := codeCall(t, "Edit", replaced("a", "TODO"))
+		call := codeCall(t, "Edit", "TODO")
 		if c.call != nil {
 			c.call(&call)
 		}
@@ -126,7 +156,7 @@ func TestEM2_TheFindingNamesTheToolAndTheRule(t *testing.T) {
 		level steer.Level
 		more  bool
 	}{{spec.Trusted, steer.LevelNudge, true}, {spec.Untrusted, steer.LevelFlag, false}} {
-		view := RulesAtCall(ruleSpec(c.trust, rule), codeCall(t, "Edit", replaced("a", "TODO CANARY-c07d42")), atPost(3), postEvent)
+		view := RulesAtCall(ruleSpec(c.trust, rule), codeCall(t, "Edit", "TODO CANARY-c07d42"), atPost(3), postEvent)
 		if len(view.Findings) != 1 {
 			t.Fatalf("%s: %d findings, want 1", c.trust, len(view.Findings))
 		}
@@ -209,8 +239,76 @@ func TestEM2_TheStopReadsWhatThePostsFound(t *testing.T) {
 	e := checkedOf(t, r, 1)
 	r.SpecEvents = []store.SpecEvent{e}
 	early := Point{Kind: PointStop, Seq: e.LandedSeq - 1, SessionID: "s1"}
-	if seen := codeSeenAt(r, e.RuleID, e.SourceDigest, early.Seq); len(seen.clean) != 0 {
+	rule, picked := noTodo(), pickExecutions(r)
+	runs, writes, unnamed, _, _ := classifyWith(r, picked)
+	c := &classified{runs: runs, writes: writes, unnamed: unnamed}
+	if seen := codeSeenAt(r, &rule, c, projectRels(writes), picked, "spec:no-todo", e.SourceDigest, early.Seq); len(seen.clean) != 0 {
 		t.Errorf("a check after the point counted: %+v", seen)
+	}
+}
+
+// TestEM2_ALaterCleanWriteSettlesItsFile (C4 1.2; E2E steps 9b and 9c-1): a
+// hit is dropped once every covered file its call wrote was written again and
+// that file's last write read clean, and an unread write stops mattering the
+// same way; with the test gate green the record then reads green. A clean
+// write of another file, one before the hit, a write after the clean one that
+// no post read or that hit again, one file of two rewritten, and a hit whose
+// call the record cannot name the files of settle nothing. Break: settle by
+// any later clean check, or by a clean write that is not the file's last.
+func TestEM2_ALaterCleanWriteSettlesItsFile(t *testing.T) {
+	const h, k, u = "hit", "clean", "unread"
+	type did struct {
+		call call
+		said string
+	}
+	ed := func(n int64, path, said string) did { return did{edit(n, path), said} }
+	for _, c := range []struct {
+		name string
+		did  []did
+		want RuleVerdictValue
+		bad  []int64
+	}{
+		{"a hit, then its file clean", []did{ed(1, "src/a.go", h), ed(2, "src/a.go", k)}, NoRecordedViolation, nil},
+		{"an unread write, then its file clean", []did{ed(1, "src/a.go", u), ed(2, "src/a.go", k)}, NoRecordedViolation, nil},
+		{"a hit, then a shell leaves its file clean", []did{ed(1, "src/a.go", h), {bashWrite(2, "src/a.go"), k}}, NoRecordedViolation, nil},
+		{"a shell's hit, then its file clean", []did{{bashWrite(1, "src/a.go"), h}, ed(2, "src/a.go", k)}, NoRecordedViolation, nil},
+		{"a hit, then another file clean", []did{ed(1, "src/a.go", h), ed(2, "src/b.go", k)}, Violation, []int64{1}},
+		{"clean, then a hit", []did{ed(1, "src/a.go", k), ed(2, "src/a.go", h)}, Violation, []int64{2}},
+		{"a hit, clean, then a hit", []did{ed(1, "src/a.go", h), ed(2, "src/a.go", k), ed(3, "src/a.go", h)}, Violation, []int64{1, 3}},
+		{"a hit, clean, then unread", []did{ed(1, "src/a.go", h), ed(2, "src/a.go", k), ed(3, "src/a.go", u)}, Violation, []int64{1}},
+		{"clean, then unread", []did{ed(1, "src/a.go", k), ed(2, "src/a.go", u)}, RuleUnknown, nil},
+		{"a hit on two files, one clean since", []did{{bashWrite(1, "src/a.go", "src/b.go"), h}, ed(2, "src/a.go", k)}, Violation, []int64{1}},
+		{"a hit on two files, both clean since", []did{{bashWrite(1, "src/a.go", "src/b.go"), h}, ed(2, "src/a.go", k), ed(3, "src/b.go", k)}, NoRecordedViolation, nil},
+		{"a hit of a call that named no file", []did{{unnamedWrite(1), h}, ed(2, "src/a.go", k)}, Violation, []int64{1}},
+		{"clean, then a write the record cannot name", []did{ed(1, "src/a.go", k), {unnamedWrite(2), u}}, RuleUnknown, nil},
+	} {
+		calls := make([]call, 0, len(c.did)+1)
+		for _, d := range c.did {
+			calls = append(calls, d.call)
+		}
+		r := runOf(t, append(calls, gateCall(int64(len(calls)+1), "go-test", store.ExecOK))...)
+		for i, d := range c.did {
+			// Half the records keep the id as the posts write it now, half as
+			// they did before (sameRuleID).
+			id := []string{"no-todo", "spec:no-todo"}[i%2]
+			switch d.said {
+			case h:
+				r.SpecEvents = append(r.SpecEvents, hitOf(t, r, d.call.seq, id, testFirstDigest))
+			case k:
+				r.SpecEvents = append(r.SpecEvents, *store.NewCodeChecked("s1", postEvent, id, testFirstDigest, landedAt(t, r, d.call.seq), 0))
+			}
+		}
+		snap, _ := specLedgerAt(r, ruleSpec(spec.Trusted, noTodo()), stopPoint(r))
+		var bad []int64
+		for _, n := range c.bad {
+			bad = append(bad, declOf(r, n).Seq)
+		}
+		if v := oneVerdict(t, snap); v.Verdict != c.want || !slices.Equal(v.Seqs, bad) {
+			t.Errorf("%s: verdict %+v, want %s citing %v", c.name, v, c.want, bad)
+		}
+		if c.want != RuleUnknown && snap.RecordGreen != (c.want == NoRecordedViolation) {
+			t.Errorf("%s: record_green %v under %s", c.name, snap.RecordGreen, c.want)
+		}
 	}
 }
 
