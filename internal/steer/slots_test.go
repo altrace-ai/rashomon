@@ -92,7 +92,9 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"KnowledgeID": slot.KnowledgeID("les:INC-212"),
 		"Revision":    slot.Revision("C1+ov16"),
 		// By name: by its path it is refused (TestSelf_ALineHoldsNoPath).
-		"Self": slot.SelfName,
+		"Self":     slot.SelfName,
+		"Calls":    slot.Calls{7, 16},
+		"SameEdit": slot.SameEdit{Call: 31, Of: 24},
 		"GraphLine": slot.NewTableLine(slot.TableFact{Table: "public.sessions", Writers: []slot.Ident{"purge.run"},
 			Lessons: []slot.KnowledgeID{"les:INC-212"}}),
 	}
@@ -113,6 +115,8 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"KnowledgeID": `"les:INC-212"`,
 		"Revision":    `"C1+ov16"`,
 		"Self":        `"rashomon"`,
+		"Calls":       `[7,16]`,
+		"SameEdit":    `[31,24]`,
 		"GraphLine": `{"calls":[],"clause":"","consumers":[],"counts":{"calls":0,"consts":0,"consumers":0,"imports":0,"lessons":0,"names":0,"readers":0,"reads":0,"records":0,"writers":0,"writes":0},` +
 			`"digest":"","id":"","imports":[],"kind":"table","lessons":["les:INC-212"],"names":[],"path":"","readers":[],"reads":[],"records":[],"role":"","source":"","source_digest":"","table":"public.sessions","writers":["purge.run"],"writes":[]}`,
 	}

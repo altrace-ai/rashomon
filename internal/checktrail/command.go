@@ -87,6 +87,29 @@ func Script(command string) string {
 	return strings.Join(out, "; ")
 }
 
+// Removed reports a line that removed files and names no other write: every
+// file it names as written (shape.WrittenPaths) is an operand of an rm.
+// Deleting a file is no edit of one. A write the line does not name is not
+// looked for, as the record counts none for it.
+func Removed(command string) bool {
+	if !strings.Contains(command, "rm ") {
+		return false // most lines, told before the line is read
+	}
+	cmds, whole := shape.Commands(command)
+	n := 0
+	for _, c := range cmds {
+		if words := unprefixed(c.Words); len(words) > 0 && path.Base(words[0]) == "rm" {
+			for _, w := range words[1:] {
+				if !strings.HasPrefix(w, "-") {
+					n++
+				}
+			}
+		}
+	}
+	targets, _ := written(command)
+	return whole && n > 0 && len(targets) == n
+}
+
 // interpreter reports a program that runs the file its first word names.
 func interpreter(program string) bool {
 	switch program {
