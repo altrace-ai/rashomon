@@ -1,6 +1,7 @@
 package checktrail
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,7 @@ func FuzzCheckTrailTranscript(f *testing.F) {
 			}
 			seen[c.ID] = true
 		}
+		State(calls)
 		AddedCopy("", text, calls, nil)
 		PartOf(strings.Split(text, "\n"), calls, nil)
 		files := map[string]bool{}
@@ -33,6 +35,25 @@ func FuzzCheckTrailTranscript(f *testing.F) {
 				t.Fatalf("file %q twice, or with %d lines", f.Name, len(f.Lines))
 			}
 			files[f.Name] = true
+		}
+	})
+}
+
+// FuzzCheckTrailRows: a row has a name and a state, and a table printed twice
+// says what it says once.
+func FuzzCheckTrailRows(f *testing.F) {
+	f.Add("api-compat\tfail\t1m\thttps://x\n" + "api-compat\tpass\t1m\thttps://y")
+	f.Add("a\tpending\t\t\r\n\tfail\t\nb\tcancel")
+	f.Add("j\ts\t2026-12-26T10:00:00Z x")
+	f.Fuzz(func(t *testing.T, output string) {
+		got := rows(output, true)
+		for _, r := range got {
+			if r.name == "" || rank(r.state) < 0 || strings.ContainsAny(r.name+r.url, "\t\n") {
+				t.Fatalf("row %q", r)
+			}
+		}
+		if once, twice := merged(got), merged(rows(output+"\n"+output, true)); !slices.Equal(once, twice) {
+			t.Fatalf("once %q, twice %q", once, twice)
 		}
 	})
 }

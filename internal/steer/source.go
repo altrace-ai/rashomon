@@ -93,6 +93,8 @@ const (
 	// takes the place of a note given at a failure or a handoff, and a
 	// prompt gives maxNearCopies of them at most.
 	KindNearCopy Kind = "near.copy"
+	// KindCILoop is a CI check read as failing again after a push.
+	KindCILoop Kind = "ci.loop"
 	// KindFailedAgain is a check's third, fifth or ninth failure with no
 	// pass between, where that count is told (verify's told), delivered
 	// whatever the window holds (PassesWindow).

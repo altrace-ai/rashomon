@@ -92,6 +92,9 @@ func boundaryNote(st *store.Store, p *hookio.Payload, id harness.Identity, now t
 	}
 	b.Script = provenScripts(root, st.Key())
 	found := verify.AtBoundary(run, idx, sp, st.Key(), root, pt, now, b)
+	// After the record's own note, which wins where only one of the two
+	// prints (trail_boundary.go).
+	found = append(found, ciBoundary(st, p, run, b, pt)...)
 	if len(found) == 0 {
 		return nil
 	}
@@ -128,7 +131,7 @@ func boundaryCall(tool string, input json.RawMessage, cwd string) (verify.Bounda
 			return verify.Boundary{}, true
 		}
 		if ghPullRequest(c.Words) {
-			return verify.Boundary{PullRequest: true, Text: pullRequestText(c, line, cwd)}, true
+			return verify.Boundary{PullRequest: true, Opens: c.Words[2] == "create", PR: editedPull(c.Words), Text: pullRequestText(c, line, cwd)}, true
 		}
 	}
 	if whole {
@@ -138,7 +141,7 @@ func boundaryCall(tool string, input json.RawMessage, cwd string) (verify.Bounda
 	// body is often written with: the words at the start of a command.
 	for _, words := range []string{"gh pr create", "gh pr edit"} {
 		if startsCommand(line, words) {
-			return verify.Boundary{PullRequest: true, Text: unquoted(line)}, true
+			return verify.Boundary{PullRequest: true, Opens: words == "gh pr create", Text: unquoted(line)}, true
 		}
 	}
 	if startsCommand(line, "git push") {
@@ -181,7 +184,7 @@ func mcpBoundary(tool string, input json.RawMessage) (verify.Boundary, bool) {
 	if jsonscan.Top(input, mcpPRKeys(), spans[:]) == nil {
 		title, body = mcpPRText(input, spans[0]), mcpPRText(input, spans[1])
 	}
-	return verify.Boundary{PullRequest: true, Text: capped(title + "\n\n" + body)}, true
+	return verify.Boundary{PullRequest: true, Opens: verb == "create", Text: capped(title + "\n\n" + body)}, true
 }
 
 // gitPush reports `git push`, past git's own options, that is no dry run.
@@ -206,6 +209,15 @@ func gitCommit(words []string) bool {
 // ghPullRequest reports `gh pr create` and `gh pr edit`.
 func ghPullRequest(words []string) bool {
 	return len(words) > 2 && path.Base(words[0]) == "gh" && words[1] == "pr" && (words[2] == "create" || words[2] == "edit")
+}
+
+// editedPull is the pull request `gh pr edit` names right after the verb, ""
+// for the current branch's and where an option comes first.
+func editedPull(words []string) string {
+	if len(words) > 3 && words[2] == "edit" && !strings.HasPrefix(words[3], "-") {
+		return words[3]
+	}
+	return ""
 }
 
 // pullRequestText is the title and body c's options carry, the body's file

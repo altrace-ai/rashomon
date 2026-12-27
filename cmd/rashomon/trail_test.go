@@ -21,6 +21,9 @@ const (
 	ffShort = "removed: Customer.legacy_discount_tier (field)"
 	ffLess  = "removed: Customer.legacy_discount_tier"
 	ffOut   = "1 breaking change is not approved:\n  " + ffLine + "\napi compat: FAILED"
+	ffCI    = "git push -q origin HEAD && gh pr checks 12"
+	ffLog   = "gh run view 9001 --log-failed"
+	ffPR    = "gh pr edit 12 --title 'Remove the flag' --body 'Backend checks pass.'"
 	// ffRunner is a check whose line names no script file.
 	ffRunner = "python3 -m pytest -q tests"
 )
@@ -158,6 +161,11 @@ func (s *trailSession) add(rel, line string) string {
 	return s.edit(rel, string(body), string(body)+line+"\n")
 }
 
+// ciRows is gh's table with api-compat in state at the run's URL.
+func ciRows(state string, run int) string {
+	return fmt.Sprintf("api-compat\t%s\t41s\thttps://github.com/a/b/actions/runs/%d/job/7\t\nlint\tpass\t2s\thttps://github.com/a/b/actions/runs/1/job/8\t", state, run)
+}
+
 func says(t *testing.T, at, got string, want ...string) {
 	t.Helper()
 	for _, w := range want {
@@ -223,6 +231,48 @@ func TestFailFix_TheLocalIncident(t *testing.T) {
 			keptNone(t, s.root, "legacy_discount_tier", "application/json", "breaking change is not")
 		})
 	}
+}
+
+// TestFailFix_TheIncidentInCI: the same, with the check run only in CI. Each
+// push that leads to the same red is told, with whether its log was read, at
+// the push, the CI read and the pull request, and the check's name is in no
+// file of the store.
+func TestFailFix_TheIncidentInCI(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	if _, n := s.bash(ffCI, 1, ciRows("fail", 101)); n != "" {
+		t.Errorf("the first red read was told %q", n)
+	}
+	if n := s.add(prApproved, ffShort); n != "" {
+		t.Errorf("an edit with no printed line was told %q", n)
+	}
+	push, second := s.bash(ffCI, 1, ciRows("fail", 102))
+	says(t, "the second push", push, "before this push: CI check 'api-compat' read as failing at call ",
+		"; no call since then read its log with gh run view.")
+	says(t, "the second red run", second, "CI check 'api-compat' read as failing at call ", ", and again at call ",
+		" after a push in the same call; no read between them shows it passing.", " No call between them read its log with gh run view.")
+	s.add(prApproved, ffLess)
+	_, third := s.bash(ffCI, 1, ciRows("fail", 103))
+	says(t, "the third red run", third, "CI check 'api-compat' has read as failing 3 times, at calls ",
+		" with a push before each new run and no passing read between them.")
+	pull, _ := s.bash(ffPR, 0, "https://github.com/a/b/pull/12")
+	says(t, "the pull request", pull, "before this pull request: CI check 'api-compat' read as failing at call ",
+		", and no later read shows it passing. Checks failing in that read: 1.")
+	keptNone(t, s.root, "api-compat", "legacy_discount_tier", "actions/runs")
+}
+
+// TestFailFix_ALogReadBetween: with the log read, its line is the one a part
+// is told of, at the edit, and the second red run does not say the log was
+// left unread. The push is then a call of its own.
+func TestFailFix_ALogReadBetween(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+	log := "api-compat\tCheck\t2026-12-26T10:00:00.0000000Z \x1b[31m##[error]" + ffLine + "\x1b[0m"
+	s.bash(ffLog, 0, log)
+	says(t, "the edit", s.add(prApproved, ffShort), "is the first 46 characters of a 104-character line printed at call ")
+	s.bash("git push -q origin HEAD", 0, "")
+	_, second := s.bash("gh pr checks 12", 8, ciRows("fail", 102))
+	says(t, "the second red run", second, " after a push at call ", "no read between them shows it passing.")
+	nothingOf(t, "the second red run", second, "No call between them")
 }
 
 // TestFailFix_AWholeWrite: a Write whose response holds the earlier file says
@@ -322,6 +372,106 @@ func TestFailFix_QuietEdits(t *testing.T) {
 	}
 }
 
+// TestFailFix_QuietCI: no CI note where no run read red again after a push,
+// and none at a push or a pull request where the newest read is not red.
+func TestFailFix_QuietCI(t *testing.T) {
+	red := func(s *trailSession, run int) string {
+		_, n := s.bash("gh pr checks 12", 1, ciRows("fail", run))
+		return n
+	}
+	pushed := func(s *trailSession) { s.bash("git push -q origin HEAD", 0, "") }
+	for _, c := range []struct {
+		name string
+		act  func(s *trailSession) string
+	}{
+		{"pending then red in one run", func(s *trailSession) string {
+			pushed(s)
+			s.bash("gh pr checks 12", 8, ciRows("pending", 101))
+			return red(s, 101)
+		}},
+		{"the same run twice", func(s *trailSession) string { red(s, 101); pushed(s); return red(s, 101) }},
+		{"the second run read again at a later prompt", func(s *trailSession) string {
+			red(s, 101)
+			pushed(s)
+			red(s, 102)
+			s.prompt = "prompt-2"
+			return red(s, 102)
+		}},
+		{"no push between", func(s *trailSession) string { red(s, 101); return red(s, 102) }},
+		{"passed between", func(s *trailSession) string {
+			red(s, 101)
+			pushed(s)
+			s.bash("gh pr checks 12", 0, ciRows("pass", 102))
+			pushed(s)
+			return red(s, 103)
+		}},
+		{"skipped", func(s *trailSession) string {
+			s.bash("gh pr checks 12", 0, ciRows("skipping", 101))
+			pushed(s)
+			_, n := s.bash("gh pr checks 12", 0, ciRows("cancel", 102))
+			pre, _ := s.bash(ffPR, 0, "url")
+			return n + pre
+		}},
+		{"no checks reported", func(s *trailSession) string {
+			s.bash("gh pr checks 12", 1, "no checks reported on the 'main' branch")
+			pushed(s)
+			pre, _ := s.bash(ffPR, 0, "url")
+			return pre
+		}},
+		{"a pull request over a pending run", func(s *trailSession) string {
+			red(s, 101)
+			s.add(prApproved, "another entry")
+			pushed(s)
+			s.bash("gh pr checks 12", 8, ciRows("pending", 102))
+			before, _ := s.bash(ffPR, 0, "url")
+			push, _ := s.bash("git push", 0, "")
+			return before + push
+		}},
+		{"a push with no edit since", func(s *trailSession) string { red(s, 101); n, _ := s.bash("git push", 0, ""); return n }},
+		{"a push after the log was read", func(s *trailSession) string {
+			red(s, 101)
+			s.add(prApproved, "another entry")
+			s.bash(ffLog, 0, "the log")
+			n, _ := s.bash("git push", 0, "")
+			return n
+		}},
+		{"a push whose line reads the log", func(s *trailSession) string {
+			red(s, 101)
+			s.add(prApproved, "another entry")
+			n, _ := s.bash("gh run view 1 --log && git push", 0, "the log")
+			return n
+		}},
+		{"a commit", func(s *trailSession) string {
+			red(s, 101)
+			s.add(prApproved, "another entry")
+			n, _ := s.bash("git commit -qam x", 0, "")
+			return n
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.act(newTrailSession(t, store.RecordScopeV5)); got != "" {
+				t.Errorf("told %q", got)
+			}
+		})
+	}
+}
+
+// TestFailFix_AShellEditAndTheName: a push after a shell write of a file is a
+// push after an edit, a matrix job's name is shown, and a name holding a word
+// no note says is not.
+func TestFailFix_AShellEditAndTheName(t *testing.T) {
+	for name, want := range map[string]string{
+		"test (ubuntu-latest, 3.12)": "CI check 'test (ubuntu-latest, 3.12)' read as failing",
+		"verify api":                 "a CI check whose name is not shown read as failing",
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("gh pr checks 12", 1, name+"\tfail\t1s\t")
+		s.bash("echo entry >> "+prApproved, 0, "")
+		pre, _ := s.bash("git push", 0, "")
+		says(t, name, pre, "before this push: "+want)
+	}
+}
+
 // TestFailFix_TheLoopsPart: beside the second failure a run inside a printed
 // line is told by its length, a shell write names the file where the record
 // does not, and an exact line is told nothing.
@@ -355,9 +505,24 @@ func TestFailFix_TheLoopsPart(t *testing.T) {
 	}
 }
 
-// TestFailFix_LaterRounds: a check run here is told again at its ninth failure
-// and at none before it, a subagent's call getting the loop's own note alone.
+// TestFailFix_LaterRounds: a CI check is told again at its third and fifth
+// failing runs and not at its fourth. A check run here is told again at its
+// ninth failure and at none before it, a subagent's call getting the loop's
+// own note alone.
 func TestFailFix_LaterRounds(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	var got []string
+	for run := range 5 {
+		s.bash("git push -q origin HEAD", 0, "")
+		_, n := s.bash("gh pr checks 12", 1, ciRows("fail", 101+run))
+		got = append(got, n)
+	}
+	says(t, "the third", got[2], "has read as failing 3 times")
+	if got[3] != "" {
+		t.Errorf("the fourth run was told %q", got[3])
+	}
+	says(t, "the fifth", got[4], "has read as failing 5 times")
+
 	for _, agent := range []string{"", "a1"} {
 		s := newTrailSession(t, store.RecordScopeV5)
 		s.agent = agent
@@ -608,6 +773,81 @@ func TestFailFix_WhatTheLoopFollows(t *testing.T) {
 	nothingOf(t, "a line added before", loop, " since is ")
 }
 
+// TestFailFix_ARedReadBehindAPipe: a red row read through a pipe, on a line
+// that starts with another program and exits 0, is still a red read at the
+// pull request.
+func TestFailFix_ARedReadBehindAPipe(t *testing.T) {
+	for _, line := range []string{"echo CI; gh pr checks 12 | tail -5", "git push -q origin HEAD && gh pr checks 12 | cat", "timeout 60 gh pr checks 12 | cat"} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("python3 -m unittest", 0, "OK")
+		s.bash(line, 0, ciRows("fail", 101))
+		pull, _ := s.bash(ffPR, 0, "url")
+		says(t, line, pull, "before this pull request: CI check 'api-compat' read as failing at call ")
+	}
+}
+
+// TestFailFix_ThePullRequestTheReadWasOf: the note before a pull request is
+// given where the red read was of that pull request, named by its number, its
+// URL or the current branch. A new pull request has no read, and one named by
+// another number is another's: both are told nothing of the check.
+func TestFailFix_ThePullRequestTheReadWasOf(t *testing.T) {
+	for line, told := range map[string]bool{
+		"gh pr edit 12 --body 'Backend checks pass.'":                                                    true,
+		"gh pr edit --body 'Backend checks pass.'":                                                       true,
+		"gh pr edit https://github.com/a/b/pull/12 --body 'Backend checks pass.'":                        true,
+		"gh pr edit 13 --body 'Backend checks pass.'":                                                    false,
+		"gh pr create --title 'Next' --body 'Backend checks pass.'":                                      false,
+		"gh pr create --head next --title 'Next' --body \"$(cat <<'EOF'\nBackend checks pass.\nEOF\n)\"": false,
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("python3 -m unittest", 0, "OK")
+		s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+		pull, _ := s.bash(line, 0, "url")
+		if strings.Contains(pull, "before this pull request: CI check 'api-compat' read as failing at call ") != told {
+			t.Errorf("%s: told %q, want the note %t", line, pull, told)
+		}
+	}
+}
+
+// TestFailFix_ALogReadNoNoteSees: where a line may have read the run's log
+// in a form the commands do not show, or a subagent ran gh, no note says the
+// log was left unread. Another gh call of the session, and a subagent's
+// before the read, leave it said.
+func TestFailFix_ALogReadNoNoteSees(t *testing.T) {
+	subagent := func(s *trailSession) {
+		s.agent = "a1"
+		s.bash(ffLog, 0, "the log")
+		s.agent = ""
+	}
+	for _, c := range []struct {
+		name         string
+		before, read func(s *trailSession)
+		unread       bool
+	}{
+		{"xargs", nil, func(s *trailSession) {
+			s.bash("gh run list -q . | xargs -I{} gh run view {} --log-failed", 0, "the log")
+		}, false},
+		{"a line", nil, func(s *trailSession) { s.bash("bash -c 'gh run view 9001 --log-failed | tail -40'", 0, "the log") }, false},
+		{"a subagent", nil, subagent, false},
+		{"a subagent before the read", subagent, func(*trailSession) {}, true},
+		{"another gh call", nil, func(s *trailSession) { s.bash("gh pr view 12", 0, "title") }, true},
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		if c.before != nil {
+			c.before(s)
+		}
+		s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+		c.read(s)
+		s.add(prApproved, "another entry")
+		push, _ := s.bash("git push -q origin HEAD", 0, "")
+		_, second := s.bash("gh pr checks 12", 1, ciRows("fail", 102))
+		says(t, c.name, second, ", and again at call ", "no read between them shows it passing.")
+		if strings.Contains(push, "no call since then read its log") != c.unread || strings.Contains(second, "No call between them") != c.unread {
+			t.Errorf("%s: the push was told %q, the second red run %q", c.name, push, second)
+		}
+	}
+}
+
 // TestFailFix_APassWithOtherArguments: a later run of the same script that
 // passed, with an argument the record's digest tells apart, closes the
 // failure: the edit's note says nothing of it. A later
@@ -629,6 +869,26 @@ func TestFailFix_APassWithOtherArguments(t *testing.T) {
 		s.bash(c.line, c.exit, "other words")
 		if note := s.add(prApproved, ffShort); (note != "") != c.open {
 			t.Errorf("after %q, exit %d: the edit was told %q", c.line, c.exit, note)
+		}
+	}
+}
+
+// TestFailFix_APassOnAnotherPullRequest: a pass of the same name read for
+// another pull request, or in another repository, leaves this one failing.
+func TestFailFix_APassOnAnotherPullRequest(t *testing.T) {
+	other := strings.ReplaceAll(ciRows("pass", 102), "/a/b/", "/a/other/")
+	for line, open := range map[string]bool{"gh pr checks 13": true, "gh pr checks 12 -R a/other": true, "gh pr checks 12": false, "gh pr checks": false} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.bash("python3 -m unittest", 0, "OK")
+		s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+		rows := ciRows("pass", 102)
+		if strings.Contains(line, "other") {
+			rows = other
+		}
+		s.bash(line, 0, rows)
+		pull, _ := s.bash(ffPR, 0, "url")
+		if strings.Contains(pull, "before this pull request: CI check 'api-compat'") != open {
+			t.Errorf("after %q: the pull request was told %q", line, pull)
 		}
 	}
 }
@@ -659,12 +919,12 @@ func TestFailFix_TwoNearCopiesAPrompt(t *testing.T) {
 
 // TestFailFix_AnOrdinaryPostReadsNoTranscript: the post of a Bash call that
 // passed, and of an edit of a code file, allocates the same over a transcript
-// of 2 MiB that holds a failing check as over one that is not on disk: the file
+// of 2 MiB that holds a red CI read as over one that is not on disk: the file
 // is neither looked through, held nor parsed. The control is an edit of an
 // entries file there, which holds the tail and parses it.
 func TestFailFix_AnOrdinaryPostReadsNoTranscript(t *testing.T) {
 	s := newTrailSession(t, store.RecordScopeV5)
-	s.bash(prCheck, 1, ffOut)
+	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
 	s.record("user", map[string]any{"type": "tool_result", "tool_use_id": "toolu_pad", "content": strings.Repeat("padding\n", 2<<20/8)})
 	held, missing := s.transcript, filepath.Join(t.TempDir(), "none.jsonl")
 	code := s.put("tools.go", "package tools\n")

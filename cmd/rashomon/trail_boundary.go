@@ -1,0 +1,34 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/altrace-ai/rashomon/internal/hookio"
+	"github.com/altrace-ai/rashomon/internal/shape"
+	"github.com/altrace-ai/rashomon/internal/steer"
+	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/internal/verify"
+)
+
+// The checks run elsewhere where work leaves a session: the note before a push
+// or a pull request. It reads CI's rows from the transcript's tail, which is
+// parsed only where it holds the bytes of a CI read (tailCalls), whatever the
+// line's first program was.
+
+// ciBoundary is the note of a CI check failing in its newest read before b,
+// nil for a commit, a subagent's call and a tail with no CI read. Its caller
+// has already found that a note can reach the agent.
+func ciBoundary(st *store.Store, p *hookio.Payload, run *store.Run, b verify.Boundary, pt verify.Point) []steer.Finding {
+	transcript, _ := payloadTranscript(p)
+	if pt.AgentID != nil || b.Commit && !b.PullRequest || transcript == "" {
+		return nil
+	}
+	calls := tailCalls(transcript, false)
+	if len(calls) == 0 {
+		return nil
+	}
+	tool, _ := p.Str(hookio.ToolName)
+	line, _ := shape.CommandLine(tool, p.Value(hookio.ToolInput), store.MaxCommandBytes)
+	// The push's own line may read the log, in whatever form it runs gh.
+	return verify.NewTrail(run, calls).CIBoundary(run, b, strings.Contains(line, "gh run view"), pt, st.Key())
+}

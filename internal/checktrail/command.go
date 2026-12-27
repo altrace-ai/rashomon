@@ -11,13 +11,26 @@ import (
 // act is one of the things a command line does that the trail is read for.
 type act uint8
 
-const actRewrite act = 1 // a git command that writes the work tree
+const (
+	actPush    act = iota + 1 // git push, not a dry run
+	actChecks                 // gh pr checks
+	actLogs                   // gh run view
+	actRewrite                // a git command that writes the work tree
+)
 
-// did is one act of a line.
-type did struct{ act act }
+// did is one act of a line. pr is the pull request a CI read names as it is
+// typed, "" for the current branch's.
+type did struct {
+	act act
+	pr  string
+}
+
+// logWords are the bytes of a line that may read a run's log, in whatever
+// form it runs them (xargs, bash -c).
+const logWords = "gh run view"
 
 // acts is what command runs, in line order. It reads the line's commands, not
-// its text: `echo "git checkout ."` runs echo.
+// its text: `echo "gh pr checks"` runs echo.
 func acts(command string) []did {
 	if command == "" {
 		return nil
@@ -47,10 +60,23 @@ func does(command string, a act) bool {
 	return slices.ContainsFunc(acts(command), func(d did) bool { return d.act == a })
 }
 
+// ReadsChecks is whether a command line reads CI's rows (gh pr checks).
+func ReadsChecks(command string) bool { return does(command, actChecks) }
+
 // actOf is the act one command's words are, the zero value for none.
 func actOf(command []string) did {
-	if verb, _ := gitVerb(unprefixed(command)); rewrites(verb) {
+	words := unprefixed(command)
+	verb, rest := gitVerb(words)
+	gh := ghWords(words)
+	switch {
+	case verb == "push" && !slices.ContainsFunc(rest, func(w string) bool { return w == "--dry-run" || w == "-n" || w == "--help" }):
+		return did{act: actPush}
+	case rewrites(verb):
 		return did{act: actRewrite}
+	case len(gh) >= 2 && gh[0] == "pr" && gh[1] == "checks":
+		return did{act: actChecks, pr: strings.Join(gh[2:min(len(gh), 3)], "")}
+	case len(gh) >= 2 && gh[0] == "run" && gh[1] == "view":
+		return did{act: actLogs}
 	}
 	return did{}
 }
@@ -175,6 +201,42 @@ func rewrites(verb string) bool {
 	case "checkout", "switch", "restore", "reset", "stash", "revert", "merge", "rebase", "pull",
 		"cherry-pick", "apply", "am", "clean", "rm", "mv":
 		return true
+	}
+	return false
+}
+
+// ghWords is gh's words that are no flag and no flag's value, nil for its
+// help and for another program.
+func ghWords(words []string) []string {
+	if len(words) < 3 || path.Base(words[0]) != "gh" {
+		return nil
+	}
+	var out []string
+	for i := 1; i < len(words); i++ {
+		switch w := words[i]; w {
+		case "--help", "-h":
+			return nil
+		case "-R", "--repo", "-i", "--interval", "--json", "-q", "--jq", "-t", "--template":
+			i++ // its value
+		default:
+			if !strings.HasPrefix(w, "-") {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
+// rejected reports an output in which git says a push did not go through. A
+// pipe or a later command hides the push's own exit status, so the status of
+// the call does not say it.
+func rejected(output string) bool {
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "error: failed to push") || strings.HasPrefix(line, "fatal: ") ||
+			strings.HasPrefix(line, "! [rejected]") || strings.HasPrefix(line, "! [remote rejected]") {
+			return true
+		}
 	}
 	return false
 }

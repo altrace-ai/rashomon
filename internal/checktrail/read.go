@@ -1,6 +1,7 @@
 // Package checktrail reads the tail of a session's transcript into the tool
 // calls it holds, and derives from them what a note states about a failing
-// check: the lines the calls added to a file, and whether one of those is a
+// check: the CI rows that were read, the pushes and log reads between them,
+// the lines the calls added to a file, and whether one of those is a
 // shortened copy of a printed line.
 //
 // Everything is read and held in memory: the package writes nothing, keeps
@@ -20,7 +21,8 @@ import (
 )
 
 // tailBytes is the most of a transcript's end that is read, whatever its
-// size. A call further back is not seen.
+// size. A call further back is not seen: a red CI read pushed out of the tail
+// is no longer named.
 const tailBytes = 4 << 20
 
 // Call is one tool call of the transcript, with its result where the tail
@@ -47,10 +49,16 @@ type Edit struct {
 	All, Whole bool
 }
 
+// lookBlock is the bytes held at a time while a tail is looked through.
+const lookBlock = 128 << 10
+
 // Tail is the last tailBytes of the transcript at path, from the first line
-// that begins in them. A path that is missing, unreadable or not a regular
-// file (a named pipe is never waited on) gives nil.
-func Tail(path string) []byte {
+// that begins in them. Where word is not nil the tail is first looked through
+// for it, a block at a time, and is nil without it: a session whose tail does
+// not hold the word pays for the look and holds nothing. A path that is
+// missing, unreadable or not a regular file (a named pipe is never waited on)
+// gives nil.
+func Tail(path string, word []byte) []byte {
 	f, err := regfile.Open(path)
 	if err != nil {
 		return nil
@@ -60,14 +68,17 @@ func Tail(path string) []byte {
 	if err != nil {
 		return nil
 	}
-	return tailOf(f, fi.Size())
+	return tailOf(f, fi.Size(), word)
 }
 
 // tailOf is Tail over r's size bytes.
-func tailOf(r io.ReaderAt, size int64) []byte {
+func tailOf(r io.ReaderAt, size int64, word []byte) []byte {
 	// One byte before the tail, so a line that begins where the tail does is
 	// seen to begin there.
 	from := max(size-tailBytes-1, 0)
+	if word != nil && !holds(r, from, size, word) {
+		return nil
+	}
 	buf := make([]byte, size-from)
 	if n, _ := r.ReadAt(buf, from); n != len(buf) {
 		return nil // the file shrank, or did not read
@@ -76,6 +87,28 @@ func tailOf(r io.ReaderAt, size int64) []byte {
 		_, buf, _ = bytes.Cut(buf, []byte("\n"))
 	}
 	return buf
+}
+
+// holds reports word in r's bytes from from to size. Each block is read
+// after the last bytes of the one before it, so a word that lies across two
+// is found.
+func holds(r io.ReaderAt, from, size int64, word []byte) bool {
+	buf := make([]byte, lookBlock+len(word))
+	kept := 0
+	for from < size {
+		n, _ := r.ReadAt(buf[kept:], from)
+		if n <= 0 {
+			return false
+		}
+		if bytes.Contains(buf[:kept+n], word) {
+			return true
+		}
+		from += int64(n)
+		keep := min(kept+n, len(word)-1)
+		copy(buf, buf[kept+n-keep:kept+n])
+		kept = keep
+	}
+	return false
 }
 
 // With is calls with now in the place of the call of its id, else after them:

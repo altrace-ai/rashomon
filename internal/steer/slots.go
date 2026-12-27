@@ -107,6 +107,8 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			}
 		case slot.Calls:
 			err = putJSON(put, s.Name, []int(v))
+		case slot.PushAt:
+			err = put(s.Name, json.RawMessage(strconv.Itoa(int(v.Call))))
 		case slot.SameEdit:
 			// The two calls' numbers; the zero value writes no key.
 			if !v.Empty() {
@@ -116,6 +118,12 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			// A record's form holds no path, so it holds the empty sentence.
 			if !v.Empty() {
 				err = fmt.Errorf("%w: %q holds a file's path", errSlot, s.Name)
+			}
+		case slot.CheckName:
+			// No store file holds a CI check's name: a record's form holds
+			// the empty one.
+			if v.Shown() {
+				err = fmt.Errorf("%w: %q holds a CI check's name", errSlot, s.Name)
 			}
 		case slot.GraphLine:
 			err = putJSON(put, s.Name, graphLineForm(v))

@@ -15,7 +15,7 @@ func TestCheckTrail_NamedPipe(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Skip("no named pipe here: ", err)
 	}
-	if got := Tail(path); got != nil {
+	if got := Tail(path, nil); got != nil {
 		t.Errorf("Tail(a named pipe) = %q", got)
 	}
 }

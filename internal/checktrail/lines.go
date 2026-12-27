@@ -5,6 +5,14 @@ import "strings"
 // exitPrefix opens the line Claude Code puts before a failed command's output.
 const exitPrefix = "Exit code "
 
+// hasPrinted reports output past the harness's exit line.
+func hasPrinted(output string) bool {
+	if strings.HasPrefix(output, exitPrefix) {
+		_, output, _ = strings.Cut(output, "\n")
+	}
+	return strings.TrimSpace(output) != ""
+}
+
 // printedLine is one line of a check's output as it is compared: ANSI colour
 // off, outer spaces off, of a run's log line (JOB, STEP, time and text) only
 // the text, and a leading ##[error] off. The harness's exit line is no line of
