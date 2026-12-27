@@ -168,6 +168,34 @@ func isCheck(c checkRun, command string, key []byte) bool {
 	return shape.Derive("Bash", in, key).HookLaunch()
 }
 
+// unpassed is how many of the failed runs ids, oldest first, stand at its end
+// with no passing run of the same script after any but the last.
+func (t Trail) unpassed(ids []string) int {
+	for i := len(ids) - 2; i >= 0; i-- {
+		if t.PassedSince(ids[i]) {
+			return len(ids) - 1 - i
+		}
+	}
+	return len(ids)
+}
+
+// sameEdit is the newest edit, among the calls since the oldest of the failed
+// runs ids, that is an earlier one of them again: the same file and the same
+// text, both landed. The zero value for none.
+func (t Trail) sameEdit(ids []string) slot.SameEdit {
+	since := slices.IndexFunc(t.calls, func(c checktrail.Call) bool { return slices.Contains(ids, c.ID) })
+	landed := func(c checktrail.Call) bool { return c.File != "" && len(c.Edits) > 0 && c.Answered && !c.Failed }
+	for i := len(t.calls) - 1; since >= 0 && i > since; i-- {
+		c := t.calls[i]
+		for j := i - 1; landed(c) && j > since; j-- {
+			if e := t.calls[j]; landed(e) && e.File == c.File && slices.Equal(e.Edits, c.Edits) {
+				return slot.SameEdit{Call: slot.Count(t.seq[c.ID]), Of: slot.Count(t.seq[e.ID])}
+			}
+		}
+	}
+	return slot.SameEdit{}
+}
+
 // near is the sentence for the first file with a line that the calls since
 // the oldest of the failed runs ids added, and none took out again, which is
 // part of a line those runs printed: a line's beginning before a run inside
@@ -212,4 +240,17 @@ func keyed(key []byte, s string) string {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(s))
 	return hex.EncodeToString(mac.Sum(nil)[:8])
+}
+
+// removals reports the calls of the trail that wrote nothing but what they
+// removed (checktrail.Removed). Deleting a file is no edit of one: such a call
+// is no write before a re-run.
+func (t Trail) removals() func(d *store.Declaration) bool {
+	gone := map[string]bool{}
+	for _, c := range t.calls {
+		if c.Answered && !c.Failed && checktrail.Removed(c.Command) {
+			gone[c.ID] = true
+		}
+	}
+	return func(d *store.Declaration) bool { return gone[d.ToolUseID] }
 }

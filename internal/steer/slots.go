@@ -105,6 +105,13 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			} else {
 				err = putJSON(put, s.Name, string(v))
 			}
+		case slot.Calls:
+			err = putJSON(put, s.Name, []int(v))
+		case slot.SameEdit:
+			// The two calls' numbers; the zero value writes no key.
+			if !v.Empty() {
+				err = putJSON(put, s.Name, []int{int(v.Call), int(v.Of)})
+			}
 		case slot.Shortened:
 			// A record's form holds no path, so it holds the empty sentence.
 			if !v.Empty() {

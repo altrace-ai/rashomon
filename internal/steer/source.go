@@ -84,7 +84,8 @@ const (
 	KindFactRule   Kind = "fact-rule"
 )
 
-// The declared-fact classes about a check's printed lines. A spec rule's id could spell any of them, and no rule's id is a
+// The declared-fact classes about a check's printed lines and its later
+// failures. A spec rule's id could spell any of them, and no rule's id is a
 // finding's kind: a rule's note is KindFactRule, with the id in its key.
 const (
 	// KindNearCopy is a line an edit wrote that is a shortened copy of a
@@ -92,6 +93,10 @@ const (
 	// takes the place of a note given at a failure or a handoff, and a
 	// prompt gives maxNearCopies of them at most.
 	KindNearCopy Kind = "near.copy"
+	// KindFailedAgain is a check's third, fifth or ninth failure with no
+	// pass between, where that count is told (verify's told), delivered
+	// whatever the window holds (PassesWindow).
+	KindFailedAgain Kind = "failed.again"
 )
 
 // GraphKinds is the closed list, a fresh slice each call.

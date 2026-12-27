@@ -197,9 +197,9 @@ func keptNone(t testing.TB, root string, words ...string) {
 }
 
 // TestFailFix_TheLocalIncident: a check run here fails, a part of the line it
-// printed is added to the approval list, and it fails again. The added
-// part is said at the edit and the second failure says it again, with no
-// printed line kept.
+// printed is added to the approval list, and it fails twice more. The added
+// part is said at the edit, the second failure says it again and the third is
+// told though the window is full, with no printed line kept.
 func TestFailFix_TheLocalIncident(t *testing.T) {
 	for _, scope := range []string{store.RecordScopeV4, store.RecordScopeV5} {
 		t.Run(scope, func(t *testing.T) {
@@ -216,6 +216,10 @@ func TestFailFix_TheLocalIncident(t *testing.T) {
 			if again := s.edit(prApproved, ffShort, ffLess); again != "" {
 				t.Errorf("the same printed line was told twice: %q", again)
 			}
+			s.bash("git commit -qam shorten", 0, "")
+			_, third := s.bash(prCheck, 1, ffOut)
+			says(t, "the third failure", third, "'scripts/check_api_compat.py' has failed 3 times with no passing run between them, at calls ",
+				" and ", "; a file was written before each re-run.", " since is the first 38 characters")
 			keptNone(t, s.root, "legacy_discount_tier", "application/json", "breaking change is not")
 		})
 	}
@@ -351,6 +355,88 @@ func TestFailFix_TheLoopsPart(t *testing.T) {
 	}
 }
 
+// TestFailFix_LaterRounds: a check run here is told again at its ninth failure
+// and at none before it, a subagent's call getting the loop's own note alone.
+func TestFailFix_LaterRounds(t *testing.T) {
+	for _, agent := range []string{"", "a1"} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.agent = agent
+		var told []string
+		for i := range 9 {
+			s.add(prApproved, fmt.Sprintf("entry %d", i))
+			_, n := s.bash(prCheck, 1, ffOut)
+			told = append(told, n)
+		}
+		if agent != "" {
+			nothingOf(t, "a subagent", strings.Join(told, " "), "has failed", " since is ")
+			continue
+		}
+		// Each edit was a new one and no line was copied short: the count
+		// alone is told at the ninth failure and at none before it.
+		nothingOf(t, "the third to the eighth", strings.Join(told[:8], " "), "has failed")
+		says(t, "the ninth", told[8], "has failed 9 times with no passing run between them, at calls ", "; a file was written before each re-run.")
+		nothingOf(t, "the ninth", told[8], " repeats the edit", " since is ")
+	}
+}
+
+// TestFailFix_AnEditMadeTwice: the fifth failure is told where an edit made
+// between the runs is an earlier one of them again, with the two calls, and
+// not where each edit of the same file wrote new text. The third is told in
+// neither.
+func TestFailFix_AnEditMadeTwice(t *testing.T) {
+	for _, twice := range []bool{true, false} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		var told []string
+		for i := range 5 {
+			switch {
+			case !twice:
+				s.add(prApproved, fmt.Sprintf("entry %d", i))
+			case i%2 == 0:
+				s.edit("tools.py", "x = 1", "x = 2")
+			default:
+				s.edit("tools.py", "x = 2", "x = 1")
+			}
+			_, n := s.bash(prCheck, 1, ffOut)
+			told = append(told, n)
+		}
+		nothingOf(t, "the third", told[2], "has failed")
+		if !twice {
+			nothingOf(t, "five new edits", told[4], "has failed", " repeats the edit")
+			continue
+		}
+		// The newest edit is the third one again; the first came before the
+		// first failure and is none of the edits between the runs.
+		var at [5]int
+		var edit, of int
+		_, text, _ := strings.Cut(told[4], " has failed 5 times with no passing run between them, at calls ")
+		if n, _ := fmt.Sscanf(text, "%d, %d, %d, %d and %d; a file was written before each re-run. The edit at call %d repeats the edit at call %d.",
+			&at[0], &at[1], &at[2], &at[3], &at[4], &edit, &of); n != 7 || of < at[1] || of > at[2] || edit < at[3] || edit > at[4] {
+			t.Errorf("the fifth failure was told %q", told[4])
+		}
+	}
+	// An edit that is only the one before the first failure again repeats
+	// none of the edits between the runs.
+	s := newTrailSession(t, store.RecordScopeV5)
+	before, err := os.ReadFile(filepath.Join(s.project, "tools.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fifth := ""
+	for i := range 5 {
+		switch i {
+		case 0:
+			s.edit("tools.py", "x = 1", "x = 2")
+		case 4:
+			s.put("tools.py", string(before))
+			s.edit("tools.py", "x = 1", "x = 2")
+		default:
+			s.add(prApproved, fmt.Sprintf("entry %d", i))
+		}
+		_, fifth = s.bash(prCheck, 1, ffOut)
+	}
+	nothingOf(t, "the edit before the first failure, made again", fifth, "has failed", " repeats the edit")
+}
+
 // TestFailFix_AShortExtensionIsNoEntryFile holds the edit hook's first test of
 // a file's name to verify's rule: a name it passes over is one EntryFile does
 // not take, over every one- and two-byte extension of names of each kind the
@@ -383,6 +469,51 @@ func TestFailFix_AShortExtensionIsNoEntryFile(t *testing.T) {
 	} {
 		if got := shortExtension([]byte(name)); got != want {
 			t.Errorf("shortExtension(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// TestFailFix_WhatRestartsTheCount: a re-run with no edit before it, and a
+// pass, restart the count of failed runs, a pass of the same script with
+// another argument among them, which the record tells apart from the check. f
+// is a failing run, p a pass, P a pass with another argument and e an edit.
+// A file removed (r) is no file written before a re-run: the count restarts
+// there too, and the second failure's note is not given twice.
+func TestFailFix_WhatRestartsTheCount(t *testing.T) {
+	for steps, want := range map[string]string{
+		"fefef": "has failed 3 times", "ffef": "the same check failed again", "fepefef": "the same check failed again", "fefePef": "",
+		"fefrf": "", "frfef": "",
+		// A runner's line names no script: its pass is the record's alone.
+		"FeFeF": "has failed 3 times", "FeSeFeF": "the same check failed again",
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		last := ""
+		for i, step := range steps {
+			switch step {
+			case 'e':
+				// The first edit copies a printed line short, which is what
+				// the third failure is told for.
+				line := fmt.Sprintf("entry %d", i)
+				if !strings.Contains(steps[:i], "e") {
+					line = ffShort
+				}
+				s.add(prApproved, line)
+			case 'r':
+				s.bash("rm -f notes.md", 0, "")
+			case 'p':
+				s.bash(prCheck, 0, "ok")
+			case 'P':
+				s.bash(prCheck+" --verbose", 0, "ok")
+			case 'F':
+				_, last = s.bash(ffRunner, 1, ffOut)
+			case 'S':
+				s.bash(ffRunner, 0, "ok")
+			default:
+				_, last = s.bash(prCheck, 1, ffOut)
+			}
+		}
+		if !strings.Contains(last, want) || strings.Contains(last, "has failed") != strings.HasPrefix(want, "has failed") || want == "" && last != "" {
+			t.Errorf("%s: told %q, want %q", steps, last, want)
 		}
 	}
 }

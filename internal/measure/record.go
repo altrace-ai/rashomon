@@ -143,8 +143,9 @@ func (s *Side) arm(lines []line, ask Ask) error {
 // steer.NotesPerWindow notes of its prompt written before it are above its
 // after_seq less steer.NoteWindowSeqs is an error: the log contradicts the
 // router that wrote it (NOTE-BUDGET). The window is read as the router reads
-// it: the briefing counts in none, and a near-copy note counts in none and is
-// over its own cap past steer.NearCopiesPerPrompt of a prompt.
+// it: the briefing counts in none, a note that steer.PassesWindow is given
+// whatever its window holds, and a near-copy note counts in none and is over
+// its own cap past steer.NearCopiesPerPrompt of a prompt.
 func (s *Side) notes(lines []line) error {
 	counts := map[string]int{}
 	window := map[string][]int64{}
@@ -169,6 +170,9 @@ func (s *Side) notes(lines []line) error {
 					if a > l.AfterSeq-steer.NoteWindowSeqs {
 						n++
 					}
+				}
+				if steer.PassesWindow(pattern.ID(l.Pattern), steer.Kind(l.Kind)) {
+					n = 0
 				}
 				if n >= steer.NotesPerWindow {
 					return fmt.Errorf("session %s gives or withholds a note at after_seq %d on prompt %q with %d of its notes in the window of %d seqs before it, over the router's cap of %d",

@@ -14,10 +14,11 @@ import (
 
 // The caps (tech 4.2.5, NOTE-BUDGET): 3 notes in any window of
 // windowSeqs record seqs of one (session_id, prompt_id), subagents included,
-// and 5 user flags printed per prompt, the rest on the turn-end line. Two
+// and 5 user flags printed per prompt, the rest on the turn-end line. Three
 // kinds of note stand outside the window: the briefing, which no budget
-// counts, and a near-copy note, which fills none and has its own cap of
-// maxNearCopies a prompt.
+// counts; a note the window never withholds (PassesWindow), which fills it
+// for the notes after it; and a near-copy note, which fills none and has its
+// own cap of maxNearCopies a prompt.
 const (
 	maxNotes = 3
 	maxFlags = 5
@@ -523,6 +524,16 @@ func pairOff(plans []plan, note, flag int) (int, int) {
 	return note, flag
 }
 
+// PassesWindow reports a note the window never withholds: the warning before
+// a push or a pull request, an irreversible handoff, and the note of a
+// check's third or later failure with no pass between, whose runs are spent
+// as surely. None is starved by the notes given earlier in the prompt;
+// once per key and one note per call still hold. The router and the reader
+// that checks its log (internal/measure) both ask it.
+func PassesWindow(p pattern.ID, kind Kind) bool {
+	return p == pattern.SubtaskGate && (kind == "pr" || kind == "push") || p == pattern.DeclaredFact && kind == KindFailedAgain
+}
+
 // charge is the budget's two passes over the plans still to decide, in rank
 // order (card 2.2 R6): a note whose key the prompt already delivered is
 // budget_pattern, a direct note (the briefing, outside the prompt budget)
@@ -532,18 +543,12 @@ func pairOff(plans []plan, note, flag int) (int, int) {
 // (counts.spent): a note that would make it hold maxNotes, counting its
 // pattern's reserve (pattern.Reserve), is budget_window; one whose pattern
 // is already in the window must leave one more note free, or it is
-// budget_repeat. The window's reason wins where both bite. A near-copy note
-// past the prompt's maxNearCopies is budget_prompt. A flag delivers only in a call where no
+// budget_repeat. The window's reason wins where both bite. A note that
+// PassesWindow is asked neither, and a near-copy note past the prompt's
+// maxNearCopies is budget_prompt. A flag delivers only in a call where no
 // note did, one per call under the prompt's cap, and every other flag is
 // a candidate for the turn-end line. It returns the indexes that print, -1
 // for none.
-// handoffBoundary reports a pre-push or pre-PR warning, an irreversible
-// external handoff boundary that must not be starved by earlier prompt notes
-// while still deduplicating once per key and one note per hook batch.
-func handoffBoundary(f Finding) bool {
-	return f.Pattern == pattern.SubtaskGate && (f.Kind == "pr" || f.Kind == "push")
-}
-
 func charge(plans []plan, have counts) (note, flag int) {
 	note, flag = -1, -1
 	for i := range plans {
@@ -560,7 +565,7 @@ func charge(plans []plan, have counts) (note, flag int) {
 			p.state, p.decide, note = LineStateDelivered, false, i
 		case note >= 0:
 			p.state, p.by, p.decide = LineStateSuperseded, reason(SuppressedByBudgetBatch), false
-		case handoffBoundary(p.f):
+		case PassesWindow(p.f.Pattern, p.f.Kind):
 			p.state, p.decide, note = LineStateDelivered, false, i
 		case p.f.Kind == KindNearCopy && have.near >= maxNearCopies:
 			p.suppress(SuppressedByBudgetPrompt)

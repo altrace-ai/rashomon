@@ -59,3 +59,35 @@ func TestCheckTrail_Script(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckTrail_Removed: a line removed files and names no other write where
+// rm's operands are every file it names as written.
+func TestCheckTrail_Removed(t *testing.T) {
+	for command, want := range map[string]bool{
+		"rm reproduce.py":                 true,
+		"rm -f a.py b.py":                 true,
+		"rm -rf build && git status":      true,
+		"cd api && rm tmp.txt":            true,
+		"rm a.txt; rm b.txt":              true,
+		"/bin/rm a.txt":                   true,
+		"rm a.txt && python3 gen.py":      true,
+		"rm a.txt 2>/dev/null || true":    true,
+		"rm a.txt && echo x > b.txt":      false,
+		"rm a.txt > log.txt":              false,
+		"rm -f a.txt && touch a.txt":      false,
+		"rm a.txt && sed -i s/x/y/ b.txt": false,
+		"env A=1 rm a.txt":                false, // the line names no write, and the record counts none
+		"mv a.txt b.txt":                  false,
+		"rm $F":                           false,
+		"rm *.pyc":                        false,
+		"git rm a.txt":                    false,
+		"echo rm a.txt":                   false,
+		"X=$(pwd); rm a.txt":              false,
+		"ls":                              false,
+		"":                                false,
+	} {
+		if got := Removed(command); got != want {
+			t.Errorf("Removed(%q) = %v, want %v", command, got, want)
+		}
+	}
+}
