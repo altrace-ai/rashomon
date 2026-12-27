@@ -92,6 +92,9 @@ func boundaryNote(st *store.Store, p *hookio.Payload, id harness.Identity, now t
 	}
 	b.Script = provenScripts(root, st.Key())
 	found := verify.AtBoundary(run, idx, sp, st.Key(), root, pt, now, b)
+	// After the record's own note, which wins where only one of the two
+	// prints (trail_boundary.go).
+	found = append(found, ciBoundary(st, p, run, b, pt)...)
 	if len(found) == 0 {
 		return nil
 	}

@@ -66,6 +66,8 @@ type stopTurn struct {
 	// continuedAt is the record seq at which an earlier Stop continued this
 	// turn, 0 where none did (continuedSince).
 	continuedAt int64
+	// open is the checks the turn ends with still failing (openAtStop).
+	open []recap.OpenCheck
 }
 
 // stopView evaluates the turn at the Stop point (card 2.4 R3) over run, the
@@ -190,7 +192,8 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	return stopTurn{view: v, notes: notes, impact: impact, shown: shown, doneShown: doneShown,
 		stops: event == install.EventStop, summary: summaryOn(st.Root(), key), speaks: event == install.EventStop || pending,
 		notice: notice, marker: marker, stands: stands, owed: owedNote(v, in.Inferred),
-		sp: sp, key: key, named: in.Inferred != nil && in.Inferred.Declared}, nil
+		open: openAtStop(st, run, v.Snap.Gates, seq, key, p.Harness.TranscriptPath),
+		sp:   sp, key: key, named: in.Inferred != nil && in.Inferred.Declared}, nil
 }
 
 // coverageNotice is the Stop's coverage notice and the marker that says it
@@ -348,7 +351,8 @@ func summaryOn(root, project string) bool {
 // turn does not speak; there, at StopFailure, the line is the problem
 // sentences alone (tech 2.2.11 condition 4).
 func (s stopTurn) endLine(d *digest.Digest, fromPlugin bool) (line string, ok bool, clause, shown, evidence string) {
-	p := recap.EndParts{Digest: d, Notice: s.notice, View: s.view, Summary: s.summary, Speaks: s.speaks, Stands: s.stands, ContinuedAt: s.continuedAt}
+	p := recap.EndParts{Digest: d, Notice: s.notice, View: s.view, Summary: s.summary, Speaks: s.speaks, Stands: s.stands, ContinuedAt: s.continuedAt,
+		Open: s.open}
 	var fp string
 	p.Impact, fp = s.clauseImpact()
 	evidence = p.Fill(s.doneShown)
