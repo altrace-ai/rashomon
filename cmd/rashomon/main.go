@@ -37,7 +37,8 @@ import (
 // version instead of dev.
 var version = "dev"
 
-// The only two statuses this program produces. Notably absent: 2.
+// Every status this program produces is one of these two, but for `lanes
+// check`'s own, 3 and 4 (verbs_lanes.go). Notably absent: 2.
 const (
 	exitOK   = 0
 	exitFail = 1

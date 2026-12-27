@@ -25,9 +25,9 @@ const lanesUsage = `  rashomon lanes [--json] [DIR]
                                DIR's repository, its worktrees among them:
                                each one's branch, the files it wrote and its
                                failing checks, then the files two of them
-                               wrote and, with a graph index of this commit,
-                               the files of one that use the other's; writes
-                               nothing
+                               wrote and, with a graph index of the commit
+                               checked out in DIR's work tree, the files of one
+                               that use the other's; writes nothing
   rashomon lanes check PATH... -- PATH...
                                whether two sets of files collide: exit 0
                                disjoint (as far as the index reads), 3 the
