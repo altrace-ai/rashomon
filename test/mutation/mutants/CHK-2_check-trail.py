@@ -151,6 +151,8 @@ m("CHK-2 a name's last job says all", I,
 # The printed line and the file's line.
 m("CHK-2 the harness's exit line is printed output", L,
   "\tif strings.HasPrefix(output, exitPrefix) {", "\tif false && strings.HasPrefix(output, exitPrefix) {", "TestCheckTrail_State")
+m("CHK-2 a colour code is part of the line", L,
+  "\ts = uncoloured(s)\n", "", "TestCheckTrail_PrintedLine")
 m("CHK-2 trailing spaces stay", L,
   "s = strings.TrimRight(s, \" \\t\\r\")", "s = strings.TrimRight(s, \"\\r\")", "TestCheckTrail_PrintedLine")
 m("CHK-2 a log line keeps its columns", L,
@@ -200,8 +202,9 @@ m("CHK-2 spaces count as the rest", Y,
 m("CHK-2 a copy may end inside a word", Y,
   "boundaryAfter(p.text[end:closed]) &&", "", "TestCheckTrail_AddedCopy")
 m("CHK-2 a copy may end inside a number", Y,
-  "utf8.DecodeRuneInString(rest)\n\treturn n == 0 || !unicode.IsLetter(r) && !unicode.IsDigit(r)",
-  "utf8.DecodeRuneInString(rest)\n\treturn n == 0 || !unicode.IsLetter(r)", "TestCheckTrail_HeldCopy")
+  "unicode.IsLetter(r) || unicode.IsDigit(r)", "unicode.IsLetter(r)", "TestCheckTrail_HeldCopy")
+m("CHK-2 an underscore ends a word", Y,
+  "r == '_' || ", "", "TestCheckTrail_HeldCopy")
 m("CHK-2 a copy may start inside a word", Y,
   "(head || boundaryBefore(p.text[open:start])) && ", "", "TestCheckTrail_HeldCopy")
 m("CHK-2 a line the file holds whole is a copy", Y,
@@ -224,3 +227,86 @@ m("CHK-2 the file lines compared are unbounded", Y,
   "return out[max(len(out)-maxEntries, 0):]", "return out", "TestCheckTrail_CopyBounds")
 m("CHK-2 lengths are in bytes", Y,
   "Kept: utf8.RuneCountInString(a)", "Kept: len(a)", "TestCheckTrail_HeldCopy")
+
+# The wiring (cmd/rashomon/trail_*.go, internal/verify/trail.go): what is read
+# for, what is said, and when a note passes the window.
+T = "internal/verify/trail.go"
+F = "internal/verify/failedloop.go"
+TP = "cmd/rashomon/trail_post.go"
+TB = "cmd/rashomon/trail_boundary.go"
+SF = "internal/recap/stillfailing.go"
+SC = "internal/steer/render/slot/check.go"
+
+m("CHK-2 a passed check still gives its lines", T,
+  "c.failed() && !ranSince(runs[i+1:], c) &&", "c.failed() && len(runs[i+1:]) >= 0 &&", "TestFailFix_QuietEdits")
+m("CHK-2 any failed line is a check", T,
+  "if c.runner() != \"\" || c.d.Launch {", "if true {", "TestFailFix_QuietEdits")
+m("CHK-2 a run of a Python file is no check", T,
+  "return s.Launch || s.PyLaunch", "return s.Launch", "TestFailFix_TheLocalIncident")
+m("CHK-2 a log read gives no lines", T,
+  "if l.WhileRed {", "if false && l.WhileRed {", "TestFailFix_ALogReadBetween")
+m("CHK-2 prose holds entries", T,
+  "!codeFile(rel) && !inSet(", "!codeFile(rel) || !inSet(", "TestFailFix_QuietEdits")
+m("CHK-2 a run read twice is told again", T,
+  " || c.Rounds[n-1].First.ID != call", "", "TestFailFix_QuietCI")
+m("CHK-2 every later CI round is told", T,
+  "n > 2 && !repeated(n)", "false", "TestFailFix_LaterRounds")
+m("CHK-2 a log left unread is not said", T,
+  "if !c.Rounds[1].Logged {", "if false && !c.Rounds[1].Logged {", "TestFailFix_TheIncidentInCI")
+m("CHK-2 a log that was read is said unread", T,
+  "if !c.Rounds[1].Logged {", "if true || !c.Rounds[1].Logged {", "TestFailFix_ALogReadBetween")
+m("CHK-2 a push with no edit is told", T,
+  "c.LogSince || edits == 0", "c.LogSince || edits < 0", "TestFailFix_QuietCI")
+m("CHK-2 a push after a log read is told", T,
+  "c.LogSince || edits == 0", "edits == 0", "TestFailFix_QuietCI")
+m("CHK-2 a push that reads the log is told", T,
+  "if !b.PullRequest && logRead {", "if false && logRead {", "TestFailFix_QuietCI")
+m("CHK-2 a pending newest read is red at a boundary", T,
+  "if c.State != stateFailing || len(c.Rounds) == 0 {", "if len(c.Rounds) == 0 {", "TestFailFix_QuietCI")
+
+m("CHK-2 the third failure is only the loop again", F,
+  "if !repeated(len(chain)) {", "if true || !repeated(len(chain)) {", "TestFailFix_TheLocalIncident")
+m("CHK-2 a re-run with no edit counts", F,
+  "edits == 0 {\n\t\t\tbreak", "edits < 0 {\n\t\t\tbreak", "TestFailFix_WhatRestartsTheCount")
+m("CHK-2 a pass does not restart the count", F,
+  "\t\tif !runs[i].failed() {\n\t\t\tbreak", "\t\tif !runs[i].failed() {\n\t\t\tcontinue", "TestFailFix_WhatRestartsTheCount")
+
+m("CHK-2 a subagent's edit is told", TP,
+  "if !ok || c.AgentID != \"\" || payload == nil {", "if !ok || payload == nil {", "TestFailFix_QuietEdits")
+m("CHK-2 the file as it was is not read", TP,
+  "\t\tw.Before = before\n", "\t\t_ = before\n", "TestFailFix_AWholeWrite")
+m("CHK-2 a write over an unknown file is said added", TP,
+  "w.Whole = kind != \"create\"", "w.Whole = kind == \"\"", "TestFailFix_AWholeWrite")
+m("CHK-2 a shell write names no file", TP,
+  "return paths\n", "return paths[:0]\n", "TestFailFix_TheLoopsPart")
+m("CHK-2 a run inside is told as a beginning", TP,
+  "found.Kept, found.Whole, false)", "found.Kept, found.Whole, true)", "TestFailFix_TheLoopsPart")
+
+m("CHK-2 a commit reads CI", TB,
+  " || b.Commit && !b.PullRequest", "", "TestFailFix_QuietCI")
+m("CHK-2 a pending CI check is still failing at the end", TB,
+  "if c.State == \"fail\" {", "if c.State != \"\" {", "TestFailFix_QuietCI")
+m("CHK-2 no CI note before a push or a pull request", "cmd/rashomon/pretool_pr.go",
+  "found = append(found, ciBoundary(st, p, run, b, pt)...)", "_ = ciBoundary", "TestFailFix_TheIncidentInCI")
+
+m("CHK-2 a third failure is starved by the window", "internal/steer/decide.go",
+  "return f.Pattern == pattern.DeclaredFact && f.Kind == KindFailedAgain", "return false && f.Pattern == pattern.DeclaredFact", "TestFailFix_TheLocalIncident")
+m("CHK-2 a near copy takes a failure's place", "internal/steer/budget.go",
+  "if k.kind != string(KindNearCopy) {", "if true || k.kind != string(KindNearCopy) {", "TestFailFix_TheLocalIncident")
+m("CHK-2 measure counts a near copy", "internal/measure/record.go",
+  " && l.Kind != string(steer.KindNearCopy)", "", "TestFailFix_MeasureReadsTheWindow")
+m("CHK-2 measure refuses a third failure", "internal/measure/record.go",
+  "if l.Kind == string(steer.KindFailedAgain) {", "if false && l.Kind == string(steer.KindFailedAgain) {", "TestFailFix_MeasureReadsTheWindow")
+
+m("CHK-2 a red gate is named twice", SF,
+  "if c.Gate == \"\" || verified {", "if true || verified {", "TestFailFix_OpenLines")
+m("CHK-2 every open check is named", SF,
+  "names[:min(len(names), openShown)]", "names[:len(names)]", "TestFailFix_OpenLines")
+m("CHK-2 an open check does not open the line", "internal/recap/endline.go",
+  "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); open != \"\" {",
+  "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); false && open != \"\" {", "TestFailFix_EndLineNames")
+
+m("CHK-2 a check's name holds a word no note says", SC,
+  "[...][]string{checkNameBanned, approvedBanned}", "[...][]string{approvedBanned}", "TestFailFix_CheckName")
+m("CHK-2 a check's name of any length", SC,
+  "{1,80}$", "{1,200}$", "TestFailFix_CheckName")
