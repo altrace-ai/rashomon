@@ -51,7 +51,7 @@ func ids(calls []Call) string {
 }
 
 // read is the calls of the transcript at path.
-func read(path string) []Call { return Calls(Tail(path)) }
+func read(path string) []Call { return Calls(Tail(path, nil)) }
 
 // counted counts the bytes a read takes.
 type counted struct {
@@ -177,13 +177,13 @@ func TestCheckTrail_Torn(t *testing.T) {
 			t.Errorf("%s: calls %q, want %q", c.name, got, c.want)
 		}
 	}
-	if got := Tail(filepath.Join(t.TempDir(), "none.jsonl")); got != nil {
+	if got := Tail(filepath.Join(t.TempDir(), "none.jsonl"), nil); got != nil {
 		t.Errorf("a missing file: %q", got)
 	}
-	if got := Tail(t.TempDir()); got != nil {
+	if got := Tail(t.TempDir(), nil); got != nil {
 		t.Errorf("a directory: %q", got)
 	}
-	if got := tailOf(strings.NewReader(good), int64(len(good))+10); got != nil {
+	if got := tailOf(strings.NewReader(good), int64(len(good))+10, nil); got != nil {
 		t.Errorf("a file that shrank: %q", got)
 	}
 }
@@ -197,7 +197,7 @@ func TestCheckTrail_Bound(t *testing.T) {
 		text.WriteString(bashLines(fmt.Sprintf("c%d", n), "ls", false, strings.Repeat("z", 10<<10)))
 	}
 	r := &counted{r: strings.NewReader(text.String())}
-	calls := Calls(tailOf(r, int64(text.Len())))
+	calls := Calls(tailOf(r, int64(text.Len()), nil))
 	if r.n != tailBytes+1 {
 		t.Errorf("read %d bytes of %d, want %d", r.n, text.Len(), tailBytes+1)
 	}
@@ -211,6 +211,38 @@ func TestCheckTrail_Bound(t *testing.T) {
 	}
 	if got := read(transcript(t, text.String())); len(got) != len(calls) {
 		t.Errorf("the file gave %d calls, the reader %d", len(got), len(calls))
+	}
+}
+
+// TestCheckTrail_TailHolds: a tail looked through for a word is given where
+// it holds the word, across two blocks too, and not where it does not or the
+// word lies before the tail; the look reads the tail once and no more.
+func TestCheckTrail_TailHolds(t *testing.T) {
+	word := []byte("gh pr checks")
+	pad := func(n int) string { return strings.Repeat("y", n-1) + "\n" }
+	for _, c := range []struct {
+		name, text string
+		held       bool
+	}{
+		{"in the last block", pad(3*lookBlock) + "gh pr checks 12\n", true},
+		{"across two blocks", pad(lookBlock+len(word)-5) + "gh pr checks 12\n" + pad(lookBlock), true},
+		{"at the tail's first byte", pad(100) + "gh pr checks\n" + pad(tailBytes-13), true},
+		{"not there", pad(3 * lookBlock), false},
+		{"a part of it at the end", pad(lookBlock) + "gh pr che", false},
+		{"before the tail", "gh pr checks 12\n" + pad(tailBytes+100), false},
+		{"an empty file", "", false},
+	} {
+		r := &counted{r: strings.NewReader(c.text)}
+		got := tailOf(r, int64(len(c.text)), word)
+		if (got != nil) != c.held {
+			t.Errorf("%s: a tail of %d bytes, want one %t", c.name, len(got), c.held)
+		}
+		if want := min(int64(len(c.text)), tailBytes+1); !c.held && r.n != want {
+			t.Errorf("%s: read %d bytes for the look, want %d", c.name, r.n, want)
+		}
+	}
+	if got := tailOf(strings.NewReader("abc"), 100, word); got != nil {
+		t.Errorf("a file that shrank: %q", got)
 	}
 }
 

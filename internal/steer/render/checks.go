@@ -137,7 +137,7 @@ const (
 )
 
 // templatesChecks is the rows about a project's own checks, those about its
-// printed lines (templatesTrail) with them.
+// CI checks and printed lines (templatesTrail) with them.
 func templatesChecks() map[templateKey]template {
 	rows := templatesTrail()
 	maps.Copy(rows, map[templateKey]template{

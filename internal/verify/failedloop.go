@@ -156,6 +156,9 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTr
 	return againFinding(chain, pt, script, near, again)
 }
 
+// repeated reports the counts a CI check's red runs are told again at.
+func repeated(n int) bool { return n == 3 || n == 5 || n == 9 }
+
 // told reports a count of failures a local check is told again at. The ninth
 // is told by its count. Before it a count says little of a check whose output
 // changes from run to run, so the third is told where a file holds a

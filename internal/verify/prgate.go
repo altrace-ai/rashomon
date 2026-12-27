@@ -22,6 +22,11 @@ type Boundary struct {
 	Commit      bool
 	// Text is the pull request's title and body, nil for none.
 	Text []byte
+	// Opens says the pull request is a new one, which no CI read so far was
+	// of. PR is the selector of the one written otherwise, "" for the
+	// current branch's and where the call does not say.
+	Opens bool
+	PR    string
 	// Script names the project's script a recorded program and command digest
 	// are a plain run of, "" where none is proven.
 	Script func(program, digest string) string

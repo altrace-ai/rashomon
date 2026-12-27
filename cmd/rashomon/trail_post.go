@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/altrace-ai/rashomon/internal/baseline"
 	"github.com/altrace-ai/rashomon/internal/checktrail"
@@ -17,26 +18,38 @@ import (
 )
 
 // The post's notes read from the transcript's tail (checktrail): a line an
-// edit wrote that is a shortened copy of a printed one, and the same said
-// beside a failed loop. Everything is read in
+// edit wrote that is a shortened copy of a printed one, the same said beside
+// a failed loop, and a CI check read as failing again. Everything is read in
 // memory for the one answer, and no file of the project is opened: an edit is
 // read from its own payload, and an earlier one from the transcript's record
 // of its input. The tail is read once a post, and only past a cheap look: a
-// file that holds entries, a loop that closed.
+// file that holds entries, a line that reads CI's rows, a loop that closed.
 
 // entryTextMax is the longest text of a payload that is compared.
 const entryTextMax = 256 << 10
 
+// ciRead is the bytes of a transcript that holds a CI read, whatever program
+// its line starts with and whatever its output is piped to. A log read tells
+// nothing without one.
+const ciRead = "gh pr checks"
+
 // tailCalls is the calls of the transcript's tail, read once and bounded
-// (checktrail.Tail): nil where the transcript does not read.
-func tailCalls(transcript string) []checktrail.Call {
-	return checktrail.Calls(checktrail.Tail(transcript))
+// (checktrail.Tail): nil where the transcript does not read, and where need
+// is unset and the tail holds no CI read, which is then neither held nor
+// parsed.
+func tailCalls(transcript string, need bool) []checktrail.Call {
+	word := []byte(ciRead)
+	if need {
+		word = nil
+	}
+	return checktrail.Calls(checktrail.Tail(transcript, word))
 }
 
 // trailJoin adds to env what the post reads from the transcript for the call:
 // the findings joined for it, and the failed loop's read of the tail. A
-// subagent's call gets neither. A Bash call that passed, and an edit of a code
-// file, return before anything is opened, read or allocated.
+// subagent's call gets neither. A Bash call that passed and whose line holds
+// no "checks", and an edit of a code file, return before anything is opened,
+// read or allocated.
 func trailJoin(st *store.Store, p *hook.Post, env *hook.SteerEnv, payload *hookio.Payload, transcript string) {
 	c, ok := p.Call()
 	if !ok || c.AgentID != "" || transcript == "" {
@@ -48,13 +61,22 @@ func trailJoin(st *store.Store, p *hook.Post, env *hook.SteerEnv, payload *hooki
 			env.Join = append(env.Join, nearJoin(st, p, *env, c, payload, transcript)...)
 		}
 	case "Bash":
-		if !c.Failed {
+		reads := bytes.Contains(c.Input, []byte("checks"))
+		if !c.Failed && !reads {
 			return
 		}
-		// A copy, so that only a failed call's facts move to the heap.
-		failed := c
-		env.Trail = func() ([]checktrail.Call, func(string) string) {
-			return checktrail.With(tailCalls(transcript), nowCall(failed, payload)), projectName(failed.Cwd)
+		// A copy, so that only such a call's facts move to the heap. The tail
+		// with the call is read once, for the loop and for the CI rows where
+		// a line is both.
+		now := c
+		calls := sync.OnceValue(func() []checktrail.Call {
+			return checktrail.With(tailCalls(transcript, true), nowCall(now, payload))
+		})
+		if now.Failed {
+			env.Trail = func() ([]checktrail.Call, func(string) string) { return calls(), projectName(now.Cwd) }
+		}
+		if reads {
+			env.Join = append(env.Join, ciJoin(st, p, *env, now, calls)...)
 		}
 	}
 }
@@ -64,18 +86,42 @@ func postPoint(c hook.CallFacts) verify.Point {
 	return verify.Point{Seq: c.Seq, SessionID: c.Session}
 }
 
-// nowCall is the call a failed post is running for, as the transcript will
-// hold it.
+// nowCall is the call a failed or CI-reading post is running for, as the
+// transcript will hold it.
 func nowCall(c hook.CallFacts, payload *hookio.Payload) checktrail.Call {
 	line, _ := shape.CommandLine(c.Tool, c.Input, store.MaxCommandBytes)
-	return checktrail.Call{ID: c.ToolUseID, Tool: c.Tool, Command: line, Answered: true, Failed: true,
-		Output: checktrail.Text(payload.Raw, payload.Spans[hookio.Error])}
+	out := ""
+	if c.Failed {
+		out = checktrail.Text(payload.Raw, payload.Spans[hookio.Error])
+	} else {
+		response := payload.Value(hookio.ToolResponse)
+		for _, key := range [2]string{"stdout", "stderr"} {
+			if sp, err := jsonscan.Lookup(response, jsonscan.ValueSpan(response), key); err == nil {
+				out += checktrail.Text(response, sp) + "\n"
+			}
+		}
+	}
+	return checktrail.Call{ID: c.ToolUseID, Tool: c.Tool, Command: line, Answered: true, Failed: c.Failed, Output: out}
+}
+
+// ciJoin is the note of a CI check read as failing again, nil for any call
+// whose line reads no rows.
+func ciJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, c hook.CallFacts, calls func() []checktrail.Call) []steer.Finding {
+	line, _ := shape.CommandLine(c.Tool, c.Input, store.MaxCommandBytes)
+	if !checktrail.ReadsChecks(line) || p.Unheard(env) {
+		return nil
+	}
+	run, err := st.ReadRunConsistent(c.Session, hook.SteerReadBudget)
+	if err != nil {
+		return nil
+	}
+	return verify.NewTrail(run, calls()).CILoop(run, c.ToolUseID, postPoint(c), st.Key())
 }
 
 // nearJoin is the note of an added line that is a shortened copy of a failing
 // check's printed line, nil for none. A code file and prose are passed over
-// before anything is read, and the transcript is read only where the record
-// holds a failing check.
+// before anything is read, and the transcript is parsed only where the record
+// holds a failing check or the tail a CI read.
 func nearJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, c hook.CallFacts, payload *hookio.Payload, transcript string) []steer.Finding {
 	// The base name's bytes tell a code file, before anything is decoded: one
 	// with a short extension here, with no code of verify run, as main's edit
@@ -93,10 +139,10 @@ func nearJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, c hook.CallFacts
 		return nil
 	}
 	run, err := st.ReadRunConsistent(c.Session, hook.SteerReadBudget)
-	if err != nil || !verify.HoldsFailingCheck(run) {
+	if err != nil {
 		return nil
 	}
-	calls := tailCalls(transcript)
+	calls := tailCalls(transcript, verify.HoldsFailingCheck(run))
 	if len(calls) == 0 {
 		return nil
 	}
