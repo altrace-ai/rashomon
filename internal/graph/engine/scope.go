@@ -262,7 +262,7 @@ type corpus struct {
 // reaches the brief only by applying to code the request's words selected,
 // so its own words cannot vote for it (the B' confound, GRAPH-SLOT1); a
 // unit is not scored but is recorded, since Units resolves to one.
-func scan(g *graph.Store, rev graph.Rev) corpus {
+func scan(g graph.Reader, rev graph.Rev) corpus {
 	c := corpus{g: g, rev: rev, index: map[graph.ID]int{}, unitsAt: map[string][]graph.ID{}, df: map[string]int{}, nameDF: map[string]int{},
 		files: map[string]graph.ID{}, bases: map[string][]graph.ID{}, syms: map[string][]graph.ID{}, exts: map[string]bool{}}
 	for _, n := range g.Nodes(rev) {
@@ -369,7 +369,7 @@ func (c corpus) weights(toks []string, idf bool) map[string]float64 {
 // (at most MaxSeeds, each at or over SeedFloor), every row that scored,
 // and the weight each prompt token carried. It reads the prompt's own words
 // and not Options.Lexicon, which Build adds (corpus.widen).
-func Scope(g *graph.Store, rev graph.Rev, prompt string, opt Options) ([]Seed, []ScopeRow, map[string]float64) {
+func Scope(g graph.Reader, rev graph.Rev, prompt string, opt Options) ([]Seed, []ScopeRow, map[string]float64) {
 	return scan(g, rev).scope(prompt, opt)
 }
 

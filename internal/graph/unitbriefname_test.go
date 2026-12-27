@@ -50,3 +50,29 @@ func TestGraph_UnitBriefNameRoundTrip(t *testing.T) {
 		t.Error("the session directory predicate does not read the writer's rule")
 	}
 }
+
+// TestGraph_IndexHeadNameIsAUnitBriefNameOfItsOwn (C2 item 3): the session's
+// index header for a root is one more name of the unit-brief form, so purge
+// and the disclosure row that read IsUnitBriefFileName cover it, and it is
+// neither the root's conflict base nor any unit's brief, nor another root's
+// header. Break: key it as the conflict base is keyed, and the two share a
+// file.
+func TestGraph_IndexHeadNameIsAUnitBriefNameOfItsOwn(t *testing.T) {
+	const root = "/src/a"
+	head := IndexHeadFileName(root)
+	if !IsUnitBriefFileName(head) {
+		t.Errorf("IsUnitBriefFileName(%q) = false for the index header's name", head)
+	}
+	if head == ConflictBaseFileName(root) {
+		t.Errorf("the index header and the conflict base share the file %q", head)
+	}
+	if head == UnitBriefFileName(root, "unit:go:a") {
+		t.Errorf("the index header and a unit's brief share the file %q", head)
+	}
+	if head == IndexHeadFileName("/src/b") {
+		t.Errorf("two index roots share the header %q", head)
+	}
+	if head != IndexHeadFileName(root) {
+		t.Error("the name is not a function of the root")
+	}
+}

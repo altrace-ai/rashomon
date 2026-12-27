@@ -113,7 +113,7 @@ func (o Options) rel() func(string) string {
 // brief, dropping the last line until the message fits the briefing cap.
 // A harness notice is read off the prompt first, and a request that
 // carries no task (notask.go) is sent no brief.
-func Build(g *graph.Store, rev graph.Rev, prompt string, opt Options) Brief {
+func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	if opt.Lessons {
 		return buildLessons(g, rev, prompt, opt)
 	}

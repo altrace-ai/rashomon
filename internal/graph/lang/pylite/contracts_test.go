@@ -40,3 +40,34 @@ func TestVD1a_WhatALiteralSays(t *testing.T) {
 		}
 	}
 }
+
+// TestContracts_ARequestUrllibBuilds: urllib.request.Request(url, ...) is a
+// request of the method it names, POST with a body and GET with none where it
+// names none, and of no method where the call does not say which.
+func TestContracts_ARequestUrllibBuilds(t *testing.T) {
+	for _, c := range []struct{ why, src, want string }{
+		{"the method named", `req = urllib.request.Request(base + "/charge", data=body, method="POST")`, "consumes POST:/charge from base"},
+		{"either quote, either case", "request.Request('/a', method='put')\nurllib.request.Request(f\"{HOST}/b/{n}\", headers={'k': 'v'}, method=\"Delete\")",
+			"consumes PUT:/a, consumes DELETE:/b/{} from HOST"},
+		{"a body and no method", "urllib.request.Request('https://billing.internal/charge', data=body)\nurllib.request.Request('/b', body)",
+			"consumes POST:/charge from billing.internal, consumes POST:/b"},
+		{"neither", "urllib.request.Request('/a')\nurllib.request.Request('/b', data=None, method=None)\nurllib.request.Request('/c', None, headers=h(x, y=1))",
+			"consumes GET:/a, consumes GET:/b, consumes GET:/c"},
+		{"over lines and comments", "urllib.request.Request(\n    base + '/charge',  # the charge, method='GET'\n    data=json.dumps({'a': [1, 2]}).encode(),\n    method='PATCH',  # not POST\n)",
+			"consumes PATCH:/charge from base"},
+		{"a method the call does not say", "urllib.request.Request('/a', method=verb)\nurllib.request.Request('/b', method='HEAD')\nurllib.request.Request('/c', **opts)\nurllib.request.Request('/d', method='PUT' if x else 'POST')\nurllib.request.Request('/e', data=b, method=", ""},
+		{"another call of that name", "@request.Request('/a')\nRequest('/b', method='POST')\nrequests.Request('/c', method='POST')\nurllib.request.Request(x, '/d')", ""},
+	} {
+		var got []string
+		for _, r := range contracts(c.src) {
+			line := string(r.pred) + " " + r.name
+			if r.base != "" {
+				line += " from " + r.base
+			}
+			got = append(got, line)
+		}
+		if g := strings.Join(got, ", "); g != c.want {
+			t.Errorf("%s: got %q, want %q", c.why, g, c.want)
+		}
+	}
+}

@@ -29,21 +29,6 @@ type errBadSavedIndex struct{ err error }
 func (e errBadSavedIndex) Error() string { return e.err.Error() }
 func (e errBadSavedIndex) Unwrap() error { return e.err }
 
-func cloneGraphStore(src *graph.Store, rev graph.Rev) *graph.Store {
-	dst := graph.NewStore()
-	for _, n := range src.Nodes(rev) {
-		n.Attrs = maps.Clone(n.Attrs)
-		n.Prov.Evidence = slices.Clone(n.Prov.Evidence)
-		dst.AssertNode(n)
-	}
-	for _, e := range src.Edges(rev) {
-		e.Attrs = maps.Clone(e.Attrs)
-		e.Prov.Evidence = slices.Clone(e.Prov.Evidence)
-		dst.AssertEdge(e)
-	}
-	return dst
-}
-
 func cloneGraphHeader(h graph.Header) graph.Header {
 	h.Producers = maps.Clone(h.Producers)
 	h.RefusedFiles = slices.Clone(h.RefusedFiles)
@@ -93,7 +78,11 @@ func buildCachedAutoGraph(root string, clamped bool) (*graph.Store, graph.Header
 // loadBriefGraph loads the saved .rashomon/graph.jsonl at or above cwd, or
 // builds a bounded in-memory graph when none exists on disk. On the prompt
 // hook path (!direct), a request that names no path or identifier or has no
-// session pays nothing past graph.FindIndex (TestPF1v).
+// session pays nothing past graph.FindIndex (TestPF1v). A language's own
+// tool having run in the checkout does not stand in the way: with no saved
+// index, the index is built from what is there. The store of a built index
+// is the one the process keeps for the root and commit, shared and never
+// written: its reader holds what it may not see in a view (finishGraphBrief).
 func loadBriefGraph(storeRoot, cwd, sessionID string, prompt []byte, cut, direct bool) (s *graph.Store, h graph.Header, root string, auto bool, fail indexBrief, ok bool) {
 	if root = graph.FindIndex(cwd); root != "" {
 		s, h, err := graph.LoadFile(root)
@@ -108,7 +97,7 @@ func loadBriefGraph(storeRoot, cwd, sessionID string, prompt []byte, cut, direct
 		}
 		var gitOK bool
 		root, gitOK = gitRootOf(cwd)
-		if !gitOK || index.HasToolSync(root) || autoGraphSwitchedOff(storeRoot, root) {
+		if !gitOK || autoGraphSwitchedOff(storeRoot, root) {
 			return nil, graph.Header{}, "", false, indexBrief{}, false
 		}
 	} else {
@@ -122,7 +111,7 @@ func loadBriefGraph(storeRoot, cwd, sessionID string, prompt []byte, cut, direct
 	if err != nil {
 		return nil, graph.Header{}, "", false, indexBrief{}, false
 	}
-	return cloneGraphStore(s, graph.RevCommit(h.Rev.Commit)), h, root, true, indexBrief{}, true
+	return s, h, root, true, indexBrief{}, true
 }
 
 func directTaskBrief(dir string, prompt []byte, cut bool) (indexBrief, bool) {
@@ -148,8 +137,7 @@ func (m *mcpServer) taskBriefAt(dir, text string) (indexBrief, error) {
 	if cut {
 		prompt = prompt[:intent.MaxPromptBytes]
 	}
-	rev := graph.RevCommit(h.Rev.Commit)
-	ib, ok := finishGraphBrief(cloneGraphStore(s, rev), h, root, "", dir, "", "", prompt, cut, false, nil, nil, func() (*hook.KnowBindings, bool) {
+	ib, ok := finishGraphBrief(s, h, root, "", dir, "", "", prompt, cut, false, nil, nil, func() (*hook.KnowBindings, bool) {
 		return mcpBindings(), true
 	})
 	if !ok {
@@ -171,55 +159,35 @@ func autoGraphSwitchedOff(storeRoot, root string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func autoBriefKeep(b engine.Brief, s *graph.Store, rev graph.Rev, h graph.Header, inHook bool) bool {
+// autoBriefKeep is whether the brief of an index built for the prompt is one
+// to send: any that holds a line a typed verb asked for, and in a hook one
+// with a kept line that says what the request did not: who uses the code it
+// names, what is there to reuse, a record that applies to it, or code of
+// another repository, in the line's key, in its members or at an end of it in
+// g. A brief that only names back what the request named is not sent, so it
+// takes the place of no other note. A repository read from its source alone,
+// with no other repository beside it, is sent its brief as any other is.
+func autoBriefKeep(b engine.Brief, g engine.Reader, rev graph.Rev, inHook bool) bool {
 	if b.Empty() {
 		return false
 	}
 	if !inHook {
 		return true
 	}
-	kept := b.Lines[:min(b.Kept, len(b.Lines))]
-	hasBlast := false
-	hasKnowledgeOrForeign := false
-	for _, l := range kept {
+	foreign := func(id graph.ID) bool { _, _, far := graph.SplitGlobal(id); return far }
+	return slices.ContainsFunc(b.Lines[:min(b.Kept, len(b.Lines))], func(l engine.Line) bool {
 		switch l.Role {
-		case engine.RoleConsumer, engine.RoleReuse:
-			hasBlast = true
-		case engine.RoleKnowledge:
-			hasBlast = true
-			hasKnowledgeOrForeign = true
-		}
-		if _, _, foreign := graph.SplitGlobal(l.Key); foreign {
-			hasBlast = true
-			hasKnowledgeOrForeign = true
-		}
-		for _, m := range l.Members {
-			if _, _, foreign := graph.SplitGlobal(m); foreign {
-				hasBlast = true
-				hasKnowledgeOrForeign = true
-			}
-		}
-		for _, e := range s.In(l.Key, rev) {
-			if _, _, foreign := graph.SplitGlobal(e.Src); foreign {
-				hasBlast = true
-				hasKnowledgeOrForeign = true
-			}
-		}
-	}
-	if !hasBlast {
-		return false
-	}
-	if !index.FromSource(h) || hasKnowledgeOrForeign {
-		return true
-	}
-	for _, n := range s.Nodes(rev) {
-		if n.Kind == index.ForeignKind {
+		case engine.RoleConsumer, engine.RoleReuse, engine.RoleKnowledge:
 			return true
 		}
-	}
-	return false
+		return foreign(l.Key) || slices.ContainsFunc(l.Members, foreign) ||
+			slices.ContainsFunc(g.In(l.Key, rev), func(e graph.Edge) bool { return foreign(e.Src) })
+	})
 }
 
+// loadPlanGraph is the index the plan check reads from cwd. Its caller holds
+// knowledge in the store itself (hook.HoldKnowledge), so a store the process
+// shares is handed to it only where that hold deletes nothing (planStore).
 func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
 	if root := graph.FindIndex(cwd); root != "" {
 		s, h, err := graph.LoadFile(root)
@@ -236,7 +204,8 @@ func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
 		if resolvedCwd == slotRoot || baseline.Encloses(slotRoot, resolvedCwd) {
 			s, h, r := autoGraphSlot.store, cloneGraphHeader(autoGraphSlot.hdr), autoGraphSlot.root
 			autoGraphSlot.mu.Unlock()
-			return cloneGraphStore(s, graph.RevCommit(h.Rev.Commit)), h, r, true
+			s, h, ok := planStore(s, h, r)
+			return s, h, r, ok
 		}
 	}
 	autoGraphSlot.mu.Unlock()
@@ -249,7 +218,8 @@ func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
 	if err != nil {
 		return nil, graph.Header{}, "", false
 	}
-	return cloneGraphStore(s, graph.RevCommit(h.Rev.Commit)), h, root, true
+	s, h, ok = planStore(s, h, root)
+	return s, h, root, ok
 }
 
 func (m *mcpServer) loadAutoGraph(dir string) (*graph.Store, graph.Header, string, error) {

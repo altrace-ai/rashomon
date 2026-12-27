@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,11 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
+
+// parseBatch is the files Pass 1 parses between two collections of what the
+// ones before them let go: a parsed file's bytes, syntax and positions are
+// garbage at once, and a whole repository's would stand until the heap doubled.
+const parseBatch = 128
 
 // srcProv names the reader of the source as what a record of it is from:
 // neither pgraph's, whose facts are proven, nor the overlay's, which reads
@@ -175,9 +181,11 @@ func readSourceBounded(root string, files []string, rev graph.Rev, deadline time
 // lowered (addParsed), its bytes, its syntax and its positions let go before
 // the next is read. A file that does not read or parse is refused, and so is
 // every file from the first the deadline came before, read or not: the zero
-// deadline is none.
+// deadline is none. What each parseBatch files let go is collected before the
+// next is read, so the most held at once is one batch's and not the tree's.
 func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 	var refused graph.Refusals
+	parsed := 0
 	for i, rel := range files {
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			for _, skipped := range files[i:] {
@@ -200,6 +208,9 @@ func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 			continue
 		}
 		s.addParsed(fset, syntax, rel, graph.ContentDigest(b))
+		if parsed++; parsed%parseBatch == 0 {
+			runtime.GC()
+		}
 	}
 	return refused
 }

@@ -52,6 +52,9 @@ func contracts(src string) []contractRef {
 				// the longest path kept is refused as the whole of it is.
 				under[name] = src[from:min(to, from+maxContractName+1)]
 			} else if a, ok := argumentAt(code, i, next); ok {
+				if !a.decorates && a.recv == "request" && a.method == "Request" {
+					a.built = builtVerb(src, code, next)
+				}
 				if c, ok := a.contract(src, i, from, to, under); ok {
 					c.line, c.decorates = line, a.decorates
 					out = append(out, c)
@@ -68,9 +71,11 @@ func contracts(src string) []contractRef {
 // argument is where a literal stands: the call it is the first argument of,
 // by its receiver's last name and its method, whether that call is a
 // decorator, and the last name added before the literal, as BASE + "/x".
+// built is the method of the request a call of urllib.request.Request builds
+// (builtVerb), "" for every other call.
 type argument struct {
-	recv, method, base string
-	decorates          bool
+	recv, method, base, built string
+	decorates                 bool
 }
 
 // argumentAt reads the call around the literal whose opening quote is
@@ -112,7 +117,10 @@ func (a argument) contract(src string, i, from, to int, under map[string]string)
 	case a.decorates && verb != "" && a.base == "" && !fstring(src, i):
 		path := under[a.recv] + src[from:to]
 		return contractRef{kind: contractHTTP, name: routeName(verb, path), pred: graph.Exposes}, routeName(verb, path) != ""
-	case !a.decorates && verb != "" && sends(a.recv):
+	case !a.decorates && verb != "" && sends(a.recv), a.built != "":
+		if a.built != "" {
+			verb = a.built
+		}
 		path, base := address(src, i, from, to)
 		if a.base != "" {
 			base = a.base
@@ -138,6 +146,93 @@ func (a argument) contract(src string, i, from, to int, under map[string]string)
 		return contractRef{}, false
 	}
 	return contractRef{kind: contractEvent, name: strings.Clone(topic), pred: pred}, true
+}
+
+// builtVerb is the method of the request the call whose first argument ends
+// before code[next] builds, as urllib.request.Request(url, data=body,
+// method="PUT") does: the method it names, one of the five in either case,
+// else POST with a body and GET with none, as urllib sends them. It is ""
+// where the call does not say which: a method that is no literal or none of
+// the five, arguments spread from a name, a fifth argument given by its place,
+// or a call that does not close within reach.
+func builtVerb(src, code string, next int) string {
+	verb, body := "", false
+	end := min(len(code), next+4*maxContractName)
+	from, nth, depth := next, 0, 0
+	for k := next; k < end; k++ {
+		switch c := code[k]; {
+		case c == '(' || c == '[' || c == '{':
+			depth++
+			continue
+		case c == ')' || c == ']' || c == '}':
+			if depth--; depth >= 0 {
+				continue
+			}
+		case c != ',' || depth > 0:
+			continue
+		}
+		if nth > 0 {
+			v, isBody, said := builtArg(src, code, from, k, nth)
+			if !said {
+				return ""
+			}
+			if v != "" {
+				verb = v
+			}
+			body = body || isBody
+		}
+		if depth < 0 {
+			if verb == "" && body {
+				return "POST"
+			}
+			if verb == "" {
+				return "GET"
+			}
+			return verb
+		}
+		from, nth = k+1, nth+1
+	}
+	return ""
+}
+
+// builtArg reads code[from:to], the argument nth places after the address of a
+// request being built: the method it names, whether it is a body, and false
+// where it leaves the method unknown. The second argument is the body by its
+// place, and data and method are read by their names; None is neither.
+func builtArg(src, code string, from, to, nth int) (verb string, body, said bool) {
+	arg := strings.ReplaceAll(code[from:to], "#", " ") // a comment is blanked but for its #
+	text := strings.TrimSpace(arg)
+	if text == "" {
+		return "", false, true
+	}
+	if text[0] == '*' {
+		return "", false, false
+	}
+	eq := strings.IndexByte(arg, '=')
+	name := ""
+	if eq >= 0 && !strings.HasPrefix(arg[eq+1:], "=") {
+		name = strings.TrimSpace(arg[:eq])
+	}
+	if name == "" || dottedBefore(name) != name || strings.Contains(name, ".") {
+		return "", nth == 1 && text != "None", nth < 5
+	}
+	val := strings.TrimSpace(arg[eq+1:])
+	switch {
+	case name == "data":
+		return "", val != "None", true
+	case name != "method" || val == "None":
+		return "", false, true
+	}
+	if val == "" || val[0] != '\'' && val[0] != '"' {
+		return "", false, false
+	}
+	q := from + eq + 1 + strings.IndexAny(arg[eq+1:], "'\"")
+	in, out, after := quoted(src, q, 0)
+	if strings.TrimSpace(strings.ReplaceAll(code[min(after, to):to], "#", " ")) != "" {
+		return "", false, false
+	}
+	verb = httpVerb(strings.ToLower(src[in:out]))
+	return verb, false, verb != ""
 }
 
 // routerOf is the name of the router whose prefix the literal at code[i] is,

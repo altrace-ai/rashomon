@@ -190,7 +190,7 @@ func Read(root string) ([]Entry, error) {
 // Current is the entries whose every item reads at rev as it did when the
 // row was made, in their order, and how many do not. An item gone, or one
 // ItemOf says nothing of, is not as it was.
-func Current(entries []Entry, g *graph.Store, rev graph.Rev) ([]Entry, int) {
+func Current(entries []Entry, g graph.Reader, rev graph.Rev) ([]Entry, int) {
 	stands := func(evidence string) bool {
 		_, id, _ := strings.Cut(evidence, " ")
 		n, ok := g.Node(graph.ID(id), rev)
@@ -212,7 +212,7 @@ func Current(entries []Entry, g *graph.Store, rev graph.Rev) ([]Entry, int) {
 // Load is root's lexicon as engine.Options.Lexicon takes it: the words of
 // each term in the rows that are current at rev, those of the surer row
 // first, and how many rows are not current. No file is no terms.
-func Load(root string, g *graph.Store, rev graph.Rev) (terms map[string][]string, stale int, err error) {
+func Load(root string, g graph.Reader, rev graph.Rev) (terms map[string][]string, stale int, err error) {
 	entries, err := Read(root)
 	if err != nil || len(entries) == 0 {
 		return nil, 0, err

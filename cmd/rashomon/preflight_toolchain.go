@@ -24,6 +24,22 @@ func toolchainStandsFirst(projKey, cwd string) bool {
 	return root != "" && lang.ToolchainPreflightNote(toolchain.Open(root)) != ""
 }
 
+// withToolchainNote is found with the prompt's toolchain note added, where it
+// has one (preflightToolchainFinding) and the repository graph has no brief
+// for the prompt (graphNote). Beside a brief the note would take the brief's
+// place as the prompt's one note, as a listed gate would, so it waits for a
+// prompt with none: it is given once a session, and nothing is read of the
+// toolchain while it waits.
+func withToolchainNote(found []steer.Finding, graphNote bool, st *store.Store, projKey, cwd string, lines [][]byte, afterSeq int64) []steer.Finding {
+	if graphNote {
+		return found
+	}
+	if tf, ok := preflightToolchainFinding(st, projKey, cwd, lines, afterSeq); ok {
+		found = append(found, tf)
+	}
+	return found
+}
+
 // preflightToolchainFinding emits a compact once-per-session runtime constraint
 // note ONLY when a project has pin disagreements, legacy/strict floors, or
 // legacy v1 lockfile dialects. Modern projects return false with zero output.
@@ -44,7 +60,7 @@ func preflightToolchainFinding(st *store.Store, projKey, cwd string, lines [][]b
 		return steer.Finding{}, false
 	}
 	const rule = "toolchain-preflight"
-	san, ok := render.SanitizeClause(clauseSafeNames(note))
+	san, ok := render.SanitizeClause(note)
 	if !ok {
 		return steer.Finding{}, false
 	}

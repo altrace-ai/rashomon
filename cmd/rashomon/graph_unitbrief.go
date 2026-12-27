@@ -17,6 +17,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
@@ -366,7 +367,7 @@ const maxUnitBriefs = 8
 // line order, at most maxUnitBriefs. Every line counts, kept or cut at the
 // brief's cap, since each was selected for the prompt; a keyless line (the
 // not-known line) names no unit.
-func briefUnits(s *graph.Store, rev graph.Rev, b engine.Brief) []graph.ID {
+func briefUnits(s graph.Reader, rev graph.Rev, b engine.Brief) []graph.ID {
 	var units []graph.ID
 	for _, l := range b.Lines {
 		if len(units) == maxUnitBriefs {
@@ -392,24 +393,44 @@ func briefUnits(s *graph.Store, rev graph.Rev, b engine.Brief) []graph.ID {
 // brief writes no file, and a later prompt's brief for a unit replaces the
 // file. A write that fails is left: the post counts the absent file as a
 // miss. v5 is the store's record scope at v5, as graphBriefWith read it.
-func writeUnitBriefs(storeRoot, sessionID, promptID, root, repo string, s *graph.Store, rev graph.Rev, b engine.Brief, opt engine.Options, v5 bool) {
+//
+// Behind the same gate, in the same directory and through the same writer,
+// the session keeps the index's head (graph.IndexHeadFileName, indexHeadFile)
+// at every prompt, so the post of a write in a checkout with no saved index
+// reads the repository and commit the briefs are of; and an index built for
+// the session (s.auto) whose prompt named no unit keeps the briefs of its
+// first maxUnitBriefs units, so the first edit finds one whatever the prompt
+// was. s is the view the briefs are read through, with what it may not show
+// held. The provider decides which files and reads each brief
+// (index.RepoIndex.SyncSessionArtifacts); their bytes and the write are this
+// file's.
+func writeUnitBriefs(storeRoot, sessionID, promptID, root, repo string, s sessionView, rev graph.Rev, b engine.Brief, opt engine.Options, v5 bool) {
 	if storeRoot == "" || !v5 || !store.SessionContentMarker(storeRoot) {
 		return
 	}
-	dir := graph.UnitBriefDir(storeRoot, sessionID)
-	for _, u := range briefUnits(s, rev, b) {
-		ub := engine.UnitBrief(s, rev, u, b, opt)
-		first := ub.FirstKey()
-		if ub.Empty() || first == "" {
-			continue
-		}
-		n, _ := s.Node(first, rev)
-		data, err := encodeUnitBrief(ub, graph.GlobalID(repo, u), graph.GlobalID(repo, first), n.Tier, promptID)
-		if err != nil {
-			continue
-		}
-		_ = writeUnitBrief(filepath.Join(dir, graph.UnitBriefFileName(root, u)), data)
-	}
+	ri := index.RepoIndex{Root: root, Header: s.hdr, Rev: rev, Store: s.Store, Auto: s.auto}
+	ri.SyncSessionArtifacts(index.ArtifactSyncRequest{StoreRoot: storeRoot, SessionID: sessionID, Reader: s, Prompt: b, Options: opt,
+		Units: briefUnits(s, rev, b), MaxUnits: maxUnitBriefs,
+		EncodeHead: func(h graph.Header, auto bool) ([]byte, error) {
+			return json.Marshal(indexHeadFile{V: index.IndexHeadVersion, Repo: repo, Commit: rev.Commit, Auto: auto, Producers: h.Producers})
+		},
+		EncodeUnit: func(unit, first graph.ID, tier graph.Tier, ub engine.Brief) ([]byte, error) {
+			return encodeUnitBrief(ub, graph.GlobalID(repo, unit), graph.GlobalID(repo, first), tier, promptID)
+		},
+		WriteUnitFile: writeUnitBrief})
+}
+
+// indexHeadFile is the session's index head at version 1
+// (index.IndexHeadVersion), a closed shape: the repository and commit of the
+// index the session's briefs were read from, whether it was built for the
+// session (auto) or read from the saved file, and the producer that read each
+// language. It holds no path and no word of a file.
+type indexHeadFile struct {
+	V         int               `json:"v"`
+	Repo      string            `json:"repo"`
+	Commit    string            `json:"commit"`
+	Auto      bool              `json:"auto"`
+	Producers map[string]string `json:"producers"`
 }
 
 // unitBriefKeyPrefix opens a unit brief's steer key: the prefix, the
@@ -450,46 +471,47 @@ const unitBriefKeyPrefix = "unitbrief:"
 // context then decides; a held file is judged only where a note could
 // reach someone, so in a session no one hears it is neither read nor
 // counted, and the unit's first edit with the gate open judges it.
+//
+// A call the overlay writer's gate did not take is read once more, as a
+// write that landed with no saved index above it, or one a shell line made
+// (otherLandedUnit): its header is the session's index head where no index
+// is saved, and its unit's brief is the session's file as above. Where the
+// session keeps none for the unit and no index is saved, the unit's callers
+// are read from an index built at the post, to a budget, behind the same two
+// gates (unitBriefOnDemand); under a saved index an absent file is the absent
+// miss it always was.
 func unitBriefJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
-	e, ok := p.LandedGoEdit()
+	lu, landed, ok := savedIndexUnit(p)
+	if !landed {
+		lu, ok = otherLandedUnit(st, p)
+	}
 	if !ok {
 		return nil
 	}
-	unit, ok := e.Unit()
-	if !ok {
-		return nil
-	}
-	hdr, err := graph.ReadIndexHeader(filepath.Join(e.Root, filepath.FromSlash(graph.GraphFile)))
-	if err != nil || hdr.Rev.Commit == "" {
-		return nil
-	}
-	gid := graph.GlobalID(hdr.Repo, unit)
+	gid := graph.GlobalID(lu.hdr.Repo, lu.unit)
 	miss := func(reason string) []steer.Finding {
-		_ = st.AppendRecord(e.Session, store.NewUnitBriefMiss(e.Session, e.Seq,
+		_ = st.AppendRecord(lu.session, store.NewUnitBriefMiss(lu.session, lu.seq,
 			intent.PathDigest(st.Key(), string(gid)), reason, env.Now.UnixMilli()))
 		return nil
 	}
-	file := filepath.Join(graph.UnitBriefDir(st.Root(), e.Session), graph.UnitBriefFileName(e.Root, unit))
+	prefix := unitBriefKeyPrefix + string(gid) + "@"
+	file := filepath.Join(graph.UnitBriefDir(st.Root(), lu.session), graph.UnitBriefFileName(lu.root, lu.unit))
 	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
-		return miss(store.UnitBriefAbsent)
+		if lu.onDisk {
+			return miss(store.UnitBriefAbsent)
+		}
+		return unitBriefOnDemand(st, p, env, lu, gid, prefix, miss)
 	} else if err != nil {
 		return miss(store.UnitBriefRefused)
 	}
-	if p.Unheard(env) {
-		return nil
-	}
-	prefix := unitBriefKeyPrefix + string(gid) + "@"
-	lines, _, _ := st.ReadSteer(e.Session)
-	given := false
-	hook.Given(lines, pattern.TaskPreflight, prefix, true, func(string) { given = true })
-	if given {
+	if p.Unheard(env) || unitBriefGiven(st, lu.session, prefix) {
 		return nil
 	}
 	sc, data, err := readUnitBrief(file)
 	if err != nil || sc.Unit != gid {
 		return miss(store.UnitBriefRefused)
 	}
-	if sc.Rev != hdr.Rev.Commit {
+	if sc.Rev != lu.hdr.Rev.Commit {
 		return miss(store.UnitBriefStale)
 	}
 	sb, err := sc.brief()
@@ -500,17 +522,56 @@ func unitBriefJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 	if err != nil {
 		return miss(store.UnitBriefRefused)
 	}
-	var dg func(string) string
-	if !e.ScopeV5 {
-		key := st.Key()
-		dg = func(p string) string { return intent.PathDigest(key, p) }
+	return unitBriefSaid(st, lu, indexBrief{Brief: sb.Brief, Repo: lu.hdr.Repo, First: sb.First, Tier: sb.Tier, Unit: sb.Unit}, prefix+digest, miss)
+}
+
+// savedIndexUnit is the call's landed edit as the overlay writer's gate took
+// it (Post.LandedGoEdit), under a saved index: landed is whether the gate
+// took the call at all, and ok whether the reader that claims the file
+// places it in a unit and the index's first line reads with a commit.
+func savedIndexUnit(p *hook.Post) (lu landedUnit, landed, ok bool) {
+	e, ok := p.LandedGoEdit()
+	if !ok {
+		return landedUnit{}, false, false
 	}
-	m, rec, ok := sb.UnitSaid(slot.RelPath(relTo(e.Cwd, e.Root)(path.Dir(e.Rel))), dg)
+	unit, ok := e.Unit()
+	if !ok {
+		return landedUnit{}, true, false
+	}
+	hdr, err := graph.ReadIndexHeader(filepath.Join(e.Root, filepath.FromSlash(graph.GraphFile)))
+	if err != nil || hdr.Rev.Commit == "" {
+		return landedUnit{}, true, false
+	}
+	return landedUnit{session: e.Session, agentID: e.AgentID, root: e.Root, rel: e.Rel, cwd: e.Cwd, seq: e.Seq,
+		scopeV5: e.ScopeV5, onDisk: true, unit: unit, hdr: hdr}, true, true
+}
+
+// unitBriefGiven is whether the session's steer log holds a unit brief
+// under prefix, the unit's key whatever the digest: once per unit per
+// session, arm_off counted at nudge only (hook.Given).
+func unitBriefGiven(st *store.Store, session, prefix string) bool {
+	lines, _, _ := st.ReadSteer(session)
+	given := false
+	hook.Given(lines, pattern.TaskPreflight, prefix, true, func(string) { given = true })
+	return given
+}
+
+// unitBriefSaid is ib, a unit's brief, as the post's finding under key,
+// after the write's seq: said under the unit's head (Brief.UnitSaid), which
+// names the unit's directory relative to the hook's working directory, with
+// its record form, of digests and no unit path, where the record scope is
+// not v5. A brief that does not render under that head is one refused miss.
+func unitBriefSaid(st *store.Store, lu landedUnit, ib indexBrief, key string, miss func(string) []steer.Finding) []steer.Finding {
+	var dg func(string) string
+	if !lu.scopeV5 {
+		k := st.Key()
+		dg = func(p string) string { return intent.PathDigest(k, p) }
+	}
+	m, rec, ok := ib.UnitSaid(slot.RelPath(relTo(lu.cwd, lu.root)(path.Dir(lu.rel))), dg)
 	if !ok {
 		return miss(store.UnitBriefRefused)
 	}
-	f := briefFinding(indexBrief{Brief: sb.Brief, Repo: hdr.Repo, First: sb.First, Tier: sb.Tier, Unit: sb.Unit},
-		m, rec, prefix+digest, e.Seq)
-	f.AgentID = e.AgentID
+	f := briefFinding(ib, m, rec, key, lu.seq)
+	f.AgentID = lu.agentID
 	return []steer.Finding{f}
 }

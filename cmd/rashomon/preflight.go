@@ -126,6 +126,14 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	}
 	specOf := onceSpec(st, run, p.CWD)
 	scoped := promptScope{st: st}
+	// A session's first typed request, before any recorded call, keeps the
+	// index head, the conflict base and the unit briefs of a checkout with no
+	// saved index whatever it names (syncColdTurn1), so the post of the turn's
+	// first edit reads them; one that names code keeps them where its brief is
+	// read, below. A request with no store or no session reads nothing here.
+	if storeRoot != "" && p.SessionID != "" && !p.framed && !named && run.LastSeq() == 0 {
+		syncColdTurn1(st, run, p, specOf, scoped.get)
+	}
 	// A fire that holds only host frames (p.framed) reads no graph: it loads
 	// no index and writes no evidence file, unit brief or conflict base over
 	// what the turn's typed fire wrote. Build's notice refuses the same
@@ -206,9 +214,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	if briefed {
 		found = append(found, brief)
 	}
-	if tf, ok := preflightToolchainFinding(st, proj.key, p.CWD, lines, run.LastSeq()); ok {
-		found = append(found, tf)
-	}
+	found = withToolchainNote(found, graphNote, st, proj.key, p.CWD, lines, run.LastSeq())
 	if len(found) == 0 && !done {
 		return steer.Output{}, steer.Client{}
 	}
