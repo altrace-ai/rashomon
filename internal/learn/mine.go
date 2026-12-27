@@ -15,6 +15,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/altrace-ai/rashomon/internal/baseline"
 	"github.com/altrace-ai/rashomon/internal/episode"
 	"github.com/altrace-ai/rashomon/internal/regfile"
 	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
@@ -53,6 +54,11 @@ type MineSource struct {
 	// parts, from the mark on, so it says of a step what the part itself does
 	// not: a session a file names on its first line alone is Read's to supply.
 	Read func(r io.Reader, fn func(trace.Step)) (skipped int, err error)
+	// Holds is the checkout of this repository the directory cwd is in, as
+	// cwd spells it, "" for none. Only the steps recorded in one are mined
+	// (runsHere), and Root places only those before the first directory a step
+	// records. nil mines every step, with Root as their checkout.
+	Holds func(cwd string) string
 }
 
 // MineOptions is what a run was asked for.
@@ -294,7 +300,7 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 		src.Read = m.o.Read
 	}
 	steps, pre := m.readTail(f, &cur, src.Read)
-	fit, err := m.keep(fileRows(src, steps, pre, withBaseline(DetectOptions(src.Root, m.o.Pushback), m.base)))
+	fit, err := m.keep(fileRows(src, steps, pre, withBaseline(DetectOptions("", m.o.Pushback), m.base)))
 	if err != nil {
 		return err
 	}
@@ -309,8 +315,8 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 
 // DetectOptions is how the detectors are run for a lesson's key, by the miner
 // that makes it and the labeller that looks for it again, so both give one
-// failure one key. root is the session's checkout as it spells it
-// (MineSource.Root); a nil pushback is episode.DefaultPushback.
+// failure one key. root is the checkout the steps were recorded in, as they
+// spell it (stepRun); a nil pushback is episode.DefaultPushback.
 func DetectOptions(root string, pushback func(string) bool) episode.Options {
 	if pushback == nil {
 		pushback = episode.DefaultPushback
@@ -333,28 +339,102 @@ func withBaseline(o episode.Options, b episode.Baseline) episode.Options {
 // the row kept says whether it holds that resolution yet (miner.keep).
 //
 // Every episode found is counted under its row's id, the look-back's too, so
-// that the second of two that come to one id is told from the first (nthID).
+// that the second of two that come to one id is told from the first (nthID). o
+// names no checkout: each run of steps is read against its own (runsHere).
 func fileRows(src MineSource, steps []trace.Step, pre int, o episode.Options) []episodeRow {
 	if len(steps) == pre {
 		return nil
 	}
 	var out []episodeRow
 	found := map[string]int{}
-	for _, e := range episode.Detect(steps, o) {
-		session := e.Session
-		if session == "" {
-			session = src.Session
+	runs := runsHere(src, steps, pre)
+	for _, run := range runs {
+		o.Root = run.root
+		for _, e := range episode.Detect(run.steps, o) {
+			session := e.Session
+			if session == "" {
+				session = src.Session
+			}
+			r := newEpisodeRow(session, e)
+			found[r.ID]++
+			r.ID = nthID(r.ID, found[r.ID])
+			if e.To < run.pre && e.Resolution == nil {
+				continue
+			}
+			out = append(out, r)
 		}
-		r := newEpisodeRow(session, e)
-		found[r.ID]++
-		r.ID = nthID(r.ID, found[r.ID])
-		if e.To < pre && e.Resolution == nil {
+	}
+	// Learned once every run is read, so that none of a transcript's passing
+	// outputs counts against its own failures.
+	for _, run := range runs {
+		o.Baseline.Learn(run.steps, run.root)
+	}
+	return out
+}
+
+// stepRun is steps recorded one after another in one checkout: root is that
+// checkout, and the first pre of the steps are look-back.
+type stepRun struct {
+	root  string
+	steps []trace.Step
+	pre   int
+}
+
+// runsHere is the steps of src recorded in this repository, cut into runs
+// wherever the session went elsewhere or to another of its checkouts, so that
+// a failure is paired with a fix in neither case. A call's result goes where
+// its call went, whatever directory the result records, so the steps that only
+// say a record is there (Entry, Message) end no run: a result's record names
+// the directory the call left the session in. A step that records no directory
+// is where the one before it was, and before any, at src.Root.
+func runsHere(src MineSource, steps []trace.Step, pre int) []stepRun {
+	if src.Holds == nil {
+		return []stepRun{{root: src.Root, steps: steps, pre: pre}}
+	}
+	var runs []stepRun
+	open, at, checkout := -1, src.Root, ""
+	calls := map[string]int{} // the run each call is in, -1 for one elsewhere
+	add := func(run, i int) {
+		runs[run].steps = append(runs[run].steps, steps[i])
+		if i < pre {
+			runs[run].pre++
+		}
+	}
+	for i, st := range steps {
+		if st.Kind == trace.Result && st.Result != nil {
+			if run, ok := calls[st.Result.CallID]; ok {
+				if run >= 0 {
+					add(run, i)
+				}
+				continue
+			}
+		}
+		place := at
+		if st.Cwd != "" {
+			place = src.Holds(st.Cwd)
+		}
+		if st.Kind != trace.Entry && st.Kind != trace.Message {
+			at = place
+		} else if open >= 0 || place == "" {
+			if open >= 0 && place == runs[open].root {
+				add(open, i)
+			}
 			continue
 		}
-		out = append(out, r)
+		if place == "" {
+			open = -1
+		} else {
+			if open < 0 || place != runs[open].root && baseline.Resolve(place) != checkout {
+				runs = append(runs, stepRun{root: place})
+				open, checkout = len(runs)-1, baseline.Resolve(place)
+			}
+			add(open, i)
+		}
+		if st.Kind == trace.Call && st.Call != nil && st.Call.ID != "" {
+			calls[st.Call.ID] = open
+		}
 	}
-	o.Baseline.Learn(steps, o.Root)
-	return out
+	return runs
 }
 
 // propose adds to the ledger, at proposed, a lesson for each key the episodes

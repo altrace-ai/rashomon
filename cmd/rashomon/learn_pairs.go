@@ -115,9 +115,11 @@ func pairSteps(run *store.Run) ([]trace.Step, error) {
 	return steps, nil
 }
 
-// sessionRoot is the checkout the session is of as its steps spell it, which
-// is what the miner reads paths against (claudeSessionOf); "" where no step
-// records a directory.
+// sessionRoot is the checkout the session began in as its steps spell it, ""
+// where no step records a directory. Every step is read against it. The miner
+// reads a step against the checkout it was recorded in (learn.MineSource.Holds),
+// so for a session that went on to another checkout the two differ from there:
+// a mistake made again in it is not found.
 func sessionRoot(steps []trace.Step) string {
 	for _, s := range steps {
 		if s.Cwd != "" {
