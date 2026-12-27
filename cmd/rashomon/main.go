@@ -173,7 +173,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	default:
 		if verb := verbNamed(args[0]); verb != nil {
-			return guarded(stderr, func() error { return verb(rest, stdout) })
+			return runVerb(stderr, func() error { return verb(rest, stdout) })
 		}
 		unknownCommand(stderr, args[0])
 		return exitFail

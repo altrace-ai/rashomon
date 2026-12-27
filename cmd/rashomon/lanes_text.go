@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -130,6 +131,7 @@ func lanesText(doc lanesDoc, recorded bool, now time.Time) string {
 		b.lane(l, now)
 	}
 	b.overlaps(doc, now)
+	b.dependents(doc)
 	return b.String()
 }
 
@@ -257,6 +259,103 @@ func (b *lanesBuilder) touches(where string, writes []lanes.Touch, now time.Time
 		}
 	}
 	b.WriteString(line + "\n")
+}
+
+// dependents is the depth-1 uses between the sessions' files. With fewer than
+// two sessions that wrote a file no index was asked, so nothing is said of it.
+func (b *lanesBuilder) dependents(doc lanesDoc) {
+	wrote := 0
+	for _, l := range doc.Lanes {
+		if len(l.Files) > 0 {
+			wrote++
+		}
+	}
+	if len(doc.Lanes) < 2 || wrote < 2 && doc.DependentsComplete {
+		return
+	}
+	n := len(doc.Dependents)
+	switch {
+	case n == 0 && !doc.DependentsComplete:
+		b.WriteString("\ndependents (depth 1): not known\n")
+	case n == 0:
+		b.WriteString("\ndependents (depth 1): none as far as the index reads\n")
+	case !doc.DependentsComplete:
+		fmt.Fprintf(b, "\ndependents (depth 1): %d, and there may be more\n", n)
+	default:
+		fmt.Fprintf(b, "\ndependents (depth 1): %d\n", n)
+	}
+	for _, d := range doc.Dependents[:min(n, lanesRows)] {
+		// Each side names its latest writer, but a line never one session
+		// twice: a dependent has a second on one side or the other.
+		user, of := 0, 0
+		switch {
+		case d.UsedBySessions[0] != d.Sessions[0]:
+		case len(d.UsedBySessions) > 1:
+			user = 1
+		default:
+			of = 1
+		}
+		b.named("  ", d.UsedBy, writerOf(d.UsedBySessions, user))
+		b.named("    uses what ", d.Path, writerOf(d.Sessions, of)+" declares")
+	}
+	b.more("  ", n)
+	// What the overlaps above already say is not said again.
+	for _, why := range doc.DependentsNotKnown {
+		if !slices.Contains(doc.OverlapsNotKnown, why) {
+			b.wrapped("  not known: ", why)
+		}
+	}
+}
+
+// writerOf is a dependent file's writer in brackets: the session at i of those
+// that wrote it, and how many more did.
+func writerOf(sessions []string, i int) string {
+	s := " (" + shortSession(sessions[i])
+	if more := len(sessions) - 1; more > 0 {
+		s += " and " + strconv.Itoa(more) + " more"
+	}
+	return s + ")"
+}
+
+// checkText is `lanes check`'s answer and its status, 0 for disjoint. The
+// first line is the answer; the files in both sets and the uses between the
+// sets each have a heading, stop at lanesRows and count what they leave out,
+// which no --json lists.
+func checkText(same []string, uses []lanes.Dependency, unread []string) (string, verbStatus) {
+	var b lanesBuilder
+	status := statusCollide
+	switch {
+	case len(same)+len(uses) > 0:
+	case len(unread) > 0:
+		status = statusNotKnown
+		b.WriteString("not known\n")
+	default:
+		return "disjoint (as far as the index reads)\n", 0
+	}
+	left := func(listed int) {
+		if listed > lanesRows {
+			fmt.Fprintf(&b, "  and %d more\n", listed-lanesRows)
+		}
+	}
+	if len(same) > 0 {
+		b.WriteString("same file\n")
+		for _, p := range same[:min(len(same), lanesRows)] {
+			b.named("  ", p, "")
+		}
+		left(len(same))
+	}
+	if len(uses) > 0 {
+		b.WriteString("dependent (depth 1)\n")
+		for _, d := range uses[:min(len(uses), lanesRows)] {
+			b.named("  ", d.UsedBy, "")
+			b.named("    uses what ", d.Declares, " declares")
+		}
+		left(len(uses))
+	}
+	for _, why := range unread {
+		b.wrapped("  dependents not known: ", why)
+	}
+	return b.String(), status
 }
 
 // printLanesJSON is printJSON with every rune a terminal may act on written
