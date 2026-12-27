@@ -468,7 +468,7 @@ func (l *Ledger) Import(r io.Reader, now time.Time, rid string) (added, skipped 
 		}
 		l.file.Lessons = append(l.file.Lessons, Lesson{ID: ls.ID, Tier: TierProposed, Text: ls.Text, SinceUnixMS: now.UnixMilli(),
 			Key: keyOf(ls), Mode: modeOf(ls), Delta: deltaOf(ls),
-			Source: sourceOf(ls), Tainted: ls.Tainted, TaintScrubbed: false})
+			Source: sourceOf(ls), TextSource: textSourceOf(ls), Tainted: ls.Tainted, TaintScrubbed: false})
 		added++
 	}
 	return added, skipped, nil

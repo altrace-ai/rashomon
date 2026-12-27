@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -119,13 +118,10 @@ func TestHD12_MinedAndRewordedTextStaysTainted(t *testing.T) {
 	}
 	reword := func(text string) {
 		t.Helper()
-		dir := filepath.Join(l.dir, DirResponses)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
+		if res, err := Propose(l, id); err != nil || len(res.Written) != 1 {
+			t.Fatalf("propose: %+v, %v, want one request", res, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, id+".json"), fmt.Appendf(nil, `{"lesson":%q,"text":%q}`, id, text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		answer(t, l, id, askedDigest(t, l, id), text)
 		if res, err := Ingest(l); err != nil || len(res.Applied) != 1 {
 			t.Fatalf("ingest: %+v, %v, want one applied", res, err)
 		}
