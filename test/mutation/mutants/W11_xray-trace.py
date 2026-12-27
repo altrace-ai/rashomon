@@ -41,7 +41,7 @@ m("W11 a directory spelled through a link is another", PR,
 m("W11 a session's root is not spelled as its paths are", PR,
   "\treturn Spelled(path, root)\n", "\treturn root\n", LINK)
 m("W11 a Claude Code session's root is not spelled as its paths are", LM,
-  "\t\treturn checkoutOf(cwd), nil\n", "\t\treturn root, nil\n", "TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot")
+  "\t\t\treturn repo.Holds(cwd), nil\n", "\t\t\treturn root, nil\n", "TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot")
 m("W11 the project is looked for by its resolved name alone", LM,
   "\treturn root, xray.Spelled(cwd, root), nil\n", "\treturn root, root, nil\n", "TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot")
 
@@ -75,9 +75,9 @@ m("W11 a check left running pays the gate", "internal/diagnose/preview.go",
 
 # Where a path is read from (H4, M7).
 m("W11 the miner reads the root off the steps", "internal/learn/mine.go",
-  "DetectOptions(src.Root, ", "DetectOptions(src.Root[:0], ", "TestMine_ASessionBegunBelowRootIsScopedFromRoot")
+  "[]stepRun{{root: src.Root, ", "[]stepRun{{root: src.Root[:0], ", "TestMine_ASessionBegunBelowRootIsScopedFromRoot")
 m("W11 another agent's session is mined from no root", LM,
-  "Root: f.Root, Read:", "Read:", "TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot")
+  "pathSession(f.Path), f.Root\n", "pathSession(f.Path), \"\"\n", "TestLearnMine_AgentReadsWhoseSessionsAreAskedFor")
 m("W11 the X-Ray's root is where the session began", SE,
   "Agent: file.Reader.Agent, Root: file.Root}", "Agent: file.Reader.Agent}", LINK)
 m("W11 Antigravity's command says nothing of its directory", GE,

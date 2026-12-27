@@ -75,7 +75,8 @@ func cmdLearnMine(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	found, err := findMined(time.Now(), o, root, spelled)
+	home, _ := os.UserHomeDir() // "" still refuses a filesystem root
+	found, err := findMined(time.Now(), o, xray.Repository(home, root), root, spelled)
 	if err != nil {
 		return err
 	}
@@ -118,9 +119,10 @@ type minedFile struct {
 	mtime time.Time
 }
 
-// minedFiles is the transcripts of a run, and what it passed over: those of
-// other projects, those older than the window, the files and folders that
-// could not be read, and why an agent's folder could not be looked in.
+// minedFiles is the transcripts of a run, and what it passed over: those
+// begun outside this project, those older than the window, the files and
+// folders that could not be read, and why an agent's folder could not be
+// looked in.
 type minedFiles struct {
 	files                 []minedFile
 	others, stale, unread int
@@ -141,7 +143,7 @@ func (m minedFiles) sources() []learn.MineSource {
 
 func (m minedFiles) writeLeftOut(w io.Writer) {
 	if m.others > 0 {
-		fmt.Fprintf(w, "%d transcripts of other projects were not read\n", m.others)
+		fmt.Fprintf(w, "%d transcripts begun elsewhere were not mined: their work here is not counted\n", m.others)
 	}
 	if m.stale > 0 {
 		fmt.Fprintf(w, "%d transcripts older than that were not read\n", m.stale)
@@ -163,8 +165,10 @@ func (m minedFiles) writeLeftOut(w io.Writer) {
 // looked for there as the default run does. A run for every agent goes on past
 // a directory there it cannot list, and says so (unlisted); a run for Claude
 // Code alone has nothing else to read and fails. root is the project with its
-// links resolved, and spelled as the person spells it (mineRoot).
-func findMined(now time.Time, o mineOptions, root, spelled string) (minedFiles, error) {
+// links resolved, and spelled as the person spells it (mineRoot). repo is the
+// repository root is a checkout of: a session of any of its checkouts is the
+// project's, and of a session only the steps recorded in one are mined.
+func findMined(now time.Time, o mineOptions, repo xray.Repo, root, spelled string) (minedFiles, error) {
 	var m minedFiles
 	own := o.agent == mineClaude || o.agent == mineAll && os.Getenv("CLAUDE_CONFIG_DIR") != ""
 	if own {
@@ -174,8 +178,17 @@ func findMined(now time.Time, o mineOptions, root, spelled string) (minedFiles, 
 		}
 		m.unlisted = err
 		m.stale, m.unread = stale, unread
+		may := map[string]bool{} // by folder: mayBegin asks the disk
 		for _, f := range files {
-			mine, err := claudeSessionOf(root, f.Path)
+			folder := filepath.Base(filepath.Dir(f.Path))
+			if _, asked := may[folder]; !asked {
+				may[folder] = mayBegin(repo.Checkouts, folder)
+			}
+			if !may[folder] {
+				m.others++
+				continue
+			}
+			mine, err := claudeSessionOf(repo, root, f.Path)
 			if err != nil {
 				m.unread++
 				continue
@@ -184,7 +197,7 @@ func findMined(now time.Time, o mineOptions, root, spelled string) (minedFiles, 
 				m.others++
 				continue
 			}
-			m.files = append(m.files, minedFile{learn.MineSource{Path: f.Path, Session: f.Session, Root: mine}, f.mtime})
+			m.files = append(m.files, minedFile{learn.MineSource{Path: f.Path, Session: f.Session, Root: mine, Holds: repo.Holds}, f.mtime})
 		}
 	}
 	if o.agent == mineClaude {
@@ -193,6 +206,10 @@ func findMined(now time.Time, o mineOptions, root, spelled string) (minedFiles, 
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return m, err
+	}
+	// Discover takes in the linked worktrees from the main checkout alone.
+	if repo.Main != root {
+		spelled = repo.Main
 	}
 	found, err := xray.Discover(home, spelled, xray.Query{Since: spend.WindowStart(now, o.days), Skip: func(agent string) bool {
 		return o.agent != mineAll && agent != o.agent || own && agent == mineClaude
@@ -205,7 +222,9 @@ func findMined(now time.Time, o mineOptions, root, spelled string) (minedFiles, 
 			m.unread++
 			continue
 		}
-		m.files = append(m.files, minedFile{sourceOf(f), info.ModTime()})
+		src := sourceOf(f)
+		src.Holds = repo.Holds
+		m.files = append(m.files, minedFile{src, info.ModTime()})
 	}
 	return m, nil
 }
@@ -214,21 +233,18 @@ func findMined(now time.Time, o mineOptions, root, spelled string) (minedFiles, 
 // directory it records was not read.
 var errNoHead = errors.New("the first record is too long to say whose session it is")
 
-// claudeSessionOf is root as the session of the Claude Code transcript at path
-// spells it, "" where the session is not of root. Its folder is named for the
-// directory the session began in, a dash for each character that is no letter
-// or digit, so the name says only that it may be root's: my_app, my-app and
-// my/app are one name, and one that goes on after root's with a dash is a
-// folder below root or a sibling (app and app-2). The directory the session records says which, and it is root's where
-// root is that directory's own checkout (baseline.KeyOf): a repository inside
-// root, a submodule or a vendored clone, is a project of its own. A session that
-// records none is root's where the folder has root's very name. The error is of
-// a file that could not be read to tell.
-func claudeSessionOf(root, path string) (string, error) {
-	folder, own := filepath.Base(filepath.Dir(path)), claudeProjectDir(root)
-	if folder != own && !strings.HasPrefix(folder, own+"-") {
-		return "", nil
-	}
+// claudeSessionOf is the checkout the session of the Claude Code transcript at
+// path began in, as the session spells it, "" where it began in none of the
+// repository's. Its folder is named for the directory it began in, a dash for
+// each character that is no letter or digit, so the name says only that it may
+// be the project's (mayBegin, which the caller asks first: a transcript whose
+// folder cannot be is not opened). The directory the session records says
+// which. In a repository it is
+// any directory of a checkout but one inside a submodule or a clone there,
+// which is a project of its own; with no git, root alone is (baseline.KeyOf).
+// A session that records none is the project's where the folder has a
+// checkout's very name. The error is of a file that could not be read to tell.
+func claudeSessionOf(repo xray.Repo, root, path string) (string, error) {
 	f, err := regfile.Open(path)
 	if err != nil {
 		return "", err
@@ -240,10 +256,10 @@ func claudeSessionOf(root, path string) (string, error) {
 		return "", err
 	}
 	if cwd != "" {
-		if baseline.KeyOf(baseline.Resolve(cwd)) != root {
-			return "", nil
+		if baseline.IsCheckout(repo.Main) || baseline.KeyOf(baseline.Resolve(cwd)) == root {
+			return repo.Holds(cwd), nil
 		}
-		return checkoutOf(cwd), nil
+		return "", nil
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -252,10 +268,75 @@ func claudeSessionOf(root, path string) (string, error) {
 	if steps == 0 && info.Size() > mineHead {
 		return "", errNoHead
 	}
-	if folder != own {
-		return "", nil
+	for _, c := range repo.Checkouts {
+		if filepath.Base(filepath.Dir(path)) == claudeProjectDir(c) {
+			return c, nil
+		}
 	}
-	return root, nil
+	return "", nil
+}
+
+// mayBegin says whether folder, one under Claude Code's projects/, may hold
+// sessions begun in one of checkouts. It may where it has a checkout's name.
+// Where it only goes on after one with a dash, it is a directory below the
+// checkout or beside it (app/2 and app-2 are one name), and the disk is asked:
+// it may not where only a directory outside the checkouts, or a repository
+// inside one, has that name. A directory that is gone says nothing, so the
+// folder may, but not where one beside the checkout has the start of the name:
+// a transcript that may be another project's is left closed.
+func mayBegin(checkouts []string, folder string) bool {
+	if slices.ContainsFunc(checkouts, func(c string) bool { return folder == claudeProjectDir(c) }) {
+		return true
+	}
+	named, below, outside := false, false, false
+	for _, c := range checkouts {
+		rest, ok := strings.CutPrefix(folder, claudeProjectDir(c))
+		if !ok || !strings.HasPrefix(rest, "-") {
+			continue
+		}
+		in, out := namedBelow(c, rest, checkouts)
+		named, below, outside = true, below || in, outside || out || namedBeside(c, folder, checkouts)
+	}
+	return named && (below || !outside)
+}
+
+// namedBelow walks the directories below dir that rest names, a folder's name
+// after dir's own: in is true where one of them is the whole of it, and out
+// where the way to it enters a repository that is not one of checkouts.
+func namedBelow(dir, rest string, checkouts []string) (in, out bool) {
+	entries, _ := os.ReadDir(dir) // a directory that does not list names nothing
+	for _, e := range entries {
+		after, ok := strings.CutPrefix(rest, "-"+claudeProjectDir(e.Name()))
+		if !e.IsDir() || !ok || after != "" && after[0] != '-' {
+			continue
+		}
+		child := filepath.Join(dir, e.Name())
+		switch {
+		case baseline.IsCheckout(child) && !slices.Contains(checkouts, child):
+			out = true
+		case after == "":
+			in = true
+		default:
+			i, o := namedBelow(child, after, checkouts)
+			in, out = in || i, out || o
+		}
+	}
+	return in, out
+}
+
+// namedBeside says that folder is named for a directory beside the checkout c,
+// or for one below such a directory.
+func namedBeside(c, folder string, checkouts []string) bool {
+	entries, _ := os.ReadDir(filepath.Dir(c))
+	for _, e := range entries {
+		d := filepath.Join(filepath.Dir(c), e.Name())
+		name := claudeProjectDir(d)
+		if e.IsDir() && !slices.Contains(checkouts, d) && strings.HasPrefix(name, claudeProjectDir(c)+"-") &&
+			(folder == name || strings.HasPrefix(folder, name+"-")) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkoutOf is the checkout cwd is in, spelled as cwd spells it.
@@ -303,7 +384,7 @@ func sourceOf(f xray.File) learn.MineSource {
 		})
 		return session, cwd
 	})
-	return learn.MineSource{Path: f.Path, Session: pathSession(f.Path), Root: f.Root, Read: func(r io.Reader, fn func(trace.Step)) (int, error) {
+	return learn.MineSource{Path: f.Path, Session: pathSession(f.Path), Read: func(r io.Reader, fn func(trace.Step)) (int, error) {
 		session, cwd := named()
 		return f.Reader.Read(r, func(s trace.Step) {
 			s.Session, s.Cwd = cmp.Or(s.Session, session), cmp.Or(s.Cwd, cwd)
