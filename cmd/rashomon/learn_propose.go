@@ -103,6 +103,9 @@ func cmdLearnIngest(args []string, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "    %s\n", line)
 		}
 	}
+	for _, id := range res.Removed {
+		fmt.Fprintf(stdout, "removed the answer it took:\n    %s/%s.json\n", learn.DirResponses, id)
+	}
 	if len(res.Applied) > 0 {
 		fmt.Fprintln(stdout, "they are still at proposed: `rashomon learn approve ID`\napproves one at a terminal")
 	}
