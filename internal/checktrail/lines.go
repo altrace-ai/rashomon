@@ -13,10 +13,12 @@ func hasPrinted(output string) bool {
 	return strings.TrimSpace(output) != ""
 }
 
-// printedLine is one line of a check's output as it is compared: outer spaces
-// off, of a run's log line (JOB, STEP, time and text) only the text, and a
-// leading ##[error] off. The harness's exit line is no line of the check.
+// printedLine is one line of a check's output as it is compared: ANSI colour
+// off, outer spaces off, of a run's log line (JOB, STEP, time and text) only
+// the text, and a leading ##[error] off. The harness's exit line is no line of
+// the check.
 func printedLine(s string) string {
+	s = uncoloured(s)
 	s = strings.TrimRight(s, " \t\r")
 	if f := strings.SplitN(s, "\t", 3); len(f) == 3 {
 		if text, ok := pastStamp(f[2]); ok {
@@ -29,6 +31,26 @@ func printedLine(s string) string {
 		return ""
 	}
 	return s
+}
+
+// uncoloured is s with its ANSI escape sequences off: a control sequence to
+// its final byte, and of any other escape its two bytes.
+func uncoloured(s string) string {
+	if strings.IndexByte(s, 0x1b) < 0 {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != 0x1b {
+			b.WriteByte(s[i])
+			continue
+		}
+		if i++; i < len(s) && s[i] == '[' {
+			for i++; i < len(s) && (s[i] < 0x40 || s[i] > 0x7e); i++ {
+			}
+		}
+	}
+	return b.String()
 }
 
 // pastStamp is the text after a log line's time stamp (2026-01-02T03:04:05.6Z),

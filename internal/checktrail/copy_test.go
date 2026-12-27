@@ -22,6 +22,9 @@ func TestCheckTrail_PrintedLine(t *testing.T) {
 		"a\tb\taaaa-bb-ccTdd:ee:ffZ x":                                       "a\tb\taaaa-bb-ccTdd:ee:ffZ x",
 		"Exit code 1":                                                        "",
 		"\t- response-property-removed at x":                                 "- response-property-removed at x",
+		"\x1b[31;1mremoved\x1b[0m the \x1b[2Kfield":                          "removed the field",
+		"\x1b[31m  ##[error]removed\x1b[m":                                   "removed",
+		"cut \x1b":                                                           "cut",
 	} {
 		if got := printedLine(in); got != want {
 			t.Errorf("printedLine(%q) = %q, want %q", in, got, want)
@@ -130,6 +133,8 @@ func TestCheckTrail_HeldCopy(t *testing.T) {
 		{"cut at the start of a word", "emoved the optional property", whole, Copy{}, false},
 		{"cut at the end of a word", "removed the optional propert", whole, Copy{}, false},
 		{"cut inside a number", "released build 12", "released build 123 failed", Copy{}, false},
+		{"cut at an underscore", "tests/test_x.py::test_a", "tests/test_x.py::test_a_long FAILED", Copy{}, false},
+		{"started at an underscore", "a_long_name of the test", "test_a_long_name of the test failed", Copy{}, false},
 		{"a later occurrence at a boundary", "abcdefghijkl", "xabcdefghijkl then abcdefghijkl here", Copy{Kept: 12, Whole: 36}, true},
 		{"the whole line", whole, whole, Copy{}, false},
 		{"under four bytes around it", "a printed line of words", "- a printed line of words,", Copy{}, false},

@@ -168,17 +168,21 @@ func (p printed) copyOf(a, o string, at int, head bool, key []byte) Copy {
 }
 
 // boundaryAfter reports a rest of a line that starts at a word boundary: at a
-// space, or at no letter and no digit.
+// space, or at a rune no word holds.
 func boundaryAfter(rest string) bool {
 	r, n := utf8.DecodeRuneInString(rest)
-	return n == 0 || !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	return n == 0 || !wordRune(r)
 }
 
 // boundaryBefore is boundaryAfter for the part of a line before the run.
 func boundaryBefore(lead string) bool {
 	r, n := utf8.DecodeLastRuneInString(lead)
-	return n == 0 || !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	return n == 0 || !wordRune(r)
 }
+
+// wordRune reports a rune of a word: a letter, a digit, or the '_' that joins
+// the parts of one name (`test_a` is no word of `test_a_long`).
+func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // solid is the bytes of s that are no space.
 func solid(s string) int { return len(s) - strings.Count(s, " ") - strings.Count(s, "\t") }
