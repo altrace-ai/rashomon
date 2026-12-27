@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"slices"
+
 	"github.com/altrace-ai/rashomon/internal/steer"
 	"github.com/altrace-ai/rashomon/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/internal/steer/render"
@@ -12,7 +14,9 @@ import (
 // failed again with no pass between. It needs no spec and no known runner: a
 // project's own script (`python3 scripts/check_api_compat.py`) is on no
 // runner list, and its second failure is the first moment the record can say
-// that the edit did not clear it.
+// that the edit did not clear it. The third, fifth and ninth failures of the
+// same run are told again (repeated), and a note says where an edited file
+// holds only a part of a line the check printed (LoopTrail).
 
 // failedLoopKey opens a loop's steer key, the check's digest after it, so a
 // check is told once per prompt.
@@ -98,12 +102,21 @@ func bashRuns(run *store.Run, at int64) []checkRun {
 	return out
 }
 
+// LoopTrail reads, outside the record, whether a file edited between a
+// check's failures holds a shortened copy of a line it printed: edited is the
+// files the record names, failures the tool_use_ids of the failed runs,
+// oldest first, the last of them the call being judged. The empty value says
+// none does.
+type LoopTrail func(edited, failures []string) slot.Shortened
+
 // FailedLoop is the loop the call whose tool_use_id is toolUseID closed, nil
 // for none: it failed, the last run of the same check before it failed too,
 // and files were edited between the two. script is the check's file in the
 // project, which the hook reads from the call's own input, "" where it names
-// none; the steer line never holds it.
-func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Finding {
+// none; the steer line never holds it. trail is nil for a subagent's call and
+// where a note could reach no one, and the loop's own note is then the only
+// one made.
+func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTrail) []steer.Finding {
 	if run == nil {
 		return nil
 	}
@@ -128,7 +141,94 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 	if edits == 0 {
 		return nil
 	}
-	return loopFinding(runs[first], runs[last], paths, edits, pt, script)
+	if trail == nil {
+		return loopFinding(runs[first], runs[last], paths, edits, pt, script, slot.Shortened{})
+	}
+	chain := failureChain(run, runs, first, last)
+	if !repeated(len(chain)) {
+		near := nearLine(trail, paths, []checkRun{runs[first], runs[last]})
+		return loopFinding(runs[first], runs[last], paths, edits, pt, script, near)
+	}
+	all, _ := editsBetween(run, chain[0].d.Seq, runs[last].d.Seq)
+	return againFinding(chain, pt, script, nearLine(trail, all, chain))
+}
+
+// repeated reports the failure counts a check is told again at.
+func repeated(n int) bool { return n == 3 || n == 5 || n == 9 }
+
+// failureChain is the failed runs of one check that end at runs[last], oldest
+// first: runs[first] and runs[last], which the loop already holds, and each
+// failed run before them with an edit before the run after it and no pass
+// between.
+func failureChain(run *store.Run, runs []checkRun, first, last int) []checkRun {
+	chain := []checkRun{runs[last], runs[first]}
+	at := first
+	for i := first - 1; i >= 0; i-- {
+		if !sameCheck(runs[i], runs[at]) || !runs[i].failed() && runs[i].x.Outcome != store.ExecOK {
+			continue
+		}
+		if !runs[i].failed() {
+			break
+		}
+		if _, edits := editsBetween(run, runs[i].d.Seq, runs[at].d.Seq); edits == 0 {
+			break
+		}
+		chain, at = append(chain, runs[i]), i
+	}
+	slices.Reverse(chain)
+	return chain
+}
+
+// nearLine is trail's answer over the edited paths and the failed runs.
+func nearLine(trail LoopTrail, paths []slot.Path, failed []checkRun) slot.Shortened {
+	edited := make([]string, len(paths))
+	for i, p := range paths {
+		edited[i] = string(p)
+	}
+	ids := make([]string, len(failed))
+	for i, c := range failed {
+		ids[i] = c.d.ToolUseID
+	}
+	return trail(edited, ids)
+}
+
+// againFinding is the note for a chain of failures at a count it is told at.
+// Its kind passes the note window (steer.KindFailedAgain).
+func againFinding(chain []checkRun, pt Point, script string, near slot.Shortened) []steer.Finding {
+	last := chain[len(chain)-1]
+	var program slot.Program
+	if p := last.d.Shape.Program; p != nil {
+		program = slot.Program(*p)
+	}
+	times := slot.Count(len(chain))
+	calls := make(slot.Calls, len(chain))
+	evidence := make([]int64, len(chain))
+	for i, c := range chain {
+		calls[i], evidence[i] = int(c.d.Seq), c.d.Seq
+	}
+	record := []any{render.FailedAgainProgramBinding{Program: program, Times: times, Calls: calls},
+		render.FailedAgainUnnamedBinding{Times: times, Calls: calls}}
+	var forms []any
+	if script != "" {
+		forms = append(forms, render.FailedAgainBinding{Script: slot.Path(script), Times: times, Calls: calls, Near: near})
+	}
+	forms = append(forms, render.FailedAgainProgramBinding{Program: program, Times: times, Calls: calls, Near: near},
+		render.FailedAgainUnnamedBinding{Times: times, Calls: calls, Near: near})
+	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFailedAgain,
+		Key: loopKey(last) + ":" + times.Text(), MaxLevel: steer.LevelNudge, StopForm: steer.StopFormNone,
+		Evidence: evidence, AfterSeq: pt.Seq,
+		Message: firstForm(pattern.DeclaredFact, append(forms, record...)), Record: firstForm(pattern.DeclaredFact, record)}
+	f.Priority, _ = pattern.Priority(pattern.DeclaredFact)
+	return []steer.Finding{f}
+}
+
+// loopKey is the check's steer key.
+func loopKey(c checkRun) string {
+	key := c.runner()
+	if key == "" {
+		key = c.digest()
+	}
+	return failedLoopKey + key[:min(16, len(key))]
 }
 
 // editsBetween is the files the calls declared strictly between two seqs
@@ -169,7 +269,7 @@ func editsBetween(run *store.Run, lo, hi int64) (paths []slot.Path, edits int) {
 }
 
 // loopFinding is the note for a loop from first to last.
-func loopFinding(first, last checkRun, paths []slot.Path, edits int, pt Point, script string) []steer.Finding {
+func loopFinding(first, last checkRun, paths []slot.Path, edits int, pt Point, script string, near slot.Shortened) []steer.Finding {
 	var program slot.Program
 	if p := last.d.Shape.Program; p != nil {
 		program = slot.Program(*p)
@@ -178,17 +278,15 @@ func loopFinding(first, last checkRun, paths []slot.Path, edits int, pt Point, s
 	var forms []any
 	list := slot.NewPathList(paths, edits-len(paths))
 	if script != "" {
-		forms = append(forms, render.FailedLoopBinding{Script: slot.Path(script), First: from, Paths: list, Last: to},
-			render.FailedLoopCountBinding{Script: slot.Path(script), First: from, Edits: n, Last: to})
+		forms = append(forms, render.FailedLoopBinding{Script: slot.Path(script), First: from, Paths: list, Last: to, Near: near},
+			render.FailedLoopCountBinding{Script: slot.Path(script), First: from, Edits: n, Last: to, Near: near})
 	}
 	record := []any{render.FailedLoopProgramCountBinding{Program: program, First: from, Edits: n, Last: to},
 		render.FailedLoopUnnamedBinding{First: from, Edits: n, Last: to}}
-	forms = append(forms, render.FailedLoopProgramBinding{Program: program, First: from, Paths: list, Last: to})
-	key := last.runner()
-	if key == "" {
-		key = last.digest()
-	}
-	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFailedLoop, Key: failedLoopKey + key[:min(16, len(key))],
+	forms = append(forms, render.FailedLoopProgramBinding{Program: program, First: from, Paths: list, Last: to, Near: near},
+		render.FailedLoopProgramCountBinding{Program: program, First: from, Edits: n, Last: to, Near: near},
+		render.FailedLoopUnnamedBinding{First: from, Edits: n, Last: to, Near: near})
+	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFailedLoop, Key: loopKey(last),
 		MaxLevel: steer.LevelNudge, StopForm: steer.StopFormNone, Evidence: []int64{first.d.Seq, last.d.Seq}, AfterSeq: pt.Seq,
 		Message: firstForm(pattern.DeclaredFact, append(forms, record...)), Record: firstForm(pattern.DeclaredFact, record)}
 	f.Priority, _ = pattern.Priority(pattern.DeclaredFact)

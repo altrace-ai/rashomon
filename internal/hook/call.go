@@ -15,8 +15,11 @@ type CallFacts struct {
 	// Event is PostToolUse, or FailureEvent.
 	Event string
 	Tool  string
-	Input json.RawMessage
-	Cwd   string
+	// ToolUseID is the call's own id, as the record and the transcript name
+	// it.
+	ToolUseID string
+	Input     json.RawMessage
+	Cwd       string
 	// Seq is the seq the execution landed at.
 	Seq int64
 	// Failed is a failure event; Interrupted says the person stopped the
@@ -36,6 +39,6 @@ func (p *Post) Call() (CallFacts, bool) {
 	if p.event != FailureEvent && p.event != string(steer.EventPostToolUse) {
 		return CallFacts{}, false
 	}
-	return CallFacts{Session: p.sessionID, AgentID: p.agentID, Event: p.event, Tool: p.toolName, Input: p.toolInput,
+	return CallFacts{Session: p.sessionID, AgentID: p.agentID, Event: p.event, Tool: p.toolName, ToolUseID: p.toolUseID, Input: p.toolInput,
 		Cwd: p.cwd, Seq: p.landedSeq, Failed: p.event == FailureEvent, Interrupted: p.interrupted, ErrorHead: p.errHead}, true
 }
