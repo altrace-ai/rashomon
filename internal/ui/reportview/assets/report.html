@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Rashomon Session Report</title>
+<style>
+:root{color-scheme:dark;--plane:#0f1115;--surface:#171a20;--surface2:#1e222a;--line:#2a2f3a;--ink:#f1f2f4;--mute:#8f96a3;
+  --good:#2fc48b;--good-bg:rgba(47,196,139,.11);--warn:#e7a23b;--warn-bg:rgba(231,162,59,.11);--bad:#ef6666;--bad-bg:rgba(239,102,102,.12);
+  --accent:#5da3f5;--g:#199e70;--a:#cc8600;--d:#3a86e8;--lift:0 8px 26px rgba(0,0,0,.34);--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+:root[data-theme="light"]{color-scheme:light;--plane:#f6f7f9;--surface:#ffffff;--surface2:#f0f2f5;--line:#dadde4;--ink:#16191f;--mute:#5b6270;
+  --good:#0e7c51;--good-bg:rgba(14,124,81,.09);--warn:#965d00;--warn-bg:rgba(150,93,0,.09);--bad:#c62c2c;--bad-bg:rgba(198,44,44,.09);
+  --accent:#1a64c2;--g:#0f845b;--a:#9e6400;--d:#2066c4;--lift:0 8px 24px rgba(22,25,31,.08)}
+@media (prefers-color-scheme:light){:root[data-theme="auto"]{color-scheme:light;--plane:#f6f7f9;--surface:#ffffff;--surface2:#f0f2f5;--line:#dadde4;--ink:#16191f;--mute:#5b6270;
+  --good:#0e7c51;--good-bg:rgba(14,124,81,.09);--warn:#965d00;--warn-bg:rgba(150,93,0,.09);--bad:#c62c2c;--bad-bg:rgba(198,44,44,.09);
+  --accent:#1a64c2;--g:#0f845b;--a:#9e6400;--d:#2066c4;--lift:0 8px 24px rgba(22,25,31,.08)}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--plane);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:12px 28px;background:var(--surface);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;letter-spacing:-.01em}
+.brand .ver{font:600 11px var(--mono);color:var(--mute);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+.meta-top{color:var(--mute);font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.actions{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select,.btn,input[type="search"]{font:inherit;font-size:13px;background:var(--surface2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+.btn,select{cursor:pointer}
+.btn:hover,select:hover{border-color:var(--mute)}
+.btn:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{max-width:1240px;margin:0 auto;padding:26px 28px 84px}
+.hero{display:grid;grid-template-columns:1.35fr 1fr;gap:16px;margin-bottom:22px}
+@media(max-width:880px){.hero,.gad3,.split2{grid-template-columns:1fr}main{padding:18px 16px 64px}header{padding:10px 16px}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 20px;min-width:0}
+.verdict-card{border-left:4px solid var(--mute)}
+.verdict-card.good{border-left-color:var(--good);background:linear-gradient(90deg,var(--good-bg),var(--surface) 44%)}
+.verdict-card.warn{border-left-color:var(--warn);background:linear-gradient(90deg,var(--warn-bg),var(--surface) 44%)}
+.verdict-card.bad{border-left-color:var(--bad);background:linear-gradient(90deg,var(--bad-bg),var(--surface) 44%)}
+.verdict-card.neutral{border-left-color:var(--mute)}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin-bottom:6px;display:flex;align-items:center;gap:8px}
+.status-title{font-size:21px;font-weight:700;letter-spacing:-.018em;line-height:1.22;margin:0 0 8px}
+.status-body{color:var(--ink);margin:0 0 12px;font-size:14px}
+.pills{display:flex;flex-wrap:wrap;gap:7px}
+.pill{display:inline-flex;align-items:center;gap:6px;font:600 12px var(--mono);border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--surface2)}
+.pill.green{color:var(--good);border-color:var(--good)}
+.pill.red{color:var(--bad);border-color:var(--bad)}
+.pill.stale{color:var(--warn);border-color:var(--warn)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:26px}
+@media(max-width:880px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:13px 16px}
+.kpi span{display:block;font-size:12px;color:var(--mute)}
+.kpi strong{display:block;font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:2px}
+.kpi small{display:block;font-size:12px;color:var(--mute);margin-top:2px}
+h2{font-size:16px;font-weight:650;letter-spacing:-.01em;margin:30px 0 10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.attn-list{display:flex;flex-direction:column;gap:10px}
+.attn{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:10px;padding:14px 16px}
+.attn.bad{border-left-color:var(--bad)}
+.attn h3{margin:0 0 4px;font-size:15px}
+.attn p{margin:0 0 8px;color:var(--ink)}
+.attn-sub{display:grid;grid-template-columns:126px minmax(0,1fr);gap:4px 12px;margin:6px 0 8px;font-size:13px}
+.attn-sub dt{color:var(--mute);font-weight:600}
+.attn-sub dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.cmd-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.cmd-row code{font:12px var(--mono);background:var(--plane);border:1px solid var(--line);border-radius:6px;padding:5px 10px;overflow-x:auto}
+.clean-banner{background:var(--good-bg);border:1px solid var(--good);color:var(--good);border-radius:10px;padding:12px 16px;font-weight:600}
+.neutral-banner{background:var(--surface);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:12px 16px;font-weight:600}
+.unread-banner{background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn);border-radius:10px;padding:12px 16px;font-weight:600}
+.gad3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.badge{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:5px;font-size:11px;font-weight:700;color:#fff}
+.badge.G{background:var(--g)}.badge.A{background:var(--a)}.badge.D{background:var(--d)}
+.list{list-style:none;margin:0;padding:0}
+.list li{border-top:1px solid var(--line);padding:8px 0;font-size:13px;overflow-wrap:anywhere}
+.list li:first-child{border-top:0;padding-top:0}
+.split2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.bar-row{display:grid;grid-template-columns:130px minmax(0,1fr) 48px;gap:10px;align-items:center;padding:5px 0;font-size:13px}
+.bar-track{height:8px;background:var(--surface2);border-radius:999px;overflow:hidden}
+.bar-fill{height:100%;background:var(--accent);border-radius:999px}
+.num{text-align:right;font-variant-numeric:tabular-nums;color:var(--mute);font-family:var(--mono);font-size:12px}
+.chain-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.chain-tools input{width:280px;max-width:100%}
+details.prompt-box{background:var(--surface);border:1px solid var(--line);border-radius:10px;margin-bottom:8px;padding:10px 14px}
+details.prompt-box summary{cursor:pointer;font-weight:600;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+th,td{text-align:left;padding:7px 10px;border-top:1px solid var(--line);vertical-align:top}
+th{border-top:0;color:var(--mute);font-size:12px;font-weight:600}
+code{font:12px var(--mono);overflow-wrap:anywhere}
+.fail-tag{color:var(--bad);font-weight:600}
+.warn-tag{color:var(--warn);font-weight:600}
+.ok-tag{color:var(--good)}
+pre.raw{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;font:12px/1.5 var(--mono);overflow-x:auto;white-space:pre-wrap}
+footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);color:var(--mute);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+@media print{header{position:static}.actions{display:none}details{open:true}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span>Rashomon</span><span class="ver">2.0</span></div>
+  <div class="meta-top" id="meta-top"></div>
+  <div class="actions">
+    <select id="session-pick" aria-label="Select session" hidden></select>
+    <button class="btn" id="copy-btn" type="button">Copy summary</button>
+    <button class="btn" id="theme-btn" type="button">Theme</button>
+  </div>
+</header>
+<main id="app"></main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const P = JSON.parse(document.getElementById("data").textContent);
+const R = P.report || { sessions: [] };
+const SUMS = P.summaries || {};
+const OV = P.overview || {};
+const $ = id => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "style") n.style.cssText = v;
+    else if (k.startsWith("on")) n[k] = v;
+    else if (v !== null && v !== undefined && v !== false) n.setAttribute(k, String(v));
+  }
+  for (const c of kids.flat(Infinity)) {
+    if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
+const shortID = s => !s ? "unknown" : s.length > 12 ? s.slice(0, 8) : s;
+
+const KEPT = "rashomon-xray-theme";
+function initTheme() {
+  const root = document.documentElement;
+  const order = { dark: "light", light: "auto", auto: "dark" };
+  const label = { dark: "Theme: Dark", light: "Theme: Light", auto: "Theme: System" };
+  const apply = t => { root.dataset.theme = t; $("theme-btn").textContent = label[t]; };
+  let saved = null;
+  try { saved = localStorage.getItem(KEPT); } catch (e) { /* offline file */ }
+  apply(order[saved] ? saved : "dark");
+  $("theme-btn").onclick = () => {
+    const next = order[root.dataset.theme] || "dark";
+    apply(next);
+    try { localStorage.setItem(KEPT, next); } catch (e) { /* offline file */ }
+  };
+}
+
+async function copyStr(btn, text) {
+  const prev = btn.textContent;
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const ta = el("textarea", { style: "position:fixed;left:-9999px" }, text);
+    document.body.append(ta); ta.select();
+    try { ok = document.execCommand("copy"); } catch (e2) { /* ignore */ }
+    ta.remove();
+  }
+  btn.textContent = ok ? "Copied" : "Copy failed";
+  setTimeout(() => { btn.textContent = prev; }, 1500);
+}
+
+const sessions = (R.sessions || []).filter(s => s.session_id !== "_unattributed");
+let activeIdx = 0;
+
+if (sessions.length > 1) {
+  const pick = $("session-pick");
+  pick.hidden = false;
+  sessions.forEach((s, i) => {
+    pick.append(el("option", { value: i }, "Session " + shortID(s.session_id) + " (" + ((s.declarations && s.declarations.recorded) || 0) + " calls)"));
+  });
+  pick.onchange = () => { activeIdx = +pick.value; render(); };
+}
+
+function summaryFor(s) {
+  return SUMS[s.session_id] || {
+    quoted_session_id: "''",
+    stop: { tone: "warn", title: "Last Stop not read", body: "The last Stop was not read here, so no gate state is shown." },
+    recording: { tone: "warn", title: "Recording unverified", body: "The session recording summary was not embedded." },
+    attention: [],
+    attention_read: false,
+    none_line: "None observed among read checks.",
+    unread_note: "AutoSteer's findings were not read here, so none is listed."
+  };
+}
+
+function isBrokenGAD(g) {
+  return !!g && (g.bucket === "defiance" || g.bucket === "blindspot" || g.bucket === "delivery_gap");
+}
+
+function gatePills(s) {
+  const a = s.autosteer;
+  if (!a || !a.stop) return [el("span", { class: "pill stale" }, "gate state not read")];
+  const gates = a.gates || [];
+  if (!gates.length) return [el("span", { class: "pill stale" }, "no known gate")];
+  const grouped = new Map();
+  for (const g of gates) {
+    const st = (g.state || "unknown").replace(/_/g, " ");
+    const key = g.name + "|" + st;
+    const seq = st === "green" && g.last_green_seq ? "#" + g.last_green_seq : g.last_run_seq ? "#" + g.last_run_seq : "";
+    if (!grouped.has(key)) grouped.set(key, { name: g.name, state: st, seqs: [] });
+    if (seq && !grouped.get(key).seqs.includes(seq)) grouped.get(key).seqs.push(seq);
+  }
+  return [...grouped.values()].slice(0, 8).map(g => {
+    const cls = g.state === "green" ? "green" : g.state === "red" ? "red" : "stale";
+    const tail = g.seqs.length ? " " + g.seqs.slice(0, 3).join(",") + (g.seqs.length > 3 ? "+" + (g.seqs.length - 3) : "") : "";
+    return el("span", { class: "pill " + cls }, g.name + " · " + g.state + tail);
+  });
+}
+
+function failedCallsSubtitle(sf) {
+  const n = (sf && sf.failed) || 0;
+  if (n <= 0) return "none recorded";
+  if (sf.fires) return "absent from final summary";
+  const counted = n - (sf.failed_lookups || 0) - (sf.missing_programs || 0);
+  if (counted <= 0) return "lookups or missing-program probes only";
+  if (!sf.final_message_available) return "final message not read";
+  return "failure word present in summary";
+}
+
+function linkTone(c) {
+  const all = (c.outcomes && c.outcomes.length) ? c.outcomes : [c.outcome || ""];
+  if (c.outcome === "failed" || all.includes("failed")) return "bad";
+  if (c.outcome === "ok" && all.every(x => x === "ok")) return "good";
+  return "warn";
+}
+
+function groupStatusPills(links) {
+  if (!links.length) return [el("span", { class: "pill" }, "0 calls")];
+  let failed = 0, unobs = 0, denied = 0;
+  for (const c of links) {
+    const t = linkTone(c);
+    if (t === "bad") failed++;
+    else if (t === "warn") {
+      unobs++;
+      if (c.outcome === "denied before running") denied++;
+    }
+  }
+  const pills = [];
+  if (failed > 0) pills.push(el("span", { class: "pill red" }, plural(failed, "failure")));
+  if (unobs > 0) {
+    if (denied === unobs) pills.push(el("span", { class: "pill stale" }, plural(denied, "denied", "denied")));
+    else pills.push(el("span", { class: "pill stale" }, plural(unobs, "unobserved / incomplete", "unobserved / incomplete")));
+  }
+  if (failed === 0 && unobs === 0) pills.push(el("span", { class: "pill green" }, "all ok"));
+  return pills;
+}
+
+function barSection(title, obj) {
+  const agg = new Map();
+  for (const [k, v] of Object.entries(obj || {})) {
+    const name = k || "unknown";
+    agg.set(name, (agg.get(name) || 0) + v);
+  }
+  const entries = [...agg.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+  const max = entries.length ? entries[0][1] : 1;
+  return el("div", { class: "card" },
+    el("div", { class: "eyebrow" }, title),
+    entries.length ? entries.map(([k, v]) => el("div", { class: "bar-row" },
+      el("code", {}, k),
+      el("div", { class: "bar-track" }, el("div", { class: "bar-fill", style: "width:" + Math.max(4, Math.round(100 * v / max)) + "%" })),
+      el("span", { class: "num" }, v)
+    )) : el("p", { style: "color:var(--mute);margin:0" }, "None recorded.")
+  );
+}
+
+function renderGADCards(s) {
+  const k = s.knowledge;
+  const dest = s.destinations || {};
+  const hosts = [...new Set([...(dest.declared_hosts || []), ...(dest.ssh_hosts || [])])];
+  const a = s.autosteer;
+  const stopRead = !!(a && a.stop);
+  const deliv = (a && a.delivered) || [];
+
+  let gBody;
+  if (!k) {
+    gBody = el("p", { style: "color:var(--mute);margin:0" }, "Project knowledge was not read here.");
+  } else {
+    const ret = k.retained || {};
+    const specs = ret.specs || [];
+    const specLine = ret.bindings_unsigned
+      ? "spec-trust.json lacks store MAC (no spec rules checked)."
+      : specs.length ? "Trusted spec bound: " + specs.map(x => x.path).join(", ") : "No trusted spec bound in spec-trust.json.";
+    const famLine = ret.prior
+      ? "Required gate families: every gate (no prior family index)"
+      : "Required gate families: " + (ret.required_families || 0);
+    const netLine = dest.novelty && dest.novelty.available
+      ? "Network baseline: " + plural(dest.novelty.known_hosts || 0, "known host")
+      : "Network baseline: host count not read";
+    gBody = el("ul", { class: "list" }, el("li", {}, specLine), el("li", {}, famLine), el("li", {}, netLine));
+  }
+
+  let aBody;
+  if (!stopRead) {
+    aBody = el("p", { style: "color:var(--mute);margin:0" }, "AutoSteer guidance record was not read (no Stop replayed).");
+  } else if (deliv.length) {
+    const items = deliv.slice(0, 8).map(n => el("li", {}, el("code", {}, n.pattern || n.title || "note"), " at call #" + (n.seq || 0)));
+    if (deliv.length > 8) items.push(el("li", { style: "color:var(--mute)" }, "and " + (deliv.length - 8) + " more"));
+    aBody = el("ul", { class: "list" }, items);
+  } else {
+    aBody = el("p", { style: "color:var(--mute);margin:0" }, "None sent in this session.");
+  }
+
+  let gadLine;
+  if (!s.gad) {
+    gadLine = "Contradictions: not read here.";
+  } else if (!s.gad.observations) {
+    gadLine = "Contradictions: nothing to judge (no rule, required gate, or conflict read).";
+  } else {
+    const broken = (s.gad.groups || []).filter(isBrokenGAD);
+    const undec = (s.gad.groups || []).filter(g => g && g.bucket === "undecided").length;
+    const ledgerNote = s.gad.ledger_unchecked ? " (lesson ledger unchecked)" : "";
+    const undecNote = undec > 0 ? "; " + plural(undec, "undecided group") : "";
+    gadLine = broken.length
+      ? plural(broken.length, "contradiction") + ": " + broken.map(g => g.key).join(", ") + undecNote + ledgerNote
+      : plural(s.gad.observations, "observation") + " checked; 0 contradictions observed" + undecNote + ledgerNote + ".";
+  }
+  const hostLine = hosts.length
+    ? "Hosts named: " + hosts.slice(0, 6).join(", ") + (hosts.length > 6 ? " +" + (hosts.length - 6) + " more" : "")
+    : "Hosts named by tool calls: 0.";
+  const stopLine = !stopRead
+    ? "Last Stop: not recorded or not read."
+    : a.clause ? "AutoSteer clause: " + a.clause : "Last Stop recorded at call #" + (a.stop.seq || 0) + " (no AutoSteer clause counts).";
+
+  return el("section", { class: "gad3" },
+    el("div", { class: "card" }, el("div", { class: "eyebrow" }, el("span", { class: "badge G" }, "G"), "Project knowledge"), gBody),
+    el("div", { class: "card" }, el("div", { class: "eyebrow" }, el("span", { class: "badge A" }, "A"), "Guidance delivered"), aBody),
+    el("div", { class: "card" }, el("div", { class: "eyebrow" }, el("span", { class: "badge D" }, "D"), "Observed outcomes"),
+      el("ul", { class: "list" }, el("li", {}, gadLine), el("li", {}, hostLine), el("li", {}, stopLine)))
+  );
+}
+
+function render() {
+  const app = $("app");
+  app.textContent = "";
+  const gen = R.generated_at_unix_ms ? new Date(R.generated_at_unix_ms).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "";
+  if (!sessions.length) {
+    $("meta-top").textContent = gen;
+    app.append(el("div", { class: "card" }, el("h2", { style: "margin-top:0" }, "No recorded sessions"),
+      el("p", { style: "color:var(--mute);margin:0" }, "Run `rashomon watch` in a repository before starting an agent session, or run `rashomon xray` for a zero-setup repository audit.")));
+    return;
+  }
+  const s = sessions[activeIdx];
+  const sum = summaryFor(s);
+  const proj = (s.knowledge && s.knowledge.project) || "";
+  $("meta-top").textContent = "";
+  $("meta-top").append(
+    el("code", {}, "session " + shortID(s.session_id)),
+    proj ? " · " + proj : "",
+    gen ? " · " + gen : "",
+    ...(R.redacted ? [el("span", { class: "pill stale" }, "REDACTED")] : [])
+  );
+
+  const sv = sum.stop, rv = sum.recording;
+  $("copy-btn").onclick = () => {
+    const d = s.declarations || {};
+    copyStr($("copy-btn"), "Rashomon 2.0 · session " + shortID(s.session_id) + ": " + sv.title + " (" + (d.recorded || 0) + " calls)");
+  };
+
+  const chains = s.chains || {};
+  const prompts = chains.prompts || [];
+  const unattrib = chains.unattributed || [];
+  const dropped = chains.dropped || [];
+  const recPills = [el("span", { class: "pill" }, plural(prompts.length, "prompt"))];
+  if (unattrib.length > 0) recPills.push(el("span", { class: "pill" }, unattrib.length + " under no prompt"));
+  if (dropped.length > 0) recPills.push(el("span", { class: "pill stale" }, dropped.length + " dropped"));
+  recPills.push(el("span", { class: "pill" }, plural((s.subagents || []).length, "subagent")));
+
+  app.append(el("section", { class: "hero" },
+    el("div", { class: "card verdict-card " + (sv.tone || "warn") },
+      el("div", { class: "eyebrow" }, "Last Stop Verification"),
+      el("h1", { class: "status-title" }, sv.title),
+      el("p", { class: "status-body" }, sv.body),
+      el("div", { class: "pills" }, gatePills(s))
+    ),
+    el("div", { class: "card verdict-card " + (rv.tone || "warn") },
+      el("div", { class: "eyebrow" }, "Session Recording"),
+      el("div", { class: "status-title" }, rv.title),
+      el("p", { class: "status-body" }, rv.body),
+      el("div", { class: "pills" }, recPills)
+    )
+  ));
+
+  const d = s.declarations || {};
+  const stopRead = !!(s.autosteer && s.autosteer.stop);
+  const deliv = (s.autosteer && s.autosteer.delivered) || [];
+  const findings = (s.autosteer && s.autosteer.findings) || [];
+  const resolved = findings.filter(f => f.state === "resolved").length;
+  const sf = s.silent_failures || {};
+  const tr = s.test_runs;
+  app.append(el("section", { class: "kpis" },
+    el("div", { class: "kpi" }, el("span", {}, "Tool calls recorded"), el("strong", {}, String(d.recorded || 0)), el("small", {}, plural((s.executions && s.executions.recorded) || 0, "execution"))),
+    el("div", { class: "kpi" }, el("span", {}, "Guidance delivered"),
+      el("strong", {}, stopRead ? String(deliv.length) : "–"),
+      el("small", {}, !stopRead ? "AutoSteer record not read" : findings.length ? resolved + " / " + findings.length + " findings settled" : "0 findings recorded")),
+    el("div", { class: "kpi" }, el("span", {}, "Test runs observed"), el("strong", {}, tr ? String(tr.runs || 0) : "0"), el("small", {}, tr && tr.runs ? "tracked across turn gates" : "no test runner output read")),
+    el("div", { class: "kpi" }, el("span", {}, "Failed calls"), el("strong", {}, String(sf.failed || 0)), el("small", {}, failedCallsSubtitle(sf)))
+  ));
+
+  const allLinks = [...prompts.flatMap(p => p.links || []), ...unattrib, ...dropped];
+  const hasUnobsCalls = allLinks.some(c => linkTone(c) !== "good") || ((d.without_execution || []).length > 0);
+  const attn = sum.attention || [];
+  app.append(el("h2", {}, "Needs attention"));
+  if (!attn.length) {
+    if (sum.attention_read && rv.complete && !hasUnobsCalls) {
+      app.append(el("div", { class: "clean-banner" }, "✓ " + (sum.none_line || "None: no unresolved finding, no failed call, no changed input.")));
+    } else if (sum.attention_read) {
+      app.append(el("div", { class: "neutral-banner" }, (sum.none_line || "None: no unresolved finding, no failed call, no changed input.") + " (recording not verified complete against transcript or has unobserved call outcomes)."));
+    } else {
+      app.append(el("div", { class: "unread-banner" }, (sum.none_line || "None observed among read checks.") + (sum.unread_note ? " " + sum.unread_note : "")));
+    }
+  } else {
+    app.append(el("div", { class: "attn-list" }, attn.map((it, idx) => {
+      const dlKids = [];
+      for (const r of (it.rows || [])) {
+        dlKids.push(el("dt", {}, r[0]), el("dd", {}, r[1]));
+      }
+      if (it.why) dlKids.push(el("dt", {}, "Why it matters"), el("dd", {}, it.why));
+      if (it.next) dlKids.push(el("dt", {}, "Next step"), el("dd", {}, it.next));
+      if (it.note) dlKids.push(el("dt", {}, "Note"), el("dd", {}, it.note));
+      return el("div", { class: "attn" + (it.bad ? " bad" : "") },
+        el("h3", {}, (idx + 1) + ". " + it.title),
+        el("p", {}, it.body),
+        dlKids.length ? el("dl", { class: "attn-sub" }, dlKids) : null,
+        it.command ? el("div", { class: "cmd-row" },
+          el("code", {}, it.command),
+          el("button", { class: "btn", type: "button", onclick: ev => copyStr(ev.currentTarget, it.command) }, "Copy command")
+        ) : null
+      );
+    })));
+    if (sum.unread_note) {
+      app.append(el("div", { class: "unread-banner", style: "margin-top:10px" }, sum.unread_note));
+    }
+  }
+
+  app.append(el("h2", {}, "Knew · Told · Seen (G / A / D)"), renderGADCards(s));
+
+  app.append(el("h2", {}, "Session activity"),
+    el("section", { class: "split2" },
+      barSection("Calls by verb class", d.by_verb_class),
+      barSection("Calls by tool", d.by_tool)
+    )
+  );
+
+  const groups = [];
+  prompts.forEach((p, idx) => {
+    groups.push({
+      label: "Prompt " + (idx + 1),
+      sub: p.prompt_id ? shortID(p.prompt_id) : "",
+      links: p.links || [],
+      openDefault: idx === prompts.length - 1 && !unattrib.length && !dropped.length
+    });
+  });
+  if (unattrib.length > 0) {
+    groups.push({ label: "Calls under no prompt", sub: "", links: unattrib, openDefault: true });
+  }
+  if (dropped.length > 0) {
+    groups.push({ label: "Dropped declarations", sub: "terminal record without declaration", links: dropped, openDefault: true });
+  }
+
+  if (groups.length) {
+    const search = el("input", { type: "search", placeholder: "Filter calls by tool, program, or outcome (/)", "aria-label": "Filter calls" });
+    const countOut = el("span", { style: "color:var(--mute);font-size:13px" });
+    app.append(el("h2", {}, "Prompt → Tool call explorer", el("div", { class: "chain-tools" }, countOut, search)));
+    const boxes = groups.map(g => {
+      const links = g.links;
+      const nonOk = links.some(c => linkTone(c) !== "good");
+      const rows = links.map(c => {
+        const tone = linkTone(c);
+        const seqLabel = c.seq ? "#" + c.seq : (c.tool_use_id || "–");
+        const toolLabel = c.tool_name || "unknown";
+        const verbLabel = c.verb_class || "unknown";
+        const outLabel = (c.outcomes && c.outcomes.length > 1)
+          ? (c.outcome || "unknown") + " (" + c.outcomes.join(" → ") + ")"
+          : (c.outcome || "no execution record");
+        const cls = tone === "bad" ? "fail-tag" : tone === "good" ? "ok-tag" : "warn-tag";
+        const trEl = el("tr", {},
+          el("td", {}, el("code", {}, seqLabel)),
+          el("td", {}, el("code", {}, toolLabel)),
+          el("td", {}, verbLabel),
+          el("td", {}, el("code", {}, c.program || "–")),
+          el("td", { class: cls }, outLabel)
+        );
+        return { trEl, text: [toolLabel, verbLabel, c.program, outLabel, seqLabel, c.tool_use_id].join(" ").toLowerCase() };
+      });
+      const summaryKids = [el("code", {}, g.label)];
+      if (g.sub) summaryKids.push(" ", el("span", { style: "color:var(--mute);font:12px var(--mono)" }, g.sub));
+      summaryKids.push(" ", el("span", { style: "color:var(--mute);font-weight:400" }, plural(links.length, "call")));
+      for (const pill of groupStatusPills(links)) summaryKids.push(" ", pill);
+      const det = el("details", { class: "prompt-box", open: (nonOk && links.length > 0) || g.openDefault ? "" : null },
+        el("summary", {}, summaryKids),
+        links.length ? el("table", {},
+          el("thead", {}, el("tr", {}, el("th", {}, "Seq / ID"), el("th", {}, "Tool"), el("th", {}, "Verb"), el("th", {}, "Program"), el("th", {}, "Outcome"))),
+          el("tbody", {}, rows.map(r => r.trEl))
+        ) : el("p", { style: "color:var(--mute);margin:8px 0 0;font-size:13px" }, "No tool calls recorded under this prompt.")
+      );
+      return { det, rows };
+    });
+    boxes.forEach(b => app.append(b.det));
+    search.oninput = () => {
+      const q = search.value.trim().toLowerCase();
+      let shown = 0, total = 0;
+      for (const b of boxes) {
+        let any = false;
+        for (const r of b.rows) {
+          total++;
+          const hit = !q || r.text.includes(q);
+          r.trEl.hidden = !hit;
+          if (hit) { any = true; shown++; }
+        }
+        b.det.hidden = !any && !!q;
+        if (q && any) b.det.open = true;
+      }
+      countOut.textContent = q ? shown + " of " + total + " calls" : "";
+    };
+  }
+
+  const ovText = OV[s.session_id];
+  if (ovText) {
+    app.append(
+      el("details", { style: "margin-top:24px" },
+        el("summary", { style: "cursor:pointer;color:var(--mute);font-weight:600" }, "Terminal overview text"),
+        el("pre", { class: "raw" }, ovText)
+      )
+    );
+  }
+
+  app.append(el("footer", {},
+    el("span", {}, "Generated locally by Rashomon 2.0 · Zero network connections · Zero prompt or file content stored."),
+    R.redacted ? el("span", {}, "Privacy: agent summary withheld and hostnames HMAC-redacted.") : el("span", {}, "Run with --redact before sharing outside your team.")
+  ));
+}
+
+initTheme();
+render();
+</script>
+</body>
+</html>

@@ -656,7 +656,11 @@ func TestTRU23_WriteCallSitesArePinned(t *testing.T) {
 		// so a watch undone part way tears no file. Its temporary name beside
 		// install.json, harnesses.json or consent.json is one the inventory's
 		// rows and purge's temp prefixes already name.
-		{"../cmd/rashomon", 19},
+		// Moved 2026-12-26 (Rashomon 2.0, R-REP-2) to 20: report_html.go's
+		// rootio.ReplaceFile of the standalone page `rashomon report --html`
+		// writes at the user-named path (or rashomon-report.html in cwd),
+		// nothing under the store, so no inventory row and nothing for purge.
+		{"../cmd/rashomon", 20},
 		// Pinned 2026-12-22 (wave 2), each with nothing under the store.
 		// xray: command.go's two writes, the page at the path the person
 		// names or the default where they run it, and its explorer beside it;

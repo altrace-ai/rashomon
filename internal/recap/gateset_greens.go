@@ -173,12 +173,13 @@ func morePassed(checks, repos int) string {
 	return "and " + strconv.Itoa(checks) + " more passed in " + where
 }
 
-// ranOnly is the ran-only row's sentence: "no edits; " leads only when the
-// turn recorded neither a named edit nor a possible shell write.
+// ranOnly is the ran-only row's sentence: "no edits; " leads only where the
+// turn edited no file in any repository (FilesEdited, row T91's family,
+// ruling 201 item 2), matching narrowedSentence.
 func (t gateSet) ranOnly(v verify.StopView, k int) string {
 	lead := "no edits; "
-	if v.Turn.PossibleWrites > 0 || v.Turn.FilesEdited() > 0 {
-		lead = ""
+	if edited := v.Turn.FilesEdited(); edited > 0 {
+		lead = filesEdited(edited) + "; "
 	}
 	if parts := framedByCall(t.byCall(), k); len(parts) > 1 {
 		return lead + strings.Join(parts, "; ")

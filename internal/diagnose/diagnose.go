@@ -52,8 +52,9 @@ type Options struct {
 
 // Report is the whole answer.
 type Report struct {
-	Schema int    `json:"schema"`
-	Repo   string `json:"repo" scrub:"-"`
+	Schema      int    `json:"schema"`
+	Repo        string `json:"repo" scrub:"-"`
+	DisplayRepo string `json:"-" scrub:"-"`
 	// Findings are the clusters a compiler can act on, in the studio's shape.
 	Findings []Finding `json:"findings"`
 

@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/diagnose"
 	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/spend"
@@ -43,6 +46,21 @@ func cmdDiagnose(args []string, stdout io.Writer) error {
 	}
 	if asJSON {
 		return printJSON(stdout, rep)
+	}
+	if !o.Redact && strings.HasPrefix(rep.Repo, "path:") {
+		dir := o.Project
+		if dir == "" {
+			dir = "."
+		}
+		if abs, aerr := filepath.Abs(dir); aerr == nil {
+			if root := baseline.Key(abs); root != "" {
+				abs = root
+			}
+			base := filepath.Base(abs)
+			if base != "" && base != "." && base != string(filepath.Separator) {
+				rep.DisplayRepo = base + " (" + rep.Repo[:min(len(rep.Repo), 13)] + ")"
+			}
+		}
 	}
 	if err := diagnose.Text(stdout, rep); err != nil || o.OutPack == "" {
 		return err

@@ -303,7 +303,87 @@ func ovStopPart(s *Session) ovRecording {
 // ovStopBody is the last Stop's line, the gates right after the line they
 // were read for, then the line read now where it differs from a rebuilt one.
 func ovStopBody(a *Autosteer) string {
-	return ovStopAt(a.Stop) + " Gates: " + storyGates(a.Gates) + "." + ovReadNow(a.Stop)
+	return ovStopAt(a.Stop) + " Gates: " + ovStoryGates(a.Gates) + "." + ovReadNow(a.Stop)
+}
+
+// ovStoryGates renders distinct small gate lists with storyGates unchanged,
+// and groups repeated bare gate names (putting non-green states first) so
+// duplicate runner names neither spam the box nor hide a red gate past item 4.
+func ovStoryGates(gates []AutosteerGate) string {
+	seen := map[string]bool{}
+	dup := false
+	for _, g := range gates {
+		if seen[g.Name] {
+			dup = true
+			break
+		}
+		seen[g.Name] = true
+	}
+	if !dup && len(gates) <= maxStoryGates {
+		return storyGates(gates)
+	}
+	ordered := slices.Clone(gates)
+	slices.SortStableFunc(ordered, func(a, b AutosteerGate) int {
+		ag, bg := a.State == "green", b.State == "green"
+		if ag != bg {
+			if !ag {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	if !dup {
+		return storyGates(ordered)
+	}
+	type bucket struct {
+		name, state string
+		seqs        []string
+	}
+	var groups []bucket
+	idx := map[string]int{}
+	for _, g := range ordered {
+		st := strings.ReplaceAll(g.State, "_", " ")
+		key := g.Name + "\x00" + st
+		seq := ""
+		if at := gateSeq(g); at != nil {
+			seq = fmt.Sprintf("#%d", *at)
+		}
+		if i, ok := idx[key]; ok {
+			if seq != "" && !slices.Contains(groups[i].seqs, seq) {
+				groups[i].seqs = append(groups[i].seqs, seq)
+			}
+			continue
+		}
+		idx[key] = len(groups)
+		var ss []string
+		if seq != "" {
+			ss = []string{seq}
+		}
+		groups = append(groups, bucket{name: g.Name, state: st, seqs: ss})
+	}
+	var parts []string
+	for i, gr := range groups {
+		if i == maxStoryGates {
+			parts = append(parts, fmt.Sprintf("and %d more", len(groups)-maxStoryGates))
+			break
+		}
+		s := gr.name + " " + gr.state
+		if len(gr.seqs) > 0 {
+			shown := gr.seqs
+			more := 0
+			if len(shown) > 3 {
+				more = len(shown) - 3
+				shown = shown[:3]
+			}
+			s += " at " + strings.Join(shown, ", ")
+			if more > 0 {
+				s += fmt.Sprintf(" (+%d)", more)
+			}
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // ovNoEditQuiet is the pm's ruling 11 of 12-02 (rows T41, T42): the last

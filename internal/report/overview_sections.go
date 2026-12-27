@@ -18,7 +18,7 @@ func (v *ovView) knowledge(s *Session) {
 	if k != nil {
 		newly = "Nothing was discovered in this session."
 		if len(k.Discovered) > 0 {
-			newly = ovCap(printable(changesText(k.Discovered))) + "."
+			newly = ovCap(printable(ovChangesText(k.Discovered))) + "."
 		}
 	}
 	v.krow("Newly observed", newly)
@@ -57,9 +57,41 @@ func ovKnown(s *Session) string {
 	if len(k.Invalidated) == 0 {
 		b.WriteString(" Nothing known was invalidated.")
 	} else {
-		b.WriteString(" Invalidated in this session: " + printable(changesText(k.Invalidated)) + ".")
+		b.WriteString(" Invalidated in this session: " + printable(ovChangesText(k.Invalidated)) + ".")
 	}
 	return b.String()
+}
+
+// ovChangesText formats each distinct change once in first-seen order, folding
+// duplicates into "(source, Nx)" so repeated observations do not spam a row.
+func ovChangesText(cs []Change) string {
+	if len(cs) == 0 {
+		return "none"
+	}
+	type item struct {
+		what, src string
+		n         int
+	}
+	var order []item
+	idx := map[string]int{}
+	for _, c := range cs {
+		key := c.What + "\x00" + c.Source
+		if i, ok := idx[key]; ok {
+			order[i].n++
+			continue
+		}
+		idx[key] = len(order)
+		order = append(order, item{what: c.What, src: c.Source, n: 1})
+	}
+	parts := make([]string, len(order))
+	for i, it := range order {
+		if it.n > 1 {
+			parts[i] = fmt.Sprintf("%s (%s, %dx)", it.what, it.src, it.n)
+		} else {
+			parts[i] = it.what + " (" + it.src + ")"
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // ovBaseline is the earlier checkpoint, hedged when the walk stopped at its
@@ -304,10 +336,6 @@ func (v *ovView) evidence(rep *Report, s *Session) {
 	} {
 		v.line(v.paint(ovBlue, cmd+" "+e[0]))
 		v.line("    " + e[1])
-	}
-	if g := ovGAD(s.GAD); g != "" {
-		v.blank()
-		v.para(g)
 	}
 	v.blank()
 	v.para("Recording integrity: " + strings.Join(ovIntegrity(s), " · ") + ".")

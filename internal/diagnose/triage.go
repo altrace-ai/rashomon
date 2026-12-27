@@ -150,8 +150,10 @@ func (c *Cluster) lessonText() string {
 	if in.dir != "" {
 		s += " in " + in.dir
 	}
-	s += ", expect: " + line(in.template, 120) + "."
-	if in.template == "" {
+	tmpl := strings.TrimPrefix(in.template, "Encountered error in step execution: ")
+	tmpl = strings.TrimPrefix(tmpl, "Encountered error in step execution ")
+	s += ", expect: " + line(tmpl, 120) + "."
+	if tmpl == "" {
 		s = strings.TrimSuffix(s, " expect: .") + " look at what the last sessions changed."
 	}
 	if len(files) > 0 {

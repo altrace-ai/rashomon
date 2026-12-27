@@ -30,6 +30,9 @@ func heading(bucket string) string {
 // Text prints the report for a person.
 func Text(w io.Writer, r Report) error {
 	b := bufio.NewWriter(w)
+	if r.DisplayRepo != "" {
+		r.Repo = r.DisplayRepo
+	}
 	fmt.Fprintf(b, "%s, the last %s: %s read, %d clean\n", line(r.Repo, 300), plural(r.WindowDays, "day"), plural(r.SessionsScanned, "session"), r.CleanSessions)
 	for _, s := range r.Warnings {
 		fmt.Fprintf(b, "Warning: %s\n", line(s, 300))

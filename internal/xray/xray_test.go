@@ -194,8 +194,8 @@ func TestPageScriptsDeclareNoReservedName(t *testing.T) {
 	}
 	nested, _ := filepath.Glob("../ui/*/assets/*.html")
 	pages = append(pages, nested...)
-	if len(pages) != 2 {
-		t.Fatalf("found %d pages, want 2: %v", len(pages), pages)
+	if len(pages) != 3 {
+		t.Fatalf("found %d pages, want 3: %v", len(pages), pages)
 	}
 	for _, p := range pages {
 		b, err := os.ReadFile(p)

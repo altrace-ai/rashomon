@@ -158,6 +158,14 @@ func (v *ovView) attention(s *Session) {
 	if it, ok := ovRewrittenItem(s); ok {
 		items = append(items, it)
 	}
+	if g := ovGAD(s.GAD); g != "" {
+		items = append(items, ovItem{
+			title: "Project knowledge or claim contradicted",
+			body:  g,
+			why:   "A rule, gate or final claim disagreed with what the session recorded.",
+			next:  "rashomon report --session " + pasteArg(printable(s.SessionID)) + " --full lists each knew, told and seen row.",
+		})
+	}
 	for i, it := range items {
 		if i > 0 {
 			v.blank()

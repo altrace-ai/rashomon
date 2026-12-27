@@ -194,10 +194,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 		}
 		resolved := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Root: root, Cwd: cwd, Spec: sp, Index: idx, NowMS: env.Now.UnixMilli(),
 			Symbols: promptSymbols(root), Inferred: inferred, Opening: standing})
-		if graphNote {
-			resolved.Symbols = nil
-		}
-		in = &resolved
+		in = withoutGraphSymbols(resolved, graphNote)
 	}
 	found := promptFindings(in, proj.lessons, lines, run.LastSeq(), digest)
 	if graphNote {

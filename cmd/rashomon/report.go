@@ -13,9 +13,16 @@ import (
 )
 
 func cmdReport(args []string, stdout io.Writer) error {
-	var sessionID, point, nonoTrail string
+	var sessionID, point, nonoTrail, htmlOut string
 	var asJSON, redact, chain, timeline, ledger, ids, overview, full bool
 	for i := 0; i < len(args); i++ {
+		if out, next, ok, err := takeHTMLArg(args, i); ok {
+			if err != nil {
+				return err
+			}
+			htmlOut, i = out, next
+			continue
+		}
 		switch args[i] {
 		case "--session":
 			if i+1 >= len(args) {
@@ -70,7 +77,7 @@ func cmdReport(args []string, stdout io.Writer) error {
 		for _, f := range []struct {
 			on   bool
 			name string
-		}{{asJSON, "--json"}, {redact, "--redact"}, {chain, "--chain"}, {timeline, "--timeline"}, {ids, "--ids"}, {nonoTrail != "", "--nono-audit"}, {overview, "--overview"}, {full, "--full"}} {
+		}{{asJSON, "--json"}, {redact, "--redact"}, {chain, "--chain"}, {timeline, "--timeline"}, {ids, "--ids"}, {htmlOut != "", "--html"}, {nonoTrail != "", "--nono-audit"}, {overview, "--overview"}, {full, "--full"}} {
 			if f.on {
 				return fmt.Errorf("--ledger prints alone: drop %s", f.name)
 			}
@@ -80,14 +87,21 @@ func cmdReport(args []string, stdout io.Writer) error {
 		}
 		return reportLedger(sessionID, ptKind, stdout)
 	}
-	view, err := overviewTarget(sessionID, overview, []reportFlag{{full, "--full"}, {asJSON, "--json"},
-		{chain, "--chain"}, {timeline, "--timeline"}, {ids, "--ids"}, {nonoTrail != "", "--nono-audit"}})
+	other := []reportFlag{{full, "--full"}, {asJSON, "--json"}, {chain, "--chain"}, {timeline, "--timeline"}, {ids, "--ids"}, {nonoTrail != "", "--nono-audit"}}
+	view, err := overviewTarget(sessionID, overview, append([]reportFlag{{htmlOut != "", "--html"}}, other...))
 	if err != nil {
 		return err
+	}
+	if htmlOut != "" {
+		return writeReportHTML(sessionID, redact, htmlOut, other, stdout)
 	}
 	if view != "" {
 		return reportOverview(view, redact, stdout)
 	}
+	return renderReport(sessionID, nonoTrail, redact, asJSON, chain, timeline, ids, stdout)
+}
+
+func renderReport(sessionID, nonoTrail string, redact, asJSON, chain, timeline, ids bool, stdout io.Writer) error {
 	// Opened WITHOUT creating: a command that only asks a question must not mint
 	// an install identity and an HMAC key as a side effect of being asked. The
 	// same rule status follows, and for the same reason.
@@ -128,8 +142,8 @@ func cmdReport(args []string, stdout io.Writer) error {
 // the status and digest entries, so usage keeps its order and its size under
 // Law 10 as the entry grows (card RPT-1 added --overview and --full; card
 // 4.1b began the extraction with hookUsage).
-const reportUsage = `  rashomon report [--session S] [--overview | --full] [--json] [--redact]
-                  [--chain] [--timeline] [--ids] [--nono-audit PATH]
+const reportUsage = `  rashomon report [--session S] [--overview | --full | --html [FILE]] [--json]
+                  [--redact] [--chain] [--timeline] [--ids] [--nono-audit PATH]
                                render declarations and coverage, as text for a
                                terminal or as JSON for a consumer. With no
                                flag but --redact: the overview of the newest

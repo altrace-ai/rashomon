@@ -361,17 +361,17 @@ func TestWHEN_AnEditOnlyElsewhereIsNotTheRunsLastEdit(t *testing.T) {
 	}
 }
 
-func TestValueLine_PossibleWritesOmitNoEditsPrefix(t *testing.T) {
+func TestValueLine_FilesEditedElsewhereReplacesNoEditsPrefix(t *testing.T) {
 	green := gateAt("go:test", "test", verify.Green, verify.OK, 4, exitCode(0))
-	withPossible := verify.TurnCounts{GateRuns: 1, PossibleWrites: 1, LastPossibleCall: 2, FirstSeq: 1}
-	got := ValueLine(viewOf(verify.RowRanOnly, withPossible, green), Impact{}, "sess-1", false)
-	if strings.Contains(got, "no edits") {
-		t.Fatalf("RowRanOnly with PossibleWrites > 0 must not claim no edits: %q", got)
+	editedElsewhere := verify.TurnCounts{GateRuns: 1, PathsWritten: 4, FirstSeq: 1}
+	got := ValueLine(viewOf(verify.RowRanOnly, editedElsewhere, green), Impact{}, "sess-1", false)
+	if strings.Contains(got, "no edits") || !strings.Contains(got, "4 files edited; ") {
+		t.Fatalf("RowRanOnly with FilesEdited() > 0 must report files edited instead of no edits: %q", got)
 	}
-	pureRun := verify.TurnCounts{GateRuns: 1, FirstSeq: 1}
+	pureRun := verify.TurnCounts{GateRuns: 1, PossibleWrites: 1, FirstSeq: 1}
 	gotPure := ValueLine(viewOf(verify.RowRanOnly, pureRun, green), Impact{}, "sess-1", false)
 	if !strings.Contains(gotPure, "no edits; ") {
-		t.Fatalf("RowRanOnly with zero writes must keep no edits prefix: %q", gotPure)
+		t.Fatalf("RowRanOnly with zero FilesEdited must keep no edits prefix: %q", gotPure)
 	}
 }
 

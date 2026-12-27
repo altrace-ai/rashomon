@@ -1,0 +1,159 @@
+package report
+
+// SummaryBox is one verdict card of the HTML session overview, derived from
+// the same fail-closed rules as the terminal overview box.
+type SummaryBox struct {
+	Mark     string `json:"mark"`
+	Tone     string `json:"tone"`
+	Head     string `json:"head"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Complete bool   `json:"complete,omitempty"`
+}
+
+// SummaryAttention is one numbered item of NEEDS ATTENTION for the HTML view.
+type SummaryAttention struct {
+	Bad     bool        `json:"bad"`
+	Title   string      `json:"title"`
+	Body    string      `json:"body"`
+	Rows    [][2]string `json:"rows,omitempty"`
+	Why     string      `json:"why"`
+	Next    string      `json:"next"`
+	Note    string      `json:"note,omitempty"`
+	Command string      `json:"command,omitempty"`
+}
+
+// SessionSummary carries the Go-computed verdicts and shell-quoted session id
+// that depend on fields omitted from Session's JSON form (such as
+// AutosteerStop.Incomplete and Autosteer.Repos) or on the overview's rules.
+type SessionSummary struct {
+	QuotedSessionID string             `json:"quoted_session_id"`
+	Recording       SummaryBox         `json:"recording"`
+	Stop            SummaryBox         `json:"stop"`
+	Attention       []SummaryAttention `json:"attention"`
+	AttentionRead   bool               `json:"attention_read"`
+	NoneLine        string             `json:"none_line,omitempty"`
+	UnreadNote      string             `json:"unread_note,omitempty"`
+}
+
+func summaryTone(mark string) string {
+	switch mark {
+	case "✓":
+		return "good"
+	case "–":
+		return "neutral"
+	}
+	return "warn"
+}
+
+func summaryTitle(head string) string {
+	switch head {
+	case "GATES GREEN AFTER THE LAST EDIT":
+		return "Gates green after the last edit"
+	case ovHeadNoEdit:
+		return "No edit in the last turn"
+	case ovHeadNotVerified:
+		return "Task completion not verified"
+	case "NO STOP RECORDED":
+		return "No Stop recorded"
+	case "LAST STOP NOT READ":
+		return "Last Stop not read"
+	case "RECORDING COMPLETE":
+		return "Recording complete"
+	case "RECORDING NOT CHECKED AGAINST A TRANSCRIPT":
+		return "Recording not checked against a transcript"
+	case "RECORDING INCOMPLETE":
+		return "Recording incomplete"
+	}
+	return head
+}
+
+func summaryItemOf(it ovItem, bad bool, cmd string) SummaryAttention {
+	return SummaryAttention{
+		Bad:     bad,
+		Title:   it.title,
+		Body:    it.body,
+		Rows:    it.rows,
+		Why:     it.why,
+		Next:    it.next,
+		Note:    it.note,
+		Command: cmd,
+	}
+}
+
+// SummaryOf computes the HTML overview verdicts and attention items for s
+// using the exact Go logic of Overview.
+func SummaryOf(s *Session) SessionSummary {
+	if s == nil {
+		return SessionSummary{}
+	}
+	quoted := pasteArg(printable(s.SessionID))
+	rec := ovRecordingOf(s)
+	st := ovStopPart(s)
+	out := SessionSummary{
+		QuotedSessionID: quoted,
+		Recording: SummaryBox{
+			Mark: rec.mark, Tone: summaryTone(rec.mark), Head: rec.head,
+			Title: summaryTitle(rec.head), Body: rec.body, Complete: rec.complete,
+		},
+		Stop: SummaryBox{
+			Mark: st.mark, Tone: summaryTone(st.mark), Head: st.head,
+			Title: summaryTitle(st.head), Body: st.body,
+		},
+		Attention: []SummaryAttention{},
+	}
+	a := s.Autosteer
+	read := a != nil && a.Stop != nil
+	out.AttentionRead = read
+	chainCmd := "rashomon report --session " + quoted + " --chain"
+	fullCmd := "rashomon report --session " + quoted + " --full"
+	if read && st.head == ovHeadNotVerified {
+		it, formB := ovStopItem(s)
+		repos, shown := ovReposItem(a)
+		stopCmd := fullCmd
+		if len(it.evidence) > 0 {
+			stopCmd = chainCmd
+		}
+		switch {
+		case !shown:
+			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd))
+		case formB:
+			out.Attention = append(out.Attention, summaryItemOf(repos, false, fullCmd))
+		default:
+			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd), summaryItemOf(repos, false, fullCmd))
+		}
+	}
+	if read {
+		if it, ok := ovFindingsItem(a); ok {
+			out.Attention = append(out.Attention, summaryItemOf(it, false, fullCmd))
+		}
+	}
+	if it, ok := ovFailuresItem(s); ok {
+		out.Attention = append(out.Attention, summaryItemOf(it, s.SilentFailures.Fires, chainCmd))
+	}
+	if it, ok := ovRewrittenItem(s); ok {
+		out.Attention = append(out.Attention, summaryItemOf(it, false, chainCmd))
+	}
+	if g := ovGAD(s.GAD); g != "" {
+		out.Attention = append(out.Attention, summaryItemOf(ovItem{
+			title: "Project knowledge or claim contradicted",
+			body:  g,
+			why:   "A rule, gate or final claim disagreed with what the session recorded.",
+			next:  fullCmd + " lists each knew, told and seen row.",
+		}, true, fullCmd))
+	}
+	if len(out.Attention) == 0 {
+		if read {
+			out.NoneLine = "None: no unresolved finding, no failed call, no changed input."
+		} else {
+			out.NoneLine = "None observed among read checks: no failed call, no changed input."
+		}
+	}
+	switch {
+	case a == nil:
+		out.UnreadNote = "AutoSteer's findings were not read here, so none is listed."
+	case a.Stop == nil:
+		out.UnreadNote = "No Stop was recorded, so AutoSteer's findings were not read and none is listed."
+	}
+	return out
+}
