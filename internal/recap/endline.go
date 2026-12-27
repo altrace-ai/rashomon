@@ -69,6 +69,10 @@ type EndParts struct {
 	// Summary is the summary switch: off, parts 3 and 5 do not print (R2).
 	Summary bool
 
+	// Open is the checks the turn ends with still failing (openLines). With
+	// the summary switch on they are named ahead of every other part.
+	Open []OpenCheck
+
 	// Speaks is whether the Stop speaks (a Stop, or its catch-up).
 	// StopFailure does not, and there part 2 prints alone, as in 1.0.
 	Speaks bool
@@ -160,8 +164,14 @@ func (p *EndParts) Fill(shown string) (evidence string) {
 func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line string, counts bool) {
 	v := p.View
 	var b strings.Builder
+	if p.Summary {
+		if open := openLines(p.Open, strings.HasPrefix(state, "verified")); open != "" {
+			b.WriteString(prefix + open)
+		}
+	}
+	opened := b.Len()
 	if p.Flag != "" {
-		b.WriteString(prefix + p.Flag + "\n" + p.FlagOwed)
+		b.WriteString(endLead(b.Len()) + p.Flag + "\n" + p.FlagOwed)
 	}
 	if sentences != "" {
 		b.WriteString(endLead(b.Len()) + sentences + ".\n")
@@ -169,12 +179,16 @@ func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line 
 	if state != "" {
 		b.WriteString(endLead(b.Len()) + state + ".\n" + p.StateOwed + p.Confirmed)
 	}
-	if b.Len() == 0 {
+	if b.Len() == opened {
 		head := ruleHead(len(v.Violations), len(liveConflicts(v)))
 		if head == "" {
-			return "", false
+			// The open checks' lines stand alone where no rule has a head.
+			if opened == 0 {
+				return "", false
+			}
+		} else {
+			b.WriteString(endLead(b.Len()) + head + ".\n")
 		}
-		b.WriteString(prefix + head + ".\n")
 	}
 	holds := p.Flag != "" || state != ""
 	if holds {
