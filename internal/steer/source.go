@@ -84,6 +84,16 @@ const (
 	KindFactRule   Kind = "fact-rule"
 )
 
+// The declared-fact classes about a check's printed lines. A spec rule's id could spell any of them, and no rule's id is a
+// finding's kind: a rule's note is KindFactRule, with the id in its key.
+const (
+	// KindNearCopy is a line an edit wrote that is a shortened copy of a
+	// line a failing check printed. It fills no window (budget.go): it never
+	// takes the place of a note given at a failure or a handoff, and a
+	// prompt gives maxNearCopies of them at most.
+	KindNearCopy Kind = "near.copy"
+)
+
 // GraphKinds is the closed list, a fresh slice each call.
 func GraphKinds() []Kind {
 	return []Kind{KindUnit, KindReuse, KindConsumer, KindDecision, KindLesson, KindConflict, KindObligation, KindBoundary, KindDrift, KindFlow}

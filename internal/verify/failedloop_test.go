@@ -59,7 +59,7 @@ func TestFailedLoop(t *testing.T) {
 				r.Declarations[i].Launch = r.Declarations[i].ToolName == "Bash"
 			}
 			pt := Point{Seq: lastSeqOf(r)}
-			got := FailedLoop(r, pt, r.Declarations[2].ToolUseID, "scripts/check.py")
+			got := FailedLoop(r, pt, r.Declarations[2].ToolUseID, "scripts/check.py", nil)
 			if (len(got) == 1) != c.told {
 				t.Fatalf("%d findings, want one %t", len(got), c.told)
 			}

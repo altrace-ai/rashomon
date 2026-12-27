@@ -63,6 +63,9 @@ type SteerEnv struct {
 	// Join is the findings cmd read for the call before the step (the unit
 	// brief), routed beside the blast draft; nil joins nothing.
 	Join []steer.Finding
+	// Trail is the failed loop's read of the transcript's tail
+	// (verify.LoopTrail), cmd's; nil reads nothing.
+	Trail verify.LoopTrail
 }
 
 // steps is the trigger (card 2.3 R3; card P5B, 5.7): an execution that
@@ -483,7 +486,11 @@ func (p *Post) judge(env SteerEnv) (steer.Context, verify.SteerView, bool) {
 	// call's own Project, which may be another repository's (PROJECT-RESOLVE1).
 	view := verify.SteerAt(run, idx, p.sp, p.st.Key(), key, pt, env.Now, p.event, p.toolUseID)
 	if p.event == FailureEvent {
-		view.Findings = append(view.Findings, verify.FailedLoop(run, pt, p.toolUseID, scriptNamed(p.toolName, p.toolInput, p.cwd, key))...)
+		trail := env.Trail
+		if p.Unheard(env) {
+			trail = nil
+		}
+		view.Findings = append(view.Findings, verify.FailedLoop(run, pt, p.toolUseID, scriptNamed(p.toolName, p.toolInput, p.cwd, key), trail)...)
 	}
 	view.Findings = append(view.Findings, rules.Findings...)
 	view.Dropped += rules.Dropped
