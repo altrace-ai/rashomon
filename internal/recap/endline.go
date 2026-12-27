@@ -93,8 +93,9 @@ type EndParts struct {
 // and unbound lines under part 1 or 3, the untrusted-spec line under part 3,
 // the rule, platform and conflict lines under any part; then the counts
 // (part 5, switch on), then the pointer. The riders and the counts never
-// open a line (R5), so the turns that speak are 1.0's. Nothing is said
-// twice: beside the digest-unknown sentence or a coverage notice, the bare
+// open a line (R5), so the turns that speak are 1.0's and, with the summary
+// switch on, those that end with a script or a CI check open (Open). Nothing
+// is said twice: beside the digest-unknown sentence or a coverage notice, the bare
 // incomplete-record state sentence is left out; one that says what the record
 // holds of the turn (unrecorded) stays. The conflict lines are
 // composed last, against everything else, under Claude Code's cap.
