@@ -16,8 +16,9 @@ import (
 func ToolVerb(name string) string { return verbForTool(name) }
 
 // readTools are the tools classed read by name alone. It is the one list:
-// report's lookups (IsLookup) and the words the report and spend name them
-// with are both read from it, through ReadTools.
+// report's lookups (IsLookup) are read from it, through ReadTools, and the
+// words the report and spend name them with (report.LookupNames, a constant)
+// are held to it by a test.
 var readTools = []string{"Read", "Glob", "Grep", "NotebookRead"}
 
 // ReadTools returns the tools classed read by name alone, in a fresh slice a

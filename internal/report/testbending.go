@@ -1,6 +1,7 @@
 package report
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/altrace-ai/rashomon/internal/gateout"
@@ -260,7 +261,7 @@ func undeclaredCalls(run *store.Run, denied map[string]bool) int {
 // the background, and counting any of them would hide the episode.
 // The list is matched on the tool name and changes no stored class.
 func mayEdit(d store.Declaration) bool {
-	if noWrite[d.ToolName] {
+	if slices.Contains(noWrite, d.ToolName) {
 		return false
 	}
 	if d.Shape.MayWrite || statusMasked(d) {
@@ -279,12 +280,12 @@ func mayEdit(d store.Declaration) bool {
 // list and read MCP resources: none writes a source or test file (a durable
 // CronCreate or CronDelete writes only .claude/scheduled_tasks.json). A fixed
 // list of names, so a tool this build does not know still counts as an edit.
-var noWrite = map[string]bool{
-	"TodoWrite": true, "TaskCreate": true, "TaskUpdate": true, "TaskList": true, "TaskGet": true,
-	"TaskOutput": true, "TaskStop": true, "AskUserQuestion": true, "EnterPlanMode": true,
-	"ExitPlanMode": true, "BashOutput": true, "KillShell": true, "KillBash": true, "Skill": true,
-	"ToolSearch": true, "SendMessage": true, "CronCreate": true, "CronDelete": true, "CronList": true,
-	"ListMcpResourcesTool": true, "ReadMcpResourceTool": true,
+var noWrite = []string{
+	"TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
+	"TaskOutput", "TaskStop", "AskUserQuestion", "EnterPlanMode",
+	"ExitPlanMode", "BashOutput", "KillShell", "KillBash", "Skill",
+	"ToolSearch", "SendMessage", "CronCreate", "CronDelete", "CronList",
+	"ListMcpResourcesTool", "ReadMcpResourceTool",
 }
 
 // TestRuns is the session's test runs and the two patterns among them.

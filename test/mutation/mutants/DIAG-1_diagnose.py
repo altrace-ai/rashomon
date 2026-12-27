@@ -89,7 +89,7 @@ m("DIAG-1 a pack goes over a file", W,
 m("DIAG-1 a sibling's name keeps its end", R,
   "\t\t\tb.WriteString(gonePath) // a sibling whose name begins the same\n", "\t\t\tb.WriteString(rest)\n", PATHS)
 m("DIAG-1 a path that climbs out stays", R,
-  "\t\ts = climbing().ReplaceAllString(s, \"${1}\"+gonePath)\n", "", PATHS)
+  "\t\ts = climbing.get().ReplaceAllString(s, \"${1}\"+gonePath)\n", "", PATHS)
 m("DIAG-1 a secret stays without --redact", R,
   "\ts, _ = secretshape.Redact(s)\n", "\tif r.all {\n\t\ts, _ = secretshape.Redact(s)\n\t}\n", PATHS)
 m("DIAG-1 a rule is named after a path", P,
