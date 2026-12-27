@@ -77,12 +77,10 @@ m("LEARN-2 a queued prompt waits forever", D,
   "\t\t\tdefault:\n\t\t\t\tclear(pending)\n", "\t\t\tdefault:\n", "TestCorrection_AQueuedPrompt")
 
 # The fingerprint.
-m("LEARN-2 a line a passing run prints is picked", F,
-  "\t\tif _, ok := seen[t]; ok {\n", "\t\tif _, ok := seen[t]; ok && false {\n", "TestFingerprint_BaselineAndTies")
 m("LEARN-2 a tie goes to the earlier line", F,
-  "\t\tif n < minFixed || min(n, rankCap) < most {\n", "\t\tif n < minFixed || min(n, rankCap) <= most {\n", "TestFingerprint_BaselineAndTies")
+  "\t\tif n < minFixed || min(n, rankCap) < most {\n", "\t\tif n < minFixed || min(n, rankCap) <= most {\n", "TestFingerprint_Ties")
 m("LEARN-2 a two-word line is too short", F,
-  "const minFixed = 2\n", "const minFixed = 3\n", "TestFingerprint_BaselineAndTies")
+  "const minFixed = 2\n", "const minFixed = 3\n", "TestFingerprint_Ties")
 m("LEARN-2 a hex id is a fixed word", F,
   "\tif len(w) >= 8 && strings.Trim(", "\tif len(w) >= 800 && strings.Trim(", "TestFingerprint_StableAcrossWhatVaries")
 m("LEARN-2 decoration is a word", F,

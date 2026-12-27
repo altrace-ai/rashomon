@@ -145,13 +145,16 @@ func actInScope(k Key, a *act) bool { return a != nil && a.sig == k.Act && inSco
 
 func editInScope(k Key, a *act) bool { return a != nil && a.edits() && inScope(a.paths, k.Scope) }
 
+// OldRule is whether k names a failure by the fingerprint of an earlier rule:
+// no failure read now has that key, so nothing fires on it and no recurrence
+// of it can be seen.
+func (k Key) OldRule() bool { return k.FP != "" && k.FPV != FingerprintVersion }
+
 // FailureMatch is whether s is the answer to a failed act (not a refusal,
 // which is a correction's) of the kind k names, in k's scope, and, when k
 // carries a fingerprint of the failure, with that fingerprint under the
 // current rule (a key of another FPV never matches). It is the corrective
-// mode's trigger (section 4.4): the first failure matching the key. The
-// fingerprint is taken with no baseline, the first-run rule, which is all a
-// single call at a hook has.
+// mode's trigger (section 4.4): the first failure matching the key.
 func FailureMatch(k Key, s StepView) bool {
 	a := s.resulted()
 	if a == nil || !a.failed() || !actInScope(k, a) {
@@ -160,7 +163,7 @@ func FailureMatch(k Key, s StepView) bool {
 	if k.FP == "" {
 		return true
 	}
-	fp, _ := Fingerprint(a.sig, a.result, nil)
+	fp, _ := Fingerprint(a.result)
 	return k.FPV == FingerprintVersion && fp == k.FP
 }
 
@@ -238,9 +241,13 @@ func Kinds() []Kind {
 // whose key is k and which begins after the step trigger, and the step that
 // shows it (its first evidence). It is the recurrence of every kind in
 // section 4.4: the key holds the same V and FPV, so a key from another
-// version never recurs.
+// version never recurs, but for one with no fingerprint, which no version of
+// the rule made.
 func Recurred(k Key, steps []trace.Step, trigger int, o Options) (int, bool) {
 	for _, e := range Detect(steps, o) {
+		if k.FP == "" && e.Key.FP == "" {
+			e.Key.FPV = k.FPV
+		}
 		if e.Key != k || e.From <= trigger {
 			continue
 		}

@@ -101,6 +101,9 @@ type MineResult struct {
 	// Skipped counts records too long to read; Unmarked the transcripts
 	// whose mark was not kept (writeMarks).
 	Skipped, Unmarked int
+	// Rekeyed is true when the marks kept were of an earlier fingerprint rule,
+	// so every transcript given is read from its start.
+	Rekeyed bool
 	// Forgotten counts the transcripts whose mark did not fit marks.json, the
 	// oldest ones; LabelsCut the old label rows dropped to bring labels.ndjson
 	// back under its cap (boundLabels).
@@ -133,7 +136,14 @@ type marksFile struct {
 	Marks  []mark `json:"marks"`
 }
 
-const marksSchema = "rashomon.learn.marks/1"
+// The marks' schema moves with the fingerprint rule: a mark of an earlier
+// rule is not read, so its transcript is read again from its start and its
+// failures are kept under this rule's keys. Rows and lessons of the earlier
+// rule stay (rowCandidates, episode.Key.OldRule).
+const (
+	marksSchema       = "rashomon.learn.marks/2"
+	marksSchemaByRule = "rashomon.learn.marks/1"
+)
 
 // Mine reads what the sources hold past their marks, keeps the episodes found,
 // moves the marks, and adds to l, at proposed, each lesson the episodes kept
@@ -152,15 +162,13 @@ func Mine(l *Ledger, sources []MineSource, o MineOptions) (MineResult, error) {
 	if m.now == nil {
 		m.now = time.Now
 	}
-	if m.o.Pushback == nil {
-		m.o.Pushback = episode.DefaultPushback
-	}
 	m.began = m.now()
 	var err error
 	if m.res.LabelsCut, err = l.boundLabels(); err != nil {
 		return m.res, err
 	}
 	oldMarks, oldBytes := readMarks(filepath.Join(l.root, DirLearn, l.project, FileMarks))
+	m.res.Rekeyed = bytes.Contains(oldBytes, []byte(`"`+marksSchemaByRule+`"`))
 	if err := m.load(); err != nil {
 		return m.res, err
 	}
@@ -286,7 +294,7 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 		src.Read = m.o.Read
 	}
 	steps, pre := m.readTail(f, &cur, src.Read)
-	fit, err := m.keep(fileRows(src, steps, pre, episode.Options{Root: src.Root, Baseline: m.base, Pushback: m.o.Pushback}))
+	fit, err := m.keep(fileRows(src, steps, pre, withBaseline(DetectOptions(src.Root, m.o.Pushback), m.base)))
 	if err != nil {
 		return err
 	}
@@ -297,6 +305,23 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 		m.next = append(m.next, old)
 	}
 	return nil
+}
+
+// DetectOptions is how the detectors are run for a lesson's key, by the miner
+// that makes it and the labeller that looks for it again, so both give one
+// failure one key. root is the session's checkout as it spells it
+// (MineSource.Root); a nil pushback is episode.DefaultPushback.
+func DetectOptions(root string, pushback func(string) bool) episode.Options {
+	if pushback == nil {
+		pushback = episode.DefaultPushback
+	}
+	return episode.Options{Root: root, Pushback: pushback}
+}
+
+// withBaseline is o marking the lines passing runs print too.
+func withBaseline(o episode.Options, b episode.Baseline) episode.Options {
+	o.Baseline = b
+	return o
 }
 
 // fileRows is the rows of the episodes found in one transcript's new steps.
@@ -401,6 +426,9 @@ func (r MineResult) Write(w io.Writer) error {
 	bw := bufio.NewWriter(w)
 	fmt.Fprintf(bw, "%d transcripts: %d read, %d with nothing new, %d unreadable\n",
 		r.Files, r.Read, r.Unchanged, r.Unread)
+	if r.Rekeyed {
+		fmt.Fprintln(bw, "the rule that names a failure changed: transcripts are read from the start")
+	}
 	if r.Restarted > 0 {
 		fmt.Fprintf(bw, "%d were rewritten and read again from the start\n", r.Restarted)
 	}

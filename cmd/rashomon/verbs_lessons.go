@@ -33,6 +33,9 @@ type lessonRow struct {
 	SinceUnixMS    int64      `json:"since_unix_ms"`
 	ApprovedUnixMS int64      `json:"approved_unix_ms"`
 	learn.Tally
+	// oldKey is the text listing's line under a lesson of an older failure
+	// key (oldKeyLine); --json leaves it out.
+	oldKey string
 }
 
 // cmdLessons is `rashomon lessons [--json]`: this project's lessons under the
@@ -68,7 +71,7 @@ func cmdLessons(args []string, stdout io.Writer) error {
 		for _, ls := range l.Lessons() {
 			if ls.Tier == tier {
 				view.Lessons = append(view.Lessons, lessonRow{ID: ls.ID, Tier: ls.Tier, Text: ls.Text,
-					SinceUnixMS: ls.SinceUnixMS, ApprovedUnixMS: ls.ApprovedUnixMS, Tally: l.Tally(ls.ID)})
+					SinceUnixMS: ls.SinceUnixMS, ApprovedUnixMS: ls.ApprovedUnixMS, Tally: l.Tally(ls.ID), oldKey: oldKeyLine(ls)})
 			}
 		}
 	}
@@ -97,6 +100,7 @@ func (v lessonsView) text(quarantined time.Time) string {
 				fmt.Fprintf(&rows, "  %s since %s, %d fires: %s\n", ls.ID,
 					time.UnixMilli(ls.SinceUnixMS).UTC().Format(time.DateOnly), ls.Fires, ls.Text)
 				rows.WriteString(notSentLine(learn.Lesson{ID: ls.ID, Tier: ls.Tier, Text: ls.Text, ApprovedUnixMS: ls.ApprovedUnixMS}))
+				rows.WriteString(ls.oldKey)
 			}
 		}
 		if rows.Len() == 0 {

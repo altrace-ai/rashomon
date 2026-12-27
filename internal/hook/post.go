@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/altrace-ai/rashomon/internal/failtext"
 	"github.com/altrace-ai/rashomon/internal/fault"
 	"github.com/altrace-ai/rashomon/internal/gateout"
 	"github.com/altrace-ai/rashomon/internal/hookio"
@@ -58,7 +59,7 @@ type PostPayload struct {
 	// panic-barrier discipline to drift apart.
 	HookEventName string
 
-	// Error is the head of the failure message, at most errorHeadBytes, and
+	// Error is the failure message, or both its ends (failtext.Window), and
 	// it is the ONE field on this path that comes close to content. It is
 	// read and never stored: only a parsed integer exit code survives this
 	// function.
@@ -89,10 +90,27 @@ type PostPayload struct {
 	PermissionMode string
 }
 
-// errorHeadBytes is how much of a failure message is unescaped. The exit
-// code is on its first line and nothing here reads past the head, so a long
-// message never becomes a long string (RES-6).
-const errorHeadBytes = 8 << 10
+// errorHeadBytes is how much of a failure message is unescaped, so a long
+// message never becomes a long string (RES-6). The exit code is on its first
+// line. A longer message keeps both its ends (failtext.Join), the same
+// bytes a learned lesson's key is taken from in a transcript.
+const errorHeadBytes = failtext.Bytes
+
+// failureText is the window of a failure message (failtext.Window) without
+// ever decoding more of it than the window holds. A message within the window
+// costs its string alone; a longer one also the buffer its far end is read
+// through.
+func failureText(raw []byte, s jsonscan.Span) (string, error) {
+	head, long, err := jsonscan.Head(raw, s, errorHeadBytes, make([]byte, 0, errorHeadBytes))
+	if err != nil || !long {
+		return string(head), err
+	}
+	tail, _, err := jsonscan.Tail(raw, s, failtext.Part, make([]byte, failtext.Part))
+	if err != nil {
+		return "", err
+	}
+	return failtext.Join(head, tail), nil
+}
 
 // from fills pl from an intake. A field of the wrong type fails the whole
 // payload before any field is used, as the struct decode did.
@@ -113,11 +131,10 @@ func (pl *PostPayload) from(in *hookio.Payload) error {
 	switch s := in.Spans[hookio.Error]; s.Kind {
 	case jsonscan.Absent, jsonscan.Null:
 	case jsonscan.String:
-		head, _, herr := jsonscan.Head(in.Raw, s, errorHeadBytes, make([]byte, 0, errorHeadBytes))
-		if herr != nil {
-			return herr
+		var err error
+		if pl.Error, err = failureText(in.Raw, s); err != nil {
+			return err
 		}
-		pl.Error = string(head)
 	default:
 		return hookio.ErrType
 	}
@@ -209,10 +226,10 @@ type Post struct {
 	// event's command was still running in the background.
 	exitCode     *int
 	backgrounded bool
-	// errHead and interrupted are a failure event's error text, its first
-	// errorHeadBytes, and whether the person stopped the call: what a learned
-	// lesson's trigger reads of how a call failed (Call). Both are held in
-	// memory for the invocation and written nowhere.
+	// errHead and interrupted are a failure event's error text, the window of
+	// it failureText holds, and whether the person stopped the call: what a
+	// learned lesson's trigger reads of how a call failed (Call). Both are
+	// held in memory for the invocation and written nowhere.
 	errHead     string
 	interrupted bool
 }

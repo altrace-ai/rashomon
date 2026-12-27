@@ -243,7 +243,7 @@ func claudeSessionOf(root, path string) (string, error) {
 		if baseline.KeyOf(baseline.Resolve(cwd)) != root {
 			return "", nil
 		}
-		return xray.Spelled(cwd, root), nil
+		return checkoutOf(cwd), nil
 	}
 	info, err := f.Stat()
 	if err != nil {
@@ -256,6 +256,11 @@ func claudeSessionOf(root, path string) (string, error) {
 		return "", nil
 	}
 	return root, nil
+}
+
+// checkoutOf is the checkout cwd is in, spelled as cwd spells it.
+func checkoutOf(cwd string) string {
+	return xray.Spelled(cwd, baseline.KeyOf(baseline.Resolve(cwd)))
 }
 
 // untilReader is r up to the read after done is true, so a reader with no way to

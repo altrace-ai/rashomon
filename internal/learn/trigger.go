@@ -128,11 +128,13 @@ const MaxProbation = 5
 // row, then at most MaxProbation of the probation rows. The offline fit's
 // expected effect would rank them (section 6.1) and is not in this build,
 // so the order is a stable one: the first approved, ties by id, so the same
-// lessons stay on probation until one moves tier.
+// lessons stay on probation until one moves tier. A lesson whose key an
+// earlier rule made is on no trial (Silent): no session could move its tier,
+// so it would hold its place for good.
 func OnTrial(a Active) []Lesson {
 	var proven, probation []Lesson
 	for _, ls := range a.Lessons {
-		if ls.ApprovedUnixMS == 0 || ls.Key == nil {
+		if ls.ApprovedUnixMS == 0 || ls.Key == nil || ls.Silent() {
 			continue
 		}
 		switch ls.Tier {
@@ -146,6 +148,14 @@ func OnTrial(a Active) []Lesson {
 		return cmp.Or(cmp.Compare(x.ApprovedUnixMS, y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))
 	})
 	return append(proven, probation[:min(len(probation), MaxProbation)]...)
+}
+
+// Silent is whether ls is never given because its key names a failure by an
+// earlier rule (episode.Key.OldRule): a corrective lesson, which waits for
+// that failure, and a preventive one not yet proven, whose effect no session
+// can show. A proven preventive one fires on its act, as before.
+func (ls Lesson) Silent() bool {
+	return ls.Key != nil && ls.Key.OldRule() && (ls.Mode == ModeCorrective || ls.Tier != TierProven)
 }
 
 // epochMark separates a lesson's id from the compaction it was given after,
