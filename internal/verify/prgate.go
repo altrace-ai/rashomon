@@ -52,6 +52,7 @@ type openCheck struct {
 	gate    slot.Gate
 	program slot.Program
 	script  string
+	call    string // a script's failed call
 }
 
 // AtBoundary is the one note before b: the check the record holds open that
@@ -106,18 +107,33 @@ func boundaryKey(kind steer.Kind, c openCheck) string {
 // owed a run: a required one with no pass after the last edit, and, where the
 // pull request claims a pass, any other gate that had one and lost it.
 func openGates(gates []GateState, claims bool) (failed, owed []openCheck) {
+	failed = failedGates(gates)
 	for i := range gates {
 		g := &gates[i]
-		name := boundaryGate(g)
-		switch {
-		case (g.State == Red || g.State == Stale) && g.LastRun != nil && g.LastRun.Outcome == store.ExecFailed:
-			failed = append(failed, openCheck{seq: g.LastRun.Seq, gate: name})
-		case (g.State == Stale || g.State == Absent) && !owesNothing(g) && (g.Required || claims && g.LastGreen != nil):
-			owed = append(owed, openCheck{gate: name})
+		if !lastRunFailed(g) && (g.State == Stale || g.State == Absent) && !owesNothing(g) && (g.Required || claims && g.LastGreen != nil) {
+			owed = append(owed, openCheck{gate: boundaryGate(g)})
+		}
+	}
+	return failed, owed
+}
+
+// lastRunFailed reports a gate whose last run failed, edited since or not.
+func lastRunFailed(g *GateState) bool {
+	return (g.State == Red || g.State == Stale) && g.LastRun != nil && g.LastRun.Outcome == store.ExecFailed
+}
+
+// failedGates is the gates whose last run failed, the latest call first. A
+// gate's word is asked for a failed gate alone (boundaryGate checks it
+// against the slot's rules), so where none failed nothing is asked.
+func failedGates(gates []GateState) []openCheck {
+	var failed []openCheck
+	for i := range gates {
+		if g := &gates[i]; lastRunFailed(g) {
+			failed = append(failed, openCheck{seq: g.LastRun.Seq, gate: boundaryGate(g)})
 		}
 	}
 	latestFirst(failed)
-	return failed, owed
+	return failed
 }
 
 func latestFirst(open []openCheck) {
@@ -155,7 +171,7 @@ func openScripts(runs []checkRun, script func(program, digest string) string) []
 		if name == "" && !c.d.Launch {
 			continue
 		}
-		out = append(out, openCheck{seq: c.d.Seq, exit: *c.x.ExitCode, program: slot.Program(*c.d.Shape.Program), script: name})
+		out = append(out, openCheck{seq: c.d.Seq, exit: *c.x.ExitCode, program: slot.Program(*c.d.Shape.Program), script: name, call: c.d.ToolUseID})
 	}
 	return out
 }
