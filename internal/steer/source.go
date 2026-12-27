@@ -84,6 +84,21 @@ const (
 	KindFactRule   Kind = "fact-rule"
 )
 
+// The declared-fact classes about a check's printed lines and its later
+// failures. Each holds a '.', which no spec rule id does, so no rule's own
+// kind can be one of them.
+const (
+	// KindNearCopy is a line an edit wrote that is a shortened copy of a
+	// line a failing check printed. It fills no window (budget.go): it never
+	// takes the place of a note given at a failure or a handoff.
+	KindNearCopy Kind = "near.copy"
+	// KindCILoop is a CI check read as failing again after a push.
+	KindCILoop Kind = "ci.loop"
+	// KindFailedAgain is a check's third, fifth or ninth failure with no
+	// pass between, delivered whatever the window holds (repeatedFailure).
+	KindFailedAgain Kind = "failed.again"
+)
+
 // GraphKinds is the closed list, a fresh slice each call.
 func GraphKinds() []Kind {
 	return []Kind{KindUnit, KindReuse, KindConsumer, KindDecision, KindLesson, KindConflict, KindObligation, KindBoundary, KindDrift, KindFlow}

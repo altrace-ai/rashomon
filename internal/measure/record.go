@@ -151,7 +151,7 @@ func (s *Side) notes(lines []line) error {
 		l := &lines[i]
 		given := l.Delivery != nil && *l.Delivery == steer.DeliveryDelivered
 		withheld := l.SuppressedBy != nil && *l.SuppressedBy == steer.SuppressedByArmOff && l.Level == steer.LevelNudge.String()
-		if (given || withheld) && l.Pattern != string(pattern.ContinuityBriefing) {
+		if (given || withheld) && l.Pattern != string(pattern.ContinuityBriefing) && l.Kind != string(steer.KindNearCopy) {
 			prompt := ""
 			if l.PromptID != nil {
 				prompt = *l.PromptID
@@ -161,6 +161,11 @@ func (s *Side) notes(lines []line) error {
 				if a > l.AfterSeq-steer.NoteWindowSeqs {
 					n++
 				}
+			}
+			// A third failure's note is given whatever the window holds
+			// (steer.KindFailedAgain).
+			if l.Kind == string(steer.KindFailedAgain) {
+				n = 0
 			}
 			if n >= steer.NotesPerWindow {
 				return fmt.Errorf("session %s gives or withholds a note at after_seq %d on prompt %q with %d of its notes in the window of %d seqs before it, over the router's cap of %d",

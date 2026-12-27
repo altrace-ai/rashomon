@@ -105,6 +105,15 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			} else {
 				err = putJSON(put, s.Name, string(v))
 			}
+		case slot.Calls:
+			err = putJSON(put, s.Name, []int(v))
+		case slot.PushAt:
+			err = put(s.Name, json.RawMessage(strconv.Itoa(int(v.Call))))
+		case slot.Shortened:
+			// A record's form holds no path, so it holds the empty sentence.
+			if !v.Empty() {
+				err = fmt.Errorf("%w: %q holds a file's path", errSlot, s.Name)
+			}
 		case slot.GraphLine:
 			err = putJSON(put, s.Name, graphLineForm(v))
 		default:

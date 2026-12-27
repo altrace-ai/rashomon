@@ -9,6 +9,7 @@ package render
 // Law 10's 500 code lines.
 
 import (
+	"maps"
 	"reflect"
 
 	"github.com/altrace-ai/rashomon/internal/steer/pattern"
@@ -22,41 +23,48 @@ type FailedLoopBinding struct {
 	First  slot.Count    `slot:"first"`
 	Paths  slot.PathList `slot:"paths"`
 	Last   slot.Count    `slot:"last"`
+	// Near is set where an edited file holds a shortened copy of a printed
+	// line. A record form leaves it empty.
+	Near slot.Shortened `slot:"near"`
 }
 
 // FailedLoopCountBinding is FailedLoopBinding where no edited path is on
 // record: the edits are counted.
 type FailedLoopCountBinding struct {
-	Script slot.Path  `slot:"script"`
-	First  slot.Count `slot:"first"`
-	Edits  slot.Count `slot:"count"`
-	Last   slot.Count `slot:"last"`
+	Script slot.Path      `slot:"script"`
+	First  slot.Count     `slot:"first"`
+	Edits  slot.Count     `slot:"count"`
+	Last   slot.Count     `slot:"last"`
+	Near   slot.Shortened `slot:"near"`
 }
 
 // FailedLoopProgramBinding is FailedLoopBinding for a check whose file the
 // call does not show: its program names it.
 type FailedLoopProgramBinding struct {
-	Program slot.Program  `slot:"program"`
-	First   slot.Count    `slot:"first"`
-	Paths   slot.PathList `slot:"paths"`
-	Last    slot.Count    `slot:"last"`
+	Program slot.Program   `slot:"program"`
+	First   slot.Count     `slot:"first"`
+	Paths   slot.PathList  `slot:"paths"`
+	Last    slot.Count     `slot:"last"`
+	Near    slot.Shortened `slot:"near"`
 }
 
 // FailedLoopProgramCountBinding names the program and counts the edits: the
 // record form of the three rows above.
 type FailedLoopProgramCountBinding struct {
-	Program slot.Program `slot:"program"`
-	First   slot.Count   `slot:"first"`
-	Edits   slot.Count   `slot:"count"`
-	Last    slot.Count   `slot:"last"`
+	Program slot.Program   `slot:"program"`
+	First   slot.Count     `slot:"first"`
+	Edits   slot.Count     `slot:"count"`
+	Last    slot.Count     `slot:"last"`
+	Near    slot.Shortened `slot:"near"`
 }
 
 // FailedLoopUnnamedBinding is the loop with neither a file nor a program the
 // slots take.
 type FailedLoopUnnamedBinding struct {
-	First slot.Count `slot:"first"`
-	Edits slot.Count `slot:"count"`
-	Last  slot.Count `slot:"last"`
+	First slot.Count     `slot:"first"`
+	Edits slot.Count     `slot:"count"`
+	Last  slot.Count     `slot:"last"`
+	Near  slot.Shortened `slot:"near"`
 }
 
 // BoundaryScriptBinding is a push or a pull request with a project script
@@ -123,14 +131,16 @@ type FactUntrustedBinding struct {
 }
 
 const (
-	loopEnd     = "; file edits since: {count}; the same check failed again at call {last}. No passing run of it is recorded between them."
-	loopPaths   = "; edited since: {paths}; the same check failed again at call {last}. No passing run of it is recorded between them."
+	loopEnd     = "; file edits since: {count}; the same check failed again at call {last}. No passing run of it is recorded between them.{near}"
+	loopPaths   = "; edited since: {paths}; the same check failed again at call {last}. No passing run of it is recorded between them.{near}"
 	boundaryEnd = " Checks in that state on record: {open}."
 )
 
-// templatesChecks is the rows about a project's own checks.
+// templatesChecks is the rows about a project's own checks, those about its
+// CI checks and printed lines (templatesTrail) with them.
 func templatesChecks() map[templateKey]template {
-	return map[templateKey]template{
+	rows := templatesTrail()
+	maps.Copy(rows, map[templateKey]template{
 		{pattern.DeclaredFact, reflect.TypeOf(FailedLoopBinding{})}: {
 			id:     "failed-loop/v1",
 			format: "rashomon record: {script} failed at call {first}" + loopPaths,
@@ -187,5 +197,6 @@ func templatesChecks() map[templateKey]template {
 			id:     "declared-fact-untrusted/v1",
 			format: "rashomon record: this call met spec rule {rule}; nobody has trusted that spec, so its text is left out.",
 		},
-	}
+	})
+	return rows
 }

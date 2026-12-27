@@ -92,7 +92,9 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"KnowledgeID": slot.KnowledgeID("les:INC-212"),
 		"Revision":    slot.Revision("C1+ov16"),
 		// By name: by its path it is refused (TestSelf_ALineHoldsNoPath).
-		"Self": slot.SelfName,
+		"Self":   slot.SelfName,
+		"Calls":  slot.Calls{7, 16},
+		"PushAt": slot.PushAt{Call: 22},
 		"GraphLine": slot.NewTableLine(slot.TableFact{Table: "public.sessions", Writers: []slot.Ident{"purge.run"},
 			Lessons: []slot.KnowledgeID{"les:INC-212"}}),
 	}
@@ -113,6 +115,8 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"KnowledgeID": `"les:INC-212"`,
 		"Revision":    `"C1+ov16"`,
 		"Self":        `"rashomon"`,
+		"Calls":       `[7,16]`,
+		"PushAt":      `22`,
 		"GraphLine": `{"calls":[],"clause":"","consumers":[],"counts":{"calls":0,"consts":0,"consumers":0,"imports":0,"lessons":0,"names":0,"readers":0,"reads":0,"records":0,"writers":0,"writes":0},` +
 			`"digest":"","id":"","imports":[],"kind":"table","lessons":["les:INC-212"],"names":[],"path":"","readers":[],"reads":[],"records":[],"role":"","source":"","source_digest":"","table":"public.sessions","writers":["purge.run"],"writes":[]}`,
 	}
@@ -122,6 +126,12 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		// The caller note's names. Its record form binds the two counts
 		// alone (BlastCallersRecordBinding), so no steer line holds them.
 		"IdentList": slot.NewIdentList([]slot.Ident{"purge.run"}, 2),
+		// A CI check's name, which no store file holds: a note that shows
+		// one records its unnamed form.
+		"CheckName": slot.CheckName("api-compat"),
+		// A file's path beside a printed line's lengths. A record form holds
+		// the empty sentence, which writes no key.
+		"Shortened": slot.NewShortened("api/approved.txt", 46, 103, true),
 	}
 	for _, name := range slotTypes(t) {
 		v, sampled := samples[name]

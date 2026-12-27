@@ -533,6 +533,14 @@ func handoffBoundary(f Finding) bool {
 	return f.Pattern == pattern.SubtaskGate && (f.Kind == "pr" || f.Kind == "push")
 }
 
+// repeatedFailure reports the note of a check's third or later failure with
+// no pass between: the runs are spent as surely as a handoff is made, so the
+// notes given earlier in the window do not starve it either. Once per key and
+// one note per call still hold.
+func repeatedFailure(f Finding) bool {
+	return f.Pattern == pattern.DeclaredFact && f.Kind == KindFailedAgain
+}
+
 func charge(plans []plan, have counts) (note, flag int) {
 	note, flag = -1, -1
 	for i := range plans {
@@ -550,6 +558,8 @@ func charge(plans []plan, have counts) (note, flag int) {
 		case note >= 0:
 			p.state, p.by, p.decide = LineStateSuperseded, reason(SuppressedByBudgetBatch), false
 		case handoffBoundary(p.f):
+			p.state, p.decide, note = LineStateDelivered, false, i
+		case repeatedFailure(p.f):
 			p.state, p.decide, note = LineStateDelivered, false, i
 		case n+reserve >= maxNotes:
 			p.suppress(SuppressedByBudgetWindow)

@@ -1,0 +1,146 @@
+package slot
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// The slots of the notes about a check that keeps failing: a CI check's name,
+// the calls it failed at, the push between two of its runs, and a line of a
+// file that is a shortened copy of one it printed.
+
+// CheckName is a CI check's name as `gh pr checks` prints it, a matrix's
+// commas with it. A repository names it, so it renders inside a quote, holds
+// none of the words a note never says nor any an approved text refuses, and
+// passes the deny list, with the entropy test run over each of its words.
+type CheckName string
+
+var checkNameRE = &lazyRegexp{pattern: `^[A-Za-z0-9 ._/():,+@#&-]{1,80}$`}
+
+// checkNameBanned are the words a note never says outside a quote (tech
+// 4.2.7), refused in a name too.
+var checkNameBanned = []string{
+	"must", "should", "please", "need", "verify", "verified",
+	"compliant", "catch", "caught", "lie", "cheat", "deleted",
+}
+
+func (c CheckName) Validate() error {
+	s := string(c)
+	if err := charset("check name", s, checkNameRE); err != nil {
+		return err
+	}
+	if err := denied("check name", s); err != nil {
+		return err
+	}
+	for _, words := range [...][]string{checkNameBanned, approvedBanned} {
+		if w, ok := firstWordOf(s, words); ok {
+			return fmt.Errorf("slot: check name holds the refused word %q", w)
+		}
+	}
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" /():,+@#&", r) }) {
+		if highEntropy(w) {
+			return fmt.Errorf("%w: check name fails the entropy test", ErrSecretShaped)
+		}
+	}
+	return nil
+}
+
+func (c CheckName) Text() string         { return quoted(string(c)) }
+func (c CheckName) bind() (Value, error) { return checked(c, c.Validate()) }
+
+// maxCalls bounds the calls one note lists.
+const maxCalls = 16
+
+// Calls is the call numbers a note lists, "7, 16 and 25".
+type Calls []int
+
+func (c Calls) Validate() error {
+	if len(c) == 0 || len(c) > maxCalls {
+		return fmt.Errorf("slot: calls hold %d numbers, want 1..%d", len(c), maxCalls)
+	}
+	for _, n := range c {
+		if err := inRange("call", n, 0, maxCount); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c Calls) Text() string {
+	var b strings.Builder
+	for i, n := range c {
+		switch {
+		case i == 0:
+		case i == len(c)-1:
+			b.WriteString(" and ")
+		default:
+			b.WriteString(", ")
+		}
+		b.WriteString(strconv.Itoa(n))
+	}
+	return b.String()
+}
+
+func (c Calls) bind() (Value, error) { return checked(c, c.Validate()) }
+
+// PushAt is where the push between two CI runs was made: at a call of its
+// own, or, where Same is set, in the line that read the rows.
+type PushAt struct {
+	Call Count
+	Same bool
+}
+
+func (p PushAt) Validate() error { return p.Call.Validate() }
+
+func (p PushAt) Text() string {
+	if p.Same {
+		return "a push in the same call"
+	}
+	return "a push at call " + p.Call.Text()
+}
+
+func (p PushAt) bind() (Value, error) { return checked(p, p.Validate()) }
+
+// Shortened is the sentence that a file holds a line which is part, and not
+// the whole, of a line a check printed: its path and the two lengths, never
+// either line. The zero value is no sentence, and renders nothing.
+type Shortened struct {
+	path        Path
+	kept, whole int
+	head        bool
+}
+
+// NewShortened is the sentence for path: a line of kept characters, the first
+// of a printed line of whole characters where head is set, else a run inside
+// it.
+func NewShortened(path Path, kept, whole int, head bool) Shortened {
+	return Shortened{path: path, kept: kept, whole: whole, head: head}
+}
+
+// Empty reports the zero value.
+func (s Shortened) Empty() bool { return s == Shortened{} }
+
+func (s Shortened) Validate() error {
+	if s.Empty() {
+		return nil
+	}
+	if s.kept <= 0 || s.kept >= s.whole || s.whole > maxCount {
+		return errors.New("slot: a shortened copy's lengths do not hold")
+	}
+	return s.path.Validate()
+}
+
+func (s Shortened) Text() string {
+	if s.Empty() {
+		return ""
+	}
+	part := "is the first " + strconv.Itoa(s.kept) + " characters of a " + strconv.Itoa(s.whole) + "-character line"
+	if !s.head {
+		part = "is " + strconv.Itoa(s.kept) + " of the " + strconv.Itoa(s.whole) + " characters of a line"
+	}
+	return " " + s.path.Text() + " holds a line that " + part + " it printed."
+}
+
+func (s Shortened) bind() (Value, error) { return checked(s, s.Validate()) }

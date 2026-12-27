@@ -294,7 +294,10 @@ func (s *budgetScan) line(b []byte) {
 		k := findingKey{s.text(b, s.out[bkPattern]), s.text(b, s.out[bkKind]), s.text(b, s.out[bkKey])}
 		if k.pattern != string(pattern.ContinuityBriefing) {
 			s.c.notes++
-			s.c.keep(seqOf(b, s.out[bkAfterSeq]), k.pattern)
+			// A near-copy note fills no window (KindNearCopy).
+			if k.kind != string(KindNearCopy) {
+				s.c.keep(seqOf(b, s.out[bkAfterSeq]), k.pattern)
+			}
 		}
 		if s.c.keys == nil {
 			s.c.keys = make(map[findingKey]bool, 3)
