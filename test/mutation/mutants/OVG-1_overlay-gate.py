@@ -7,7 +7,7 @@
 # one of those undone. Not anchored: indexAt's EINTR retry, which no test
 # can provoke on demand, and indexstat_other.go, which the sweep's host does
 # not build.
-L = "internal/hook/landededit.go"
+L = "internal/hook/landedmutation.go"
 O = "internal/hook/overlaywrite.go"
 m("OVG-1 the unit-brief read evaluates its own gate", L,
   "\tg := p.gate\n",

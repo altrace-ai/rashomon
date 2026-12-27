@@ -278,10 +278,10 @@ func (h *Handler) capture(payload *hookio.Payload) error {
 	// and, for a green run whose tree moved before it, by the check by file
 	// state's vouch (verify's vouchOf), which a wrapper's call with no word
 	// never earns: so a wrapper's line with no after_run walks too. At record
-	// scope v5 only, as the post's table is (TREEGATE1).
-	if scope == store.RecordScopeV5 && (decl.Shape.RunnerDigest != nil ||
-		shape.WrapperRun(p.ToolName, decl.Shape.HookLaunch(), decl.Shape.RunnerDigest, decl.Shape.StatusMasked, decl.Shape.VerbClass)) {
-		takePreTable(h.st, h.sessionID, p.ToolUseID, p.CWD, h.now)
+	// scope v5 only, as the post's table is (TREEGATE1). For any other call
+	// that may write, the rows its landed mutations are read against (C1).
+	if scope == store.RecordScopeV5 {
+		h.takeBefore(&p, &decl.Shape, declared, written, complete)
 	}
 
 	fault.Inject(fault.PointHookAfterDeclaration)

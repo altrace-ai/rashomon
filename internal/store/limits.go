@@ -223,6 +223,9 @@ func CapExecution(x *Execution) bool {
 	if x.EditMarks != nil && !editMarksFit(x.EditMarks) {
 		x.EditMarks, x.EditMarksWithheld = nil, w.oversize()
 	}
+	if capLanded(x) {
+		w.withheld = true
+	}
 	return w.withheld
 }
 
@@ -299,6 +302,9 @@ func (x Execution) degraded() (any, bool) {
 		x.HeadAfter = &head
 	}
 	x.HarnessToolName = w.drop(x.HarnessToolName, nil)
+	if dropLanded(&x) {
+		w.withheld = true
+	}
 	return x, w.withheld
 }
 

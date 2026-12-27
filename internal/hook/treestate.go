@@ -64,6 +64,25 @@ func TreeWalk(key []byte, cwd string, now func() time.Time, budget time.Duration
 	return w, root, ok
 }
 
+// mutationWalkBudget is the most one walk for a call's landed mutations
+// takes, one before the call and one after it, and the most the decision of
+// which of the changed files git ignores takes after that; past it the call's
+// writes are not named.
+const mutationWalkBudget = 40 * time.Millisecond
+
+// TreeWalkNoAside is TreeWalk with no file set aside, so no ignore file and
+// no index is read and the whole budget is the listing's: the walk a call's
+// landed mutations are diffed over (landTreeDiff), which asks git's rules of
+// the difference alone.
+func TreeWalkNoAside(key []byte, cwd string, now func() time.Time, budget time.Duration) (treestate.Walked, string, bool) {
+	root := baseline.Key(cwd)
+	if root == "" || !walkable(root) {
+		return treestate.Walked{}, "", false
+	}
+	w, ok := treestate.Walk(root, key, TreeFilter(), now().Add(budget), now)
+	return w, root, ok
+}
+
 // walkable reports whether root may be walked: not a file system root, not
 // the user's home folder and not a folder above it, the rule purge refuses
 // a root by (baseline.WideRoot), with the home's links resolved as the
@@ -186,18 +205,28 @@ const wrapperFamily = "wrapper:"
 // skipped at one walk and read at the other, among the ways); nil where no
 // before-call digest of this root is readable, and where the digests are
 // equal but a folder was skipped: what the call did inside it is not seen,
-// so the shape alone reads the call's parts, as with no digest.
+// so the shape alone reads the call's parts, as with no digest. A call that
+// may also write files its line does not name has a row table in the
+// digest's place (takeBefore), and the rows are compared: the same word,
+// since the rows after's walk set aside are left out of it
+// (treestate.DecidingRowsEqual).
 func callState(st *store.Store, sessionID, pre string, h treestate.Header, after treestate.Walked) *string {
 	b, err := st.ReadTreeState(sessionID, pre, treestate.MaxEncoded)
 	if err != nil {
 		return nil
 	}
 	root, before, skipped, ok := treestate.DecodePre(b)
+	same := ok && before == after.StateDigest()
+	if !ok {
+		var rows treestate.Walked
+		root, rows, ok = treestate.DecodePreRows(b)
+		skipped, same = len(rows.Skipped), ok && treestate.DecidingRowsEqual(rows.Table, after)
+	}
 	if !ok || root != h.Root {
 		return nil
 	}
 	word := store.CallStateMoved
-	if before == after.StateDigest() {
+	if same {
 		if skipped > 0 || len(after.Skipped) > 0 {
 			return nil
 		}
@@ -223,8 +252,8 @@ func takePreTable(st *store.Store, sessionID, toolUseID, cwd string, now func() 
 	_ = st.WriteTreeState(sessionID, treestate.FileName(key, treestate.RolePre, toolUseID), treestate.EncodePre(treestate.RootKey(key, root), w))
 }
 
-// RemovePreTables removes the session's before-call digests at the turn's
-// end: each is its call's post's to remove, so one left is a call refused
+// RemovePreTables removes the session's before-call files, digests and row
+// tables both (treestate.IsPreTable), at the turn's end: each is its call's post's to remove, so one left is a call refused
 // or interrupted before its post came. The one exception is a background
 // subagent's call still running at the Stop: its digest goes too, and its
 // post then keeps no word for the call (callState nil), so the shape alone
@@ -232,7 +261,7 @@ func takePreTable(st *store.Store, sessionID, toolUseID, cwd string, now func() 
 func RemovePreTables(st *store.Store, sessionID string) {
 	for _, n := range st.TreeStateNames(sessionID) {
 		if b, err := st.ReadTreeState(sessionID, n, treestate.MaxEncoded); err == nil {
-			if _, _, _, ok := treestate.DecodePre(b); ok {
+			if treestate.IsPreTable(b) {
 				st.RemoveTreeState(sessionID, n)
 			}
 		}

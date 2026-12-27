@@ -10,7 +10,7 @@ import (
 // names list in the technical spec. A kind added without a version, or a
 // version moved, is a contract change and shows up here.
 var frozenKindVersions = map[string]int{
-	"declaration": 12, "execution": 12, "terminal": 12,
+	"declaration": 13, "execution": 13, "terminal": 13,
 	"coverage": 3, "gap": 3,
 	"session": 5, "prompt": 5, "turn_end": 5, "turn_cost": 5, "human": 5, "subagent": 5,
 	"batch": 5, "task": 5, "compact": 5, "instructions": 5, "model": 5,
@@ -28,6 +28,9 @@ var frozenKindVersions = map[string]int{
 	"unitbrief_miss": 5,
 	// The sixth, and the third non-critical (card m2-seam1 D4).
 	"conflict_check": 5,
+	// The seventh (C5): registered here, its record and writer land with
+	// store/directive_record.go.
+	"directive": 5,
 }
 
 func TestKindVersionsAreTheFrozenTable(t *testing.T) {
@@ -75,6 +78,7 @@ func TestAcceptsKindFollowsTheAcceptanceTable(t *testing.T) {
 		{"plan_check", 5, true}, {"plan_check", 4, false}, {"plan_check", 6, false},
 		{"unitbrief_miss", 5, true}, {"unitbrief_miss", 4, false}, {"unitbrief_miss", 6, false},
 		{"conflict_check", 5, true}, {"conflict_check", 4, false}, {"conflict_check", 6, false},
+		{"directive", 5, true}, {"directive", 4, false}, {"directive", 6, false},
 		{"steer", 1, false}, {"nothing", 5, false},
 	}
 	for _, c := range cases {
@@ -99,7 +103,7 @@ func TestREC1_WriterStampsTheCallKindsAtEleven(t *testing.T) {
 	if FlushFailedSchemaVersion != 5 {
 		t.Errorf("FlushFailedSchemaVersion = %d; REC-34's flush_failed marker is written at 5", FlushFailedSchemaVersion)
 	}
-	if CallSchemaVersion != 12 || EventSchemaVersion != 5 || SessionSchemaVersion != 3 {
+	if CallSchemaVersion != 13 || EventSchemaVersion != 5 || SessionSchemaVersion != 3 {
 		t.Errorf("version constants moved: call %d event %d session %d", CallSchemaVersion, EventSchemaVersion, SessionSchemaVersion)
 	}
 }

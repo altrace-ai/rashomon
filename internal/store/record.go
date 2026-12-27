@@ -571,6 +571,17 @@ type Execution struct {
 	// which runner and build lists decided StatusMasked. See Declaration's.
 	RulesVersion int `json:"rules_version"`
 
+	// Landed is every file the call created, modified or deleted, as the
+	// post established it (C1, v13; landed.go), cut at MaxLandedWrites and
+	// MaxLandedPathBytes. LandedComplete is false where the post could not
+	// see every mutation or the list was cut, and LandedDeleted counts the
+	// call's deletes. Null where the post looked at none; kept at record
+	// scope v5 only, nulled below it with no withheld key (GateExecution,
+	// Ruling 5). Outside ExecutionV5, whose key list is frozen.
+	Landed         []LandedWrite `json:"landed"`
+	LandedComplete *bool         `json:"landed_complete"`
+	LandedDeleted  *int          `json:"landed_deleted"`
+
 	// ExecutionV5 is the execution's v5 keys (record_v5.go).
 	ExecutionV5
 }
