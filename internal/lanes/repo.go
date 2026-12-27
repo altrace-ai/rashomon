@@ -219,3 +219,17 @@ func head(root string) (branch, detached *string) {
 	}
 	return nil, nil
 }
+
+// At is the work tree of the repository an absolute path is in and its path
+// there, for a path a person names; false for one outside it.
+type At func(path string) (worktree, rel string, ok bool)
+
+// Locator is the At of the repository dir is in, and dir's work tree root;
+// false where dir is in no git repository.
+func Locator(dir string) (At, string, bool) {
+	repo, root, ok := openRepo(dir)
+	if !ok {
+		return nil, "", false
+	}
+	return repo.file, root, true
+}

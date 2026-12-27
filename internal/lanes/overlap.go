@@ -3,7 +3,6 @@ package lanes
 import (
 	"cmp"
 	"slices"
-	"strconv"
 )
 
 // Where two sessions wrote one file.
@@ -31,23 +30,44 @@ type Touch struct {
 
 // Overlaps is every file two or more of the lanes wrote, by path.
 func Overlaps(ls []Lane) []Overlap {
+	out := []Overlap{}
+	for path, w := range byFile(ls) {
+		// One session's writes of it in two work trees set it against no other.
+		if !slices.ContainsFunc(w, func(t Touch) bool { return t.Session != w[0].Session }) {
+			continue
+		}
+		out = append(out, Overlap{Path: path, Where: where(w), Writes: w})
+	}
+	slices.SortFunc(out, func(a, b Overlap) int { return cmp.Compare(a.Path, b.Path) })
+	return out
+}
+
+// FileSessions is each written file's sessions, by path, each once, the one
+// that wrote it last first.
+func FileSessions(ls []Lane) map[string][]string {
+	out := map[string][]string{}
+	for path, writes := range byFile(ls) {
+		for _, t := range writes {
+			if !slices.Contains(out[path], t.Session) {
+				out[path] = append(out[path], t.Session)
+			}
+		}
+	}
+	return out
+}
+
+// byFile is the lanes' writes of each path, latest first.
+func byFile(ls []Lane) map[string][]Touch {
 	writes := map[string][]Touch{}
 	for _, l := range ls {
 		for _, f := range l.Files {
 			writes[f.Path] = append(writes[f.Path], Touch{l.Session, f.Worktree, f.LastMS})
 		}
 	}
-	out := []Overlap{}
-	for path, w := range writes {
-		// One session's writes of it in two work trees set it against no other.
-		if !slices.ContainsFunc(w, func(t Touch) bool { return t.Session != w[0].Session }) {
-			continue
-		}
+	for _, w := range writes {
 		slices.SortStableFunc(w, func(a, b Touch) int { return cmp.Compare(b.LastMS, a.LastMS) })
-		out = append(out, Overlap{Path: path, Where: where(w), Writes: w})
 	}
-	slices.SortFunc(out, func(a, b Overlap) int { return cmp.Compare(a.Path, b.Path) })
-	return out
+	return writes
 }
 
 // where is SameCheckout where any two of the writes were in one work tree: a
@@ -100,12 +120,4 @@ func (v View) Holes() []Hole {
 		}
 	}
 	return out
-}
-
-// count is n and noun, with an s for any n but 1.
-func count(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return strconv.Itoa(n) + " " + noun + "s"
 }

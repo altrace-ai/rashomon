@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -261,6 +262,7 @@ func TestLAN1b_OverlapsSayWhereAndWhen(t *testing.T) {
 	wantIn(t, out, "overlapping files: 2\n  across.txt\n    another worktree: aaaaaaaa 2 min ago, bbbbbbbb 9 min ago\n",
 		"  same.txt\n    same checkout: aaaaaaaa 2 min ago, bbbbbbbb 9 min ago\n", "      in "+clipName(wt, 40)[:10])
 	_, overlaps, _ := strings.Cut(out, "overlapping files")
+	overlaps, _, _ = strings.Cut(overlaps, "dependents")
 	wantNot(t, overlaps, "mine.txt", "not known")
 }
 
@@ -274,15 +276,16 @@ func TestLAN1c_RecordScopeWithoutPathsIsNotKnown(t *testing.T) {
 
 	out := lanesOut(t, r.repo)
 	wantIn(t, out, "files written: not known at this record scope", "overlapping files: not known\n",
-		"not known: session aaaaaaaa: paths not known at this record scope")
+		"not known: session aaaaaaaa: paths not known at this record scope", "dependents (depth 1): not known")
 	wantNot(t, out, "none", "no overlap")
 
 	var doc lanesDoc
 	if err := json.Unmarshal([]byte(lanesOut(t, "--json", r.repo)), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.OverlapsComplete || doc.Lanes[0].ScopeHidden != 1 {
-		t.Errorf("json: overlaps_complete %v, hidden %d", doc.OverlapsComplete, doc.Lanes[0].ScopeHidden)
+	if doc.OverlapsComplete || doc.DependentsComplete || doc.Lanes[0].ScopeHidden != 1 {
+		t.Errorf("json: overlaps_complete %v, dependents_complete %v, hidden %d",
+			doc.OverlapsComplete, doc.DependentsComplete, doc.Lanes[0].ScopeHidden)
 	}
 }
 
@@ -343,7 +346,7 @@ func TestLAN1d_GapsAreNeverNone(t *testing.T) {
 // TestLAN1e_JSONSchemaLanes1 documents lanes/1: every key of each object, and
 // no other. A list whose _complete key is false may be short of an entry.
 func TestLAN1e_JSONSchemaLanes1(t *testing.T) {
-	r, _, _ := overlapRig(t)
+	r, _, _ := dependentRig(t)
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(lanesOut(t, "--json", r.repo)), &doc); err != nil {
 		t.Fatal(err)
@@ -369,7 +372,7 @@ func TestLAN1e_JSONSchemaLanes1(t *testing.T) {
 		return list[0]
 	}
 	top := keys("the document", doc, "schema", "at_unix_ms", "worktree", "lanes", "overlaps", "overlaps_complete",
-		"overlaps_not_known")
+		"overlaps_not_known", "dependents", "dependents_complete", "dependents_not_known")
 	if top["schema"] != "lanes/1" {
 		t.Errorf("schema %v, want lanes/1", top["schema"])
 	}
@@ -379,15 +382,18 @@ func TestLAN1e_JSONSchemaLanes1(t *testing.T) {
 	keys("a file", first("files", lane["files"]), "path", "worktree", "last_write_unix_ms")
 	overlap := keys("an overlap", first("overlaps", top["overlaps"]), "path", "where", "writes")
 	keys("a write", first("writes", overlap["writes"]), "session", "worktree", "last_write_unix_ms")
-	if _, ok := top["overlaps_not_known"].([]any); !ok {
-		t.Errorf("overlaps_not_known is %v, want a list, empty when nothing is unknown", top["overlaps_not_known"])
+	keys("a dependent", first("dependents", top["dependents"]), "path", "sessions", "used_by", "used_by_sessions")
+	for _, k := range []string{"overlaps_not_known", "dependents_not_known"} {
+		if _, ok := top[k].([]any); !ok {
+			t.Errorf("%s is %v, want a list, empty when nothing is unknown", k, top[k])
+		}
 	}
 
 	var none map[string]any
 	if err := json.Unmarshal([]byte(lanesOut(t, "--json", newLanesRig(t).repo)), &none); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"lanes", "overlaps"} {
+	for _, k := range []string{"lanes", "overlaps", "dependents"} {
 		if list, ok := none[k].([]any); !ok || len(list) != 0 {
 			t.Errorf("with nothing recorded %s is %v, want []", k, none[k])
 		}
@@ -425,12 +431,13 @@ func fileTree(t *testing.T, root string) map[string]string {
 // TestLAN1f_WritesNothing: every form leaves the store and the repository as
 // they were, and a machine that has recorded nothing gets no store.
 func TestLAN1f_WritesNothing(t *testing.T) {
-	r, _, _ := overlapRig(t)
+	r, a, b := dependentRig(t)
 	t.Chdir(r.repo)
 	home := os.Getenv("RASHOMON_HOME")
 	store0, repo0 := fileTree(t, home), fileTree(t, r.repo)
 	lanesOut(t)
 	lanesOut(t, "--json", r.repo)
+	cli(t, "lanes", "check", a, "--", b)
 	if !maps.Equal(fileTree(t, home), store0) || !maps.Equal(fileTree(t, r.repo), repo0) {
 		t.Error("lanes changed the store or the repository")
 	}
@@ -496,14 +503,15 @@ func (s rigSession) writeAt(root, rel string, age time.Duration) {
 	s.edit(filepath.Join(root, rel))
 }
 
-// overlapsOf is the screen from the overlapping files on.
+// overlapsOf is the screen's overlapping files.
 func overlapsOf(t *testing.T, out string) string {
 	t.Helper()
 	i := strings.Index(out, "overlapping files")
 	if i < 0 {
 		t.Fatalf("no overlapping files line:\n%s", out)
 	}
-	return out[i:]
+	overlaps, _, _ := strings.Cut(out[i:], "\ndependents")
+	return overlaps
 }
 
 // TestLAN1u_AnOverlapIsAFile: a file is listed once however many sessions
@@ -668,21 +676,127 @@ func TestLAN1w_EverySessionHasABlock(t *testing.T) {
 	}
 }
 
-// overlapRig is two sessions that each wrote a file of their own and one they
-// share.
-func overlapRig(t *testing.T) (r *lanesRig, mine, theirs string) {
+// indexedRig is an indexed repository: a file that declares Used, one that
+// calls it, one apart from both and a notes file the index does not hold.
+func indexedRig(t *testing.T) (r *lanesRig, declares, uses string) {
 	t.Helper()
 	r = newLanesRig(t)
-	mine = r.file(r.repo, "a/a.go", "package a\n")
-	theirs = r.file(r.repo, "b/b.go", "package b\n")
-	shared := r.file(r.repo, "notes.txt", "n\n")
+	r.file(r.repo, "go.mod", "module example.com/l\n\ngo 1.22\n")
+	declares = r.file(r.repo, "a/a.go", "package a\n\nfunc Used() {}\n")
+	uses = r.file(r.repo, "b/b.go", "package b\n\nimport \"example.com/l/a\"\n\nfunc Call() { a.Used() }\n")
+	r.file(r.repo, "c/c.go", "package c\n\nfunc Apart() {}\n")
+	r.file(r.repo, "notes.txt", "n\n")
+	var out bytes.Buffer
+	if err := graphIndex([]string{flagSource, r.repo}, &out); err != nil {
+		t.Fatal(err)
+	}
+	return r, declares, uses
+}
+
+// dependentRig is two sessions in an indexed repository: one wrote the file
+// that declares Used, the other the file that calls it, both as the index
+// read them.
+func dependentRig(t *testing.T) (r *lanesRig, declares, uses string) {
+	t.Helper()
+	r, declares, uses = indexedRig(t)
 	one := r.session("aaaaaaaa", r.repo, time.Minute)
-	one.edit(mine)
-	one.edit(shared)
+	one.edit(declares)
+	one.edit(filepath.Join(r.repo, "notes.txt"))
 	two := r.session("bbbbbbbb", r.repo, 2*time.Minute)
-	two.edit(theirs)
-	two.edit(shared)
-	return r, mine, theirs
+	two.edit(uses)
+	two.edit(filepath.Join(r.repo, "notes.txt"))
+	return r, declares, uses
+}
+
+// TestLAN1h_CheckVerdictsAndStatuses: `lanes check` answers same file,
+// dependent, disjoint or not known, with statuses 3, 3, 0 and 4, and a usage
+// error is 1: this program never exits 2. Sets that share a file and hold a
+// use get both headings, each over its own list.
+func TestLAN1h_CheckVerdictsAndStatuses(t *testing.T) {
+	r, _, _ := dependentRig(t)
+	t.Chdir(r.repo)
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"a/a.go", "--", "a/a.go"}, 3, "same file\n  a/a.go\n"},
+		{[]string{"notes.txt", "c/c.go", "--", "notes.txt"}, 3, "same file\n  notes.txt\n"},
+		{[]string{"a/a.go", "b/b.go", "--", "a/a.go"}, 3,
+			"same file\n  a/a.go\ndependent (depth 1)\n  b/b.go\n    uses what a/a.go declares\n"},
+		{[]string{"a/a.go", "--", "b/b.go"}, 3, "dependent (depth 1)\n  b/b.go\n    uses what a/a.go declares\n"},
+		{[]string{"b/b.go", "--", "a/a.go"}, 3, "dependent (depth 1)\n  b/b.go\n    uses what a/a.go declares\n"},
+		{[]string{"a/a.go", "--", "c/c.go"}, 0, "disjoint (as far as the index reads)\n"},
+		{[]string{"a/a.go", "--", "notes.txt"}, 4, "not known\n  dependents not known: 1 file not in the index: notes.txt\n"},
+		{[]string{"a/a.go", "--", "new/n.go"}, 4, "1 file not in the index: new/n.go"},
+		{[]string{"a/a.go"}, 1, ""},
+		{[]string{"--json", "a/a.go", "--", "c/c.go"}, 1, ""},
+		{[]string{"a/a.go", "--"}, 1, ""},
+		{[]string{"--", "a/a.go"}, 1, ""},
+		{[]string{"a", "--", "c/c.go"}, 1, ""},
+		{[]string{"a/a.go", "--", "../elsewhere.go"}, 1, ""},
+	} {
+		out, errs, code := cli(t, append([]string{"lanes", "check"}, c.args...)...)
+		if code != c.code || !strings.Contains(out, c.want) || (code == 1) != (errs != "" && out == "") {
+			t.Errorf("check %q: exit %d, stdout %q, stderr %q; want exit %d, stdout with %q",
+				c.args, code, out, errs, c.code, c.want)
+		}
+	}
+	sub := filepath.Join(r.repo, "a")
+	t.Chdir(sub)
+	if out, _, code := cli(t, "lanes", "check", "a.go", "--", "../b/b.go"); code != 3 {
+		t.Errorf("from a subdirectory: exit %d, %q", code, out)
+	}
+
+	// Twelve files in both sets and thirteen uses between them: each list
+	// has its own heading, stops at ten and counts what it leaves out.
+	var same []string
+	var uses []lanes.Dependency
+	for i := range 13 {
+		same = append(same, fmt.Sprintf("s/%02d.go", i))
+		uses = append(uses, lanes.Dependency{Declares: "d.go", UsedBy: fmt.Sprintf("u/%02d.go", i)})
+	}
+	text, status := checkText(same[:12], uses, []string{"why"})
+	if status != statusCollide {
+		t.Errorf("status %d, want %d", status, statusCollide)
+	}
+	wantIn(t, text, "same file\n  s/00.go\n", "  s/09.go\n  and 2 more\ndependent (depth 1)\n  u/00.go\n    uses what d.go declares\n",
+		"  u/09.go\n    uses what d.go declares\n  and 3 more\n  dependents not known: why\n")
+	wantNot(t, text, "s/10.go", "u/10.go")
+}
+
+// TestLAN1p_AnImportIsAUse: a file that imports the other's module depends on
+// it, however it uses what it imports: an instance, an exception raised, a
+// class extended or a constant read is often no call or reference edge.
+func TestLAN1p_AnImportIsAUse(t *testing.T) {
+	r := newLanesRig(t)
+	for rel, body := range map[string]string{
+		"pyproject.toml":   "[project]\nname='shop'\nversion='0'\n",
+		"shop/__init__.py": "",
+		"shop/models.py":   "from dataclasses import dataclass\n\n@dataclass\nclass Order:\n    id: int\n",
+		"shop/errors.py":   "class PaymentError(Exception):\n    pass\n",
+		"shop/make.py":     "from shop.models import Order\n\ndef make():\n    return Order(id=1)\n",
+		"shop/pay.py":      "from shop.errors import PaymentError\n\ndef pay():\n    raise PaymentError('no')\n",
+		"package.json":     `{"name":"x","version":"1.0.0"}` + "\n",
+		"tsconfig.json":    "{}\n",
+		"src/base.ts":      "export class Base {}\nexport const config = { url: 'a' };\n",
+		"src/ext.ts":       "import { Base } from './base';\nexport class Sub extends Base {}\n",
+		"src/cfg.ts":       "import { config } from './base';\nexport function url() { return config.url; }\n",
+	} {
+		r.file(r.repo, rel, body)
+	}
+	var out bytes.Buffer
+	if err := graphIndex([]string{flagSource, r.repo}, &out); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(r.repo)
+	for _, c := range [][2]string{{"shop/models.py", "shop/make.py"}, {"shop/errors.py", "shop/pay.py"},
+		{"src/base.ts", "src/ext.ts"}, {"src/base.ts", "src/cfg.ts"}} {
+		got, errs, code := cli(t, "lanes", "check", c[0], "--", c[1])
+		if code != 3 || !strings.Contains(got, "uses what "+c[0]+" declares") {
+			t.Errorf("check %s -- %s: exit %d, stdout %q, stderr %q; want dependent", c[0], c[1], code, got, errs)
+		}
+	}
 }
 
 // TestLAN1q_AFailedShellLineListsNoFile: a shell line that failed may have
@@ -704,6 +818,19 @@ func TestLAN1q_AFailedShellLineListsNoFile(t *testing.T) {
 	}
 }
 
+// TestLAN1r_NoIndexIsAskedForOneWriter: with one session that wrote and one
+// that did not, nothing is said of what an index reads, and the JSON's reasons
+// are a list.
+func TestLAN1r_NoIndexIsAskedForOneWriter(t *testing.T) {
+	r := newLanesRig(t)
+	r.session("aaaaaaaa", r.repo, time.Minute).edit(filepath.Join(r.repo, "a.py"))
+	r.session("bbbbbbbb", r.repo, time.Minute)
+	out := lanesOut(t, r.repo)
+	wantIn(t, out, "overlapping files: none recorded")
+	wantNot(t, out, "dependents", "index")
+	wantIn(t, lanesOut(t, "--json", r.repo), `"dependents_not_known": []`)
+}
+
 // TestLAN1s_AWriteElsewhereIsNotNoWrite: a session whose only write was into
 // a repository nested in this one wrote nothing here, and is not said to have
 // written nothing.
@@ -713,4 +840,78 @@ func TestLAN1s_AWriteElsewhereIsNotNoWrite(t *testing.T) {
 	r.file(sub, ".git/HEAD", "ref: refs/heads/main\n")
 	r.session("aaaaaaaa", r.repo, time.Minute).edit(filepath.Join(sub, "g"))
 	wantIn(t, lanesOut(t, r.repo), "  files written: none recorded in this repository\n")
+}
+
+// TestLAN1i_DependentsNeedAWholeIndex: the dependents of the sessions' files
+// are listed from an index of the commit checked out, and with no index,
+// another commit's, or a file changed since, an empty list is "not known".
+func TestLAN1i_DependentsNeedAWholeIndex(t *testing.T) {
+	r, declares, uses := dependentRig(t)
+	out := lanesOut(t, r.repo)
+	wantIn(t, out, "dependents (depth 1): 1, and there may be more\n  b/b.go (bbbbbbbb)\n    uses what a/a.go (aaaaaaaa) declares\n",
+		"not known: 1 file not in the index: notes.txt")
+
+	t.Chdir(r.repo)
+	r.file(r.repo, "a/a.go", "package a\n\nfunc Used() {}\n\nfunc More() {}\n")
+	cout, _, code := cli(t, "lanes", "check", declares, "--", "c/c.go")
+	if code != 4 || !strings.Contains(cout, "changed since the index read") {
+		t.Errorf("a changed file: exit %d, %q", code, cout)
+	}
+
+	r.file(r.repo, ".git/refs/heads/main", strings.Repeat("a", 40)+"\n")
+	out = lanesOut(t, r.repo)
+	wantIn(t, out, "dependents (depth 1): not known", "the graph index is of another commit")
+	wantNot(t, out, "uses what")
+	if _, _, code = cli(t, "lanes", "check", uses, "--", declares); code != 4 {
+		t.Errorf("another commit's index: exit %d, want 4", code)
+	}
+
+	if err := os.RemoveAll(filepath.Join(r.repo, ".rashomon")); err != nil {
+		t.Fatal(err)
+	}
+	wantIn(t, lanesOut(t, r.repo), "dependents (depth 1): not known", "no graph index of this checkout")
+}
+
+// TestLAN1x_ADependentIsOneEntry: a using file and a declaring file are one
+// dependent however many sessions wrote either, each side naming its latest
+// writer and how many more, JSON naming all. One session alone on both sides
+// makes none, and no line sets a session against itself.
+func TestLAN1x_ADependentIsOneEntry(t *testing.T) {
+	r, declares, uses := dependentRig(t)
+	r.session("cccccccc", r.repo, 30*time.Second).writeAt(r.repo, "a/a.go", 30*time.Second)
+	r.session("dddddddd", r.repo, 3*time.Minute).writeAt(r.repo, "b/b.go", 3*time.Minute)
+	out := lanesOut(t, r.repo)
+	wantIn(t, out, "dependents (depth 1): 1, and there may be more\n  b/b.go (bbbbbbbb and 1 more)\n"+
+		"    uses what a/a.go (cccccccc and 1 more) declares\n")
+	if n := strings.Count(out, "uses what"); n != 1 {
+		t.Errorf("%d dependents listed, want 1:\n%s", n, out)
+	}
+	var doc lanesDoc
+	if err := json.Unmarshal([]byte(lanesOut(t, "--json", r.repo)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := []laneDependent{{Path: "a/a.go", Sessions: []string{"cccccccc", "aaaaaaaa"},
+		UsedBy: "b/b.go", UsedBySessions: []string{"bbbbbbbb", "dddddddd"}}}
+	if !reflect.DeepEqual(doc.Dependents, want) {
+		t.Errorf("json dependents %+v, want %+v", doc.Dependents, want)
+	}
+
+	r, declares, uses = indexedRig(t)
+	one := r.session("aaaaaaaa", r.repo, time.Minute)
+	one.edit(declares)
+	one.edit(uses)
+	two := r.session("bbbbbbbb", r.repo, 2*time.Minute)
+	two.writeAt(r.repo, "c/c.go", 2*time.Minute)
+	wantIn(t, lanesOut(t, r.repo), "dependents (depth 1): none as far as the index reads\n")
+	two.edit(uses)
+	wantIn(t, lanesOut(t, r.repo), "dependents (depth 1): 1\n  b/b.go (bbbbbbbb and 1 more)\n"+
+		"    uses what a/a.go (aaaaaaaa) declares\n")
+
+	r, declares, uses = indexedRig(t)
+	one = r.session("aaaaaaaa", r.repo, time.Minute)
+	one.edit(declares)
+	one.edit(uses)
+	r.session("bbbbbbbb", r.repo, 2*time.Minute).edit(declares)
+	wantIn(t, lanesOut(t, r.repo), "dependents (depth 1): 1\n  b/b.go (aaaaaaaa)\n"+
+		"    uses what a/a.go (bbbbbbbb and 1 more) declares\n")
 }

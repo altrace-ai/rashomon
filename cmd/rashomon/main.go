@@ -37,7 +37,8 @@ import (
 // version instead of dev.
 var version = "dev"
 
-// The only two statuses this program produces. Notably absent: 2.
+// Every status this program produces is one of these two, but for `lanes
+// check`'s own, 3 and 4 (verbs_lanes.go). Notably absent: 2.
 const (
 	exitOK   = 0
 	exitFail = 1
@@ -173,7 +174,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	default:
 		if verb := verbNamed(args[0]); verb != nil {
-			return guarded(stderr, func() error { return verb(rest, stdout) })
+			return runVerb(stderr, func() error { return verb(rest, stdout) })
 		}
 		unknownCommand(stderr, args[0])
 		return exitFail
