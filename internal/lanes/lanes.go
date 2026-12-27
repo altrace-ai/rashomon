@@ -1,8 +1,8 @@
 // Package lanes reads the live sessions of one git repository out of what the
 // store already records: each one's worktree, branch, the files it wrote and
-// its failing checks, and the files two of them wrote. It writes nothing, runs
-// no git and keeps nothing of its own. A session rashomon does not record is
-// not seen.
+// its failing checks, the files two of them wrote, and what a graph index says
+// one file uses of another. It writes nothing, runs no git and keeps nothing
+// of its own. A session rashomon does not record is not seen.
 package lanes
 
 import (

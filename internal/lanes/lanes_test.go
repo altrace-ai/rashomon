@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/internal/graph"
 )
 
 // TestLAN1j_Overlaps: each path two lanes wrote is said once a pair, as one
@@ -60,5 +62,77 @@ func TestLAN1k_Holes(t *testing.T) {
 		if got := c.view.Holes(); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// lanIndex is a graph of the files a, b, c and d: a declares S, which b
+// calls (and may call, and refers to nothing else), and exposes a route c
+// consumes; d's call of S is inferred, and e refers to S.
+func lanIndex() Index {
+	rev := graph.RevCommit("C1")
+	s := graph.NewStore()
+	for _, p := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		s.AssertNode(graph.Node{ID: graph.FileID(p), Kind: "file", Attrs: map[string]string{"digest": "dig-" + p}, Rev: rev})
+	}
+	sym := func(file, name string) graph.ID {
+		id := graph.SymID("go", file, "func", name)
+		s.AssertNode(graph.Node{ID: id, Kind: "sym", Rev: rev})
+		s.AssertEdge(graph.Edge{Src: graph.FileID(file), Pred: graph.Declares, Dst: id, Rev: rev})
+		return id
+	}
+	of, called, inferred, refers := sym("a", "S"), sym("b", "B"), sym("d", "D"), sym("e", "E")
+	edge := func(src graph.ID, pred graph.Pred, dst graph.ID, tier graph.Tier) {
+		s.AssertEdge(graph.Edge{Src: src, Pred: pred, Dst: dst, Tier: tier, Rev: rev})
+	}
+	edge(called, graph.Calls, of, graph.Proven)
+	edge(inferred, graph.Calls, of, graph.Inferred)
+	edge(refers, graph.References, of, graph.Proven)
+	edge(graph.FileID("g"), graph.Imports, sym("a", "mod"), graph.Proven)
+	route := graph.ContractID("http", "svc", "GET:/x")
+	edge(of, graph.Exposes, route, graph.Declared)
+	edge(graph.FileID("c"), graph.Consumes, route, graph.Declared)
+	return Index{Graph: s, Header: graph.Header{Rev: graph.HeaderRev{Commit: "C1"}}}
+}
+
+// TestLAN1l_Between: at depth 1, either way, a file that imports, calls or
+// refers to a symbol the other declares, or consumes a contract it provides, depends on
+// it; an inferred edge and a file on its own side do not.
+func TestLAN1l_Between(t *testing.T) {
+	ix := lanIndex()
+	for _, c := range []struct {
+		name string
+		a, b []string
+		want []Dependency
+	}{
+		{"a caller", []string{"a"}, []string{"b"}, []Dependency{{"a", "b"}}},
+		{"the other way round", []string{"b"}, []string{"a"}, []Dependency{{"a", "b"}}},
+		{"a consumer of its route", []string{"a"}, []string{"c"}, []Dependency{{"a", "c"}}},
+		{"a reference", []string{"a"}, []string{"e"}, []Dependency{{"a", "e"}}},
+		{"an import", []string{"a"}, []string{"g"}, []Dependency{{"a", "g"}}},
+		{"an inferred call", []string{"a"}, []string{"d"}, []Dependency{}},
+		{"two users of one file", []string{"b"}, []string{"c"}, []Dependency{}},
+		{"one set", []string{"a", "b"}, []string{"f"}, []Dependency{}},
+		{"itself", []string{"a"}, []string{"a"}, []Dependency{}},
+		{"sorted", []string{"a"}, []string{"e", "c", "b"}, []Dependency{{"a", "b"}, {"a", "c"}, {"a", "e"}}},
+	} {
+		if got := ix.Between(c.a, c.b); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestLAN1m_Unread: a file the index does not hold, one whose bytes moved or
+// could not be read, and a language with no file read for calls each keep an
+// empty answer from being one.
+func TestLAN1m_Unread(t *testing.T) {
+	u := lanIndex().Unread(map[string]string{"a": "dig-a", "b": "moved", "c": "", "new": "dig-new"})
+	if !slices.Equal(u.Absent, []string{"new"}) || !slices.Equal(u.Changed, []string{"b", "c"}) {
+		t.Errorf("absent %q changed %q", u.Absent, u.Changed)
+	}
+	if len(u.Gaps) == 0 {
+		t.Error("an index whose reader states no calls has no gap")
+	}
+	if u := lanIndex().Unread(map[string]string{"f": "dig-f"}); len(u.Absent)+len(u.Changed)+len(u.Gaps) != 0 {
+		t.Errorf("a file read as it is, declaring nothing: %+v", u)
 	}
 }

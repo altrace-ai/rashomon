@@ -3,7 +3,6 @@ package lanes
 import (
 	"cmp"
 	"slices"
-	"strconv"
 )
 
 // Where two sessions wrote one file.
@@ -105,12 +104,4 @@ func (v View) Holes() []Hole {
 		}
 	}
 	return out
-}
-
-// count is n and noun, with an s for any n but 1.
-func count(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return strconv.Itoa(n) + " " + noun + "s"
 }
