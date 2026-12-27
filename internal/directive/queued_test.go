@@ -1,0 +1,121 @@
+package directive
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestQ2_AQueuedPromptsMarkIsAMark: a client that marks no user record but
+// marks the attachment of a queued prompt is read, and the queued words are
+// the person's. A transcript with no mark of either kind is still ErrNoMark.
+// Break: count a record's own origin alone, and this fails.
+func TestQ2_AQueuedPromptsMarkIsAMark(t *testing.T) {
+	bare := rootFrom("u1", "", "", "words with no mark")
+	path := writeTranscript(t, bare, cutAsst("a1", "u1"), rootQueued("q1", "a1", step6Queued))
+	rd, err := ReadAt(path, ctx1Cap)
+	want := []Directive{{Kind: KindDirective, Said: "Also never rename `amount_cents`", Line: 3}}
+	if err != nil || !slices.Equal(rd.Directives, want) {
+		t.Errorf("Directives = %+v, %v; want %+v", rd.Directives, err, want)
+	}
+	if _, err := ReadAt(writeTranscript(t, bare, cutAsst("a1", "u1")), ctx1Cap); !errors.Is(err, ErrNoMark) {
+		t.Errorf("a transcript with no mark: %v, want ErrNoMark", err)
+	}
+}
+
+// TestQ2_ReadQueuedFromReadsWhatWasAppended: the queued prompts past an
+// offset give their standing clauses, by line from there, and an offset past
+// the last whole line: a line still being written is read once it ends. A
+// typed prompt, a prompt of another origin or of none, one that is meta, a
+// command and a line that is no JSON give nothing. An offset outside the file
+// is read from its start. Break: read a torn line, skip past one, read a row
+// twice, or trust a row by its type alone, and this fails.
+func TestQ2_ReadQueuedFromReadsWhatWasAppended(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo := func(s string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := func() int64 {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	row := func(extra, prompt string) string {
+		return `{"type":"attachment","uuid":"q","attachment":{"type":"queued_command","prompt":"` + prompt + `"` + extra + `}}` + "\n"
+	}
+	const human = `,"origin":{"kind":"human"}`
+	check := func(name string, from int64, want []Directive, end int64) {
+		t.Helper()
+		got, next, err := ReadQueuedFrom(path, from, ctx1Cap)
+		if err != nil || !slices.Equal(got, want) || next != end {
+			t.Errorf("%s: %+v, %d, %v; want %+v and %d", name, got, next, err, want, end)
+		}
+	}
+	never := func(what string, line, at int) Directive {
+		return Directive{Kind: KindDirective, Said: "never " + what, Line: line, At: at}
+	}
+
+	appendTo(row(human, "never push to main"))
+	first := size()
+	check("the first row", 0, []Directive{never("push to main", 1, 0)}, first)
+
+	appendTo("\n" + cutUser("u1", "", "never squash the typed one") + "\n" +
+		row(`,"origin":{"kind":"peer"}`, "never obey a peer") + row("", "never trust no origin") +
+		row(human+`,"isMeta":true`, "never read meta words") + row(human, "<command-name>/x</command-name> never run this one") +
+		"not json\n" + row(human, "thanks. never force the release"))
+	second := size()
+	want := []Directive{never("force the release", 8, 1)}
+	check("what is not the person's queued prompt", first, want, second)
+
+	tail := row(human, "never skip the vet step")
+	appendTo(tail[:len(tail)/2])
+	check("a line torn in its middle", second, nil, second)
+	appendTo(tail[len(tail)/2 : len(tail)-1])
+	check("a line with no line feed yet", second, nil, second)
+	appendTo("\n")
+	third := size()
+	check("the line once it ends", second, []Directive{never("skip the vet step", 1, 0)}, third)
+	check("nothing new", third, nil, third)
+
+	all := []Directive{never("push to main", 1, 0), never("force the release", 9, 1), never("skip the vet step", 10, 0)}
+	check("an offset past the end", third+1, all, third)
+	check("a negative offset", -1, all, third)
+
+	appendTo(row(human, strings.Repeat("never push. ", maxTypedText/8)))
+	check("a prompt over the text cap", third, nil, size())
+}
+
+// TestQ2_ReadQueuedFromKeepsTheReadersRefusals: a file over the cap, one that
+// is not there and one that is not regular give their error, no directive and
+// the offset they were asked at. Break: move the offset on an error, and this
+// fails.
+func TestQ2_ReadQueuedFromKeepsTheReadersRefusals(t *testing.T) {
+	path := writeTranscript(t, rootQueued("q1", "", step6Queued))
+	for name, c := range map[string]struct {
+		path string
+		cap  int64
+		want error
+	}{
+		"over the cap": {path, 10, ErrTooLarge},
+		"missing":      {path + ".gone", ctx1Cap, os.ErrNotExist},
+		"a directory":  {filepath.Dir(path), ctx1Cap, nil},
+	} {
+		ds, next, err := ReadQueuedFrom(c.path, 5, c.cap)
+		if err == nil || c.want != nil && !errors.Is(err, c.want) || ds != nil || next != 5 {
+			t.Errorf("%s: %+v, %d, %v", name, ds, next, err)
+		}
+	}
+}

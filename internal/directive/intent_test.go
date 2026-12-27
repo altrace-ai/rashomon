@@ -76,7 +76,7 @@ func TestROOT1_TheIntentIsTheOpeningOfTheFirstTypedLine(t *testing.T) {
 			cutUser("u1", "", rootAsk+`\nthen the one for logout`),
 		}, Directive{Kind: KindIntent, Said: rootAsk, Line: 1}},
 		{"a sentence the line law refuses ends the run", []string{
-			cutUser("u1", "", "Fix the login test. See `auth.go` for it. Then stop."),
+			cutUser("u1", "", "Fix the login test. See ``auth.go`` for it. Then stop."),
 		}, Directive{Kind: KindIntent, Said: "Fix the login test.", Line: 1}},
 		{"a first sentence over the cap is returned whole", []string{
 			cutUser("u1", "", long),
@@ -185,7 +185,7 @@ func TestROOT1_TheBriefingSaysTheIntentLastAndNeverDropsIt(t *testing.T) {
 			{Kind: KindIntent, Said: rootAsk, Line: 150}, {Kind: KindDirective, Said: "keep the split", Line: 4},
 		}, head(0, 0) + "\n'keep the split'"},
 		"refused by the line law": {[]Directive{
-			{Kind: KindIntent, Said: "fix `login` first", Line: 1}, {Kind: KindDirective, Said: "keep the split", Line: 4},
+			{Kind: KindIntent, Said: "fix ``login`` first", Line: 1}, {Kind: KindDirective, Said: "keep the split", Line: 4},
 		}, head(0, 1) + "\n'keep the split'"},
 		"a directive typed in its words": {[]Directive{
 			{Kind: KindIntent, Said: "always run vet before merges. Fix the login test.", Line: 1},
@@ -193,8 +193,8 @@ func TestROOT1_TheBriefingSaysTheIntentLastAndNeverDropsIt(t *testing.T) {
 			{Kind: KindCorrection, Said: "i told you, run vet before merges", Line: 9, Restates: 1},
 		}, head(0, 0) + "\n'i told you, run vet before merges'\n'always run vet before merges. Fix the login test.'"},
 		"a refused intent holding a directive is counted once": {[]Directive{
-			{Kind: KindIntent, Said: "always run `vet` before merges", Line: 1},
-			{Kind: KindDirective, Said: "always run `vet` before merges", Line: 1},
+			{Kind: KindIntent, Said: "always run ``vet`` before merges", Line: 1},
+			{Kind: KindDirective, Said: "always run ``vet`` before merges", Line: 1},
 			{Kind: KindDirective, Said: "keep the split", Line: 4},
 		}, head(0, 1) + "\n'keep the split'"},
 	} {
@@ -204,7 +204,7 @@ func TestROOT1_TheBriefingSaysTheIntentLastAndNeverDropsIt(t *testing.T) {
 	}
 	for name, ds := range map[string][]Directive{
 		"an intent after the compaction alone": {{Kind: KindIntent, Said: rootAsk, Line: 150}},
-		"a refused intent alone":               {{Kind: KindIntent, Said: "fix `login` first", Line: 1}},
+		"a refused intent alone":               {{Kind: KindIntent, Said: "fix ``login`` first", Line: 1}},
 	} {
 		if f, ok := Briefing(ds, b, testDigest, 1); ok {
 			t.Errorf("%s: a briefing %q", name, f.Message.Text())

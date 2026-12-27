@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
 // MessagePrefix is the fixed prefix every rendered model-facing string
@@ -71,7 +73,7 @@ func Mirror(modelText string) (string, error) {
 // briefing and the preflight: it runs ValidateContinuity instead of Validate
 // and wraps the whole note, line feeds included, in the one quote, so the
 // mirror spans its lines byte for byte (archive 40.3.8). ValidateContinuity
-// checks each line as Validate does, double quote included, and holds the
+// refuses a double quote on every line, as Validate does, and holds the
 // larger of the two line counts: New has held a preflight to its own.
 func MirrorBriefing(modelText string) (string, error) {
 	if err := ValidateContinuity(modelText); err != nil {
@@ -115,8 +117,71 @@ func Validate(s string) error {
 func ValidateBriefing(s string) error { return validateLines(s, maxBriefingLines) }
 
 // ValidateContinuity is ValidateBriefing for the continuity briefing, which
-// may hold maxContinuityLines lines under the same byte cap.
-func ValidateContinuity(s string) error { return validateLines(s, maxContinuityLines) }
+// may hold maxContinuityLines lines under the same byte cap, and whose lines
+// that quote the person keep the quote's own law (validateContinuity).
+func ValidateContinuity(s string) error { return validateContinuity(s) }
+
+// validateContinuity is ValidateContinuity's check: validateLines' prefix and
+// caps and checkLine over each line, but that a line framed as the person's
+// words (isSaidLine) which checkLine refuses may keep the law slot.Said holds
+// those words to instead, which lets a code span and a type such as <T>
+// through. checkLine comes first since a preflight is mirrored through here
+// too (MirrorBriefing), and a line of its own may open with one quoted name
+// and end with another.
+func validateContinuity(s string) error {
+	if !strings.HasPrefix(s, MessagePrefix) {
+		return fmt.Errorf("render: continuity briefing does not start with %q", MessagePrefix)
+	}
+	if len(s) > MaxBriefingMessageBytes {
+		return overCap(fmt.Sprintf("render: continuity briefing is %d bytes, want at most %d", len(s), MaxBriefingMessageBytes))
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > maxContinuityLines {
+		return overCap(fmt.Sprintf("render: continuity briefing has %d lines, want at most %d", len(lines), maxContinuityLines))
+	}
+	for _, line := range lines {
+		var err error
+		switch {
+		case line == "":
+			err = errors.New("render: continuity briefing has an empty line")
+		default:
+			err = checkLine(line)
+		}
+		if err != nil && isSaidLine(line) {
+			err = checkSaidLine(line)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isSaidLine reports a line framed as slot.Said renders the person's words:
+// a single quote opens it and another ends it.
+func isSaidLine(line string) bool {
+	return len(line) >= 2 && line[0] == '\'' && line[len(line)-1] == '\''
+}
+
+// checkSaidLine checks the words inside a said line's quotes, the restated
+// words apart. slot.Said refuses words that hold the text that joins the two
+// quotes, so the first place it stands is where the first quote ends.
+func checkSaidLine(line string) error {
+	said, restates, two := strings.Cut(line[1:len(line)-1], "', restating '")
+	spans := []string{said, restates}
+	if !two {
+		spans = spans[:1]
+	}
+	for _, span := range spans {
+		if strings.Contains(span, "\"") || strings.Contains(strings.ToLower(span), forbiddenSubstring) {
+			return errors.New("render: a quote holds a double quote or a harness's tag name")
+		}
+		if err := slot.NewSaid(span, "").Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // validateLines is both checks, with most the lines the note may hold.
 func validateLines(s string, most int) error {

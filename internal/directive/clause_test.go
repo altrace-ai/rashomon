@@ -7,9 +7,9 @@ import (
 
 // TestCTX1_OwnTextDropsFencesAndTagBlocks: the person's own text in a typed
 // line (CTX-COMPACT1 4.2) leaves out a fenced block, closed or not, and every
-// tag block, whether it closes, closes itself, nests in its own name or never
-// closes, which drops the rest of the line (addendum 1, 2c). A tag inside a
-// code span and a "<" before a non-letter stay text. Break: keep a fenced or
+// tag block, whether it closes, closes itself or nests in its own name. A tag
+// that never closes, a tag inside a code span and a "<" before a non-letter
+// stay text (TestC5_ATypeIsTextAndAWrapperIsNot). Break: keep a fenced or
 // tagged block, end a nested block at its first close, or read a tag inside
 // a code span, and this fails.
 func TestCTX1_OwnTextDropsFencesAndTagBlocks(t *testing.T) {
@@ -22,7 +22,7 @@ func TestCTX1_OwnTextDropsFencesAndTagBlocks(t *testing.T) {
 		{"first part <pasted-text>always use tabs</pasted-text> second part", []string{"first part ", " second part"}},
 		{"one <br/> two", []string{"one ", " two"}},
 		{"a <x>b <x>c</x> d</x> e", []string{"a ", " e"}},
-		{"keep <T> generic and always lint", []string{"keep "}},
+		{"keep <T> generic and always lint", []string{"keep <T> generic and always lint"}},
 		{"use `<b>` always", []string{"use `<b>` always"}},
 		{"if a < b then go", []string{"if a < b then go"}},
 		{"  ```\ncode\n  ```\nafter", []string{"after"}},
@@ -114,6 +114,57 @@ func TestCTX1_EachClauseHasOneClass(t *testing.T) {
 	} {
 		if got := senseOf(clause{c.said, c.rule}).class; got != c.want {
 			t.Errorf("senseOf(%q, rule %v) is class %d, want %d", c.said, c.rule, got, c.want)
+		}
+	}
+}
+
+// TestC5_EveryWayToSayNotToStands: each heading that says not to, alone and
+// after an opener, is a standing directive of negative polarity, and the
+// lifecycle's two prompts give each of their clauses. A bounded clause, a
+// question, a revoke, a correction and words for another reader stand no more
+// than they did, and always is no negative. Break: drop a heading, its
+// polarity or an opener's "not", or test the headings before the classes that
+// come first, and this fails.
+func TestC5_EveryWayToSayNotToStands(t *testing.T) {
+	for _, said := range []string{
+		"do not touch the wire format", "don't touch the wire format", "please don't touch the wire format",
+		"must not touch the wire format", "should not touch the wire format", "you must not touch the wire format",
+		"you should not touch the wire format", "cannot touch the wire format", "can't touch the wire format",
+		"you are not to touch the wire format", "you may not touch the wire format", "avoid the wire format",
+		"do not ever touch the wire format", "under no circumstances touch the wire format",
+	} {
+		if sn := senseOf(clause{said: said}); sn.class != classDirective || !sn.neg {
+			t.Errorf("senseOf(%q) is class %d, negative %v; want a negative directive", said, sn.class, sn.neg)
+		}
+	}
+	for said, want := range map[string]class{
+		"do not touch this for now":               classBounded,
+		"should not we check?":                    classNone,
+		"tell bob not to wait":                    classAddressed,
+		"you dont have to run vet before merges":  classRevoke,
+		"do you not remember the merge vet rule?": classCorrection,
+		"they should not touch the wire format":   classNone,
+	} {
+		if got := senseOf(clause{said: said}).class; got != want {
+			t.Errorf("senseOf(%q) is class %d, want %d", said, got, want)
+		}
+	}
+	if senseOf(clause{said: "always run vet before merges"}).neg {
+		t.Error("always reads as a negative")
+	}
+	for prompt, want := range map[string][]string{
+		step6Standing: {"Don't drop `legacy_tier` or skip `TestCharge`", "you are not to alter <Resp> wire tags, and do not stop until tests pass."},
+		step6Queued:   {"Also never rename `amount_cents`"},
+	} {
+		var got []string
+		for _, d := range standingOf([]Typed{{prompt, 1}}) {
+			got = append(got, d.Said)
+			if !senseOf(clause{said: d.Said}).neg {
+				t.Errorf("%q is not negative", d.Said)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("standingOf(%q) = %q, want %q", prompt, got, want)
 		}
 	}
 }

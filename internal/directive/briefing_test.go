@@ -117,7 +117,7 @@ func TestCSL1_TheBriefingKeepsTheNewestWholeAndCountsTheRest(t *testing.T) {
 	}
 
 	refused := []Directive{
-		{Kind: KindDirective, Said: "run `go test` before done", Line: 2},
+		{Kind: KindDirective, Said: `say "done" after the gate`, Line: 2},
 		{Kind: KindDirective, Said: "keep the split", Line: 4},
 		{Kind: KindCorrection, Said: "keep the split, i said", Line: 6, Restates: 2},
 	}
@@ -163,7 +163,7 @@ func TestCSL1_NoBriefingWithoutAQuoteADigestOrABoundary(t *testing.T) {
 		"after the boundary": {keep, Boundary{UUID: "b", Line: 3}, testDigest},
 		"on the boundary":    {keep, Boundary{UUID: "b", Line: 4}, testDigest},
 		"none":               {nil, Boundary{UUID: "b", Line: 10}, testDigest},
-		"none quotable":      {[]Directive{{Kind: KindDirective, Said: "run `go test`", Line: 2}}, Boundary{UUID: "b", Line: 10}, testDigest},
+		"none quotable":      {[]Directive{{Kind: KindDirective, Said: `say "done"`, Line: 2}}, Boundary{UUID: "b", Line: 10}, testDigest},
 		"no digest":          {keep, Boundary{UUID: "b", Line: 10}, nil},
 		"no uuid":            {keep, Boundary{Line: 10}, testDigest},
 	} {

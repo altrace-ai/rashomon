@@ -85,9 +85,12 @@ var standingAnywhere = [][]string{
 }
 
 // standingHeading are DIRECTIVE's phrases that count only heading the
-// clause, after its list marker and at most one opener.
+// clause, after its list marker and at most one opener. The first that fits
+// is taken, so a phrase stands before any shorter one that opens it.
 var standingHeading = [][]string{
 	{"always"}, {"never"}, {"do", "not", "ever"}, {"dont", "ever"}, {"under", "no", "circumstances"},
+	{"do", "not"}, {"dont"}, {"must", "not"}, {"should", "not"}, {"cannot"}, {"cant"},
+	{"you", "are", "not", "to"}, {"you", "may", "not"}, {"avoid"},
 }
 
 // replacing are the words by which a directive replaces an earlier one that
@@ -101,7 +104,8 @@ var abbreviations = []string{"e.g", "i.e", "etc", "vs", "cf", "mr", "mrs", "ms",
 // what it is about. They are left out before the tree's tokenizer counts
 // content terms, so that "always X" and "never X" share X and nothing more
 // (M3), and "you must" adds no term.
-var notTerms = []string{"always", "never", "ever", "do", "dont", "not", "you", "your", "i", "me", "my", "we", "us", "our"}
+var notTerms = []string{"always", "never", "ever", "do", "dont", "not", "you", "your", "i", "me", "my", "we", "us", "our",
+	"must", "should", "cannot", "cant", "may", "are", "to", "avoid"}
 
 // clause is one clause of own text: the words as typed, and rule when it is
 // a whole line that opens with "rule:" (4.4).
@@ -194,22 +198,43 @@ func reported(ws []string) bool {
 }
 
 // standingAt is the place and length of DIRECTIVE's phrase in ws: a heading
-// phrase at op, else the first phrase that may sit anywhere; -1 for none.
+// phrase at op, or "not" right after an opener ("you must not"), else the
+// first phrase that may sit anywhere; -1 for none.
 func standingAt(ws []string, op int) (int, int) {
 	for _, p := range standingHeading {
 		if hasAt(ws, op, p) {
 			return op, len(p)
 		}
 	}
+	if op > 0 && wordAt(ws, op) == "not" {
+		return op, 1
+	}
 	return find(ws, standingAnywhere)
 }
 
 // negative is the polarity of 4.5's closed pairs: always against never, do
-// against do not, dont and never.
+// against do not, and every other way the closed list says not to.
 func negative(ws []string) bool {
+	if op := afterOpener(ws); op > 0 && wordAt(ws, op) == "not" {
+		return true
+	}
 	for i, w := range ws {
-		if w == "never" || w == "dont" || (w == "do" && wordAt(ws, i+1) == "not") || hasAt(ws, i, []string{"under", "no", "circumstances"}) {
+		next, third := wordAt(ws, i+1), wordAt(ws, i+2)
+		switch w {
+		case "never", "dont", "cannot", "cant", "avoid":
 			return true
+		case "do", "must", "should", "may":
+			if next == "not" {
+				return true
+			}
+		case "are":
+			if next == "not" && third == "to" {
+				return true
+			}
+		case "under":
+			if next == "no" && third == "circumstances" {
+				return true
+			}
 		}
 	}
 	return false
