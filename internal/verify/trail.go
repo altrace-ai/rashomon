@@ -417,9 +417,8 @@ func unsettledWrite(run *store.Run, seq int64) bool {
 // gates first: the failed gates of gates and the failed project scripts of
 // the run at seq. A gate owed a run is not among them.
 func OpenFailures(run *store.Run, gates []GateState, seq int64, script func(program, digest string) string) []OpenFailure {
-	failed, _ := openGates(gates, false)
 	var out []OpenFailure
-	for _, c := range slices.Concat(failed, openScripts(bashRuns(run, seq), script)) {
+	for _, c := range slices.Concat(failedGates(gates), openScripts(bashRuns(run, seq), script)) {
 		_, edits := editsBetween(run, c.seq, math.MaxInt64)
 		out = append(out, OpenFailure{Gate: string(c.gate), Script: c.script, Program: string(c.program), Call: c.call,
 			Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled: unsettledWrite(run, c.seq)})

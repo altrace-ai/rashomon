@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/altrace-ai/rashomon/internal/jsonscan"
 )
@@ -51,26 +50,17 @@ const (
 	inputKeys
 )
 
-// keySets are built at the first record read and never at init (RES-2).
-var keySets struct {
-	sync.Once
-	record, message, block, input, text *jsonscan.KeySet
-}
-
-func buildKeys() {
-	keySets.record = jsonscan.NewKeySet("type", "isSidechain", "message")
-	keySets.message = jsonscan.NewKeySet("content")
-	keySets.block = jsonscan.NewKeySet("type", "id", "name", "input", "tool_use_id", "is_error", "content")
-	keySets.input = jsonscan.NewKeySet("command", "file_path", "notebook_path", "content", "edits", "old_string", "new_string", "replace_all")
-	keySets.text = jsonscan.NewKeySet("type", "text")
-}
+// keySets is the keys each object of a record is read by.
+type keySets struct{ record, message, block, input, text *jsonscan.KeySet }
 
 // parser is the state of one read of a tail: the calls met, and each one's
 // place by its id. A call met again (a replayed record) takes the place of
-// the one before it, whose ID is emptied.
+// the one before it, whose ID is emptied. Its key sets are built for the
+// read, which a process makes once, and never at init (RES-2).
 type parser struct {
 	calls []Call
 	at    map[string]int
+	keys  keySets
 }
 
 // Calls is the tool calls tail holds, oldest first, none for a tail holding a
@@ -78,7 +68,16 @@ type parser struct {
 // nothing in the tail is believed. A last line still being written is passed
 // over, and so is a subagent's record.
 func Calls(tail []byte) []Call {
-	p := parser{at: map[string]int{}}
+	if len(tail) == 0 {
+		return nil
+	}
+	p := parser{at: map[string]int{}, keys: keySets{
+		record:  jsonscan.NewKeySet("type", "isSidechain", "message"),
+		message: jsonscan.NewKeySet("content"),
+		block:   jsonscan.NewKeySet("type", "id", "name", "input", "tool_use_id", "is_error", "content"),
+		input:   jsonscan.NewKeySet("command", "file_path", "notebook_path", "content", "edits", "old_string", "new_string", "replace_all"),
+		text:    jsonscan.NewKeySet("type", "text"),
+	}}
 	for len(tail) > 0 {
 		line, rest, whole := bytes.Cut(tail, []byte("\n"))
 		if !p.line(line, whole) {
@@ -94,9 +93,8 @@ func (p *parser) line(line []byte, whole bool) bool {
 	if !bytes.Contains(line, []byte(`"tool_use"`)) && !bytes.Contains(line, []byte(`"tool_result"`)) {
 		return true
 	}
-	keySets.Do(buildKeys)
 	var rec [recKeys]jsonscan.Span
-	if err := jsonscan.Top(line, keySets.record, rec[:]); err != nil {
+	if err := jsonscan.Top(line, p.keys.record, rec[:]); err != nil {
 		return !whole || !errors.Is(err, jsonscan.ErrInvalid)
 	}
 	kind := str(line, rec[recType], maxID)
@@ -104,7 +102,7 @@ func (p *parser) line(line []byte, whole bool) bool {
 		return true
 	}
 	var content [1]jsonscan.Span
-	if jsonscan.Field(line, rec[recMessage], keySets.message, content[:]) != nil || content[0].Kind != jsonscan.Array {
+	if jsonscan.Field(line, rec[recMessage], p.keys.message, content[:]) != nil || content[0].Kind != jsonscan.Array {
 		return true
 	}
 	n := 0
@@ -120,14 +118,14 @@ func (p *parser) line(line []byte, whole bool) bool {
 // in a user record, after it.
 func (p *parser) block(line []byte, sp jsonscan.Span, kind string) {
 	var b [blockKeys]jsonscan.Span
-	if sp.Kind != jsonscan.Object || jsonscan.Field(line, sp, keySets.block, b[:]) != nil {
+	if sp.Kind != jsonscan.Object || jsonscan.Field(line, sp, p.keys.block, b[:]) != nil {
 		return
 	}
 	switch t := str(line, b[blockType], maxID); {
 	case t == "tool_result" && kind == "user":
 		if i, ok := p.at[str(line, b[blockUseID], maxID)]; ok {
 			c := &p.calls[i]
-			c.Answered, c.Failed, c.Output = true, b[blockError].Kind == jsonscan.True, resultText(line, b[blockContent])
+			c.Answered, c.Failed, c.Output = true, b[blockError].Kind == jsonscan.True, resultText(line, b[blockContent], p.keys.text)
 		}
 	case t == "tool_use" && kind == "assistant":
 		id := str(line, b[blockID], maxID)
@@ -138,15 +136,16 @@ func (p *parser) block(line []byte, sp jsonscan.Span, kind string) {
 			p.calls[i].ID = ""
 		}
 		p.at[id] = len(p.calls)
-		p.calls = append(p.calls, callOf(line, id, str(line, b[blockName], maxID), b[blockInput]))
+		p.calls = append(p.calls, callOf(line, id, str(line, b[blockName], maxID), b[blockInput], p.keys.input))
 	}
 }
 
-// callOf is the call a tool_use block makes, with what its input holds.
-func callOf(line []byte, id, tool string, input jsonscan.Span) Call {
+// callOf is the call a tool_use block makes, with what its input holds, read
+// by keys.
+func callOf(line []byte, id, tool string, input jsonscan.Span, keys *jsonscan.KeySet) Call {
 	c := Call{ID: id, Tool: tool}
 	var in [inputKeys]jsonscan.Span
-	if input.Kind != jsonscan.Object || jsonscan.Field(line, input, keySets.input, in[:]) != nil {
+	if input.Kind != jsonscan.Object || jsonscan.Field(line, input, keys, in[:]) != nil {
 		return c
 	}
 	if tool == "Bash" {
@@ -170,7 +169,7 @@ func callOf(line []byte, id, tool string, input jsonscan.Span) Call {
 		_ = jsonscan.Elements(line, in[inputEdits], func(el jsonscan.Span) bool {
 			var one [inputKeys]jsonscan.Span
 			var e Edit
-			if ok = len(c.Edits) < maxBlocks && el.Kind == jsonscan.Object && jsonscan.Field(line, el, keySets.input, one[:]) == nil; ok {
+			if ok = len(c.Edits) < maxBlocks && el.Kind == jsonscan.Object && jsonscan.Field(line, el, keys, one[:]) == nil; ok {
 				e, ok = edit(line, one[:])
 			}
 			c.Edits = append(c.Edits, e)
@@ -213,8 +212,9 @@ func str(line []byte, sp jsonscan.Span, max int) string {
 	return v
 }
 
-// resultText is a tool result's text: its string, or its text blocks.
-func resultText(line []byte, sp jsonscan.Span) string {
+// resultText is a tool result's text: its string, or its text blocks, read by
+// keys.
+func resultText(line []byte, sp jsonscan.Span, keys *jsonscan.KeySet) string {
 	switch sp.Kind {
 	case jsonscan.String:
 		return capped(line, sp)
@@ -225,7 +225,7 @@ func resultText(line []byte, sp jsonscan.Span) string {
 	var out strings.Builder
 	_ = jsonscan.Elements(line, sp, func(el jsonscan.Span) bool {
 		var t [2]jsonscan.Span
-		if el.Kind == jsonscan.Object && jsonscan.Field(line, el, keySets.text, t[:]) == nil &&
+		if el.Kind == jsonscan.Object && jsonscan.Field(line, el, keys, t[:]) == nil &&
 			str(line, t[0], maxID) == "text" && t[1].Kind == jsonscan.String {
 			if out.Len() > 0 {
 				out.WriteByte('\n')

@@ -452,7 +452,7 @@ m("CHK-2 a pass does not restart the count", F,
 m("CHK-2 a subagent's edit is told", TP,
   "if !ok || c.AgentID != \"\" || transcript == \"\" {", "if !ok || transcript == \"\" {", "TestFailFix_QuietEdits")
 m("CHK-2 a CI read is looked for only where a command starts with it", TP,
-  "var ciRead = []byte(\"gh pr checks\")", "var ciRead = []byte(\"\\\"gh pr checks\")", "TestFailFix_ARedReadBehindAPipe")
+  "const ciRead = \"gh pr checks\"", "const ciRead = \"\\\"gh pr checks\"", "TestFailFix_ARedReadBehindAPipe")
 m("CHK-2 a failing check on record is looked for as a CI read", TP,
   "\tif need {\n", "\tif !need {\n", "TestFailFix_TheLocalIncident")
 m("CHK-2 a failing check on record does not open the transcript", TP,
@@ -517,9 +517,23 @@ m("CHK-2 an open check does not open the line", "internal/recap/endline.go",
   "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); false && open != \"\" {", "TestFailFix_EndLineNames")
 
 m("CHK-2 a check's name holds a word no note says", SC,
-  "[...][]string{checkNameBanned, approvedBanned}", "[...][]string{approvedBanned}", "TestFailFix_CheckName")
+  "[...][]string{said, approvedBanned}", "[...][]string{approvedBanned}", "TestFailFix_CheckName")
 m("CHK-2 a check's name of any length", SC,
-  "{0,80}$", "{0,200}$", "TestFailFix_CheckName")
+  "checkNameMax   = 80", "checkNameMax   = 200", "TestFailFix_CheckName")
+m("CHK-2 a check's name holds any byte", SC,
+  "ok = isAlnum(s[i]) || strings.IndexByte(checkNameParts+\"._-\", s[i]) >= 0", "ok = true", "TestFailFix_CheckName")
+m("CHK-2 the turn's end asks every gate's word", "internal/verify/prgate.go",
+  "\t\tif g := &gates[i]; lastRunFailed(g) {\n", "\t\tif g := &gates[i]; boundaryGate(g) != \"\" && lastRunFailed(g) {\n", "TestFailFix_NoGatesWordWhereNoneFailed")
+m("CHK-2 a failed gate is not open at the turn's end", "internal/verify/prgate.go",
+  "\t\tif g := &gates[i]; lastRunFailed(g) {\n", "\t\tif g := &gates[i]; false && lastRunFailed(g) {\n", "TestFailFix_NoGatesWordWhereNoneFailed")
+m("CHK-2 a program's name of any length", "internal/steer/render/slot/slot.go",
+  "return len(s) >= 1 && len(s) <= 64", "return len(s) >= 1", "TestFailFix_ProgramRuleIsItsPattern")
+m("CHK-2 a program's name may be empty", "internal/steer/render/slot/slot.go",
+  "return len(s) >= 1 && len(s) <= 64", "return len(s) <= 64", "TestFailFix_ProgramRuleIsItsPattern")
+m("CHK-2 a program's name holds any byte", "internal/steer/render/slot/slot.go",
+  "if c := s[i]; !isAlnum(c) && c != '.' && c != '_' && c != '+' && c != '-' {", "if c := s[i]; c < ' ' {", "TestFailFix_ProgramRuleIsItsPattern")
+m("CHK-2 a program's name holds no plus", "internal/steer/render/slot/slot.go",
+  "c != '.' && c != '_' && c != '+' && c != '-' {", "c != '.' && c != '_' && c != '-' {", "TestFailFix_ProgramRuleIsItsPattern")
 m("CHK-2 a name the slot refuses is shown", SC,
   "if c := CheckName(name); c.Validate() == nil {", "if c := CheckName(name); true {", "TestFailFix_CallsAndShortened")
 m("CHK-2 an edit is said to repeat itself", SC,

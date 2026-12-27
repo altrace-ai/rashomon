@@ -31,14 +31,14 @@ const entryTextMax = 256 << 10
 // ciRead is the bytes of a transcript that holds a CI read, whatever program
 // its line starts with and whatever its output is piped to. A log read tells
 // nothing without one.
-var ciRead = []byte("gh pr checks")
+const ciRead = "gh pr checks"
 
 // tailCalls is the calls of the transcript's tail, read once and bounded
 // (checktrail.Tail): nil where the transcript does not read, and where need
 // is unset and the tail holds no CI read, which is then neither held nor
 // parsed.
 func tailCalls(transcript string, need bool) []checktrail.Call {
-	word := ciRead
+	word := []byte(ciRead)
 	if need {
 		word = nil
 	}
@@ -47,10 +47,11 @@ func tailCalls(transcript string, need bool) []checktrail.Call {
 
 // trailJoin adds to env what the post reads from the transcript for the call:
 // the findings joined for it, and the failed loop's read of the tail. A
-// subagent's call gets neither.
-func trailJoin(st *store.Store, p *hook.Post, env *hook.SteerEnv, payload *hookio.Payload) {
+// subagent's call gets neither. A Bash call that passed and whose line holds
+// no "checks", and an edit of a code file, return before anything is opened,
+// read or allocated.
+func trailJoin(st *store.Store, p *hook.Post, env *hook.SteerEnv, payload *hookio.Payload, transcript string) {
 	c, ok := p.Call()
-	transcript, _ := payloadTranscript(payload)
 	if !ok || c.AgentID != "" || transcript == "" {
 		return
 	}

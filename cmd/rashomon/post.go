@@ -69,7 +69,7 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		transcript, _ := payloadTranscript(payload)
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
 		// What the transcript's tail says of a failing check (trail_post.go).
-		trailJoin(st, p, &env, payload)
+		trailJoin(st, p, &env, payload, transcript)
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
 		}

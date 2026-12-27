@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -61,6 +62,31 @@ func TestFailFix_CallsAndShortened(t *testing.T) {
 		NewShortened("api/a.txt", 9, 9, true, false), NewShortened("api/a.txt", 0, 9, true, false), NewShortened("/abs", 4, 9, true, false)} {
 		if v.Validate() == nil {
 			t.Errorf("%#v passed", v)
+		}
+	}
+}
+
+// TestFailFix_ProgramRuleIsItsPattern: Program's charset is checked a byte at
+// a time, and holds what programRE's pattern holds: over every single byte,
+// the empty string, 64 and 65 bytes, a trailing line feed and a multi-byte
+// rune. The refusal's words are the pattern's own.
+func TestFailFix_ProgramRuleIsItsPattern(t *testing.T) {
+	values := []string{"", strings.Repeat("a", 64), strings.Repeat("a", 65), strings.Repeat("+", 64), strings.Repeat("-", 65),
+		"go\n", "\ngo", "go\r", "caf\u00e9", "\u00e9", "g o", "a.b_c+d-e", "A9"}
+	for b := 0; b < 256; b++ {
+		values = append(values, string([]byte{byte(b)}), "a"+string([]byte{byte(b)}), string([]byte{byte(b)})+"a")
+	}
+	for _, s := range values {
+		want := programRE.get().MatchString(s)
+		if got := programBytes(s); got != want {
+			t.Errorf("programBytes(%q) = %t, the pattern says %t", s, got, want)
+		}
+		err, refused := Program(s).Validate(), charset("program", s, programRE)
+		if refused != nil && (err == nil || err.Error() != refused.Error()) {
+			t.Errorf("Program(%q) is refused with %v, the pattern's words are %v", s, err, refused)
+		}
+		if refused == nil && err != nil && !errors.Is(err, ErrSecretShaped) {
+			t.Errorf("Program(%q) passes the pattern and is refused with %v", s, err)
 		}
 	}
 }

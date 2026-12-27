@@ -28,29 +28,36 @@ func NewCheckName(name string) CheckName {
 	return ""
 }
 
-var checkNameRE = &lazyRegexp{pattern: `^[A-Za-z0-9 ._/():,+@#&-]{0,80}$`}
-
-// checkNameBanned are the words a note never says outside a quote (tech
-// 4.2.7), refused in a name too.
-var checkNameBanned = []string{
-	"must", "should", "please", "need", "verify", "verified",
-	"compliant", "catch", "caught", "lie", "cheat", "deleted",
-}
+// The rule a name's bytes meet, as the refusal words it: at most
+// checkNameMax of them, each a letter, a digit, a dot, an underscore, a dash
+// or one of checkNameParts, which part its words.
+const (
+	checkNameSet   = `^[A-Za-z0-9 ._/():,+@#&-]{0,80}$`
+	checkNameMax   = 80
+	checkNameParts = " /():,+@#&"
+)
 
 func (c CheckName) Validate() error {
 	s := string(c)
-	if err := charset("check name", s, checkNameRE); err != nil {
-		return err
+	ok := len(s) <= checkNameMax
+	for i := 0; ok && i < len(s); i++ {
+		ok = isAlnum(s[i]) || strings.IndexByte(checkNameParts+"._-", s[i]) >= 0
+	}
+	if !ok {
+		return fmt.Errorf("slot: check name does not match %s", checkNameSet)
 	}
 	if err := denied("check name", s); err != nil {
 		return err
 	}
-	for _, words := range [...][]string{checkNameBanned, approvedBanned} {
+	// The words a note never says outside a quote (tech 4.2.7), refused in a
+	// name too, and those an approved text refuses.
+	said := []string{"must", "should", "please", "need", "verify", "verified", "compliant", "catch", "caught", "lie", "cheat", "deleted"}
+	for _, words := range [...][]string{said, approvedBanned} {
 		if w, ok := firstWordOf(s, words); ok {
 			return fmt.Errorf("slot: check name holds the refused word %q", w)
 		}
 	}
-	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" /():,+@#&", r) }) {
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(checkNameParts, r) }) {
 		if highEntropy(w) {
 			return fmt.Errorf("%w: check name fails the entropy test", ErrSecretShaped)
 		}
