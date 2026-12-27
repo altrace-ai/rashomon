@@ -70,6 +70,7 @@ func TestCheckTrail_Calls(t *testing.T) {
 		use("c3", "NotebookEdit", map[string]any{"notebook_path": "/p/n.ipynb"}) +
 		answer("c3", false, []map[string]any{{"type": "text", "text": "one"}, {"type": "image", "text": "no"}, {"type": "text", "text": "two"}}) +
 		answer("c2", false, "ok") +
+		use("c6", "Read", nil) + answer("c6", true, "no such file") +
 		record("assistant", true, map[string]any{"type": "tool_use", "id": "side", "name": "Bash", "input": map[string]any{"command": "git push"}}) +
 		record("user", false, map[string]any{"type": "tool_use", "id": "quoted", "name": "Bash"}) +
 		record("assistant", false,
@@ -81,6 +82,7 @@ func TestCheckTrail_Calls(t *testing.T) {
 	want := []Call{
 		{ID: "c2", Tool: "Edit", File: "/p/api/list.txt", Answered: true, Output: "ok"},
 		{ID: "c3", Tool: "NotebookEdit", File: "/p/n.ipynb", Answered: true, Output: "one\ntwo"},
+		{ID: "c6", Tool: "Read", Answered: true, Failed: true, Output: "no such file"},
 		{ID: "c4", Tool: "Bash", Command: "ls"},
 		{ID: "c5", Tool: "Task", File: "/p/x"},
 		{ID: "c1", Tool: "Bash", Command: "a replayed id", Answered: true, Output: "again"},

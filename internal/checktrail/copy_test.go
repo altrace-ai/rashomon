@@ -14,11 +14,12 @@ func TestCheckTrail_PrintedLine(t *testing.T) {
 		"api\tRun check\t2026-12-26T10:00:00Z ##[error]removed the field":    "removed the field",
 		"api\tUNKNOWN STEP\t\ufeff2026-12-26T10:00:00.1Z x y":                "x y",
 		"api\tRun check\t2026-12-26T10:00:00Z":                               "",
+		"  ##[error]removed it":                                              "removed it",
 		"##[error] removed":                                                  "removed",
 		"a\tb\tc":                                                            "a\tb\tc",
 		"a\tb\t2026-12-26 10:00:00 x":                                        "a\tb\t2026-12-26 10:00:00 x",
 		"a\tb\t2026-12-26T10:00:00+01:00 x":                                  "a\tb\t2026-12-26T10:00:00+01:00 x",
-		"a\tb\tnot-a-stamp-at-all-here-Z x":                                  "a\tb\tnot-a-stamp-at-all-here-Z x",
+		"a\tb\taaaa-bb-ccTdd:ee:ffZ x":                                       "a\tb\taaaa-bb-ccTdd:ee:ffZ x",
 		"Exit code 1":                                                        "",
 		"\t- response-property-removed at x":                                 "- response-property-removed at x",
 	} {

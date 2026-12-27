@@ -88,7 +88,7 @@ m("CHK-2 a failed push is a push", I,
 m("CHK-2 a red read's exit undoes the push before it", I,
   "len(table) > 0 && slices.Contains", "false && slices.Contains", "TestCheckTrail_State")
 m("CHK-2 a read before a failed push vouches for it", I,
-  "slices.Contains(did[i:], actChecks)", "slices.Contains(did, actChecks)", "TestCheckTrail_State")
+  "slices.Contains(did[i:], actChecks)", "slices.Contains(did[i*0:], actChecks)", "TestCheckTrail_State")
 m("CHK-2 a rejected push is a push", I,
   "!rejected(c.Output) && ", "", "TestCheckTrail_State")
 m("CHK-2 a log read that printed nothing read the log", I,
