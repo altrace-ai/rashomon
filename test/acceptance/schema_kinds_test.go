@@ -34,6 +34,8 @@ var unwrittenKinds = []string{
 	store.TypeSession, store.TypePrompt, store.TypeTurnEnd, store.TypeTurnCost, store.TypeHuman,
 	store.TypeSubagent, store.TypeBatch, store.TypeTask, store.TypeCompact,
 	store.TypeModel, store.TypeWriteObserved,
+	// Its constant and its writer land with store/directive_record.go (C5).
+	"directive",
 }
 
 // TestStoreSchemaHasADefForEveryWrittenKind: every kind the store accepts
@@ -83,8 +85,8 @@ func TestStoreSchemaHasADefForEveryWrittenKind(t *testing.T) {
 	}
 }
 
-// acceptedKinds is kindVersion's keys, by constant name, with the kind each
-// names: read from internal/store's source, since the map is unexported, and
+// acceptedKinds is kindVersion's keys, by constant name (by the kind itself
+// for a key written as a string), with the kind each names: read from internal/store's source, since the map is unexported, and
 // checked against store.AcceptsKind at the version store.KindVersion gives.
 func acceptedKinds(t *testing.T) map[string]string {
 	t.Helper()
@@ -116,8 +118,23 @@ func acceptedKinds(t *testing.T) map[string]string {
 				}
 				if cl, ok := vs.Values[i].(*ast.CompositeLit); ok && id.Name == "kindVersion" {
 					for _, e := range cl.Elts {
-						if kv, ok := e.(*ast.KeyValueExpr); ok {
-							keys = append(keys, kv.Key.(*ast.Ident).Name)
+						kv, ok := e.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						switch key := kv.Key.(type) {
+						case *ast.Ident:
+							keys = append(keys, key.Name)
+						case *ast.BasicLit:
+							// A kind named by its string, ahead of its
+							// constant: the string is both name and kind.
+							kind, err := strconv.Unquote(key.Value)
+							if err != nil {
+								t.Fatal(err)
+							}
+							keys, consts[kind] = append(keys, kind), kind
+						default:
+							t.Fatalf("kindVersion's key is a %T", kv.Key)
 						}
 					}
 				}

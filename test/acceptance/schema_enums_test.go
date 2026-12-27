@@ -173,6 +173,10 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 			{"/$defs/execution/properties/call_state", "store.CallState*",
 				[]string{store.CallStateSame, store.CallStateMoved}, true},
 		}},
+		{"op", []enumRow{
+			{"/$defs/landed_write/properties/op", "store.Mut*",
+				[]string{store.MutCreate, store.MutModify, store.MutDelete}, false},
+		}},
 	}
 }
 
@@ -260,6 +264,29 @@ func TestStoreSchemaOutcomeJoinSourceIsItsCodeList(t *testing.T) {
 		return
 	}
 	t.Errorf("%s publishes no outcome_source at %s", schemaPath, path)
+}
+
+// TestStoreSchemaLandedWriteSourceIsItsCodeList: landed_write's source enum is
+// store.MutSource*, and admits no null. Like outcome_source above, other defs
+// carry a property named source with no enum (verify's rule and gate sources),
+// so it is compared by path here rather than in schemaVocabularies.
+func TestStoreSchemaLandedWriteSourceIsItsCodeList(t *testing.T) {
+	const path = "/$defs/landed_write/properties/source"
+	want := map[string]bool{
+		store.MutSourceTool: true, store.MutSourceLexical: true,
+		store.MutSourceTreeDiff: true, store.MutSourceExternal: true,
+	}
+	for _, e := range namedEnums(readSchema(t), "source") {
+		if e.path != path {
+			continue
+		}
+		if !maps.Equal(e.words, want) || e.null || e.typeNull {
+			t.Errorf("the source enum at %s in %s offers %v, null %v, want %v alone",
+				path, schemaPath, slices.Sorted(maps.Keys(e.words)), e.null || e.typeNull, slices.Sorted(maps.Keys(want)))
+		}
+		return
+	}
+	t.Errorf("%s publishes no source at %s", schemaPath, path)
 }
 
 // TestStoreSchemaReasonEnumsAreTheirCodeLists holds what the pooled reason

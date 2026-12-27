@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/fault"
 	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
@@ -228,6 +229,14 @@ type Post struct {
 	hasWrong  bool
 	// transcript is the payload's transcript_path (TranscriptPath).
 	transcript string
+	// agentType is the payload's agent_type, the kind of subagent agentID is,
+	// and mutations the project files the call changed (LandedMutations).
+	agentType string
+	mutations []events.LandedMutation
+	// undeclared is a call at record scope v5 whose PreToolUse leaves a
+	// before-call file and left none: none ran, or it declared nothing
+	// (readBefore), so declSeq looks for no declaration.
+	undeclared bool
 }
 
 // NewPost builds a Post. now is injectable for the same reason it is on
@@ -287,6 +296,7 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	p.cwd = pl.CWD
 	p.promptID, p.agentID, p.permissionMode, p.event = pl.PromptID, pl.AgentID, pl.PermissionMode, pl.HookEventName
 	p.transcript, _ = payload.Str(hookio.TranscriptPath)
+	p.agentType, _ = payload.Str(hookio.AgentType)
 
 	fault.Inject(fault.PointPostParsed)
 
@@ -390,9 +400,11 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	// as a direct run's does. At record scope v5 only, as content_sha256 is
 	// (TREEGATE1).
 	wrapper := shape.WrapperRun(pl.ToolName, s.HookLaunch(), s.RunnerDigest, s.StatusMasked, s.VerbClass)
+	before, beforeName := p.readBefore(&pl)
 	p.takeRunTable(&rec, &pl, s.RunnerDigest != nil, wrapper, p.scopeV5)
 	fillEditMarks(&rec, p.st, pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
 	p.markWrongRuntime(&rec, &pl)
+	p.landMutations(&rec, &pl, &s, before, beforeName)
 	// The record-scope gate, then the caps, as on the declaration path
 	// (store.GateExecution; REC-52).
 	store.GateExecution(&rec, scope)
@@ -405,10 +417,11 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	}
 	p.exitCode, p.backgrounded = rec.ExitCode, rec.Backgrounded
 	p.landedHidden = hiddenRun(&rec)
-	seq, err := p.st.LandExecution(rec)
+	seq, err := p.landExecution(rec)
 	p.landedSeq, p.landedRunner, p.landedStore = seq, rec.RunnerDigest != nil, storeNamed(pl.ToolInput, p.st.Root())
 	p.landedLaunch = s.HookLaunch()
 	p.writeOverlay()
+	p.writeMutationOverlays()
 	p.landedRed = redRead(&rec)
 	return landed(err, &p.withheld)
 }

@@ -10,7 +10,7 @@ m("MS the reader stops accepting schema 4", "internal/store/kinds.go",
 SV = "TestSchema4_|TestH15_SchemaVersion"
 m("MS coverage is written at the call records' version", "internal/hook/coverage.go",
   "\t\tSchemaVersion: store.SessionSchemaVersion,\n", "\t\tSchemaVersion: store.SchemaVersion,\n", SV)
-m("MS a gap is written at the call records' version", "internal/store/store.go",
+m("MS a gap is written at the call records' version", "internal/store/store_events.go",
   "\tg.Type, g.SchemaVersion = TypeGap, SessionSchemaVersion\n",
   "\tg.Type, g.SchemaVersion = TypeGap, SchemaVersion\n",
   SV + "|TestH15_SizeCapEvictionLeavesAGap|TestH25_ForgetHostRemovesTheRecordsAndLeavesAGap")

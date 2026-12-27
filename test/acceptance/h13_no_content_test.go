@@ -132,6 +132,11 @@ var (
 		// (gateCountsKeys): null where the post filled none, and null below
 		// record scope v5 with the content fields (store.GateExecution).
 		"tree_state", "call_state", "tree_skipped", "gate_counts",
+		// v13 (C1). The files the call landed, each a project-relative path
+		// with closed words, a digest and a keyed id; whether the list is
+		// whole; and how many files the call deleted. Null below record scope
+		// v5 with the content fields (store.GateExecution).
+		"landed", "landed_complete", "landed_deleted",
 	}
 	// gateOutputKeys are a gate run's gate_output keys (card GATEOUT-WIRE1):
 	// three closed words -- the result kind, the parser's program name and,

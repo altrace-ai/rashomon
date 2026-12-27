@@ -7,7 +7,7 @@ m("perf-7 lockFileWait reports no wait", "internal/store/lock_unix.go",
   "\t\tpollSleep(min(backoff, left))\n\t\twaited = pollNow().Sub(start)\n", "\t\tpollSleep(min(backoff, left))\n", P7)
 m("perf-7 an append's wait is not added up", "internal/store/store.go",
   "\ts.lockWaited.Add(int64(waited))\n", "\t_ = waited\n", "TestRubricPERF7_AContendedInvocationNotesItsLongestWait")
-m("perf-7 the invocation's wait is not noted", "internal/store/store.go",
+m("perf-7 the invocation's wait is not noted", "internal/store/store_events.go",
   "\ts.noteLockWait(rec.SessionID)\n", "", "TestRubricPERF7_AContendedInvocationNotesItsLongestWait")
 m("perf-7 a shorter wait replaces the run's longest", "internal/store/lockwait.go",
   "err == nil && prev >= ms {", "err == nil && prev < 0 {", "TestRubricPERF7_AContendedInvocationNotesItsLongestWait")

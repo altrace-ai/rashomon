@@ -215,6 +215,8 @@ func TestDEL22b_SchemaFiveKeyListsAreFrozen(t *testing.T) {
 		switch kind {
 		case TypeDeclaration, TypeExecution, TypeTerminal, TypeCoverage, TypeGap, TypeVerify:
 			continue // call records extend the v4 structs; the verify checkpoint lives in internal/verify
+		case "directive":
+			continue // DirectiveRecord lands in store/directive_record.go (Lane 5), which adds its row above
 		}
 		typ, ok := kinds[kind]
 		if !ok {

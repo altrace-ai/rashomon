@@ -22,7 +22,8 @@ var (
 		"Failure", "OutputEvidence", "EditMarks", "HeadAfter", "GateOutput", "CredMech", "ExecutedCommandWithheld",
 		"FailureWithheld", "OutputEvidenceWithheld", "EditMarksWithheld", "HeadAfterWithheld", "HarnessID",
 		"HarnessToolName", "DeclaredVia", "OutcomeSource", "FailureType", "MCPServerSource", "ContentSHA256",
-		"RunnerName", "MaskedBy", "TreeState", "CallState", "TreeSkipped", "GateCounts"}
+		"RunnerName", "MaskedBy", "TreeState", "CallState", "TreeSkipped", "GateCounts",
+		"Landed", "LandedComplete", "LandedDeleted"}
 	maskingWithheld = []string{"Program", "VerbClass", "Argc", "Digest", "RunnerName", "MaskedBy", "Launch", "Probe", "PyLaunch", "AfterRun", "MayWrite"}
 )
 

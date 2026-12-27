@@ -93,7 +93,8 @@
             9,
             10,
             11,
-            12
+            12,
+            13
           ]
         },
         "seq": {
@@ -986,6 +987,126 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 12
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "host_source",
+              "rule_match",
+              "file_label",
+              "cwd_digest",
+              "rules_version",
+              "writer",
+              "command",
+              "command_bytes",
+              "command_cut",
+              "masked",
+              "command_withheld",
+              "cwd",
+              "project",
+              "file_path",
+              "written_paths",
+              "written_paths_complete",
+              "target",
+              "edit_marks_before",
+              "written_paths_withheld",
+              "file_path_withheld",
+              "cwd_withheld",
+              "project_withheld",
+              "target_withheld",
+              "edit_marks_before_withheld",
+              "prompt_id_withheld",
+              "agent_id_withheld",
+              "agent_type_withheld",
+              "hosts_withheld",
+              "ssh_hosts_withheld",
+              "harness_id",
+              "harness_tool_name",
+              "declared_via",
+              "store_named"
+            ],
+            "properties": {
+              "shape": {
+                "required": [
+                  "may_write",
+                  "status_masked",
+                  "runner_digest",
+                  "runner_kind",
+                  "after_run"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 13
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "host_source",
+              "rule_match",
+              "file_label",
+              "cwd_digest",
+              "rules_version",
+              "writer",
+              "command",
+              "command_bytes",
+              "command_cut",
+              "masked",
+              "command_withheld",
+              "cwd",
+              "project",
+              "file_path",
+              "written_paths",
+              "written_paths_complete",
+              "target",
+              "edit_marks_before",
+              "written_paths_withheld",
+              "file_path_withheld",
+              "cwd_withheld",
+              "project_withheld",
+              "target_withheld",
+              "edit_marks_before_withheld",
+              "prompt_id_withheld",
+              "agent_id_withheld",
+              "agent_type_withheld",
+              "hosts_withheld",
+              "ssh_hosts_withheld",
+              "harness_id",
+              "harness_tool_name",
+              "declared_via",
+              "store_named"
+            ],
+            "properties": {
+              "shape": {
+                "required": [
+                  "may_write",
+                  "status_masked",
+                  "runner_digest",
+                  "runner_kind",
+                  "after_run"
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -1028,7 +1149,8 @@
             9,
             10,
             11,
-            12
+            12,
+            13
           ]
         },
         "seq": {
@@ -1368,6 +1490,30 @@
             "null"
           ],
           "additionalProperties": true
+        },
+        "landed": {
+          "description": "Schema 13 (C1). The project-relative file writes this call landed, capped at store.MaxLandedWrites (64) and store.MaxLandedPathBytes (16384 B). Null when the call landed no project file, and below record_scope v5 (store.GateExecution).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/landed_write"
+          }
+        },
+        "landed_complete": {
+          "description": "Schema 13 (C1). Whether landed holds every project file write the call made; false when a walk timed out, a directory vanished or was removed recursively, git ignore rules were unreadable, or the cap trimmed entries. Null whenever landed is null, and below record_scope v5.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "landed_deleted": {
+          "description": "Schema 13 (C1). The count of deleted files among the call's landed writes before cap trimming. Null whenever landed is null, and below record_scope v5.",
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "allOf": [
@@ -1741,6 +1887,113 @@
               "gate_counts"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 12
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "rule_match",
+              "backgrounded",
+              "status_masked",
+              "runner_digest",
+              "runner_kind",
+              "runner_name",
+              "masked_by",
+              "rules_version",
+              "writer",
+              "executed_command",
+              "executed_command_reason",
+              "executed_command_bytes",
+              "executed_command_cut",
+              "executed_masked",
+              "failure",
+              "output_evidence",
+              "edit_marks",
+              "head_after",
+              "gate_output",
+              "credmech",
+              "content_sha256",
+              "executed_command_withheld",
+              "failure_withheld",
+              "output_evidence_withheld",
+              "edit_marks_withheld",
+              "head_after_withheld",
+              "harness_id",
+              "harness_tool_name",
+              "declared_via",
+              "outcome_source",
+              "failure_type",
+              "mcp_server_source",
+              "tree_state",
+              "call_state",
+              "tree_skipped",
+              "gate_counts"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 13
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "rule_match",
+              "backgrounded",
+              "status_masked",
+              "runner_digest",
+              "runner_kind",
+              "runner_name",
+              "masked_by",
+              "rules_version",
+              "writer",
+              "executed_command",
+              "executed_command_reason",
+              "executed_command_bytes",
+              "executed_command_cut",
+              "executed_masked",
+              "failure",
+              "output_evidence",
+              "edit_marks",
+              "head_after",
+              "gate_output",
+              "credmech",
+              "content_sha256",
+              "executed_command_withheld",
+              "failure_withheld",
+              "output_evidence_withheld",
+              "edit_marks_withheld",
+              "head_after_withheld",
+              "harness_id",
+              "harness_tool_name",
+              "declared_via",
+              "outcome_source",
+              "failure_type",
+              "mcp_server_source",
+              "tree_state",
+              "call_state",
+              "tree_skipped",
+              "gate_counts",
+              "landed",
+              "landed_complete",
+              "landed_deleted"
+            ]
+          }
         }
       ]
     },
@@ -1885,6 +2138,42 @@
               "writer"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 12
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "phase",
+              "writer"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 13
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "phase",
+              "writer"
+            ]
+          }
         }
       ],
       "properties": {
@@ -1907,7 +2196,8 @@
             9,
             10,
             11,
-            12
+            12,
+            13
           ]
         },
         "seq": {
@@ -3636,6 +3926,55 @@
         "truncated": {
           "description": "Set when the cut took anything, or when the record with nothing cut is over the 8 KiB budget, which the header alone can be.",
           "type": "boolean"
+        }
+      }
+    },
+    "landed_write": {
+      "title": "landed_write",
+      "description": "Schema 13 (C1). One project-relative file mutation an execution landed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "op",
+        "source",
+        "content_sha256",
+        "fact_id"
+      ],
+      "properties": {
+        "path": {
+          "description": "Project-relative slash path of the mutated file.",
+          "type": "string"
+        },
+        "op": {
+          "description": "What the call did to the file: create, modify or delete.",
+          "type": "string",
+          "enum": [
+            "create",
+            "modify",
+            "delete"
+          ]
+        },
+        "source": {
+          "description": "How the mutation was observed: tool (a direct file tool), lexical (named on a shell line), tree_diff (pre/post tree walk delta) or external.",
+          "type": "string",
+          "enum": [
+            "tool",
+            "lexical",
+            "tree_diff",
+            "external"
+          ]
+        },
+        "content_sha256": {
+          "description": "The lowercase 64-hex SHA-256 of the regular file's bytes up to 1 MiB after the call; null on delete, over 1 MiB, or non-regular.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fact_id": {
+          "description": "Canonical keyed fact identifier fact:mut:<24-hex HMAC-SHA256>.",
+          "type": "string"
         }
       }
     }

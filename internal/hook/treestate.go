@@ -1,13 +1,21 @@
 package hook
 
 import (
+	"errors"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/gateout"
+	"github.com/altrace-ai/rashomon/v2/internal/gitignore"
+	"github.com/altrace-ai/rashomon/v2/internal/gitindex"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/treestate"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
@@ -62,6 +70,242 @@ func TreeWalk(key []byte, cwd string, now func() time.Time, budget time.Duration
 	f.Aside = func(rels []string) []bool { return gitIgnored(root, rels, deadline.Add(-asideReserve), now) }
 	w, ok := treestate.Walk(root, key, f, deadline, now)
 	return w, root, ok
+}
+
+// mutationWalkBudget is the most one walk for a call's landed mutations
+// takes, one before the call and one after it, and the most the decision of
+// which of the changed files git ignores takes after that; past it the call's
+// writes are not named.
+const mutationWalkBudget = 40 * time.Millisecond
+
+// treeWalkNoAside is TreeWalk of root, a project's, with no file set aside,
+// so no ignore file and no index is read and the whole budget is the
+// listing's: the walk a call's landed mutations are diffed over
+// (landTreeDiff), which asks git's rules of the difference alone.
+func treeWalkNoAside(key []byte, root string, now func() time.Time, budget time.Duration) (treestate.Walked, bool) {
+	if root == "" || !walkable(root) {
+		return treestate.Walked{}, false
+	}
+	return treestate.Walk(root, key, TreeFilter(), now().Add(budget), now)
+}
+
+// resolvedCWD is baseline.Resolve(cwd). A clean absolute path with no link in
+// it is its own resolution, and that is asked first: each step is a prefix of
+// cwd, so no step's path is built, which was the most of what the post paid
+// to place an edit. Any other path, one not on disk among them, is Resolve's.
+func resolvedCWD(cwd string) string {
+	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return baseline.Resolve(cwd)
+	}
+	for i := len(filepath.VolumeName(cwd)) + 2; i <= len(cwd); i++ {
+		if i < len(cwd) && !os.IsPathSeparator(cwd[i]) {
+			continue
+		}
+		if fi, err := os.Lstat(cwd[:i]); err != nil || !fi.IsDir() {
+			return baseline.Resolve(cwd)
+		}
+	}
+	return cwd
+}
+
+// dirGone reports whether a folder of before is not among now.
+func dirGone(before, now []treestate.Key) bool {
+	return slices.ContainsFunc(before, func(k treestate.Key) bool { return !slices.Contains(now, k) })
+}
+
+// withoutIgnored is cs without the files under root git ignores, asked on
+// mutationWalkBudget (gitIgnored). asked is false where git's rules could not
+// be read in that time: no walk's change is then known to be git's to see, so
+// only the files the line names are kept.
+func withoutIgnored(root string, cs []landedChange, now func() time.Time) (kept []landedChange, asked bool) {
+	if len(cs) == 0 {
+		return nil, true
+	}
+	rels := make([]string, len(cs))
+	for i, c := range cs {
+		rels[i] = c.rel
+	}
+	by := now().Add(mutationWalkBudget)
+	ignored := gitIgnored(root, rels, by, now)
+	asked = ignored != nil || noneIgnored(root, rels, by, now)
+	for i, c := range cs {
+		if asked && (ignored == nil || !ignored[i]) || !asked && c.source == store.MutSourceLexical {
+			kept = append(kept, c)
+		}
+	}
+	return kept, asked
+}
+
+// noneIgnored tells the two readings of gitIgnored's nil over rels apart: true
+// where git ignores none of them, false where the decision was refused. It
+// asks again for what refuses one: the variables, the deadline, a git folder
+// that is there and does not read, an ignore file that does not, and, where
+// a rule stands, HEAD. Of the index it asks only that it is no link and not
+// over its cap, since a second parse would cost what the first did.
+func noneIgnored(root string, rels []string, by time.Time, now func() time.Time) bool {
+	for _, name := range gitEnvNames {
+		if _, present := os.LookupEnv(name); present {
+			return false
+		}
+	}
+	gitDir, commonDir, err := baseline.GitDirsErr(root)
+	if err != nil {
+		return errors.Is(err, baseline.ErrNotRepository) // git ignores nothing
+	}
+	rules := 0
+	readable := func(dir, path string) bool {
+		data, present, ok := gitFile(path, gitignore.MaxFile)
+		if !ok || !present {
+			return ok
+		}
+		rs, err := gitignore.Parse(dir, data)
+		if err == nil {
+			rules += rs.Len()
+		}
+		return err == nil
+	}
+	if !readable("", filepath.Join(commonDir, "info", "exclude")) {
+		return false
+	}
+	for _, dir := range foldersAbove(rels) {
+		if !readable(dir, filepath.Join(root, filepath.FromSlash(dir), ".gitignore")) {
+			return false
+		}
+	}
+	if rules > 0 {
+		head, present, ok := gitFile(filepath.Join(gitDir, "HEAD"), baseline.MaxGitFileBytes)
+		if !ok || !present || !headForm(head) {
+			return false
+		}
+		fi, err := os.Lstat(filepath.Join(gitDir, "index"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) || err == nil && (!fi.Mode().IsRegular() || fi.Size() > gitindex.MaxSize) {
+			return false
+		}
+	}
+	return !now().After(by)
+}
+
+// lineFiles is what a Bash line says of its files beside the ones
+// shape.WrittenPaths names: the files and folders a mv moves away, the ones a
+// mv or cp writes under a destination that is a folder, and a rmdir's
+// folders, each as WrittenPaths spells a target. tree is a line that changes
+// files under a folder it names whole, so a walk is wanted; recursive is one
+// that may remove folders with what is in them.
+type lineFiles struct {
+	named           []string
+	tree, recursive bool
+}
+
+// readLine is a Bash tool input's lineFiles, read by the commands
+// shape.Commands reads. A word the shell expands names nothing, nor does a
+// relative one after a cd whose directory is not on the line. A name that is
+// no file costs one stat: only what was there before the call, or is there
+// after it, lands.
+func readLine(input []byte) (l lineFiles) {
+	sp, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "command")
+	if err != nil || sp.Kind != jsonscan.String {
+		return l
+	}
+	line, err := jsonscan.DecodeString(input, sp)
+	if err != nil || !strings.Contains(line, "mv") && !strings.Contains(line, "rm") && !strings.Contains(line, "cp") {
+		return l
+	}
+	at, placed := "", true
+	add := func(word string) {
+		switch {
+		case word == "" || word[0] == '~':
+		case filepath.IsAbs(word):
+			l.named = append(l.named, word)
+		case placed:
+			l.named = append(l.named, path.Join(at, word))
+		}
+	}
+	cmds, _ := shape.Commands(line)
+	for _, c := range cmds {
+		prog := path.Base(c.Words[0])
+		ops, into, recursive := operandsOf(c)
+		switch prog {
+		case "cd":
+			if placed = len(ops) == 1 && ops[0] != "" && ops[0][0] != '~' && (placed || filepath.IsAbs(ops[0])); !placed {
+				continue
+			}
+			if filepath.IsAbs(ops[0]) {
+				at = ops[0]
+			} else {
+				at = path.Join(at, ops[0])
+			}
+		case "pushd", "popd":
+			placed = false
+		case "rm":
+			l.tree, l.recursive = l.tree || recursive, l.recursive || recursive
+		case "rmdir":
+			l.tree = true
+			for _, op := range ops {
+				add(op)
+			}
+		case "mv", "cp":
+			l.tree = l.tree || prog == "mv"
+			if into == "" && len(ops) > 0 {
+				into, ops = ops[len(ops)-1], ops[:len(ops)-1]
+			}
+			for _, op := range ops {
+				if prog == "mv" {
+					add(op)
+				}
+				if op != "" && into != "" {
+					add(path.Join(into, path.Base(op)))
+				}
+			}
+		}
+	}
+	return l
+}
+
+// operandsOf reads the words of a cd, rm, rmdir, mv or cp after its program:
+// its operands, "" for one the shell expands; the directory -t names; and
+// whether an option makes it recursive.
+func operandsOf(c shape.Command) (ops []string, into string, recursive bool) {
+	word := func(i int) string {
+		if i < len(c.Words) && !c.Expands[i] {
+			return c.Words[i]
+		}
+		return ""
+	}
+	ended := false
+	for i := 1; i < len(c.Words); i++ {
+		w := c.Words[i]
+		switch {
+		case ended || len(w) < 2 || w[0] != '-':
+			ops = append(ops, word(i))
+		case w == "--":
+			ended = true
+		case w == "--target-directory":
+			i++
+			into = word(i)
+		case w == "--suffix":
+			i++
+		case strings.HasPrefix(w, "--"):
+			recursive = recursive || w == "--recursive"
+			if dir, ok := strings.CutPrefix(w, "--target-directory="); ok {
+				into = dir
+			}
+		default:
+			flags := w[1:]
+			if k := strings.IndexAny(flags, "tS"); k >= 0 { // each takes the rest, or the next word
+				value := flags[k+1:]
+				if value == "" {
+					i++
+					value = word(i)
+				}
+				if flags[k] == 't' {
+					into = value
+				}
+				flags = flags[:k]
+			}
+			recursive = recursive || strings.ContainsAny(flags, "rR")
+		}
+	}
+	return ops, into, recursive
 }
 
 // walkable reports whether root may be walked: not a file system root, not
@@ -186,18 +430,28 @@ const wrapperFamily = "wrapper:"
 // skipped at one walk and read at the other, among the ways); nil where no
 // before-call digest of this root is readable, and where the digests are
 // equal but a folder was skipped: what the call did inside it is not seen,
-// so the shape alone reads the call's parts, as with no digest.
+// so the shape alone reads the call's parts, as with no digest. A call that
+// may also write files itself has a before-call state in the digest's place
+// (takeBefore), and its walk is compared by its rows: the same word
+// (treestate.PreState.SameState), and nil where that walk did not end.
 func callState(st *store.Store, sessionID, pre string, h treestate.Header, after treestate.Walked) *string {
-	b, err := st.ReadTreeState(sessionID, pre, treestate.MaxEncoded)
+	b, err := st.ReadTreeState(sessionID, pre, treestate.MaxPreState)
 	if err != nil {
 		return nil
 	}
 	root, before, skipped, ok := treestate.DecodePre(b)
+	same := ok && before == after.StateDigest()
+	if !ok {
+		var s treestate.PreState
+		s, ok = treestate.DecodePreState(b)
+		root, skipped, ok = s.Root, len(s.Walk.Skipped), ok && s.WalkOK
+		same = ok && s.SameState(after)
+	}
 	if !ok || root != h.Root {
 		return nil
 	}
 	word := store.CallStateMoved
-	if before == after.StateDigest() {
+	if same {
 		if skipped > 0 || len(after.Skipped) > 0 {
 			return nil
 		}
@@ -223,16 +477,17 @@ func takePreTable(st *store.Store, sessionID, toolUseID, cwd string, now func() 
 	_ = st.WriteTreeState(sessionID, treestate.FileName(key, treestate.RolePre, toolUseID), treestate.EncodePre(treestate.RootKey(key, root), w))
 }
 
-// RemovePreTables removes the session's before-call digests at the turn's
-// end: each is its call's post's to remove, so one left is a call refused
-// or interrupted before its post came. The one exception is a background
+// RemovePreTables removes the session's before-call files, digests and
+// states both (treestate.IsPreTable), at the turn's end: each is its call's
+// post's to remove, so one left is a call refused or interrupted before its
+// post came. The one exception is a background
 // subagent's call still running at the Stop: its digest goes too, and its
 // post then keeps no word for the call (callState nil), so the shape alone
 // reads the call's parts, as with no digest.
 func RemovePreTables(st *store.Store, sessionID string) {
 	for _, n := range st.TreeStateNames(sessionID) {
-		if b, err := st.ReadTreeState(sessionID, n, treestate.MaxEncoded); err == nil {
-			if _, _, _, ok := treestate.DecodePre(b); ok {
+		if b, err := st.ReadTreeState(sessionID, n, treestate.MaxPreState); err == nil {
+			if treestate.IsPreTable(b) {
 				st.RemoveTreeState(sessionID, n)
 			}
 		}

@@ -295,6 +295,14 @@ func recordProblems(where string, fields map[string]any, spec storeFile) []strin
 			out = append(out, fmt.Sprintf("%s: start_shown on a declaration whose shape names no runner kind", where))
 		}
 	}
+	// The keys call schema 13 adds (C1) are on no record below it.
+	if v, _ := fields["schema_version"].(float64); v < 13 {
+		for _, k := range schema13Keys[typ] {
+			if paths[k] {
+				out = append(out, fmt.Sprintf("%s: the %s at schema %v carries %s, a key of schema 13", where, typ, v, k))
+			}
+		}
+	}
 	return out
 }
 
@@ -302,6 +310,11 @@ func recordProblems(where string, fields map[string]any, spec storeFile) []strin
 var schema11Keys = map[string][]string{
 	"declaration": {"shape.after_run"},
 	"execution":   {"tree_state", "call_state", "tree_skipped", "gate_counts"},
+}
+
+// schema13Keys are the keys call schema 13 adds, by record type.
+var schema13Keys = map[string][]string{
+	"execution": {"landed", "landed_complete", "landed_deleted"},
 }
 
 // readable is whether this build reads a record of this kind at this
