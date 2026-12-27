@@ -151,6 +151,10 @@ func FuzzBoundaryReadersAgree(f *testing.F) {
 		if err != nil || last != want || found != (want != Boundary{}) {
 			t.Fatalf("LastBoundary = %+v, %v, %v; want %+v\n%s", last, found, err, want, file.String())
 		}
+		back, ok, err := LastBoundaryWithin(path, ctx1Cap)
+		if err != nil || back != (Boundary{UUID: want.UUID}) || ok != found {
+			t.Fatalf("LastBoundaryWithin = %+v, %v, %v; want %+v\n%s", back, ok, err, want, file.String())
+		}
 		r, err := ReadAt(path, ctx1Cap)
 		if err != nil || r.Boundary != want || r.Found != found {
 			t.Fatalf("ReadAt = %+v, %v, %v; want %+v\n%s", r.Boundary, r.Found, err, want, file.String())

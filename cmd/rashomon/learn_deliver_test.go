@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/altrace-ai/rashomon/internal/directive"
 	"github.com/altrace-ai/rashomon/internal/episode"
 	"github.com/altrace-ai/rashomon/internal/install"
 	"github.com/altrace-ai/rashomon/internal/learn"
@@ -53,7 +56,7 @@ func (e *lessonEnv) post(session, transcript, useID string, failed bool) string 
 	e.t.Helper()
 	event := "PostToolUse"
 	body := map[string]any{"session_id": session, "transcript_path": transcript, "cwd": e.cwd, "permission_mode": "default",
-		"hook_event_name": event, "prompt_id": "prompt-1", "tool_name": "Bash", "tool_use_id": useID,
+		"hook_event_name": event, "prompt_id": cmp.Or(e.promptID, "prompt-1"), "tool_name": "Bash", "tool_use_id": useID,
 		"tool_input": map[string]any{"command": trigCmd}, "tool_response": map[string]any{"stdout": "", "stderr": "", "interrupted": false}}
 	if failed {
 		body["hook_event_name"], body["error"], body["is_interrupt"] = "PostToolUseFailure", trigErr, false
@@ -198,14 +201,14 @@ func TestLRNT_ProposedAndKeylessLessonsAreNeverTriggered(t *testing.T) {
 	}
 }
 
-// TestLRNT_CompactionReadIsBounded: the compaction mark is read from the
-// transcript's last directive.TailBytes only. A transcript far over the old
-// whole-file cap still gives the mark at its end, and a boundary left behind
-// by more than the tail gives none, so the read cost does not grow with the
-// transcript.
+// TestLRNT_CompactionReadIsBounded: the compaction mark is looked for back to
+// maxEpochBack and no further. A boundary far behind the tail gives its mark,
+// one past the cap gives none, so the read does not grow without end with the
+// transcript, and a later one at its end is the mark.
 func TestLRNT_CompactionReadIsBounded(t *testing.T) {
-	const size = 64 << 20
+	const size = maxEpochBack + 1<<20
 	boundary := `{"type":"system","subtype":"compact_boundary","uuid":"0a1b2c3d-4e5f-6789-abcd-ef0123456789"}` + "\n"
+	later := `{"type":"system","subtype":"compact_boundary","uuid":"9f8e7d6c-4e5f-6789-abcd-ef0123456789"}` + "\n"
 	path := filepath.Join(t.TempDir(), "t.jsonl")
 	f, err := os.Create(path)
 	if err != nil {
@@ -215,16 +218,124 @@ func TestLRNT_CompactionReadIsBounded(t *testing.T) {
 	if _, err := f.WriteString(boundary); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.Truncate(64 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if got := compactEpoch(path); got != "0a1b2c3d-4e5" {
+		t.Errorf("a boundary 64 MiB back gave %q", got)
+	}
 	if err := f.Truncate(size); err != nil {
 		t.Fatal(err)
 	}
 	if got := compactEpoch(path); got != "" {
-		t.Errorf("a boundary %d MiB back gave %q, want none", size>>20, got)
+		t.Errorf("a boundary past the cap gave %q, want none", got)
 	}
-	if _, err := f.WriteAt([]byte("\n"+boundary), size-int64(len(boundary))-1); err != nil {
+	if _, err := f.WriteAt([]byte("\n"+later), size-int64(len(later))-1); err != nil {
 		t.Fatal(err)
 	}
-	if got := compactEpoch(path); got != "0a1b2c3d-4e5" {
-		t.Errorf("a boundary at the end of a %d MiB transcript gave %q", size>>20, got)
+	if got := compactEpoch(path); got != "9f8e7d6c-4e5" {
+		t.Errorf("a boundary at the end of a long transcript gave %q", got)
+	}
+}
+
+// boundaryLine is a transcript's compaction record with the uuid given.
+func boundaryLine(uuid string) string {
+	return `{"type":"system","subtype":"compact_boundary","uuid":"` + uuid + `"}` + "\n"
+}
+
+// transcriptAdd appends text to the transcript, then more than past bytes of
+// short records, as a session goes on writing.
+func transcriptAdd(t *testing.T, path, text string, past int) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	line := `{"type":"user","message":{"content":"` + strings.Repeat("x", 900) + `"}}` + "\n"
+	if _, err := f.WriteString(text + strings.Repeat(line, past/len(line)+1)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLRNT_ACompactionFarBehindTheTailGivesTheLessonAgainOnce: with more than
+// the tail written after each compaction before the next trigger, a lesson is
+// given again once per compaction and never twice within one, in the arm it
+// had, whether it was first given before any compaction or after one, and a
+// resume of the session between changes nothing.
+func TestLRNT_ACompactionFarBehindTheTailGivesTheLessonAgainOnce(t *testing.T) {
+	const past = 3 * directive.TailBytes
+	for _, held := range []bool{false, true} {
+		e := trigEnv(t)
+		s := sessionIn(t, held)
+		e.start(s)
+		e.keyedLesson(learn.ModePreventive, trigKey)
+		transcript := filepath.Join(t.TempDir(), "t.jsonl")
+		use := 0
+		trigger := func(want ...string) {
+			t.Helper()
+			use++
+			before := len(e.lessonLines(s))
+			out := e.post(s, transcript, "toolu_"+strconv.Itoa(use), false)
+			lines := e.lessonLines(s)
+			var keys []string
+			for _, l := range lines {
+				keys = append(keys, l.Key)
+			}
+			if !slices.Equal(keys, want) {
+				t.Fatalf("held %v, trigger %d: keys %q, want %q", held, use, keys, want)
+			}
+			if told := out != ""; told != (len(lines) > before && !held) {
+				t.Errorf("held %v, trigger %d: stdout %q", held, use, out)
+			}
+			if last := lines[len(lines)-1]; (last.SuppressedBy != nil) != held {
+				t.Errorf("held %v, trigger %d: the arm changed: %v", held, use, last)
+			}
+		}
+		transcriptAdd(t, transcript, "", 0)
+		first, a, b := trigID, trigID+"#aaaaaaaa-111", trigID+"#bbbbbbbb-222"
+		trigger(first)
+		transcriptAdd(t, transcript, boundaryLine("aaaaaaaa-1111"), past)
+		trigger(first, a)
+		transcriptAdd(t, transcript, "", 4<<20)
+		trigger(first, a)
+		e.startFrom(s, transcript, "resume")
+		trigger(first, a)
+		transcriptAdd(t, transcript, boundaryLine("bbbbbbbb-2222"), past)
+		// A new prompt: within one, the router's note budget holds a
+		// third note of a kind for a later call.
+		e.promptID = "prompt-2"
+		trigger(first, a, b)
+		trigger(first, a, b)
+
+		// First given after a compaction the tail no longer holds: once, under
+		// that compaction's key.
+		s = sessionIn(t, held)
+		e = trigEnv(t)
+		e.start(s)
+		e.keyedLesson(learn.ModePreventive, trigKey)
+		trigger(b)
+		trigger(b)
+	}
+}
+
+// TestLRNT_ACompactionIsReadWithNoStartHook: the mark comes from the
+// transcript at the trigger, so a session whose SessionStart hook never ran
+// (an older client, or notes turned on mid-session) still gives a lesson once
+// per compaction.
+func TestLRNT_ACompactionIsReadWithNoStartHook(t *testing.T) {
+	e := trigEnv(t)
+	s := sessionIn(t, false)
+	e.keyedLesson(learn.ModePreventive, trigKey)
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	transcriptAdd(t, transcript, "", 0)
+	e.post(s, transcript, "toolu_1", false)
+	n := len(e.lessonLines(s))
+	transcriptAdd(t, transcript, boundaryLine("aaaaaaaa-1111"), 3*directive.TailBytes)
+	e.post(s, transcript, "toolu_2", false)
+	e.post(s, transcript, "toolu_3", false)
+	lines := e.lessonLines(s)
+	if n != 1 || len(lines) != 2 || lines[1].Key != trigID+"#aaaaaaaa-111" {
+		t.Errorf("%d line before the compaction, then %v", n, e.lessonSummary(s))
 	}
 }
