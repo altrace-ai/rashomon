@@ -123,8 +123,11 @@ func ciJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, c hook.CallFacts, 
 // before anything is read, and the transcript is parsed only where the record
 // holds a failing check or the tail a CI read.
 func nearJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, c hook.CallFacts, payload *hookio.Payload, transcript string) []steer.Finding {
-	// The base name's bytes tell a code file, before anything is decoded.
-	if !verify.EntryFile(string(baseName(c.Input))) {
+	// The base name's bytes tell a code file, before anything is decoded: one
+	// with a short extension here, with no code of verify run, as main's edit
+	// of x.go runs none; any other by verify's rule.
+	base := baseName(c.Input)
+	if shortExtension(base) || !verify.EntryFile(string(base)) {
 		return nil
 	}
 	named := shape.DeclaredPath(c.Tool, c.Input)
@@ -149,6 +152,26 @@ func nearJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, c hook.CallFacts
 	}
 	w.Path = rel
 	return verify.NewTrail(run, calls).NearCopy(run, w, postPoint(c), st.Key())
+}
+
+// shortExtension reports a base name that ends in a dot and one or two ASCII
+// letters or digits (x.go, x.py, x.md), starts with no dot and holds no
+// backslash. verify.EntryFile takes no such name: every extension of a file
+// of entries is longer, a dotfile is told by its first byte, and a backslash
+// may be a separator or an escape. It is no list of extensions and passes
+// over nothing EntryFile would take, which
+// TestFailFix_AShortExtensionIsNoEntryFile holds it to.
+func shortExtension(base []byte) bool {
+	dot := bytes.LastIndexByte(base, '.')
+	if n := len(base) - dot - 1; dot < 1 || n < 1 || n > 2 || base[0] == '.' || bytes.IndexByte(base, '\\') >= 0 {
+		return false
+	}
+	for _, c := range base[dot+1:] {
+		if (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 // baseName is the last element of the input's file_path as its bytes spell

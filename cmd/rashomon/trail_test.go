@@ -14,6 +14,7 @@ import (
 	"github.com/altrace-ai/rashomon/internal/hook"
 	"github.com/altrace-ai/rashomon/internal/install"
 	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/internal/verify"
 )
 
 const (
@@ -745,6 +746,42 @@ func TestFailFix_ARemovedFileElsewhereIsNoCheck(t *testing.T) {
 	s.bash("python3 lib/repro.py", 1, ffOut)
 	s.bash("rm lib/repro.py", 0, "")
 	nothingOf(t, "a script removed from lib", s.stop(), "repro.py", "deleted", "still failing")
+// TestFailFix_AShortExtensionIsNoEntryFile holds the edit hook's first test of
+// a file's name to verify's rule: a name it passes over is one EntryFile does
+// not take, over every one- and two-byte extension of names of each kind the
+// rule tells apart. It passes the common code and prose over, and no file of
+// entries.
+func TestFailFix_AShortExtensionIsNoEntryFile(t *testing.T) {
+	stems := []string{"x", "Makefile", "requirements", "constraints-dev", "go", "build", "workspace", "package", "LICENSE", "conftest",
+		"test_x", "zz_generated.x", "thumbs", "a.min", "x.spec", "FooTest", "jenkinsfile", "azure-pipelines", ".x", "..x", ".gitlab-ci", "",
+		`a\b`, `C:\\p\\.x`, "x.txt", "x.json", "caf\u00e9", "\xff"}
+	for _, stem := range stems {
+		for a := 0; a < 256; a++ {
+			for b := -1; b < 256; b++ {
+				name := []byte(stem + "." + string([]byte{byte(a)}))
+				if b >= 0 {
+					name = append(name, byte(b))
+				}
+				if shortExtension(name) && verify.EntryFile(string(name)) {
+					t.Fatalf("%q is passed over, and verify.EntryFile takes it", name)
+				}
+			}
+		}
+	}
+	for name, want := range map[string]bool{
+		"main.go": true, "x.py": true, "app.js": true, "app.ts": true, "lib.rs": true, "a.c": true, "a.h": true, "x.rb": true, "README.md": true,
+		"run.sh": true, "X.PY": true, "a.b.cc": true, "Foo.kt": true,
+		// Left to verify's rule: a longer extension, none, a dotfile, a path's backslash.
+		"x.txt": false, "x.csv": false, "x.json": false, "x.yml": false, "x.ini": false, "go.mod": false, "go.sum": false, "x.xml": false,
+		"App.java": false, "x.tsx": false, "Makefile": false, "x": false, "x.": false, ".go": false, ".eslintrc.js": false, `C:\\p\\.eslintrc.js`: false,
+		"x.p-": false, "x.é": false, "": false,
+	} {
+		if got := shortExtension([]byte(name)); got != want {
+			t.Errorf("shortExtension(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 }
 
 // TestFailFix_NoLineOpensOnAPassOverAnOpenCheck: a script that failed in an
