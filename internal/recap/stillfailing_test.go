@@ -124,17 +124,29 @@ func TestFailFix_EndLineNamesTheOpenCheck(t *testing.T) {
 	}
 }
 
-// TestFailFix_TheLineKeepsItsOrder: a line that opens on a problem sentence
-// keeps it first though its state sentence says verified: the open check
-// follows both.
-func TestFailFix_TheLineKeepsItsOrder(t *testing.T) {
+// TestFailFix_WhereTheOpenCheckStands: wherever the line says "verified", the
+// open check's sentence stands first, a problem sentence ahead of "verified"
+// or not, and the line's other sentences follow it word for word and in their
+// order. Where the line does not say verified, the check follows them.
+func TestFailFix_WhereTheOpenCheckStands(t *testing.T) {
+	open := []OpenCheck{{Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1}}
+	const check = "still failing: 'scripts/a.py' (call 3, exit 1).\n"
 	p := EndParts{Digest: &digest.Digest{}, Notice: ChecksOn, State: "verified - go test passed after the last edit", Summary: true, Speaks: true}
 	without, _, _ := EndLine(p, "s", false)
-	p.Open = []OpenCheck{{Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1}}
+	p.Open = open
 	line, _, _ := EndLine(p, "s", false)
-	tail := pointer("s", false)
-	want := strings.TrimSuffix(without, tail) + continuation() + "still failing: 'scripts/a.py' (call 3, exit 1).\n" + tail
-	if !strings.HasPrefix(without, prefix+ChecksOn+".\n"+continuation()+"verified - ") || line != want {
+	rest, led := strings.CutPrefix(without, prefix+ChecksOn+".\n"+continuation()+"verified - ")
+	if want := prefix + check + continuation() + ChecksOn + ".\n" + continuation() + "verified - " + rest; !led || line != want {
 		t.Errorf("%q\nwithout the open check:\n%q", line, without)
+	}
+
+	p.State, p.Open = "1 file edited, no test or build run after the last edit", nil
+	without, _, _ = EndLine(p, "s", false)
+	p.Open = open
+	line, _, _ = EndLine(p, "s", false)
+	tail := pointer("s", false)
+	want := strings.TrimSuffix(without, tail) + continuation() + check + tail
+	if !strings.HasPrefix(without, prefix+ChecksOn+".\n"+continuation()+"1 file edited") || line != want {
+		t.Errorf("no verified: %q\nwithout the open check:\n%q", line, without)
 	}
 }

@@ -163,7 +163,8 @@ func (p *EndParts) Fill(shown string) (evidence string) {
 // counts is whether the counts printed. tail is the pointer. With the summary
 // switch on the open checks' sentences (openLines) follow everything else but
 // the counts and the pointer; they open the line only where the state
-// sentence would open it on "verified", or where nothing else prints.
+// sentence says "verified", a problem sentence ahead of it or not, or where
+// nothing else prints.
 func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line string, counts bool) {
 	v := p.View
 	var b strings.Builder
@@ -177,7 +178,7 @@ func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line 
 		b.WriteString(endLead(b.Len()) + state + ".\n" + p.StateOwed + p.Confirmed)
 	}
 	verified := strings.HasPrefix(state, "verified")
-	first := verified && sentences == ""
+	first := verified
 	if b.Len() == 0 {
 		head := ruleHead(len(v.Violations), len(liveConflicts(v)))
 		if head == "" {

@@ -646,7 +646,7 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 	since := regexp.MustCompile(name + `at call \d+, before the last edit, and has not run since\.\n`)
 	unsettled := regexp.MustCompile(name + `at call \d+ and has not run since\.\n`)
 	deleted := regexp.MustCompile(name + `at call \d+ and was deleted at call \d+\.\n`)
-	opens := regexp.MustCompile(`^\S+ rashomon: \d recorded failures?\.`)
+	counts := regexp.MustCompile(`rashomon: \d recorded failures?\.|\n            \d recorded failures?\.\n`)
 	edit := func(s *trailSession) {
 		s.add(prApproved, "another entry")
 		s.bash("python3 -m unittest", 0, "OK")
@@ -722,10 +722,18 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 				t.Errorf("%s: the line is %q, want it to hold %v", c.name, line, c.want)
 			}
 		}
-		// The failed calls' own sentence opens the line, as without the note,
-		// and a removal that failed is no failing run of the script it names.
-		if c.want != nil && !opens.MatchString(line) || strings.Count(line, script) > 1 {
-			t.Errorf("%s: the line is %q", c.name, line)
+		// The open check stands first wherever the line says verified, and
+		// after the line's other sentences where it does not. The failed
+		// calls' own sentence is kept, and a removal that failed is no failing
+		// run of the script it names.
+		if c.want != nil {
+			first := c.want.FindStringIndex(line)[0] == strings.Index(line, "rashomon: ")+len("rashomon: ")
+			if first != strings.Contains(line, "verified - ") || !counts.MatchString(line) {
+				t.Errorf("%s: the line is %q", c.name, line)
+			}
+		}
+		if strings.Count(line, script) > 1 {
+			t.Errorf("%s: the script is named twice in %q", c.name, line)
 		}
 		if c.want != still {
 			nothingOf(t, c.name, line, "still failing")
@@ -738,14 +746,6 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 	}
 }
 
-// TestFailFix_ARemovedFileElsewhereIsNoCheck: a removed file is tried as the
-// script of a failed run only where a project keeps its checks, as a file
-// still there is. One removed from another folder names no check.
-func TestFailFix_ARemovedFileElsewhereIsNoCheck(t *testing.T) {
-	s := newTrailSession(t, store.RecordScopeV5)
-	s.bash("python3 lib/repro.py", 1, ffOut)
-	s.bash("rm lib/repro.py", 0, "")
-	nothingOf(t, "a script removed from lib", s.stop(), "repro.py", "deleted", "still failing")
 // TestFailFix_AShortExtensionIsNoEntryFile holds the edit hook's first test of
 // a file's name to verify's rule: a name it passes over is one EntryFile does
 // not take, over every one- and two-byte extension of names of each kind the
@@ -782,6 +782,14 @@ func TestFailFix_AShortExtensionIsNoEntryFile(t *testing.T) {
 	}
 }
 
+// TestFailFix_ARemovedFileElsewhereIsNoCheck: a removed file is tried as the
+// script of a failed run only where a project keeps its checks, as a file
+// still there is. One removed from another folder names no check.
+func TestFailFix_ARemovedFileElsewhereIsNoCheck(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.bash("python3 lib/repro.py", 1, ffOut)
+	s.bash("rm lib/repro.py", 0, "")
+	nothingOf(t, "a script removed from lib", s.stop(), "repro.py", "deleted", "still failing")
 }
 
 // TestFailFix_NoLineOpensOnAPassOverAnOpenCheck: a script that failed in an

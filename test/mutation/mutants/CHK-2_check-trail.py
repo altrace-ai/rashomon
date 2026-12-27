@@ -538,8 +538,6 @@ m("CHK-2 rm's option is a file it removes", C,
   "\t\t\t\tif !strings.HasPrefix(w, \"-\") {\n\t\t\t\t\tn++", "\t\t\t\tif !strings.HasPrefix(w, \"--\") {\n\t\t\t\t\tn++", "TestCheckTrail_Removed")
 m("CHK-2 a line that removes nothing only removed", C,
   "return whole && n > 0 && len(targets) == n", "return whole && len(targets) == n", "TestCheckTrail_Removed")
-m("CHK-2 a push after the read is not passed to the line", TB,
-  "recap.OpenCheck{CI: c.Name, Seq: c.Seq, Since: c.Pushed}", "recap.OpenCheck{CI: c.Name, Seq: c.Seq}", "TestFailFix_AShellEditAndTheName")
 m("CHK-2 a three-letter extension is passed over before verify's rule", TP,
   "dot < 1 || n < 1 || n > 2 || base[0] == '.'", "dot < 1 || n < 1 || n > 3 || base[0] == '.'", "TestFailFix_AShortExtensionIsNoEntryFile")
 m("CHK-2 a dotfile with a short extension is passed over", TP,
@@ -550,6 +548,8 @@ m("CHK-2 an extension of any two bytes is short", TP,
   "(c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {", "(c < '0' || c > '9') && false {", "TestFailFix_AShortExtensionIsNoEntryFile")
 m("CHK-2 no name is passed over before verify's rule", TP,
   "dot < 1 || n < 1 || n > 2 || base[0] == '.'", "dot < 1 || n < 1 || n > 0 || base[0] == '.'", "TestFailFix_AShortExtensionIsNoEntryFile")
+m("CHK-2 a push after the read is not passed to the line", TB,
+  "recap.OpenCheck{CI: c.Name, Seq: c.Seq, Since: c.Pushed}", "recap.OpenCheck{CI: c.Name, Seq: c.Seq}", "TestFailFix_AShellEditAndTheName")
 m("CHK-2 a push before the read is a push since it", I,
   "\t\tc.PushSince = false\n", "", "TestFailFix_TheIncidentInCI")
 EL = "internal/recap/endline.go"
@@ -559,10 +559,10 @@ m("CHK-2 an open check opens every line", EL,
   "case open != \"\" && first:", "case open != \"\":", "TestFailFix_EndLineNames")
 m("CHK-2 an open check opens no line", EL,
   "case open != \"\" && first:", "case false:", "TestFailFix_EndLineNames")
-m("CHK-2 an open check opens a line after a problem sentence", EL,
-  "first := verified && sentences == \"\"", "first := verified", "TestFailFix_TheLineKeepsItsOrder")
+m("CHK-2 an open check follows a problem sentence on a line that says verified", EL,
+  "\tfirst := verified\n", "\tfirst := verified && sentences == \"\"\n", "TestFailFix_WhereTheOpenCheckStands")
 m("CHK-2 an open check opens a line that does not say verified", EL,
-  "first := verified && sentences == \"\"", "first := sentences == \"\"", "TestFailFix_EndLineNames")
+  "\tfirst := verified\n", "\tfirst := true\n", "TestFailFix_WhereTheOpenCheckStands")
 m("CHK-2 the line's first sentence keeps the prefix under an open check", EL,
   "\t\t\tif b.Reset(); led {\n", "\t\t\tif b.Reset(); led && false {\n", "TestFailFix_EndLineNames")
 m("CHK-2 an open check alone is no line", EL,
