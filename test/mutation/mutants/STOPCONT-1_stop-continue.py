@@ -67,7 +67,7 @@ m("STOPCONT-1 a Stop under dontAsk has no reader", "internal/hook/promptcontext.
 # The wiring.
 m("STOPCONT-1 a turn a Stop hook continued is continued again", C, " || p.StopHookActive || promptID", " || promptID", ONCE)
 m("STOPCONT-1 the summary switch off does not stop it", C, "!s.stops || !s.summary || ", "!s.stops || ", TODAY)
-m("STOPCONT-1 continue_untested off does not stop it", C, "err != nil || !c.ContinueUntestedOn() {", "err != nil || false && !c.ContinueUntestedOn() {", TODAY)
+m("STOPCONT-1 continue_untested off does not stop it", C, "\t\treturn c.ContinueUntestedOn()\n", "\t\treturn true\n", TODAY)
 m("STOPCONT-1 steer off does not stop it", C, "if withheld(&ctx) || !r.allowed", "if !r.allowed", TODAY)
 m("STOPCONT-1 a shut channel is routed", C, "if withheld(&ctx) || !r.allowed(string(steer.EventStop), ctx.Client) {", "if withheld(&ctx) {", TODAY)
 m("STOPCONT-1 the line is filed under no project", C, "\t\tproject = s.key\n", "\t\t_ = 0\n", "TestStopContinue_TheLineIsFiledUnderTheProjectAtV5")

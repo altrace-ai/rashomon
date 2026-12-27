@@ -16,6 +16,9 @@ var frozenOrder = []ID{
 	// merge order (cards PREFLIGHT1, STALE-NUDGE1 under D164, ARCH-INLINE1's
 	// A6, and W-M2.6's plan-check).
 	"task-preflight", "stale-evidence", "blast-radius", "plan-check",
+	// The twenty-first (#404 item 1): the Stop continue of a turn that ended
+	// asking leave.
+	"ask-leave",
 }
 
 func sameIDs(got, want []ID) bool {
@@ -42,7 +45,7 @@ func sameStrings(got, want []string) bool {
 	return true
 }
 
-// TestDEL22_PatternIDSetEqualsTheFrozenList pins the twenty ids, their
+// TestDEL22_PatternIDSetEqualsTheFrozenList pins the twenty-one ids, their
 // order, and the closed kind list under each of the six that have one (the
 // frozen-set paragraph, decided 2026-10-13). A reorder, an addition, a
 // removal, a renamed id or a kind typo all fail here first.
@@ -123,6 +126,7 @@ func TestPriority_StepEightValues(t *testing.T) {
 		IdenticalRetry:     40,
 		OrderingRule:       30,
 		BlastRadius:        25,
+		AskLeave:           28,
 		PlanCheck:          74,
 	}
 	for id, wantP := range want {

@@ -14,14 +14,14 @@ import (
 	"sync"
 )
 
-// ID names one of the twenty frozen STEER patterns. The set is closed:
+// ID names one of the twenty-one frozen STEER patterns. The set is closed:
 // the review that gates this package checks the constants below against the
 // spec's list verbatim, so adding or renaming one is a contract change, not
 // a local edit. The spec's list froze sixteen; task-preflight (card
 // PREFLIGHT1) is the seventeenth, stale-evidence (card STALE-NUDGE1, D164)
 // the eighteenth, blast-radius (card ARCH-INLINE1, A6) the nineteenth and
 // plan-check (W-M2.6) the twentieth, each added by ruling after them in merge
-// order, so their order holds.
+// order, so their order holds. ask-leave (#404 item 1) is the twenty-first.
 type ID string
 
 // The frozen pattern IDs, in the order the frozen-set paragraph lists them
@@ -60,6 +60,9 @@ const (
 	// PlanCheck names what an accepted plan's paths reach: the rules and
 	// cautions the engine holds for files the plan names (W-M2.6).
 	PlanCheck ID = "plan-check"
+	// AskLeave is a turn that ended by asking leave for a check or an edit,
+	// continued once at its Stop. It is no finding against the agent.
+	AskLeave ID = "ask-leave"
 )
 
 // Reserve is how many of the window's notes id leaves for others (card
@@ -87,7 +90,7 @@ func All() []ID {
 		LearnedFact, PlatformRule, Integrity, IdenticalRetry, CredSpray,
 		OrderingRule, AgentInterference, SubagentClaim, ModelSwitch,
 		ClaimVsRecord, MaskedStatus, SequenceRisk, TaskPreflight, StaleEvidence,
-		BlastRadius, PlanCheck,
+		BlastRadius, PlanCheck, AskLeave,
 	}
 }
 
@@ -175,7 +178,7 @@ func classForm(s string) bool {
 	return true
 }
 
-// Valid reports whether id is one of the twenty frozen patterns.
+// Valid reports whether id is one of the twenty-one frozen patterns.
 func Valid(id ID) bool {
 	for _, known := range All() {
 		if known == id {
@@ -204,7 +207,8 @@ func Valid(id ID) bool {
 // (card STALE-NUDGE1). blast-radius takes 25, the lowest: which packages call
 // into an edited one is context, never a finding against the agent, so every
 // gate-, rule- or claim-bound note on the same call goes first (card
-// ARCH-INLINE1, A5). TestSTR16_EveryCandidatePatternHasAPriority pins the
+// ARCH-INLINE1, A5). ask-leave takes 28: it is routed alone at a Stop, after
+// every other cause of one has been found absent. TestSTR16_EveryCandidatePatternHasAPriority pins the
 // split so a change to it is a reviewed decision, not a drift.
 func priority() map[ID]int {
 	priorityOnce.Do(func() {
@@ -227,6 +231,7 @@ func priority() map[ID]int {
 			IdenticalRetry:     40,
 			OrderingRule:       30,
 			BlastRadius:        25,
+			AskLeave:           28,
 		}
 	})
 	return priorityOnce.v

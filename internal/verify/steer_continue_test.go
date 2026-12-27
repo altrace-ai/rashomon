@@ -35,6 +35,7 @@ func TestStopContinue_FindingOfACause(t *testing.T) {
 		{"a forbidden command", ContinueCause{Kind: ContinueRule, Rule: rule("spec:no-force", spec.ForbidCommand), Seqs: []int64{3, 5}}, pattern.PlatformRule, "command", "stop:no-force", "stop-continue-rule/v1"},
 		{"a protected path", ContinueCause{Kind: ContinueRule, Rule: rule("spec:keep-ci", spec.ProtectPath), Seqs: []int64{3, 5}}, pattern.PlatformRule, "edit", "stop:keep-ci", "stop-continue-rule/v1"},
 		{"an order", ContinueCause{Kind: ContinueRule, Rule: rule("spec:test-first", spec.Order), Seqs: []int64{3, 5}}, pattern.OrderingRule, "", "stop:test-first", "stop-continue-order/v1"},
+		{"a question asking leave", ContinueCause{Kind: ContinueAsk}, pattern.AskLeave, "", "stop", "stop-continue-ask/v1"},
 	} {
 		f, err := c.in.Finding(9, "/opt/p/rashomon")
 		if err != nil {

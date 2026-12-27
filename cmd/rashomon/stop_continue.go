@@ -10,6 +10,7 @@ import (
 	"github.com/altrace-ai/rashomon/internal/steer"
 	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/internal/store"
+	"github.com/altrace-ai/rashomon/internal/verify"
 )
 
 // stopRouter is what the Stop's continue asks of the router: whether the
@@ -33,6 +34,18 @@ type continued struct {
 	client steer.Client
 }
 
+// continueSwitched is whether the person's switches let kind continue this
+// Stop. A closing question has a switch of its own, off by default, and needs
+// more: a permission mode that is stated and is not plan, where the person
+// reads before anything is done, and a payload that names its turn, so an
+// earlier turn's writes are not read as this one's.
+func continueSwitched(c store.Config, kind verify.StopContinueKind, p recapPayload) bool {
+	if kind != verify.ContinueAsk {
+		return c.ContinueUntestedOn()
+	}
+	return c.ContinueAskOn() && p.PermissionMode != "" && p.PermissionMode != "plan" && p.StopPromptID != ""
+}
+
 // continueOnce sends the agent back once on what the record says of the turn
 // (verify.StopView.ContinueCause): the Stop's one finding, routed, so the
 // budget, the holdout and the attendance are the router's to apply and the
@@ -53,7 +66,7 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 	if cause.Kind == "" {
 		return continued{}
 	}
-	if c, err := store.ReadConfig(st.Root()); err != nil || !c.ContinueUntestedOn() {
+	if c, err := store.ReadConfig(st.Root()); err != nil || !continueSwitched(c, cause.Kind, p) {
 		return continued{}
 	}
 	// The line's project follows the record scope, as a prompt's does.
@@ -77,9 +90,10 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 // turn, for the end line's confirmation (recap.EndParts.ContinuedAt): 0 at a
 // Stop the payload does not mark active, which reads no file for it, on a
 // turn this binary did not continue, and where the record still gives a
-// cause to continue, the first one or another, which the end line reports.
+// cause to continue, the first one or another, which the end line reports; a
+// closing question is none of those, since no end line reports it.
 func (s stopTurn) continuedSince(root string, p recapPayload, promptID string) int64 {
-	if !s.stops || !p.StopHookActive || s.view.ContinueCause(s.named).Kind != "" {
+	if k := s.view.ContinueCause(s.named).Kind; !s.stops || !p.StopHookActive || k != "" && k != verify.ContinueAsk {
 		return 0
 	}
 	return recap.ContinuedAt(root, p.SessionID, promptID)

@@ -104,7 +104,7 @@ func cardCeiling(id pattern.ID, kind steer.Kind, event string, task bool) (ceili
 		return nudge, true
 	case id == pattern.MaskedStatus && event == post:
 		return nudge, true
-	case (id == pattern.PlatformRule || id == pattern.OrderingRule) && event == string(steer.EventStop):
+	case (id == pattern.PlatformRule || id == pattern.OrderingRule || id == pattern.AskLeave) && event == string(steer.EventStop):
 		return ceiling{steer.LevelStop, steer.StopFormStopContinue}, true
 	case id == pattern.PlatformRule && event == post:
 		return nudge, true

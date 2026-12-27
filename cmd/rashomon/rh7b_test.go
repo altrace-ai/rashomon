@@ -43,7 +43,7 @@ func TestRH7b_BacktestRefusesPatternNoReplayFires(t *testing.T) {
 		"ordering-rule", "masked-status"}
 	replayNever := []string{"subtask-gate", "continuity-briefing", "declared-fact",
 		"learned-fact", "subagent-claim", "claim-vs-record", "sequence-risk",
-		"task-preflight", "blast-radius", "plan-check"}
+		"task-preflight", "blast-radius", "plan-check", "ask-leave"}
 	stale := []string{"stale-evidence"}
 	reserved := []string{"identical-retry", "cred-spray", "agent-interference", "model-switch"}
 	notMeasured := slices.Concat(replayNever, stale, reserved)
@@ -56,9 +56,9 @@ func TestRH7b_BacktestRefusesPatternNoReplayFires(t *testing.T) {
 		union := append(slices.Clone(measured), notMeasured...)
 		slices.Sort(union)
 		slices.Sort(all)
-		if len(measured) != 5 || len(replayNever) != 10 || len(stale) != 1 || len(reserved) != 4 ||
+		if len(measured) != 5 || len(replayNever) != 11 || len(stale) != 1 || len(reserved) != 4 ||
 			len(slices.Compact(slices.Clone(union))) != len(union) || !slices.Equal(union, all) {
-			t.Errorf("measured %d, replay-never %d, stale %d, reserved %d, union %v; want 5, 10, 1 and 4, "+
+			t.Errorf("measured %d, replay-never %d, stale %d, reserved %d, union %v; want 5, 11, 1 and 4, "+
 				"no overlap, union pattern.All() %v", len(measured), len(replayNever), len(stale), len(reserved), union, all)
 		}
 	})

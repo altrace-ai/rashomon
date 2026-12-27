@@ -58,6 +58,10 @@ func (c ContinueCause) card() (id pattern.ID, kind steer.Kind, key string, bindi
 		return pattern.ClaimVsRecord, steer.Kind(c.State), continueKey, func(s slot.Self) any {
 			return render.ContinueUntestedBinding{Gate: gate, Self: s}
 		}
+	case c.Kind == ContinueAsk:
+		return pattern.AskLeave, "", continueKey, func(s slot.Self) any {
+			return render.ContinueAskBinding{Self: s}
+		}
 	case c.Kind == ContinueFailed && c.Exit != nil:
 		return pattern.ClaimVsRecord, "red", continueKey, func(s slot.Self) any {
 			return render.ContinueFailedBinding{Gate: gate, Exit: slot.Exit(*c.Exit), Self: s}

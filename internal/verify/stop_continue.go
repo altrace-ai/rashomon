@@ -10,11 +10,12 @@ import (
 // StopContinueKind says which fact of a Stop continues the turn once.
 type StopContinueKind string
 
-// The three facts, in the order ContinueCause reads them.
+// The four facts, in the order ContinueCause reads them.
 const (
 	ContinueFailed   StopContinueKind = "failed"   // a claim beside a gate whose last run failed
 	ContinueUntested StopContinueKind = "untested" // a claim beside a gate with a write no run followed
 	ContinueRule     StopContinueKind = "rule"     // a call that matched a trusted rule of the spec
+	ContinueAsk      StopContinueKind = "ask"      // a closing question asking leave (asksLeave)
 )
 
 // ContinueCause is the one fact a Stop continues the turn on; the zero value
@@ -52,7 +53,8 @@ var untestedReasons = [...]Reason{NeverRunAfterWrite, WritesAfterGreen, RedThenW
 // none. An incomplete record gives no cause. Zero-config first-run inferred
 // test commands also continue once on an untested strict done claim (an empty
 // test run clears untestedReasons, so a repository with no tests is never
-// held again).
+// held again). Last, a closing question that asks leave for a check, or, in
+// a turn that wrote, an edit.
 func (v *StopView) ContinueCause(_ bool) ContinueCause {
 	if v.Snap.Recording != Complete {
 		return ContinueCause{}
@@ -76,6 +78,9 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 		if ruleSlot(r.Rule).Validate() == nil && len(r.Seqs) > 0 {
 			return ContinueCause{Kind: ContinueRule, Rule: &r, Seqs: slices.Clone(r.Seqs)}
 		}
+	}
+	if v.Scan.Ask == askCheck || v.Scan.Ask == askEdit && v.Turn.Writes > 0 {
+		return ContinueCause{Kind: ContinueAsk}
 	}
 	return ContinueCause{}
 }

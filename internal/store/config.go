@@ -75,6 +75,11 @@ type Config struct {
 	// by hand in config.json; no verb writes it, and `rashomon steer off`
 	// stops the continue with every other note.
 	ContinueUntested *bool `json:"continue_untested,omitempty"`
+	// ContinueAsk is whether a Stop may continue the turn once where it ends
+	// by asking leave for a check or an edit. nil is off. It is set by hand in
+	// config.json; no verb writes it, and `rashomon steer off` stops it with
+	// every other note.
+	ContinueAsk *bool `json:"continue_ask,omitempty"`
 	// SteerHeadless is whether a session nobody watches, claude -p, an Agent
 	// SDK program or a run under CI, gets the notes an attended one gets. nil
 	// is off. It is set by hand in config.json; no verb writes it, and it
@@ -86,7 +91,7 @@ type Config struct {
 }
 
 // configKeys are the keys Config names, which extra never holds.
-var configKeys = []string{"summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "continue_untested", "steer_headless"}
+var configKeys = []string{"summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "continue_ask", "edit_marks", "continue_untested", "steer_headless"}
 
 // SummaryOn is the summary switch for the user's account, with its default
 // applied: on unless the file says false.
@@ -139,6 +144,10 @@ func (c Config) EditMarksSwitchedOff() bool { return steerSwitchOff(c.EditMarks)
 // ContinueUntestedOn reports the Stop's continue switch, with its default
 // applied: on unless the file says false.
 func (c Config) ContinueUntestedOn() bool { return c.ContinueUntested == nil || *c.ContinueUntested }
+
+// ContinueAskOn reports the switch of the Stop's continue on a question,
+// with its default applied: off unless the file says true.
+func (c Config) ContinueAskOn() bool { return c.ContinueAsk != nil && *c.ContinueAsk }
 
 // SteerHeadlessOn reports the headless switch, with its default applied: off
 // unless the file says true.
