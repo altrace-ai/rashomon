@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 )
 
 // secretShaped are values in the secret deny list's forms (archive 40.3.8:
@@ -213,12 +215,12 @@ func TestSTR13_FactValueKindsAndHostnames(t *testing.T) {
 // uniformly random strings (n = 20 to 128)") from the binomial and
 // multinomial laws of a uniformly random string's character counts.
 func TestSTR13_EntropyTableIsExact(t *testing.T) {
-	for i, k := range entropyAlphabets {
-		for n := entropyMinRun; n <= entropyMaxRow; n++ {
+	for i, k := range secretshape.EntropyAlphabets() {
+		for n := secretshape.EntropyMinRun; n <= secretshape.EntropyMaxRow; n++ {
 			mu, sigma := exactEntropyMoments(k, n)
-			got := entropyTable[n-entropyMinRun][i]
-			if math.Abs(got.mu-mu) > 1e-9*mu || math.Abs(got.sigma-sigma) > 1e-9*sigma {
-				t.Errorf("k=%d n=%d: table (%v, %v), exact (%v, %v)", k, n, got.mu, got.sigma, mu, sigma)
+			gotMu, gotSigma := secretshape.EntropyMoments(n, i)
+			if math.Abs(gotMu-mu) > 1e-9*mu || math.Abs(gotSigma-sigma) > 1e-9*sigma {
+				t.Errorf("k=%d n=%d: table (%v, %v), exact (%v, %v)", k, n, gotMu, gotSigma, mu, sigma)
 			}
 		}
 	}
@@ -446,7 +448,7 @@ func TestSTR13h_IdentifierPartsAreKept(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"OAuth2Client", "UserServiceImpl2Test", "JsonWebTokenExpiredSignature", "HTTP2ServerPushTests"} {
-		if !identifierShaped(s) {
+		if !secretshape.IdentifierShaped(s) {
 			t.Errorf("%q does not read as words", s)
 		}
 	}
@@ -454,7 +456,7 @@ func TestSTR13h_IdentifierPartsAreKept(t *testing.T) {
 	r := rand.New(rand.NewPCG(47, 53))
 	words, n := 0, 20000
 	for i := 0; i < n; i++ {
-		if identifierShaped(randomString(r, base62, entropyMinRun)) {
+		if secretshape.IdentifierShaped(randomString(r, base62, entropyMinRun)) {
 			words++
 		}
 	}
@@ -462,7 +464,7 @@ func TestSTR13h_IdentifierPartsAreKept(t *testing.T) {
 		t.Errorf("%.4f of random base62 runs of %d read as words; want under 0.005", rate, entropyMinRun)
 	}
 	for _, s := range []string{"0123456789abcdef0123", "ABCDEFGHIJKLMNOPQRST0123", "refreshtokenexpiry", "OAUTH2CLIENTSUITE", "AbCdEfGhIjKlMnOpQrSt", "HTTPSERVERPushTests"} {
-		if identifierShaped(s) {
+		if secretshape.IdentifierShaped(s) {
 			t.Errorf("%q reads as words; a run with one letter case, or under three fifths lower-case, never does", s)
 		}
 	}

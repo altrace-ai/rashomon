@@ -99,10 +99,11 @@ type Finding struct {
 	// <lang>:<dir>), "" when the claim has no unit.
 	Unit string
 	// ArmOff is the finding's own arm, drawn by its producer for the pair it
-	// belongs to (learn.HeldBack): the router decides and charges the note as
-	// for any other, then withholds it, writing the line suppressed arm_off,
-	// so the arm that got it and the arm that did not spend one budget. Only
-	// a note is withheld; the call's arm (Context.Arm) is a separate switch.
+	// belongs to (learn.HeldBack): the router withholds the note before any
+	// budget is charged, writing the line suppressed arm_off, so it takes no
+	// real finding's place in the call or the prompt; its key is still spent
+	// for the prompt. Only a note is withheld; the call's arm (Context.Arm) is
+	// a separate switch.
 	ArmOff bool
 }
 
@@ -272,10 +273,11 @@ var ErrDecisionRequired = errors.New("steer: PreToolUse output with neither a de
 var ErrInvalidUTF8 = errors.New("steer: output string is not valid UTF-8")
 
 // ErrUnverifiedChannel is returned by MarshalFor, and so by Marshal, for
-// AdditionalContext, a Decision or a StopContinue on a row whose channel no
+// AdditionalContext, an ask or a StopContinue on a row whose channel no
 // live probe has verified for the Client (tech spec :2019; G3). It is a row the router
 // ships in shadow with suppressed_by unverified_channel, not a malformed
-// Output, so it stays distinct from the wrong-event errors.
+// Output, so it stays distinct from the wrong-event errors. A deny is never
+// refused with it (Ruling 2B).
 var ErrUnverifiedChannel = errors.New("steer: model-visible output on a channel not verified for this client")
 
 // eventKeys is one event's row of Marshal's key table: which optional keys
@@ -293,7 +295,8 @@ type eventKeys struct {
 	stopContinue bool
 	// exempt: the row's model-visible field needs no probed version (tech
 	// spec :2019: UserPromptSubmit's mirror is the shipped catch-up). Every
-	// other context, decision or continue row is gated by mirrorVerifiedOn.
+	// other context, ask or continue row is gated by mirrorVerifiedOn; a deny
+	// is gated on none (DenyAllowed).
 	exempt bool
 }
 
@@ -354,22 +357,26 @@ var outputKeysOnce struct {
 // SystemMessage is. A string that is not valid UTF-8 is refused.
 //
 // Marshal is MarshalFor under the zero Client, an unknown version: it
-// refuses AdditionalContext, a Decision and a StopContinue on every gated
+// refuses AdditionalContext, an ask and a StopContinue on every gated
 // row with ErrUnverifiedChannel, so no caller of it reaches a channel no probe
-// verified. It does not apply output rule G2's 2,048-byte cap or G3's
+// verified; a deny it prints. It does not apply output rule G2's 2,048-byte cap or G3's
 // mirror-text check: those are the output gate's (tech 7.2.5).
 func (o Output) Marshal(event string) ([]byte, error) {
 	return o.MarshalFor(event, Client{})
 }
 
 // MarshalFor is Marshal for the client c: AdditionalContext on a context
-// row, a Decision on a decision row, or a StopContinue on Stop's row, prints
+// row, an ask on a decision row, or a StopContinue on Stop's row, prints
 // only where the row is exempt
 // or c's version is verified for it under mirrorVerifiedOn (at or above the
 // row's floor, not excluded) with the mirror verified and on the main agent;
 // otherwise the Output is refused whole with
 // ErrUnverifiedChannel, never printed with the field dropped. A
-// systemMessage is never gated. The refusal comes after every check of the
+// systemMessage is never gated. Neither is a deny (Ruling 2B): Claude Code
+// enforces it for the main agent, a subagent and claude -p alike, and no one
+// has to read a mirror for the call to be refused, so an unknown or old client
+// has its call refused too; an ask needs a person at a verified interactive
+// channel. The refusal comes after every check of the
 // Output's own shape, so a malformed Output reports its defect first.
 func (o Output) MarshalFor(event string, c Client) ([]byte, error) {
 	return o.marshalFor(event, c, mirrorVerifiedOn())
@@ -398,7 +405,9 @@ func (o Output) marshalFor(event string, c Client, table map[channelKey]channelB
 		return nil, fmt.Errorf("%w: additionalContext on %q", ErrUnverifiedChannel, event)
 	}
 	if o.Decision != nil && !verified(keys, event, c, table) {
-		return nil, fmt.Errorf("%w: a decision on %q", ErrUnverifiedChannel, event)
+		if o.Decision.Ask { // a deny is enforced without the channel (Ruling 2B)
+			return nil, fmt.Errorf("%w: an ask on %q", ErrUnverifiedChannel, event)
+		}
 	}
 	if o.StopContinue != "" && !verified(keys, event, c, table) {
 		return nil, fmt.Errorf("%w: a continue on %q", ErrUnverifiedChannel, event)

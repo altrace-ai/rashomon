@@ -220,6 +220,9 @@ func runHighEntropy(run string) bool {
 	if (n == 40 || n == 64) && isHex(run) {
 		return true
 	}
+	if snakeIdentifierShaped(run) {
+		return false
+	}
 	m := entropyTable[min(n, entropyMaxRow)-entropyMinRun][alphabetIndex(run)]
 	return shannon(run) >= m.mu-3*m.sigma
 }
@@ -310,6 +313,86 @@ func identifierShaped(s string) bool {
 		}
 	}
 	return upper && 5*lower >= 3*len(s)
+}
+
+// snakeIdentifierShaped reports a run that reads as snake_case words, the
+// shape of a column or a function name ("subscription_renewal_date"), which
+// the entropy test's 64 column refuses from about 20 characters on: at least
+// entropyMinRun bytes of a-z, 0-9 and single underscores, begun by a letter
+// and not ended by an underscore; every word begun by a letter, under
+// entropyMinRun bytes and holding two letters or more, so no word is a run the
+// test would read alone; and four fifths letters over all, not all of them hex
+// digits. A hex or base36 token has too many digits for it, wherever its
+// underscores fall.
+func snakeIdentifierShaped(s string) bool {
+	if len(s) < entropyMinRun || !strings.Contains(s, "_") {
+		return false
+	}
+	letters := 0
+	for word := range strings.SplitSeq(s, "_") {
+		if word == "" || len(word) >= entropyMinRun || word[0] < 'a' || word[0] > 'z' {
+			return false
+		}
+		n := 0
+		for i := 0; i < len(word); i++ {
+			switch c := word[i]; {
+			case c >= 'a' && c <= 'z':
+				n++
+			case c < '0' || c > '9':
+				return false
+			}
+		}
+		if n < 2 {
+			return false
+		}
+		letters += n
+	}
+	return 5*letters >= 4*len(s) && !isHex(strings.ReplaceAll(s, "_", ""))
+}
+
+// EntropyMinRun is the shortest run the entropy test reads: a shorter one is
+// never secret-shaped.
+const (
+	EntropyMinRun = entropyMinRun
+	EntropyMaxRow = entropyMaxRow
+)
+
+// EntropyAlphabets returns the entropy test's four alphabet sizes.
+func EntropyAlphabets() [4]int { return entropyAlphabets }
+
+// EntropyMoments returns the compiled table's (mu, sigma) at length n and
+// alphabet column i.
+func EntropyMoments(n, i int) (mu, sigma float64) {
+	m := entropyTable[n-entropyMinRun][i]
+	return m.mu, m.sigma
+}
+
+// IdentifierShaped reports whether s reads as camelCase identifier words.
+func IdentifierShaped(s string) bool { return identifierShaped(s) }
+
+// Denied reports whether s matches the deny list or holds a 40-character key,
+// with no entropy test behind it.
+func Denied(s string) bool { return denyRE.get().MatchString(s) || hasKeyRun(s) }
+
+// HighEntropy is the entropy test over s, one value or one word of a text:
+// Secretish asks it of each token of a line, and of each segment of a path.
+func HighEntropy(s string) bool { return highEntropy(s) }
+
+// SymbolHighEntropy is the entropy test for a declared symbol's name (F, T
+// or T.M): HighEntropy, but a name whose every dotted part reads as camelCase
+// or snake_case words is a name, not a token. HighEntropy has no camelCase
+// exemption for a whole run, and refuses an ordinary long name such as
+// MarkFlagsRequiredTogether.
+func SymbolHighEntropy(name string) bool {
+	if len(name) < entropyMinRun {
+		return false
+	}
+	for part := range strings.SplitSeq(name, ".") {
+		if !identifierShaped(part) && !snakeIdentifierShaped(part) {
+			return highEntropy(name)
+		}
+	}
+	return false
 }
 
 // isAlnum is the byte class hasKeyRun and identifierShaped share. On the

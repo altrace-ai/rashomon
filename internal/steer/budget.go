@@ -56,8 +56,10 @@ type findingKey struct{ pattern, kind, key string }
 
 // counts is what the current prompt has already delivered: notes at nudge
 // or stop, flags at flag, the keys of its delivered notes, and the notes the
-// window reads. A line arm off withheld counts as delivered, so the off arm's
-// budget runs as the steer arm's would.
+// window reads. Under the session's arm off a line it withheld counts as
+// delivered, so the off arm's budget runs as the steer arm's would. In every
+// other arm an arm_off line is one finding's own (Finding.ArmOff), which was
+// never charged: it spends its key and nothing else.
 type counts struct {
 	notes, flags int
 	keys         map[findingKey]bool
@@ -283,9 +285,12 @@ func (s *budgetScan) line(b []byte) {
 	if !s.is(b, s.out[bkState], string(LineStateDelivered)) && !s.is(b, s.out[bkSuppressedBy], string(SuppressedByArmOff)) {
 		return
 	}
+	charged := armOf(s.ctx) == ArmOff || s.is(b, s.out[bkState], string(LineStateDelivered))
 	switch {
 	case s.is(b, s.out[bkLevel], LevelFlag.String()):
-		s.c.flags++
+		if charged {
+			s.c.flags++
+		}
 	case s.is(b, s.out[bkLevel], LevelNudge.String()), s.is(b, s.out[bkLevel], LevelStop.String()):
 		// The briefing is outside the prompt budget (tech 4.2.5): given at a
 		// resumed session's first prompt (D-c), it charges none of the
@@ -293,14 +298,24 @@ func (s *budgetScan) line(b []byte) {
 		// one.
 		k := findingKey{s.text(b, s.out[bkPattern]), s.text(b, s.out[bkKind]), s.text(b, s.out[bkKey])}
 		if k.pattern != string(pattern.ContinuityBriefing) {
-			s.c.notes++
-			s.c.keep(seqOf(b, s.out[bkAfterSeq]), k.pattern)
+			if charged {
+				s.c.notes++
+				s.c.keep(seqOf(b, s.out[bkAfterSeq]), k.pattern)
+			}
 		}
 		if s.c.keys == nil {
 			s.c.keys = make(map[findingKey]bool, 3)
 		}
 		s.c.keys[k] = true
 	}
+}
+
+// armOf is the context's arm, live where it names none.
+func armOf(ctx *Context) Arm {
+	if ctx.Arm == "" {
+		return ArmLive
+	}
+	return ctx.Arm
 }
 
 // ours reports a line of the context's session and prompt; a null or

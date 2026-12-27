@@ -426,6 +426,87 @@ func TestIdentifierPartsAreKept(t *testing.T) {
 	}
 }
 
+// TestSnakeIdentifiersAreKept: a snake_case name is no secret however long
+// its run, bare, as a path's segment and in a sentence, and the exemption
+// is narrow: a word that starts with a digit, is a token's length or has one
+// letter, an underscore doubled or at an end, upper case, too many digits, or
+// all hex letters ends it. Random tokens with underscores in them stay refused.
+func TestSnakeIdentifiersAreKept(t *testing.T) {
+	for _, s := range []string{
+		"subscription_renewal_date", "max_retry_backoff_seconds", "customer_invoice_line_items_v2",
+		"api/v1/billing_service.proto", "db/subscription_renewal_date/up.sql",
+		"dropped subscription_renewal_date in api/v1/billing_service.proto",
+	} {
+		if Secretish(s) || HighEntropy(s) && !strings.ContainsAny(s, " /") {
+			t.Errorf("%q is secret-shaped, want it kept", s)
+		}
+	}
+	for _, s := range []string{
+		"foo_9f8a7b6c5d4e3f2a1b0c9d", "a9b8_c7d6_e5f4_1234_5678", "billing_service", "Subscription_renewal_date",
+		"subscription__renewal_date", "_subscription_renewal_date", "subscription_renewal_date_", "subscription_renewal_d",
+		"subscriptionrenewaldate", "deadbeef_facade_decade_beef", "abcdefghijklmnopqrst_uv", "ab12_cd34_ef56_gh78_ij90",
+		"subscription-renewal-date",
+	} {
+		if snakeIdentifierShaped(s) {
+			t.Errorf("%q reads as snake_case words of an identifier's length", s)
+		}
+	}
+	for _, s := range []string{
+		"sk_live_abcdefghijklmnop1234", "foo_9f8a7b6c5d4e3f2a1b0c9d", "a9b8_c7d6_e5f4_1234_5678",
+		"da39a3ee5e6b4b0d3255bfef95601890afd80709", strings.Repeat("0123456789abcdef", 4), "q8Zr4LmP0xT7vK2nW9yB3cHd",
+	} {
+		if !Secretish(s) {
+			t.Errorf("Secretish(%q) = false", s)
+		}
+	}
+	r := rand.New(rand.NewPCG(59, 61))
+	const n = 10000
+	for _, alphabet := range []string{"0123456789abcdef", "0123456789abcdefghijklmnopqrstuvwxyz"} {
+		words := 0
+		for i := 0; i < n; i++ {
+			if snakeIdentifierShaped(randomString(r, alphabet, 12) + "_" + randomString(r, alphabet, 12)) {
+				words++
+			}
+		}
+		if rate := float64(words) / n; rate >= 0.15 {
+			t.Errorf("%d symbols: %.4f of random halves read as words", len(alphabet), rate)
+		}
+	}
+}
+
+// TestExportedChecks: Denied is the deny list with no entropy test behind it,
+// HighEntropy the entropy test with no deny list, and SymbolHighEntropy keeps
+// a symbol whose dotted parts read as words, which HighEntropy may not.
+func TestExportedChecks(t *testing.T) {
+	for _, s := range secretShaped {
+		if !Denied(s) {
+			t.Errorf("Denied(%q) = false", s)
+		}
+	}
+	const token, lowEntropy = "q8Zr4LmP0xT7vK2nW9yB3cHd", "PGPASSWORD=hunter2"
+	if Denied(token) || !HighEntropy(token) || HighEntropy(lowEntropy) {
+		t.Errorf("Denied(token) %v, HighEntropy(token) %v, HighEntropy(%q) %v; want false, true, false",
+			Denied(token), HighEntropy(token), lowEntropy, HighEntropy(lowEntropy))
+	}
+	for _, s := range []string{"MarkFlagsRequiredTogether", "Command.ValidateRequiredFlags", "subscription_renewal_date",
+		"BillingStore.subscription_renewal_date", "Run"} {
+		if SymbolHighEntropy(s) {
+			t.Errorf("SymbolHighEntropy(%q) = true", s)
+		}
+	}
+	if !HighEntropy("MarkFlagsRequiredTogether") {
+		t.Error("premise: the entropy test alone refuses a long camelCase name")
+	}
+	for _, s := range []string{token, "Store." + token, "foo_9f8a7b6c5d4e3f2a1b0c9d"} {
+		if !SymbolHighEntropy(s) {
+			t.Errorf("SymbolHighEntropy(%q) = false", s)
+		}
+	}
+	if EntropyMinRun != entropyMinRun {
+		t.Errorf("EntropyMinRun = %d, want %d", EntropyMinRun, entropyMinRun)
+	}
+}
+
 // legitimateIdentifiers are real values of the branch's identifier slots:
 // Claude Code's task and background ids, built-in and plugin agent types,
 // spec rule ids, program names, gates and mechanisms. The screen keeps all

@@ -371,10 +371,7 @@ func (p *plan) holdOut() {
 // and the note's mirror is the invariant (INV-5). Every line records why it
 // did or did not print.
 func decide(ctx *Context, c Client, admitted []Finding, have counts, mint func() string) (Output, []*Line) {
-	arm := ctx.Arm
-	if arm == "" {
-		arm = ArmLive
-	}
+	arm := armOf(ctx)
 	attendance := ctx.Attendance
 	if attendance == "" {
 		attendance = AttendanceAttended
@@ -437,8 +434,10 @@ func decide(ctx *Context, c Client, admitted []Finding, have counts, mint func()
 		plans = append(plans, p)
 	}
 
+	if arm != ArmOff {
+		pairOff(plans, have)
+	}
 	note, flag := charge(plans, have)
-	note, flag = pairOff(plans, note, flag)
 	if arm == ArmOff {
 		note, flag = armOff(plans)
 	}
@@ -489,28 +488,26 @@ func armOff(plans []plan) (note, flag int) {
 	return -1, -1
 }
 
-// pairOff withholds a note whose finding says its own arm is off
-// (Finding.ArmOff), after charge has spent the budget on it, so the line
-// is what armOff writes for the whole call: suppressed arm_off, counted by
-// the window as a delivered note is, and the arms get the same later notes
-// (LEARNING.md 6.1). Only a note is withheld; the index that printed is
-// given back when it was this one.
-func pairOff(plans []plan, note, flag int) (int, int) {
+// pairOff withholds each note whose finding says its own arm is off
+// (Finding.ArmOff), before charge spends anything, so a real finding of the
+// same call is never superseded by a note nobody sees and none of the prompt's
+// notes goes to one. The line is a shadow row under arm off: suppressed
+// arm_off, or budget_pattern where the prompt already spent its key. Only a
+// note is withheld: a flag whose arm is off prints. Under the session's arm
+// off it does not run, and armOff withholds what charge delivered.
+func pairOff(plans []plan, have counts) {
 	for i := range plans {
 		p := &plans[i]
-		if !p.f.ArmOff || p.state != LineStateDelivered || p.level != LevelNudge {
+		if !p.decide || !p.f.ArmOff || p.level != LevelNudge {
 			continue
 		}
-		p.suppress(SuppressedByArmOff)
+		by := SuppressedByArmOff
+		if have.keys[p.key] {
+			by = SuppressedByBudgetPattern
+		}
+		p.suppress(by)
 		p.armOff = true
-		if note == i {
-			note = -1
-		}
-		if flag == i {
-			flag = -1
-		}
 	}
-	return note, flag
 }
 
 // charge is the budget's two passes over the plans still to decide, in rank

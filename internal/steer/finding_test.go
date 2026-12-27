@@ -29,11 +29,12 @@ func TestOutput_Marshal_DecisionWrongEvent(t *testing.T) {
 	}
 }
 
-// The deny and ask wire forms are read through a table that verifies
-// PreToolUse: the compiled map gates the row until its probe runs (card 2.1).
+// The deny's wire form is Marshal's own, under the zero Client: no probe
+// gates it (Ruling 2B). The ask's, below, is read through a table that
+// verifies PreToolUse.
 func TestOutput_Marshal_DecisionDenyOnPreToolUse(t *testing.T) {
 	o := Output{Decision: &PreDecision{Ask: false, Reason: "denied: frozen path"}}
-	b, err := o.marshalFor(string(EventPreToolUse), verifiedClient, tableVerifying(verifiedClient.Version))
+	b, err := o.Marshal(string(EventPreToolUse))
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
@@ -133,7 +134,7 @@ type stdoutRow struct {
 	context      bool // the AdditionalContext field
 	decision     bool // permissionDecision with its reason; it or context is required for any output
 	stopContinue bool // additionalContext built from StopContinue
-	gated        bool // context, decision or continue prints only for a verified client
+	gated        bool // context, an ask or a continue prints only for a verified client; a deny always does
 }
 
 var wantStdout = map[Event]stdoutRow{
@@ -153,7 +154,8 @@ var wantStdout = map[Event]stdoutRow{
 // a key outside the allowlist. The key table is read through a client and a
 // table that verify every row, so a refusal there is the key table's alone;
 // a second pass over the zero Client, Marshal's own, refuses every gated
-// row's model-visible field with ErrUnverifiedChannel and prints the rest.
+// row's model-visible field with ErrUnverifiedChannel and prints the rest, a
+// deny among it (Ruling 2B).
 func TestSTR3_OutputKeysAreAnAllowlist(t *testing.T) {
 	if len(wantStdout) != len(AllEvents()) {
 		t.Fatalf("the table covers %d events, AllEvents() has %d", len(wantStdout), len(AllEvents()))
@@ -193,7 +195,7 @@ func TestSTR3_OutputKeysAreAnAllowlist(t *testing.T) {
 		zero := func(o Output) {
 			t.Helper()
 			b, err := o.Marshal(e)
-			if row.gated {
+			if deny := o.Decision != nil && !o.Decision.Ask; row.gated && !deny {
 				if !errors.Is(err, ErrUnverifiedChannel) || b != nil {
 					t.Errorf("%s %+v under the zero Client = (%s, %v), want (nil, ErrUnverifiedChannel)", e, o, b, err)
 				}
@@ -211,6 +213,7 @@ func TestSTR3_OutputKeysAreAnAllowlist(t *testing.T) {
 		}
 		if row.decision {
 			zero(Output{Decision: &PreDecision{Reason: "r"}})
+			zero(Output{SystemMessage: "mirror", Decision: &PreDecision{Reason: "r"}})
 			zero(Output{SystemMessage: "mirror", Decision: &PreDecision{Ask: true, Reason: "r"}})
 		}
 		if row.stopContinue {
