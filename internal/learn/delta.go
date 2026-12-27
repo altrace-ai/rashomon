@@ -18,14 +18,22 @@ import (
 // the runners' rows (shape), the interpreters (lang) and the secret screen
 // (secretshape), and says what a replay does with a refusal.
 
-// runnerRows are the runner rows as a set, built on first use.
-var runnerRows = sync.OnceValue(func() map[string]struct{} {
-	rows := map[string]struct{}{}
-	for _, r := range shape.RunnerNames() {
-		rows[r] = struct{}{}
-	}
-	return rows
-})
+var runnerRowsOnce struct {
+	sync.Once
+	v map[string]struct{}
+}
+
+// runnerRows are the runner rows as a set, built on first use. A sync.Once,
+// not a sync.OnceValue, which makes its result at init (RES-2).
+func runnerRows() map[string]struct{} {
+	runnerRowsOnce.Do(func() {
+		runnerRowsOnce.v = map[string]struct{}{}
+		for _, r := range shape.RunnerNames() {
+			runnerRowsOnce.v[r] = struct{}{}
+		}
+	})
+	return runnerRowsOnce.v
+}
 
 // deltaHooks answers what the episode package asks. The entropy test is a
 // part of the secret screen (secretshape.Redact's second pass), so one

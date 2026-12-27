@@ -387,21 +387,17 @@ func buildSubagents(run *store.Run) []SubagentSummary {
 	return out
 }
 
-// lookupToolNames is how the report names the tools IsLookup counts, read
-// from the same list IsLookup is (shape.ReadTools), so the two cannot drift.
-var lookupToolNames = orList(shape.ReadTools())
+// lookupToolNames is how the report names the tools IsLookup counts.
+const lookupToolNames = LookupNames
 
-// LookupToolNames is how a reader is told which tools are lookups: "Read,
-// Glob, Grep or NotebookRead". spend prints it beside a "none found".
+// LookupNames names the tools of shape.ReadTools, the list IsLookup reads, as
+// "A, B or C"; spend prints it beside a "none found". A constant, so no start
+// of the binary joins it (RES-2): TestInitStatic_LookupToolNames holds it to
+// the list.
+const LookupNames = "Read, Glob, Grep or NotebookRead"
+
+// LookupToolNames is LookupNames.
 func LookupToolNames() string { return lookupToolNames }
-
-// orList joins names as "A, B or C".
-func orList(names []string) string {
-	if len(names) < 2 {
-		return strings.Join(names, "")
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
-}
 
 // IsLookup reports whether a failed call to toolName is a lookup: one of the
 // tools shape classes read by name alone (Read, Glob, Grep, NotebookRead),
@@ -555,9 +551,9 @@ var passVocabulary = []string{
 // its clause, no claim: "the tests do not pass", "not all tests pass yet",
 // "none of the tests pass", "I'm not sure the tests pass". A word ending in
 // n't is one too: "don't pass", "isn't green".
-var negations = map[string]bool{
-	"not": true, "no": true, "never": true, "cannot": true,
-	"none": true, "nothing": true, "neither": true, "nor": true, "without": true,
+var negations = []string{
+	"not", "no", "never", "cannot",
+	"none", "nothing", "neither", "nor", "without",
 }
 
 // clauseBreaks are the characters that end a clause, and with it a
@@ -579,7 +575,7 @@ func claimsPass(msg string) bool {
 			switch w = strings.Trim(w, "'"); {
 			case w == "and" || w == "but":
 				negated = false
-			case negations[w] || strings.HasSuffix(w, "n't"):
+			case slices.Contains(negations, w) || strings.HasSuffix(w, "n't"):
 				negated = true
 			case !negated && slices.Contains(passVocabulary, w):
 				return true
