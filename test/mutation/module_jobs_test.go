@@ -39,7 +39,7 @@ func nestedModules(t *testing.T, root string) []string {
 		}
 		return string(m[1])
 	}
-	own := modPath(filepath.Join(root, "go.mod"))
+	own := regexp.MustCompile(`/v[2-9]\d*$`).ReplaceAllString(modPath(filepath.Join(root, "go.mod")), "")
 	var out []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

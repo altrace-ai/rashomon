@@ -59,6 +59,15 @@ func VettedHTTPWrapper(name string) bool { return domainpack.VettedHTTPWrapper(n
 // SiblingAttrNames returns closed-vocab O1 sibling-invariant attribute names.
 func SiblingAttrNames() []string { return domainpack.SiblingAttrNames() }
 
+// IsTestOrScript reports whether rel is a test, fixture, or tooling script path.
+func IsTestOrScript(rel string) bool { return domainpack.IsTestOrScript(rel) }
+
+// HandlerSiblingAttrs reports whether a file's text reads as a route handler
+// and which SiblingAttrNames it shows, for a project with no index.
+func HandlerSiblingAttrs(rel string, body []byte) (isHandler bool, attrs map[string]bool) {
+	return domainpack.HandlerSiblingAttrs(rel, body)
+}
+
 // IsMobileEntityEdit reports whether an edit touches a mobile persistence entity.
 func IsMobileEntityEdit(rel string, to []string) bool {
 	return domainpack.IsMobileEntityEdit(rel, to)

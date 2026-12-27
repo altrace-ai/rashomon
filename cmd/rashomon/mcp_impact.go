@@ -52,11 +52,7 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 	if target == "" {
 		return a, errors.New("target names nothing: give a path or a symbol's name")
 	}
-	root, err := m.index(abs)
-	if err != nil {
-		return a, err
-	}
-	s, h, err := graph.LoadFile(root)
+	s, h, root, err := m.loadGraph(abs)
 	if err != nil {
 		return a, err
 	}

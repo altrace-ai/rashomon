@@ -185,6 +185,12 @@ func (c coverage) gaps(n need) ([]Gap, bool) {
 				missing[Apart] = append(missing[Apart], d.Path)
 			}
 		}
+	} else {
+		for _, d := range c.h.LeftOutDirs {
+			if strings.HasPrefix(d.Why, "auto-index ") {
+				missing[Unread] = append(missing[Unread], d.Path)
+			}
+		}
 	}
 	var out []Gap
 	for _, why := range []Cause{Refused, Edited, Unread, Apart, Reflect, Cgo} {

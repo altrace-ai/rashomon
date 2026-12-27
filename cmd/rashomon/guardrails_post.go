@@ -73,17 +73,17 @@ func guardrailJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 	if root == "" {
 		return nil
 	}
-	var out []steer.Finding
-	if call.Tool == "Bash" {
-		out = guardrailRun(st, p, call, root, nil)
-	} else {
-		out = guardrailEdit(st, p, call, root, nil)
-	}
-	if len(out) == 0 {
+	lines, _, _ := st.ReadSteer(call.Session)
+	if guardrailCount(lines) >= guardrailMaxSess || guardrailGivenForTurn(lines, p.PromptID()) {
 		return nil
 	}
-	lines, _, _ := st.ReadSteer(call.Session)
-	if guardrailCount(lines) >= guardrailMaxSess || guardrailGivenForTurn(lines, p.PromptID()) || alreadyGiven(lines, out[0].Key) {
+	var out []steer.Finding
+	if call.Tool == "Bash" {
+		out = guardrailRun(st, p, call, root, lines)
+	} else {
+		out = guardrailEdit(st, p, call, root, lines)
+	}
+	if len(out) == 0 || alreadyGiven(lines, out[0].Key) {
 		return nil
 	}
 	return out
@@ -136,7 +136,7 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 	}
 	// Priority: (1) generated-source redirect, (2) Chesterton's Fence guard
 	// deletion, (3) toolchain/pin-laundering, (4) wire-key witness,
-	// (5) domain/telemetry/async/sibling.
+	// (5) domain/telemetry/async/sibling, (6) test skip or focus added.
 	if f, ok := generatedRedirect(st, p, call, root, ch, lines); ok {
 		return []steer.Finding{f}
 	}
@@ -169,6 +169,9 @@ func guardrailEdit(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 		return []steer.Finding{f}
 	}
 	if f, ok := domainRedirect(st, p, call, root, ch, lines); ok {
+		return []steer.Finding{f}
+	}
+	if f, ok := testSkipRedirect(st, p, call, root, ch, lines); ok {
 		return []steer.Finding{f}
 	}
 	return nil

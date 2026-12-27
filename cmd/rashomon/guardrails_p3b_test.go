@@ -224,6 +224,7 @@ func TestAllGuardrailRuleIDsValid(t *testing.T) {
 		"a11y-attr-removed", "a11y-clickable-div",
 		"mobile-destructive-migration", "room-entity-drift", "swiftdata-drift",
 		"wire-renamed", "wire-dropped", "wire-omitted", "wire-retyped", "wire-skew",
+		"test-skip-added",
 	}
 	for _, r := range rules {
 		if err := slot.RuleID(r).Validate(); err != nil {

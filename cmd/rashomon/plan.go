@@ -187,12 +187,8 @@ func planIndex(cwd string, trust func() *hook.KnowBindings) (planNames, graph.He
 	if cwd == "" {
 		return planNames{}, graph.Header{}, false
 	}
-	root := graph.FindIndex(cwd)
-	if root == "" {
-		return planNames{}, graph.Header{}, false
-	}
-	s, h, err := graph.LoadFile(root)
-	if err != nil {
+	s, h, root, ok := loadPlanGraph(cwd)
+	if !ok {
 		return planNames{}, graph.Header{}, false
 	}
 	rev := graph.RevCommit(h.Rev.Commit)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
@@ -15,6 +16,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -64,18 +66,36 @@ func fileRowsKeySet() *jsonscan.KeySet {
 // sidecars exported by altrace-audit via regfile+jsonscan (zero os/exec, zero
 // json.Unmarshal). When an edit removes a fenced guard condition without
 // keeping it, emits a model-visible declared-fact redirect citing the commit.
+// A project with no sidecar for the file is read from its own history
+// (gitFenceRow), so the note needs no export run first.
 func fenceRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
-	if len(ch.From) == 0 {
+	from := ch.From
+	if len(from) == 0 && ch.Whole {
+		if gitDir, common, ok := baseline.GitDirs(root); ok {
+			read, done := lang.LastCommit(gitDir, common)
+			if prev, ok := read(ch.Rel); ok {
+				from = []string{string(prev)}
+			}
+			done()
+		}
+	}
+	if len(from) == 0 {
 		return steer.Finding{}, false
 	}
-	removed := strings.Join(ch.From, "\n")
+	removed := strings.Join(from, "\n")
 	added := strings.Join(ch.To, "\n")
 	if !removesGuardShape(removed, added) {
 		return steer.Finding{}, false
 	}
 	fences := readFenceRows(root, ch.Rel)
 	if len(fences) == 0 {
-		return steer.Finding{}, false
+		chFrom := ch
+		chFrom.From = from
+		fr, ok := gitFenceRow(root, chFrom)
+		if !ok {
+			return steer.Finding{}, false
+		}
+		fences = []fenceRow{fr}
 	}
 	fr := fences[0]
 	const rule = "chesterton-fence"
@@ -94,6 +114,31 @@ func fenceRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 	}
 	f.Record, ok = guardrailRecord(rule, bare)
 	return f, ok
+}
+
+// gitFenceRow is the fence the repository's own commits hold for a guard the
+// change took out: the repair that put the line in, read from .git with no git
+// run and nothing written. Its id is the commit's short name alone, which is
+// all the record form holds; the clause carries the commit's subject only as
+// the sanitizer leaves it, and a subject it refuses or rewrites is left out
+// rather than said in other words.
+func gitFenceRow(root string, ch lang.LandedChange) (fenceRow, bool) {
+	gitDir, common, ok := baseline.GitDirs(root)
+	if !ok {
+		return fenceRow{}, false
+	}
+	sha, subj, ok := lang.FindIncidentFence(gitDir, common, ch.Rel, ch.From, ch.To)
+	if !ok {
+		return fenceRow{}, false
+	}
+	clause := "guard introduced by incident commit " + sha + " removed"
+	if subj != "" {
+		full := "guard introduced by commit " + sha + " (" + subj + ") removed"
+		if san, ok := render.SanitizeClause(full); ok && string(san) == full {
+			clause = full
+		}
+	}
+	return fenceRow{id: "git-" + sha, clause: clause, path: ch.Rel}, true
 }
 
 func removesGuardShape(removed, added string) bool {

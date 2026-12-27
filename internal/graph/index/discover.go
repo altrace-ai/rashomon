@@ -15,6 +15,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
@@ -132,7 +133,7 @@ func besideRoot(root string) (paths []string, over int, err error) {
 	if parent == root {
 		return nil, 0, nil
 	}
-	f, err := os.Open(parent)
+	f, err := regfile.OpenDir(parent)
 	if err != nil {
 		return nil, 0, err
 	}

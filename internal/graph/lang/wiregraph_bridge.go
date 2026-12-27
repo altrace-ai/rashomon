@@ -41,6 +41,16 @@ func LastCommit(gitDir, common string) (read func(rel string) ([]byte, bool), cl
 	return wiregraph.LastCommit(gitDir, common)
 }
 
+// FindIncidentFence is the commit that put in a guard the change to rel took
+// out, for a caller inside a hook: the first twelve digits of its name and its
+// subject, cut to what a clause carries. removed and added are the change's
+// old and new texts; gitDir and common are the work tree's git directory and
+// the one that holds the refs. It reads the last commits with no git run and
+// within fixed bounds of bytes and of time, and false is nothing found.
+func FindIncidentFence(gitDir, common, rel string, removed, added []string) (shortSHA, subject string, ok bool) {
+	return wiregraph.FindIncidentFence(gitDir, common, rel, removed, added)
+}
+
 // OpenGitObjects reads the repository whose common git directory is common.
 // Close it after.
 func OpenGitObjects(common string) *GitObjects { return wiregraph.OpenObjects(common) }

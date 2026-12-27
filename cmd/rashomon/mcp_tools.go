@@ -173,7 +173,8 @@ func (m *mcpServer) index(dir string) (string, error) {
 	root := graph.FindIndex(dir)
 	switch {
 	case root == "":
-		return "", errors.New(mcpNoIndex)
+		_, _, autoRoot, err := m.loadAutoGraph(dir)
+		return autoRoot, err
 	case !m.pushed && !m.serves(baseline.Resolve(root)):
 		return "", errors.New(mcpIndexAbove)
 	}
@@ -219,17 +220,17 @@ func (m *mcpServer) brief(raw json.RawMessage) (mcpAnswer, error) {
 	if strings.TrimSpace(in.Prompt) == "" {
 		return mcpAnswer{text: text, dir: abs}, nil
 	}
-	if _, err := m.index(abs); err != nil {
-		return mcpAnswer{text: text + "\n\n" + err.Error(), dir: abs}, nil
-	}
-	ib, ok := taskBrief(abs, in.Prompt)
+	ib, berr := m.taskBriefAt(abs, in.Prompt)
+	var badIdx errBadSavedIndex
 	switch {
-	case ok:
+	case berr == nil:
 		text += "\n\n" + ib.Text()
-	case ib.Unreadable:
+	case errors.As(berr, &badIdx):
 		text += "\n\n" + mcpBadIndex
-	default:
+	case errors.Is(berr, errEmptyBrief):
 		text += "\n\nthe repository index holds nothing for that task"
+	default:
+		return mcpAnswer{text: text + "\n\n" + berr.Error(), dir: abs}, nil
 	}
 	if n := len(ib.Held) + len(ib.Changed); n > 0 {
 		text += fmt.Sprintf("\n%s of the repository's .rashomon folder are left out: the person has not trusted them", counted(n, "row"))
@@ -245,7 +246,7 @@ func taskBrief(dir, text string) (indexBrief, bool) {
 	if cut {
 		prompt = prompt[:intent.MaxPromptBytes]
 	}
-	return graphBriefWith("", dir, "", "", prompt, cut, nil, nil, func() (*hook.KnowBindings, bool) { return mcpBindings(), true })
+	return directTaskBrief(dir, prompt, cut)
 }
 
 // audit is `rashomon audit --days`: the card, never --keep.
@@ -351,7 +352,11 @@ func specHere(dir string) *spec.Compiled {
 func hasRules(dir string) bool {
 	root := graph.FindIndex(dir)
 	if root == "" {
-		return false
+		var ok bool
+		root, ok = briefRoot(dir)
+		if !ok {
+			return false
+		}
 	}
 	if sp := specHere(dir); sp != nil && slices.ContainsFunc(sp.Rules, func(d spec.DeclaredRule) bool {
 		k := spec.RuleKind(d.Rule.Kind)

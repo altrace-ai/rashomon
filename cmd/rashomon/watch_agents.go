@@ -55,10 +55,12 @@ func agentsUnder(name string) ([]agent, error) {
 
 // watchAgents is the install of `rashomon watch [--agent NAME]`, and whether one
 // is in place after it: not where every answer was no, nor for a screen shown.
-// Without the flag it is cmdWatch, Claude Code's: its sessions are recorded,
-// under a consent whose words name it alone. Another agent's hooks are answered
-// and its calls not recorded, so they have a screen of their own and leave no
-// consent record. all is both, for each agent this machine has.
+// claude is cmdWatch, Claude Code's: its sessions are recorded, under a consent
+// whose words name it alone. Without the flag it is that, and then the hooks of
+// each other agent found here, with no screen more (autoWatchDetectedAgents).
+// Another agent's hooks are answered and its calls not recorded, so under
+// --agent they have a screen of their own, and they leave no consent record.
+// all is both, for each agent this machine has.
 func watchAgents(args []string, stdout io.Writer) (installed bool, err error) {
 	name, rest, err := takeAgent(args)
 	if err != nil {
@@ -66,7 +68,11 @@ func watchAgents(args []string, stdout io.Writer) (installed bool, err error) {
 	}
 	if name == "" || name == agentClaude {
 		err := cmdWatch(rest, stdout)
-		return err == nil && watching(rest), err
+		on := err == nil && watching(rest)
+		if on && name == "" {
+			return true, autoWatchDetectedAgents(rest, install.Executable, stdout)
+		}
+		return on, err
 	}
 	yes, show, full, err := consentFlags(rest)
 	if err != nil {
@@ -393,9 +399,6 @@ func (a agent) detach(id string, all, force bool) (n int, served bool, err error
 	var before []byte
 	wrote, err := hookset.Update(a.file, func(data []byte) ([]byte, bool, error) {
 		n, before = 0, bytes.Clone(data)
-		if !a.holds(data) {
-			return data, false, nil
-		}
 		ids := []string{id}
 		if all {
 			ids = installsIn(data)

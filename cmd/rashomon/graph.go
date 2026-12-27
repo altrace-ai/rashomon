@@ -20,7 +20,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lexicon"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
-	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
@@ -451,14 +450,14 @@ func graphBriefWith(storeRoot, cwd, sessionID, promptID string, prompt []byte, c
 	if cwd == "" || len(prompt) == 0 {
 		return indexBrief{}, false
 	}
-	root := graph.FindIndex(cwd)
-	if root == "" {
-		return indexBrief{}, false
+	s, h, root, auto, fail, ok := loadBriefGraph(storeRoot, cwd, sessionID, prompt, cut, false)
+	if !ok {
+		return fail, false
 	}
-	s, h, err := graph.LoadFile(root)
-	if err != nil {
-		return indexBrief{Unreadable: true, OverCap: errors.Is(err, regfile.ErrOverCap)}, false
-	}
+	return finishGraphBrief(s, h, root, storeRoot, cwd, sessionID, promptID, prompt, cut, auto, specOf, scopeOf, trust)
+}
+
+func finishGraphBrief(s *graph.Store, h graph.Header, root, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut, auto bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
 	rev := graph.RevCommit(h.Rev.Commit)
 	repoKey, unbound := "", false
 	kh := hook.HoldKnowledge(s, rev, func() string {
@@ -479,6 +478,9 @@ func graphBriefWith(storeRoot, cwd, sessionID, promptID string, prompt []byte, c
 	opt.Lexicon, _, _ = lexicon.Load(root, s, rev) // one that does not read adds no word; graph brief says so
 	opt.RankWeights, _ = liveRankWeights(root)     // weights that do not read rank nothing; graph brief says so
 	b := engine.Build(s, rev, string(prompt), opt)
+	if auto && !autoBriefKeep(b, s, rev, h, storeRoot != "" && sessionID != "") {
+		return indexBrief{}, false
+	}
 	v5 := storeRoot != "" && scopeOf != nil && scopeOf() == store.RecordScopeV5
 	writeGraphEvidence(storeRoot, sessionID, promptID, b, v5)
 	writeUnitBriefs(storeRoot, sessionID, promptID, root, h.Repo, s, rev, b, opt, v5)

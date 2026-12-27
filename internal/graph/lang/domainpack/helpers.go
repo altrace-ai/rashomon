@@ -106,6 +106,75 @@ func SiblingAttrNames() []string {
 	return []string{"has_auth_mw", "has_tenant_filter", "has_soft_delete", "has_audit_emit"}
 }
 
+// handlerMarkers are the words a file has where it serves a route, in any
+// framework; handlerDirs the directories such files are kept in, and funcDecls
+// what a file there has where it declares a function at all.
+var (
+	handlerMarkers = [...]string{
+		"http.ResponseWriter", "*gin.Context", "echo.Context", "fiber.Ctx",
+		"@app.get", "@app.post", "@app.put", "@app.delete", "@router.", "APIRouter",
+		"NextRequest", "NextResponse", "express.Router", "#[get(", "#[post(",
+		"@GetMapping", "@PostMapping", "@RequestMapping", "@RestController",
+	}
+	handlerDirs    = [...]string{"handlers", "routes", "controllers", "endpoints", "api"}
+	nonHandlerBase = [...]string{"errors", "error", "helpers", "helper", "utils", "util", "types", "models", "model", "doc", "health", "middleware"}
+	funcDecls      = [...]string{"func ", "def ", "function "}
+)
+
+// siblingAttrWords are, for each attribute of SiblingAttrNames, the words a
+// handler's text has where the attribute holds.
+var siblingAttrWords = [...]struct {
+	attr  string
+	words []string
+}{
+	{"has_auth_mw", []string{"RequireAuth", "WithAuth", "authMiddleware", "Depends(get_current_user",
+		"@login_required", "UseAuth", "verifyToken", "checkAuth", "@PreAuthorize", "Authorize("}},
+	{"has_tenant_filter", []string{"tenant_id", "TenantID", "org_id", "OrgID", "workspace_id", "WorkspaceID",
+		"WithTenant", "ScopedToTenant"}},
+	{"has_soft_delete", []string{"deleted_at", "DeletedAt", "is_deleted", "IsDeleted"}},
+	{"has_audit_emit", []string{"audit.", "AuditLog", "emitAudit", "emit_audit", "RecordAudit", "audit_log"}},
+}
+
+// HandlerSiblingAttrs reports whether the file rel, whose text is body, reads
+// as a route handler, and for one that does which attributes of
+// SiblingAttrNames its text shows: every name is a key, true where a word of
+// the attribute is in the text. It is the stand-in for the index's own
+// attributes where no index was built, read off the text alone: a handler is a
+// file with a framework's route marker, or one that declares a function in a
+// directory handlers are kept in. A test, a script and an empty file are none.
+func HandlerSiblingAttrs(rel string, body []byte) (isHandler bool, attrs map[string]bool) {
+	if IsTestOrScript(rel) || len(body) == 0 {
+		return false, nil
+	}
+	text := string(body)
+	if !containsAny(text, handlerMarkers[:]) && !(inHandlerDir(rel) && containsAny(text, funcDecls[:])) {
+		return false, nil
+	}
+	attrs = make(map[string]bool, len(siblingAttrWords))
+	for _, a := range siblingAttrWords {
+		attrs[a.attr] = containsAny(text, a.words)
+	}
+	return true, attrs
+}
+
+// inHandlerDir reports whether rel sits directly inside one of handlerDirs and
+// is not a shared helper/model/error utility file.
+func inHandlerDir(rel string) bool {
+	parent := strings.ToLower(path.Base(path.Dir(rel)))
+	base := strings.ToLower(strings.TrimSuffix(path.Base(rel), path.Ext(rel)))
+	for _, skip := range nonHandlerBase {
+		if base == skip {
+			return false
+		}
+	}
+	for _, d := range handlerDirs {
+		if parent == d {
+			return true
+		}
+	}
+	return false
+}
+
 // IsMobileEntityEdit reports whether an edit touches a mobile persistence entity
 // file that warrants checking Room/SwiftData schema version numbers.
 func IsMobileEntityEdit(rel string, to []string) bool {

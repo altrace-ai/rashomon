@@ -425,4 +425,3 @@ func TestGraphImpact_FileNodeDoesNotRepeatFilePath(t *testing.T) {
 		t.Fatalf("foreign file node at() = %q, want empty", got)
 	}
 }
-

@@ -50,7 +50,7 @@ m("AGENTS-1 a folder two tools share is a sign of one", G, "filepath.Join(up, \"
 m("AGENTS-1 a name that is no agent's is taken", W, "!slices.Contains(known, name) {", "false && !slices.Contains(known, name) {", HERE)
 m("AGENTS-1 a failed install leaves what it wrote", W, "\t\tw.done = append(w.done, undoStep{a.file,", "\t\t_ = append(w.done, undoStep{a.file,", "TestWatchAgents_AFailureUndoesTheRest")
 FORCE = "TestDetachAgents_EditedForcedAndEveryInstall"
-m("AGENTS-1 a file with none of ours is parsed", W, "\t\tif !a.holds(data) {\n", "\t\tif false && !a.holds(data) {\n", FORCE)
+m("AGENTS-1 a file with none of ours is parsed", W, "\tif !a.holds(raw) {\n", "\tif false && !a.holds(raw) {\n", FORCE)
 m("AGENTS-1 --force does not reach the other agents", W, "install.Spec{InstallID: id}, force)", "install.Spec{InstallID: id}, false)", FORCE)
 m("AGENTS-1 --all takes this install's alone", W, "\t\tif all {\n\t\t\tids", "\t\tif false && all {\n\t\t\tids", FORCE)
 m("AGENTS-1 an edited entry is taken out unasked", "internal/install/hookset/hookset.go", "if !force && s.edited(e, event) {", "if false && s.edited(e, event) {", "TestHookset_AnEditedEntryIsRefused")

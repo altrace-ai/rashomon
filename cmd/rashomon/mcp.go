@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -103,10 +104,14 @@ func mcpDir(args []string) (string, error) {
 // exposure lines go to, and the client as it last named itself. With pushed it is
 // another agent's hook, whose answers nobody asked for (answerAgent).
 type mcpServer struct {
-	dir, run string // dir is absolute
-	client   mcpClient
-	now      func() time.Time
-	pushed   bool
+	dir, run             string // dir is absolute
+	client               mcpClient
+	now                  func() time.Time
+	pushed               bool
+	autoRoot, autoCommit string
+	autoAt               time.Time
+	autoStore            *graph.Store
+	autoHdr              graph.Header
 }
 
 // mcpClient is a client's own name and version, unverified.

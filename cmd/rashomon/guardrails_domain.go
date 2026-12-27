@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -27,6 +29,11 @@ const (
 	maxTelemetryDepth = 4
 	maxGraphScanBytes = 4 << 20
 	maxRoomScanFiles  = 8
+	// The files beside a changed one that stand in for an index that was not
+	// built: the names listed, the files read, and what is read of each.
+	maxPeerNames = 128
+	maxPeerFiles = 16
+	maxPeerBytes = 64 << 10
 )
 
 var (
@@ -62,11 +69,13 @@ type graphSummary struct {
 
 // loadGraphSummary streams .rashomon/graph.jsonl using regfile.Open +
 // bufio.Scanner + jsonscan (zero json.Unmarshal, lazy map allocation, edge
-// pass only when both async roots and blocking sinks exist).
-func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
+// pass only when both async roots and blocking sinks exist). The error is the
+// open's alone: an index that is not there is another answer than one that
+// holds nothing to check.
+func loadGraphSummary(root, candRel string) (*graphSummary, bool, error) {
 	f, err := regfile.Open(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
 	var gs *graphSummary
@@ -101,7 +110,7 @@ func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
 		scanGraphNode(ln, top[0], candID, candRel, attrs, gs, seenFiles)
 	}
 	if gs == nil || (len(gs.roots) == 0 && len(gs.sinks) == 0 && !gs.hasVettedHTTP && len(gs.attrPeers) == 0 && len(gs.files) == 0) {
-		return nil, false
+		return nil, false, nil
 	}
 	if len(gs.roots) > 0 && len(gs.sinks) > 0 {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
@@ -130,7 +139,7 @@ func loadGraphSummary(root, candRel string) (*graphSummary, bool) {
 			}
 		}
 	}
-	return gs, true
+	return gs, true, nil
 }
 
 func scanGraphNode(ln []byte, obj jsonscan.Span, candID, candRel string, attrs []string, gs *graphSummary, seenFiles map[string]bool) {
@@ -193,11 +202,13 @@ func scanGraphNode(ln []byte, obj jsonscan.Span, candID, candRel string, attrs [
 // Telemetry Contract Index checks, and lazy streaming graph invariants.
 func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
 	var gs *graphSummary
-	hasGraph, loaded := false, false
+	hasGraph, loaded, noIndex := false, false, false
 	graphOf := func() (*graphSummary, bool) {
 		if !loaded {
 			loaded = true
-			gs, hasGraph = loadGraphSummary(root, ch.Rel)
+			var err error
+			gs, hasGraph, err = loadGraphSummary(root, ch.Rel)
+			noIndex = noSuchFile(err)
 		}
 		return gs, hasGraph
 	}
@@ -240,8 +251,80 @@ func domainRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root str
 		if rule, clause, ok := checkGraphInvariants(g, ch); ok {
 			return emitDomainFinding(st, p, call, ch.Rel, rule, clause, lines)
 		}
+	} else if noIndex {
+		// No index was built: the files beside this one answer the one check
+		// a directory can, under the same threshold.
+		if g := peerGraphSummary(root, ch); g != nil {
+			if rule, clause, ok := siblingParity(g); ok {
+				return emitDomainFinding(st, p, call, ch.Rel, rule, clause, lines)
+			}
+		}
 	}
 	return steer.Finding{}, false
+}
+
+// peerGraphSummary is the sibling counts of a project with no index, read off
+// the directory the changed file is in: the file as the call left it is the
+// candidate, and each handler among at most maxPeerFiles regular files beside
+// it, of its own extension and in the order of their names, is a peer. nil
+// where the changed file is no handler or its directory does not list. It
+// fills candHas, attrPeers and attrTrue alone: a directory says nothing of
+// calls.
+func peerGraphSummary(root string, ch lang.LandedChange) *graphSummary {
+	local := filepath.FromSlash(ch.Rel)
+	isHandler, cand := lang.HandlerSiblingAttrs(ch.Rel, ch.Src)
+	if !isHandler || !filepath.IsLocal(local) {
+		return nil
+	}
+	dir := filepath.Dir(filepath.Join(root, local))
+	realRoot, err1 := filepath.EvalSymlinks(root)
+	realDir, err2 := filepath.EvalSymlinks(dir)
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	if rel, err := filepath.Rel(realRoot, realDir); err != nil || (rel != "." && !filepath.IsLocal(rel)) {
+		return nil
+	}
+	d, err := regfile.OpenDir(realDir)
+	if err != nil {
+		return nil
+	}
+	entries, err := d.ReadDir(maxPeerNames)
+	_ = d.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	gs := &graphSummary{attrPeers: map[string]int{}, attrTrue: map[string]int{}, candHas: cand}
+	self, ext, relDir := filepath.Base(local), filepath.Ext(local), path.Dir(ch.Rel)
+	opened := 0
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || name == self || !e.Type().IsRegular() || filepath.Ext(name) != ext {
+			continue
+		}
+		peerRel := path.Join(relDir, name)
+		if lang.IsTestOrScript(peerRel) {
+			continue
+		}
+		if opened == maxPeerFiles {
+			break
+		}
+		opened++
+		b, err := regfile.ReadNoLink(filepath.Join(realDir, name), maxPeerBytes)
+		if err != nil {
+			continue
+		}
+		if isHandler, attrs := lang.HandlerSiblingAttrs(peerRel, b); isHandler {
+			for attr, has := range attrs {
+				gs.attrPeers[attr]++
+				if has {
+					gs.attrTrue[attr]++
+				}
+			}
+		}
+	}
+	return gs
 }
 
 func emitDomainFinding(st *store.Store, p *hook.Post, call hook.CallFacts, rel, rule, clause string, lines [][]byte) (steer.Finding, bool) {
@@ -347,6 +430,12 @@ func checkGraphInvariants(gs *graphSummary, ch lang.LandedChange) (rule, clause 
 			return "async-blocking-path", "async chain reaches blocking sink across " + itoa(len(chain)) + " calls", true
 		}
 	}
+	return siblingParity(gs)
+}
+
+// siblingParity is the O1 invariant over gs's counts: an attribute every peer
+// handler has and the changed file does not.
+func siblingParity(gs *graphSummary) (rule, clause string, ok bool) {
 	for _, attr := range lang.SiblingAttrNames() {
 		peers := gs.attrPeers[attr]
 		withAttr := gs.attrTrue[attr]
