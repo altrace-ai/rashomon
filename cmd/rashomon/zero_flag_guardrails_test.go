@@ -15,9 +15,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -153,7 +151,6 @@ func TestZeroFlag_FenceRedirectReadsTheRepairFromGitObjects(t *testing.T) {
 		guard = "\tif inv == nil {\n\t\treturn 0\n\t}\n"
 	)
 	guarded := strings.Replace(base, sum, guard+sum, 1)
-	st, p := zfPost(t)
 	for _, c := range []struct {
 		subject string
 		fires   bool
@@ -171,18 +168,18 @@ func TestZeroFlag_FenceRedirectReadsTheRepairFromGitObjects(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, ".rashomon")); err == nil {
 			t.Fatal("premise: a sidecar directory is there")
 		}
-		ch := lang.LandedChange{Rel: rel, Src: []byte(base), From: []string{guard + sum}, To: []string{sum}}
-		f, ok := fenceRedirect(st, p, hook.CallFacts{Seq: 1}, root, ch, nil)
+		h, ok := fenceHit(root, newRailChange(rel, []byte(guarded), []byte(base)))
+		msg, rec := joinClauses([]railHit{h})
 		if ok != c.fires {
-			t.Fatalf("%q: fired %v, want %v: %q", c.subject, ok, c.fires, f.Message.Text())
+			t.Fatalf("%q: fired %v, want %v: %q", c.subject, ok, c.fires, msg)
 		}
 		if !c.fires {
 			continue
 		}
-		if msg := f.Message.Text(); !strings.Contains(msg, "chesterton-fence") || !strings.Contains(msg, sha[:12]) || !strings.Contains(msg, c.subject) {
-			t.Errorf("the agent was given %q; want the rule, commit %s and its subject", msg, sha[:12])
+		if h.rule() != "guardrail-chesterton-fence" || !strings.Contains(msg, sha[:12]) || !strings.Contains(msg, c.subject) {
+			t.Errorf("the agent was given %s, %q; want the rule, commit %s and its subject", h.rule(), msg, sha[:12])
 		}
-		if rec := f.Record.Text(); !strings.Contains(rec, "git-"+sha[:12]) || strings.Contains(rec, "invoice") {
+		if !strings.Contains(rec, "git-"+sha[:12]) || strings.Contains(rec, "invoice") {
 			t.Errorf("the v4 record is %q; want the commit and neither the path nor the subject", rec)
 		}
 	}
@@ -205,23 +202,20 @@ func TestZeroFlag_SiblingParityReadsThePeersWithNoIndex(t *testing.T) {
 		files["api/h"+strconv.Itoa(i)+"_test.go"] = handler("TestH"+strconv.Itoa(i), "")
 	}
 	putFiles(t, root, files)
-	st, p := zfPost(t)
-	landed := func(body string) (steer.Finding, bool) {
+	landed := func(body string) []railHit {
 		putFiles(t, root, map[string]string{"api/h9.go": body})
-		ch := lang.LandedChange{Rel: "api/h9.go", Src: []byte(body), To: []string{body}, Whole: true}
-		return domainRedirect(st, p, hook.CallFacts{Seq: 1}, root, ch, nil)
+		return domainHits(root, newRailChange("api/h9.go", nil, []byte(body)))
 	}
-	f, ok := landed(handler("H9", ""))
-	if !ok || !strings.Contains(f.Record.Text(), "sibling-parity") || !strings.Contains(f.Message.Text(), "all 8 sibling handlers") {
-		t.Fatalf("with no index: %v, the agent was given %q", ok, f.Message.Text())
+	if hits := landed(handler("H9", "")); len(hits) != 1 || hits[0].kind != "sibling-parity" || !strings.Contains(hits[0].clauses[0], "all 8 sibling handlers") {
+		t.Fatalf("with no index the agent was given %+v", hits)
 	}
-	if f, ok := landed(handler("H9", scoped)); ok {
-		t.Errorf("a handler that filters as its peers do was told %q", f.Message.Text())
+	if hits := landed(handler("H9", scoped)); len(hits) != 0 {
+		t.Errorf("a handler that filters as its peers do was told %+v", hits)
 	}
 	// An index that is there decides, whatever it holds.
 	putFiles(t, root, map[string]string{graph.GraphFile: ""})
-	if f, ok := landed(handler("H9", "")); ok {
-		t.Errorf("beside an index the peers were read: %q", f.Message.Text())
+	if hits := landed(handler("H9", "")); len(hits) != 0 {
+		t.Errorf("beside an index the peers were read: %+v", hits)
 	}
 }
 
@@ -241,7 +235,8 @@ func TestZeroFlag_TestSkipRedirectNeedsNoConfig(t *testing.T) {
 	}
 	root := t.TempDir()
 	repo := zfRepo{t, root}
-	repo.commit("", "initial import", map[string]string{"foo_test.go": body, "old_test.go": skipped})
+	before := map[string]string{"foo_test.go": body, "old_test.go": skipped, "foo.go": body}
+	repo.commit("", "initial import", before)
 	rules := func(tool, rel string, input map[string]any) string {
 		t.Helper()
 		input["file_path"] = filepath.Join(root, rel)
@@ -249,9 +244,21 @@ func TestZeroFlag_TestSkipRedirectNeedsNoConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The file as the call leaves it.
+		text, _ := input["content"].(string)
+		if tool == "Edit" {
+			text = strings.Replace(before[rel], input["old_string"].(string), input["new_string"].(string), 1)
+		}
+		putFiles(t, root, map[string]string{rel: text})
+		r := newRail(st, p, hook.SteerEnv{}, hook.CallFacts{Seq: 1, Tool: tool, Cwd: root, Input: in}, root)
+		defer r.close()
+		r.edit()
 		var kinds []string
-		for _, f := range guardrailEdit(st, p, hook.CallFacts{Seq: 1, Tool: tool, Cwd: root, Input: in}, root, nil) {
-			kinds = append(kinds, string(f.Kind)+": "+f.Message.Text())
+		for _, h := range r.hits {
+			if !h.owed {
+				t.Errorf("%s of %s: %s is not owed", tool, rel, h.kind)
+			}
+			kinds = append(kinds, h.rule()+": "+h.clauses[0])
 		}
 		return strings.Join(kinds, "\n")
 	}
@@ -270,7 +277,7 @@ func TestZeroFlag_TestSkipRedirectNeedsNoConfig(t *testing.T) {
 		{"a platform-guarded skip", "Edit", "foo_test.go", map[string]any{"old_string": call, "new_string": "\tif runtime.GOOS == \"windows\" {\n" + skip + "\t}\n" + call}, false},
 	} {
 		got := rules(c.tool, c.rel, c.input)
-		if fired := strings.HasPrefix(got, "test-skip-added: "); fired != c.fires || (fired && !strings.Contains(got, "test skip or focus-only marker added")) {
+		if fired := strings.HasPrefix(got, "guardrail-test-skip-added: "); fired != c.fires || (fired && !strings.Contains(got, "test skip or focus-only marker added")) {
 			t.Errorf("%s: got %q, fires %v", c.what, got, c.fires)
 		}
 	}

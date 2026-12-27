@@ -376,8 +376,10 @@ func planPath(p string) (path string, over bool) {
 
 // planTrust is the trust word of the spec source that declared rule id, and
 // "trusted" for a rule that is no spec's (one compiled from an approved
-// knowledge row).
+// knowledge row). A rule may be named as its spec writes it or with the
+// "spec:" Discover puts before it.
 func planTrust(sp *spec.Compiled, id string) string {
+	id = strings.TrimPrefix(id, "spec:")
 	if sp != nil {
 		for _, d := range sp.Rules {
 			if d.Rule.ID == id {

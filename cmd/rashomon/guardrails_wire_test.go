@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,8 +25,8 @@ const (
 )
 
 // wirePost lands the rename on api/user.go and runs the steer step with what
-// wireRedirect finds joined to it, as cmdPost joins a guardrail's finding: the
-// finding, and the line the agent is given.
+// guardrailJoin finds joined to it, as cmdPost does: the finding, and the line
+// the agent is given.
 func wirePost(t *testing.T, s *planSession, useID string) (steer.Finding, bool, string) {
 	t.Helper()
 	shieldPut(t, s, "api/user.go", strings.Replace(wireServer, wireOld, wireNew, 1))
@@ -51,22 +52,14 @@ func wirePost(t *testing.T, s *planSession, useID string) (steer.Finding, bool, 
 	if err := p.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	call, ok := p.Call()
-	if !ok {
+	if _, ok := p.Call(); !ok {
 		t.Fatal("premise: the call did not land")
 	}
-	root := baseline.Key(call.Cwd)
-	ch, ok := extractLandedChange(root, call.Cwd, call.Tool, call.Input)
-	if !ok {
-		t.Fatal("premise: no landed change")
-	}
-	lines, _, _ := st.ReadSteer(call.Session)
-	f, ok := wireRedirect(st, p, call, root, ch, lines)
 	env := steerEnv(id, time.Now(), st.Root())
-	if ok {
-		env.Join = []steer.Finding{f}
+	if env.Join = guardrailJoin(st, p, env); len(env.Join) > 0 {
+		return env.Join[0], true, string(p.Steer(env))
 	}
-	return f, ok, string(p.Steer(env))
+	return steer.Finding{}, false, string(p.Steer(env))
 }
 
 // TestWireRedirect_NamesTheReaderOnceAndKeepsNoPath: the agent is told which
@@ -109,42 +102,48 @@ func TestWireRedirect_IsSilentWithNoReader(t *testing.T) {
 // sanitizer put in.
 func TestWireClause_IsNeverRewritten(t *testing.T) {
 	note := lang.WireNote{Class: 1, Kind: "json", Key: "user_name", To: "userName", Reader: lang.WireSite{Path: "web/user.ts", Line: 4}}
-	if got, ok := wireClause(note); !ok || !strings.Contains(got, "web/user.ts:4") {
-		t.Errorf("%q, %v; want the reader's place", got, ok)
+	if got := wireClause(note); len(got) == 0 || !strings.HasPrefix(got[0], "wire-renamed: ") || !strings.Contains(got[0], "web/user.ts:4") {
+		t.Errorf("%q; want the class and the reader's place first", got)
 	}
 	note.Reader.Path = "web/[id]/user.ts"
-	if got, ok := wireClause(note); !ok || strings.Contains(got, "id/user") || !strings.Contains(got, "another file still has user_name") {
-		t.Errorf("%q, %v; want it with no place", got, ok)
+	if got := wireClause(note); len(got) == 0 || strings.Contains(got[0], "id/user") || !strings.Contains(got[0], "another file still has user_name") {
+		t.Errorf("%q; want it with no place", got)
 	}
 	note.Key = "system"
-	if got, ok := wireClause(note); ok {
+	if got := wireClause(note); len(got) != 0 {
 		t.Errorf("a banned word was said as %q", got)
 	}
 }
 
-// TestWireTrees_ReadsOnlyCheckoutsBeside: the workspace names the repositories
-// searched, and a path that leads out of the directory above it, by its
-// spelling or by a link, is not one.
-func TestWireTrees_ReadsOnlyCheckoutsBeside(t *testing.T) {
+// TestWireSiblings_ReadsOnlyCheckoutsBeside: the workspace names the
+// repositories searched, and a path that leads out of the directory above it by
+// a link is not one; with no workspace the checkouts beside the project are,
+// another work tree of its own repository left out.
+func TestWireSiblings_ReadsOnlyCheckoutsBeside(t *testing.T) {
 	top, outside := t.TempDir(), t.TempDir()
 	root, beside := filepath.Join(top, "app"), filepath.Join(top, "web")
 	for _, d := range []string{root, beside, outside} {
 		putFiles(t, d, map[string]string{".git/HEAD": "ref: refs/heads/main\n"})
+	}
+	key := baseline.Key(root)
+	want := []string{baseline.Key(beside)}
+	putFiles(t, top, map[string]string{"app2/.git": "gitdir: " + filepath.Join(root, ".git", "worktrees", "app2") + "\n",
+		"app/.git/worktrees/app2/commondir": "../..\n", ".hidden/.git/HEAD": "ref: refs/heads/main\n"})
+	if got := siblingCheckouts(key); !slices.Equal(got, want) {
+		t.Errorf("with no workspace it read %q, want %q", got, want)
 	}
 	if err := os.Symlink(outside, filepath.Join(top, "link")); err != nil {
 		t.Skip(err)
 	}
 	putFiles(t, top, map[string]string{"plain/a.txt": "no repository\n"})
 	putFiles(t, root, map[string]string{".rashomon/workspace.json": `{"schema": 1, "repos": [
-		{"path": "."}, {"path": "../web"}, {"path": "../link"}, {"path": "../plain"}, {"path": "../none"},
-		{"path": "../../` + filepath.Base(outside) + `"}, {"path": 7}, {"rid": "x"}]}`})
-	key := baseline.Key(root)
-	trees := wireTrees(key)
-	if len(trees) != 2 || trees[0] != (lang.WireTree{Dir: key}) || trees[1] != (lang.WireTree{Label: "web", Dir: baseline.Key(beside)}) {
-		t.Errorf("read %+v; want the project and web", trees)
+		{"rid": "a", "path": "."}, {"rid": "b", "path": "../web"}, {"rid": "c", "path": "../link"},
+		{"rid": "d", "path": "../plain"}, {"rid": "e", "path": "../none"}]}`})
+	if got := siblingCheckouts(key); !slices.Equal(got, want) {
+		t.Errorf("a workspace gave %q, want %q", got, want)
 	}
 	putFiles(t, root, map[string]string{".rashomon/workspace.json": `{"repos": [`})
-	if trees := wireTrees(key); len(trees) != 1 {
-		t.Errorf("a file that is no JSON gave %+v", trees)
+	if got := siblingCheckouts(key); len(got) != 0 {
+		t.Errorf("a file that is no JSON gave %q", got)
 	}
 }

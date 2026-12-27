@@ -5,19 +5,17 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/v2/internal/hook"
-	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
-	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 const (
@@ -25,11 +23,12 @@ const (
 	maxFenceFileBytes = 256 << 10
 )
 
+// fenceRow is one fence of a file: its id, its words, and the line its evidence
+// gives the guard, 0 for none.
 type fenceRow struct {
 	id     string
 	clause string
-	text   string
-	path   string
+	line   int
 }
 
 var (
@@ -43,7 +42,7 @@ var (
 
 func fenceKeySet() *jsonscan.KeySet {
 	fenceKeysOnce.Do(func() {
-		fenceKeysVal = jsonscan.NewKeySet("id", "clause", "text", "scope", "evidence")
+		fenceKeysVal = jsonscan.NewKeySet("id", "clause", "scope", "evidence")
 	})
 	return fenceKeysVal
 }
@@ -62,58 +61,122 @@ func fileRowsKeySet() *jsonscan.KeySet {
 	return fileRowsVal
 }
 
-// fenceRedirect reads offline .rashomon/knowledge/fence-*.jsonl (and .json)
-// sidecars exported by altrace-audit via regfile+jsonscan (zero os/exec, zero
-// json.Unmarshal). When an edit removes a fenced guard condition without
-// keeping it, emits a model-visible declared-fact redirect citing the commit.
-// A project with no sidecar for the file is read from its own history
-// (gitFenceRow), so the note needs no export run first.
-func fenceRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
-	from := ch.From
-	if len(from) == 0 && ch.Whole {
-		if gitDir, common, ok := baseline.GitDirs(root); ok {
-			read, done := lang.LastCommit(gitDir, common)
-			if prev, ok := read(ch.Rel); ok {
-				from = []string{string(prev)}
+// fenceHit is a guard the change took out or altered that an incident put
+// there. Three things say so, the nearest first: a comment right above the
+// guard (inlineFence), a .rashomon/knowledge/fence-* sidecar altrace-audit
+// exported, read with regfile and jsonscan alone, and, for a file with no
+// sidecar, the repair in the project's own history (gitFenceRow), so the note
+// needs no export run first.
+func fenceHit(root string, c railChange) (railHit, bool) {
+	if !removesGuardShape(c.was, c.now) {
+		return railHit{}, false
+	}
+	hit := railHit{kind: "chesterton-fence"}
+	if id, cond, ok := inlineFence(c.was, c.now); ok {
+		named := "fenced guard"
+		if id != "" {
+			named += " (" + id + ")"
+		}
+		hit.subject, hit.bare = id+":"+cond, "a guard an incident comment fences altered"
+		hit.clauses = []string{named + " altered from " + cond, named + " altered"}
+		return hit, true
+	}
+	fences := readFenceRows(root, c.rel)
+	for _, fr := range fences {
+		if fr.line > 0 && stillThere(c.was, c.now, fr.line) {
+			continue
+		}
+		gone := "guard from incident history (" + fr.id + ") removed"
+		hit.subject, hit.bare = fr.id, "incident-born guard ("+fr.id+") removed from base hunk"
+		if hit.clauses = []string{gone}; fr.clause != "" {
+			hit.clauses = []string{fr.clause, gone}
+		}
+		return hit, true
+	}
+	if len(fences) > 0 {
+		return railHit{}, false
+	}
+	fr, ok := gitFenceRow(root, c)
+	hit.subject, hit.bare, hit.clauses = fr.id, "incident-born guard ("+fr.id+") removed from base hunk", []string{fr.clause}
+	return hit, ok
+}
+
+// stillThere reports that line n of was, a guard's, still stands in now.
+func stillThere(was, now string, n int) bool {
+	lines := strings.Split(was, "\n")
+	if n > len(lines) || !removesGuardShape(lines[n-1], "") {
+		return false
+	}
+	guard := strings.TrimSpace(lines[n-1])
+	return slices.ContainsFunc(strings.Split(now, "\n"), func(l string) bool { return strings.TrimSpace(l) == guard })
+}
+
+// inlineFence is the first guard of was that a comment right above it lays to
+// an incident and that now has no more as it was: the incident's id, "" for one
+// the comment does not number, and the condition as it stood. Where the
+// comment still stands, the guard under it is the one compared.
+func inlineFence(was, now string) (id, cond string, ok bool) {
+	old, cur := strings.Split(was, "\n"), strings.Split(now, "\n")
+	for i, line := range old {
+		if cond = guardCondition(line); cond == "" {
+			continue
+		}
+		top := i
+		for top > 0 && commentLine(old[top-1]) {
+			top--
+		}
+		block := strings.Join(old[top:i], "\n")
+		if !strings.Contains(block, "Incident ") && !strings.Contains(block, "INC-") && !strings.Contains(block, "Do not remove this guard") {
+			continue
+		}
+		if stands := func() bool {
+			for k, l := range cur {
+				if strings.TrimSpace(l) != strings.TrimSpace(old[top]) {
+					continue
+				}
+				for k < len(cur) && commentLine(cur[k]) {
+					k++
+				}
+				return k < len(cur) && guardCondition(cur[k]) == cond
 			}
-			done()
+			return slices.ContainsFunc(cur, func(l string) bool { return guardCondition(l) == cond })
+		}(); stands {
+			continue
+		}
+		if at := strings.Index(block, "INC-"); at >= 0 {
+			end := at + len("INC-")
+			for end < len(block) && block[end] >= '0' && block[end] <= '9' {
+				end++
+			}
+			if end > at+len("INC-") {
+				id = block[at:end]
+			}
+		}
+		return id, cond, true
+	}
+	return "", "", false
+}
+
+// guardCondition is the condition of a line that opens an if, its spaces made
+// one, "" for any other line.
+func guardCondition(line string) string {
+	line = strings.TrimSpace(line)
+	rest, ok := strings.CutPrefix(line, "if")
+	if !ok || rest == "" || rest[0] != ' ' && rest[0] != '(' {
+		return ""
+	}
+	rest = strings.TrimRight(strings.TrimSpace(rest), "{: ")
+	return strings.Join(strings.Fields(rest), " ")
+}
+
+func commentLine(line string) bool {
+	line = strings.TrimSpace(line)
+	for _, open := range [...]string{"//", "#", "/*", "*", "--"} {
+		if strings.HasPrefix(line, open) {
+			return true
 		}
 	}
-	if len(from) == 0 {
-		return steer.Finding{}, false
-	}
-	removed := strings.Join(from, "\n")
-	added := strings.Join(ch.To, "\n")
-	if !removesGuardShape(removed, added) {
-		return steer.Finding{}, false
-	}
-	fences := readFenceRows(root, ch.Rel)
-	if len(fences) == 0 {
-		chFrom := ch
-		chFrom.From = from
-		fr, ok := gitFenceRow(root, chFrom)
-		if !ok {
-			return steer.Finding{}, false
-		}
-		fences = []fenceRow{fr}
-	}
-	fr := fences[0]
-	const rule = "chesterton-fence"
-	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel+":"+fr.id)
-	if alreadyGiven(lines, key) {
-		return steer.Finding{}, false
-	}
-	clause := fr.clause
-	if clause == "" {
-		clause = "guard from incident history (" + fr.id + ") removed"
-	}
-	bare := "incident-born guard (" + fr.id + ") removed from base hunk"
-	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key)
-	if !ok || p.ScopeV5() {
-		return f, ok
-	}
-	f.Record, ok = guardrailRecord(rule, bare)
-	return f, ok
+	return false
 }
 
 // gitFenceRow is the fence the repository's own commits hold for a guard the
@@ -122,12 +185,12 @@ func fenceRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root stri
 // all the record form holds; the clause carries the commit's subject only as
 // the sanitizer leaves it, and a subject it refuses or rewrites is left out
 // rather than said in other words.
-func gitFenceRow(root string, ch lang.LandedChange) (fenceRow, bool) {
+func gitFenceRow(root string, c railChange) (fenceRow, bool) {
 	gitDir, common, ok := baseline.GitDirs(root)
 	if !ok {
 		return fenceRow{}, false
 	}
-	sha, subj, ok := lang.FindIncidentFence(gitDir, common, ch.Rel, ch.From, ch.To)
+	sha, subj, ok := lang.FindIncidentFence(gitDir, common, c.rel, []string{c.was}, []string{c.now})
 	if !ok {
 		return fenceRow{}, false
 	}
@@ -138,13 +201,32 @@ func gitFenceRow(root string, ch lang.LandedChange) (fenceRow, bool) {
 			clause = full
 		}
 	}
-	return fenceRow{id: "git-" + sha, clause: clause, path: ch.Rel}, true
+	return fenceRow{id: "git-" + sha, clause: clause}, true
 }
 
+// removesGuardShape reports a change that has fewer of a guard's words than
+// there were, or an if whose condition no line has as it was: another operator
+// in it, or a "!" taken off, lets through what it stopped.
 func removesGuardShape(removed, added string) bool {
 	tokens := []string{"if ", "return ", "throw ", "raise ", "Lock(", "lock(", "timeout", "retry", "sleep(", "panic(", "assert"}
 	for _, tok := range tokens {
 		if strings.Count(removed, tok) > strings.Count(added, tok) {
+			return true
+		}
+	}
+	var kept map[string]bool
+	for line := range strings.Lines(removed) {
+		cond := guardCondition(line)
+		if cond == "" {
+			continue
+		}
+		if kept == nil {
+			kept = map[string]bool{}
+			for l := range strings.Lines(added) {
+				kept[guardCondition(l)] = true
+			}
+		}
+		if !kept[cond] {
 			return true
 		}
 	}
@@ -210,7 +292,7 @@ func readFenceRows(root, rel string) []fenceRow {
 }
 
 func scanFenceLine(buf []byte, wantRel string) (fenceRow, bool) {
-	var sp [5]jsonscan.Span
+	var sp [4]jsonscan.Span
 	if jsonscan.Top(buf, fenceKeySet(), sp[:]) != nil {
 		return fenceRow{}, false
 	}
@@ -218,52 +300,34 @@ func scanFenceLine(buf []byte, wantRel string) (fenceRow, bool) {
 }
 
 func scanFenceObj(buf []byte, obj jsonscan.Span, wantRel string) (fenceRow, bool) {
-	var sp [5]jsonscan.Span
+	var sp [4]jsonscan.Span
 	if jsonscan.Field(buf, obj, fenceKeySet(), sp[:]) != nil {
 		return fenceRow{}, false
 	}
 	return parseFenceSpans(buf, sp, wantRel)
 }
 
-func parseFenceSpans(buf []byte, sp [5]jsonscan.Span, wantRel string) (fenceRow, bool) {
-	var fr fenceRow
-	if sp[0].Kind == jsonscan.String {
-		fr.id, _ = jsonscan.DecodeString(buf, sp[0])
-	}
-	if sp[1].Kind == jsonscan.String {
-		fr.clause, _ = jsonscan.DecodeString(buf, sp[1])
-	}
-	if sp[2].Kind == jsonscan.String {
-		fr.text, _ = jsonscan.DecodeString(buf, sp[2])
-	}
+func parseFenceSpans(buf []byte, sp [4]jsonscan.Span, wantRel string) (fenceRow, bool) {
+	fr := fenceRow{id: spanText(buf, sp[0]), clause: spanText(buf, sp[1])}
 	matched := false
-	if sp[3].Kind == jsonscan.Object {
+	if sp[2].Kind == jsonscan.Object {
 		var sc [1]jsonscan.Span
-		if jsonscan.Field(buf, sp[3], scopeKeySet(), sc[:]) == nil && sc[0].Kind == jsonscan.Array {
+		if jsonscan.Field(buf, sp[2], scopeKeySet(), sc[:]) == nil && sc[0].Kind == jsonscan.Array {
 			_ = jsonscan.Elements(buf, sc[0], func(el jsonscan.Span) bool {
-				if el.Kind == jsonscan.String {
-					if p, err := jsonscan.DecodeString(buf, el); err == nil && p == wantRel {
-						fr.path = p
-						matched = true
-						return false
-					}
-				}
-				return true
+				matched = matched || spanText(buf, el) == wantRel
+				return !matched
 			})
 		}
 	}
-	if !matched && sp[4].Kind == jsonscan.Array {
-		_ = jsonscan.Elements(buf, sp[4], func(el jsonscan.Span) bool {
-			if el.Kind == jsonscan.String {
-				if ev, err := jsonscan.DecodeString(buf, el); err == nil {
-					if p, _, ok := strings.Cut(ev, ":"); ok && p == wantRel {
-						fr.path = p
-						matched = true
-						return false
-					}
-				}
+	if sp[3].Kind == jsonscan.Array {
+		_ = jsonscan.Elements(buf, sp[3], func(el jsonscan.Span) bool {
+			p, at, ok := strings.Cut(spanText(buf, el), ":")
+			if !ok || p != wantRel {
+				return true
 			}
-			return true
+			matched = true
+			fr.line, _ = strconv.Atoi(at)
+			return false
 		})
 	}
 	if !matched || fr.id == "" {

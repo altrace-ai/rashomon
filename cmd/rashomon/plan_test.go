@@ -70,6 +70,17 @@ func hookioBoundary(from, to string) spec.Rule {
 		From: []string{"unit:go:" + from}, To: []string{"unit:go:" + to}}
 }
 
+// TestPlanTrust_ReadsAnIDInEitherForm: a rule's trust is its source's whether
+// the rule is named as the spec writes it or with the prefix Discover adds.
+func TestPlanTrust_ReadsAnIDInEitherForm(t *testing.T) {
+	sp := spec1(spec.Untrusted, hookioBoundary("a", "b"))
+	for id, want := range map[string]spec.Trust{"b1": spec.Untrusted, "spec:b1": spec.Untrusted, "know:b1": spec.Trusted} {
+		if got := planTrust(sp, id); got != string(want) {
+			t.Errorf("planTrust(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 // TestPlan_NamesUnitsFromThePlanText: the plan's paths and symbols become
 // the diff: a path the index has and a path it lacks (on disk, claimed by
 // the Go resolver) are both Files, and each one's unit and the named

@@ -3,13 +3,7 @@ package main
 import (
 	"strings"
 
-	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/editmarks"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/v2/internal/hook"
-	"github.com/altrace-ai/rashomon/v2/internal/intent"
-	"github.com/altrace-ai/rashomon/v2/internal/shape"
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
@@ -19,59 +13,27 @@ var envSkipGuards = [...]string{
 	"sys.platform", "os.name", "process.platform", "skipif", "skipIf", "skipUnless", "importorskip",
 }
 
-// testSkipRedirect emits an ephemeral declared-fact redirect when an edit adds
-// an unconditional test skip or focus-only marker to a test file, independent of
-// config.json's edit_marks switch. Conditional platform/environment skips are
-// exempted.
-func testSkipRedirect(st *store.Store, p *hook.Post, call hook.CallFacts, root string, ch lang.LandedChange, lines [][]byte) (steer.Finding, bool) {
-	if verify.ClassOf(ch.Rel) != verify.ClassTest || hasEnvSkipGuard(ch.To) {
-		return steer.Finding{}, false
+// testSkipHit is a test file that has more skip or focus-only markers than it
+// had, independent of config.json's edit_marks switch. A skip its platform or
+// its environment asks for is exempted.
+func testSkipHit(c railChange) (railHit, bool) {
+	if verify.ClassOf(c.rel) != verify.ClassTest {
+		return railHit{}, false
 	}
-	var marks *store.EditMarks
-	switch call.Tool {
-	case "Edit", "MultiEdit":
-		marks = editmarks.Of(call.Tool, call.Input)
-	case "Write":
-		countPath := ch.Rel
-		if raw := shape.DeclaredPath("Write", call.Input); raw != nil && *raw != "" {
-			countPath = *raw
-		}
-		marks = editmarks.OfWrite(call.Input, map[string]int{})
-		if !editmarks.HasAddedTestSkip(marks) {
-			break
-		}
-		if gitDir, common, ok := baseline.GitDirs(root); ok {
-			read, done := lang.LastCommit(gitDir, common)
-			defer done()
-			if b, ok := read(ch.Rel); ok {
-				marks = editmarks.OfWrite(call.Input, editmarks.Count(countPath, b))
-			}
-		}
+	added := editmarks.Count(c.rel, c.cur)
+	for id, n := range editmarks.Count(c.rel, []byte(c.was)) {
+		added[id] -= n
 	}
-	if !editmarks.HasAddedTestSkip(marks) {
-		return steer.Finding{}, false
+	if !editmarks.HasAddedTestSkip(&store.EditMarks{Added: added}) || hasEnvSkipGuard(c.new) {
+		return railHit{}, false
 	}
-	const (
-		rule   = "test-skip-added"
-		clause = "test skip or focus-only marker added; fix the failing behavior instead of bypassing the test"
-		bare   = "test skip marker added"
-	)
-	key := guardrailKeyPrefix + rule + ":" + intent.PathDigest(st.Key(), ch.Rel)
-	if alreadyGiven(lines, key) {
-		return steer.Finding{}, false
-	}
-	f, ok := buildGuardrailFinding(st, call, p.ScopeV5(), ch.Rel, rule, clause, key)
-	if !ok || p.ScopeV5() {
-		return f, ok
-	}
-	f.Record, ok = guardrailRecord(rule, bare)
-	return f, ok
+	return railHit{kind: "test-skip-added", bare: "test skip marker added",
+		clauses: []string{"test skip or focus-only marker added; fix the failing behavior instead of bypassing the test", "test skip marker added"}}, true
 }
 
-func hasEnvSkipGuard(added []string) bool {
-	joined := strings.Join(added, "\n")
+func hasEnvSkipGuard(added string) bool {
 	for _, g := range envSkipGuards {
-		if strings.Contains(joined, g) {
+		if strings.Contains(added, g) {
 			return true
 		}
 	}
