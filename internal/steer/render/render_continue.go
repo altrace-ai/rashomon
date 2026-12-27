@@ -41,6 +41,12 @@ type ContinueRuleBinding struct {
 	Self slot.Self   `slot:"rashomon"`
 }
 
+// ContinueAskBinding is ask-leave's slots: the turn ended by asking leave.
+// Nothing of the question is bound, so nothing of it is kept.
+type ContinueAskBinding struct {
+	Self slot.Self `slot:"rashomon"`
+}
+
 // continueAside is the aside of every row below.
 const continueAside = "once per turn; {rashomon} steer off stops every note to the agent"
 
@@ -64,6 +70,12 @@ func templatesContinue() map[templateKey]template {
 			id: "stop-continue-failed-output/v1", aside: continueAside,
 			format: "rashomon record: the last {gate} run failed and no later pass is recorded. " +
 				"This turn was continued once so the failure can be addressed before it ends.",
+		},
+		{pattern.AskLeave, reflect.TypeOf(ContinueAskBinding{})}: {
+			id: "stop-continue-ask/v1", aside: continueAside,
+			format: "rashomon record: this turn ended by asking the person before a check or an edit. " +
+				"The person has not answered, and this note is not an answer from them. " +
+				"This turn was continued once so the check or edit can happen before it ends.",
 		},
 		{pattern.PlatformRule, reflect.TypeOf(ContinueRuleBinding{})}: {id: "stop-continue-rule/v1", aside: continueAside, format: rule},
 		{pattern.OrderingRule, reflect.TypeOf(ContinueRuleBinding{})}: {id: "stop-continue-order/v1", aside: continueAside, format: rule},

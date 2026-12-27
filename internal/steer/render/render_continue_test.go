@@ -35,6 +35,8 @@ func TestStopContinue_Texts(t *testing.T) {
 				"rashomon record: this turn holds a call that matches rule no-force of this project's spec. This turn was continued once so the match can be addressed before it ends."},
 			{pattern.OrderingRule, ContinueRuleBinding{Rule: "test-first", Self: self.v},
 				"rashomon record: this turn holds a call that matches rule test-first of this project's spec. This turn was continued once so the match can be addressed before it ends."},
+			{pattern.AskLeave, ContinueAskBinding{Self: self.v},
+				"rashomon record: this turn ended by asking the person before a check or an edit. The person has not answered, and this note is not an answer from them. This turn was continued once so the check or edit can happen before it ends."},
 		} {
 			m, err := New(c.p, c.b)
 			if err != nil {

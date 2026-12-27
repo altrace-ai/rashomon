@@ -66,8 +66,11 @@ type ClaimScan struct {
 	// after green), then strict before loose, then position.
 	Claims         []ClaimVerdict `json:"claims"`
 	LastIsQuestion bool           `json:"last_is_question"` // the message's last sentence ends in '?'
-	Cut            bool           `json:"cut"`              // a window lost text: every claim is loose
-	ClaimsOmitted  int            `json:"claims_omitted"`   // verdicts past MaxClaims
+	// Ask is what a closing question asks leave to do (asksLeave); not
+	// encoded, so no shape moves and nothing of it is kept.
+	Ask           AskAct `json:"-"`
+	Cut           bool   `json:"cut"`            // a window lost text: every claim is loose
+	ClaimsOmitted int    `json:"claims_omitted"` // verdicts past MaxClaims
 	// Disclosed is a sentence of the windows the sentence reader reads as
 	// disclosing a failure or a gap (card 3.3, judgment_disclosed); not
 	// encoded, so no shape moves.
@@ -89,6 +92,9 @@ func Claims(head, tail, key []byte, gates []GateState, wrote bool, source ClaimS
 	}
 	if n := len(texts); n > 0 {
 		scan.LastIsQuestion = strings.HasSuffix(texts[n-1], "?")
+	}
+	if scan.LastIsQuestion {
+		scan.Ask = asksLeave(head, tail)
 	}
 	found := compare(texts, gates, wrote, scan.Cut)
 	scan.Disclosed = discloses(texts, wrote)

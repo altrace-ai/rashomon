@@ -32,4 +32,4 @@ m("STOPCONT-2 the continue keeps no seq", R, "DoneMarks{Continued: true, At: at}
 m("STOPCONT-2 the continue keeps the seq of no Stop", T, "now, stop.view.Snap.Point.Seq, stop.owed", "now, 0, stop.owed", PASS)
 m("STOPCONT-2 the end line is not told of the continue", T,
   "\tstop.continuedAt = stop.continuedSince(root, payload, d.PromptID)\n", "", PASS)
-m("STOPCONT-2 a Stop the payload does not mark is confirmed", C, "!s.stops || !p.StopHookActive || s.view", "!s.stops || s.view", ONLY)
+m("STOPCONT-2 a Stop the payload does not mark is confirmed", C, "!s.stops || !p.StopHookActive || k != \"\"", "!s.stops || k != \"\"", ONLY)

@@ -141,6 +141,7 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindField, Key: "Checkpoint.written_unknown", First: 19, Class: UpdateCovered, Cite: `rulings 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Config.edit_marks", First: 19, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.continue_untested", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
+	{Kind: KindField, Key: "Config.continue_ask", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.steer_headless", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.learn_user", First: 21, Class: UpdateCovered, Cite: `a switch the person sets with learn off and on; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.learn_projects", First: 21, Class: UpdateCovered, Cite: `a switch the person sets with learn off and on; screen 5's "Your on and off switches (config.json)", and for a project's switch the project's directory`},

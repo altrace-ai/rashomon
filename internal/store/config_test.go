@@ -222,3 +222,24 @@ func TestHeadless_TheSwitchIsOffUntilAPersonSetsItOn(t *testing.T) {
 		}
 	}
 }
+
+// TestStopContinue_TheAskSwitchIsOffUntilAPersonSetsItOn: continue_ask is off
+// where the file is silent. Break: default it on, or keep it as an unknown key.
+func TestStopContinue_TheAskSwitchIsOffUntilAPersonSetsItOn(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{{`{}`, false}, {`{"continue_ask":false}`, false}, {`{"continue_ask":true}`, true}} {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, FileConfig), []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := ReadConfig(root)
+		if err != nil || c.ContinueAskOn() != tc.want {
+			t.Errorf("%s: on = %v, err %v; want %v", tc.body, c.ContinueAskOn(), err, tc.want)
+		}
+		if _, kept := c.extra["continue_ask"]; kept {
+			t.Errorf("%s: continue_ask kept as an unknown key", tc.body)
+		}
+	}
+}

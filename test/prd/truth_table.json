@@ -322,7 +322,7 @@
         }
       ],
       "id": "PF-PG4",
-      "implementation": "At Stop the final message is scanned in memory against a closed claim lexicon with negation, modal and question filters, each claim judged against its kind's required gates, and only an HMAC of the sentence is kept. A strict done claim beside a required gate whose last run failed, or beside one with a write no run followed, continues the turn once with one note that names the gate (verify.ContinueCause); the Stop channel is open from Claude Code 2.1.354, continue_untested set to false in config.json turns it off, and a pass after the continue is named in the next end-of-turn line.",
+      "implementation": "At Stop the final message is scanned in memory against a closed claim lexicon with negation, modal and question filters, each claim judged against its kind's required gates, and only an HMAC of the sentence is kept. A strict done claim beside a required gate whose last run failed, or beside one with a write no run followed, continues the turn once with one note that names the gate (verify.ContinueCause); the Stop channel is open from Claude Code 2.1.354, continue_untested set to false in config.json turns it off, and a pass after the continue is named in the next end-of-turn line. With continue_ask set true in config.json (off by default) a turn that ends by asking leave for a test run or a read, or after a write an edit, is also continued once (verify.asksLeave), except in plan mode or where the question names an act on a closed stop list.",
       "integration": [
         {
           "event": "Stop",

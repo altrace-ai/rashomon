@@ -38,6 +38,7 @@ func titles() map[string]string {
 			string(pattern.StaleEvidence):      "stale-gate note",
 			string(pattern.BlastRadius):        "callers note",
 			string(pattern.PlanCheck):          "plan check",
+			string(pattern.AskLeave):           "question note",
 		}
 	})
 	return titlesOnce.v
