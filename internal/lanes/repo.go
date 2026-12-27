@@ -22,8 +22,12 @@ type repository struct {
 }
 
 // place is a directory with its symlinks resolved, and the root of the work
-// tree of the repository it is in, "" for none.
-type place struct{ dir, root string }
+// tree of the repository it is in, "" for none; elsewhere reports a directory
+// of another repository.
+type place struct {
+	dir, root string
+	elsewhere bool
+}
 
 // openRepo is the repository dir is in, and dir's work tree root.
 func openRepo(dir string) (*repository, string, bool) {
@@ -64,6 +68,8 @@ func (r *repository) locate(dir string) place {
 	root := baseline.KeyOf(real)
 	if common, ok := commonDir(root); ok && common == r.common {
 		p.root = root
+	} else {
+		p.elsewhere = ok
 	}
 	r.seen[dir] = p
 	return p

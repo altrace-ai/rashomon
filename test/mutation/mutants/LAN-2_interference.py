@@ -2,8 +2,9 @@
 # (agent-interference: cmd/rashomon/lanes_post.go, internal/lanes/writers.go
 # and internal/store/runtail.go). It is said of another session's write that
 # landed within 30 minutes, at the main session's landed edit, once per write
-# and twice per prompt at most; it reads at most four other runs and the end
-# of each file. Each break below is one of those undone.
+# and twice per prompt at most; it looks at no more than 32 other runs, opens
+# at most four, those of this repository first, and reads the end of each of
+# their files. Each break below is one of those undone.
 P = "cmd/rashomon/lanes_post.go"
 Q = "cmd/rashomon/post.go"
 W = "internal/lanes/writers.go"
@@ -51,10 +52,31 @@ m("LAN-2 the prompt's limit counts this call alone", P,
 BOUND = "TestLAN2d_"
 m("LAN-2 an old run is opened", W,
   "err == nil && !info.ModTime().Before(since) {", "err == nil && (true || !info.ModTime().Before(since)) {", BOUND)
-m("LAN-2 every recent run is opened", W,
-  "found[:min(len(found), peerRuns)]", "found[:max(min(len(found), peerRuns), len(found))]", BOUND)
 m("LAN-2 the runs written longest ago are opened", W,
   "b.at.Compare(a.at)", "a.at.Compare(b.at)", BOUND)
+
+CHOSEN = "TestLAN2g_"
+m("LAN-2 the cap comes before the repository", W,
+  "for _, name := range recent {\n\t\tif len(ours)",
+  "for _, name := range recent[:min(len(recent), peerRuns)] {\n\t\tif len(ours)", CHOSEN)
+m("LAN-2 another repository's run is of unknown repository", W,
+  "case !started.elsewhere:", "case true:", CHOSEN)
+m("LAN-2 a run of unknown repository takes a place first", W,
+  "all := append(ours, unknown...)", "all := append(unknown, ours...)", CHOSEN)
+m("LAN-2 a run of unknown repository is never opened", W,
+  "all := append(ours, unknown...)", "all := append(ours, unknown[:0]...)", CHOSEN)
+m("LAN-2 the opened runs are not capped", W,
+  "return all[:min(len(all), peerRuns)]", "return all", CHOSEN)
+m("LAN-2 six runs of this repository are opened", W,
+  "peerRuns   = 4", "peerRuns   = 6", CHOSEN)
+m("LAN-2 every recent run is looked at", W,
+  "found[:min(len(found), peerLooked)]", "found[:max(min(len(found), peerLooked), len(found))]", CHOSEN)
+m("LAN-2 a run fewer is looked at", W,
+  "peerLooked = 32", "peerLooked = 31", CHOSEN)
+
+START = "TestLAN2h_"
+m("LAN-2 the whole coverage file is read", S,
+  "return forEachLine(io.LimitReader(f, head), fn)", "return forEachLine(f, fn)", START)
 
 TAIL = "TestLAN2e_"
 m("LAN-2 the tail is the head", S,

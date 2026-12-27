@@ -28,6 +28,33 @@ func (s *Store) ReadRunTail(name string, tail int64) (*Run, error) {
 	return run, nil
 }
 
+// ReadRunStart is a Run of the coverage records in the first head bytes of a
+// run: where its session started, which every record scope holds, for a
+// reader choosing whose records to open. A line the end of the read cut in
+// two counts in Skipped. A run with no coverage file is an empty Run.
+func (s *Store) ReadRunStart(name string, head int64) (*Run, error) {
+	run := &Run{Dir: name}
+	fn := func(line []byte) { classifyRunLine(run, line) }
+	path := filepath.Join(s.root, DirRuns, name, FileCoverage)
+	if err := refusedAsSkipped(eachHeadLine(path, head, fn), s.refusal(), fn); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// eachHeadLine is eachLine over the first head bytes of the file at path.
+func eachHeadLine(path string, head int64, fn func(line []byte)) error {
+	f, err := regfile.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	return forEachLine(io.LimitReader(f, head), fn)
+}
+
 // eachTailLine is eachLine over the last tail bytes of the file at path. It
 // reads no byte past the size the file had when it was opened plus what tail
 // leaves room for. The seek lands inside a line unless the byte before it was

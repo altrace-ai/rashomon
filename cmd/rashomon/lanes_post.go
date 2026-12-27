@@ -32,20 +32,20 @@ const (
 
 // interferenceJoin is the post's agent-interference note: the main session's
 // landed file edit of a file another live session of the repository wrote in
-// the last 30 minutes. The checks run cheapest first: the call, one listing of
-// the runs, the record scope (below v5 no record holds a path, so nothing is
-// known and nothing is said), whether a note could reach anyone, and only then
-// the other sessions' records.
+// the last 30 minutes. In order: the call; the record scope (below v5 no
+// record holds a path, so nothing is known and nothing is said) and whether a
+// note could reach anyone, so that an edit whose note could not be sent never
+// lists the runs; the listing; and only then the other sessions' records.
 func interferenceJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hookio.Payload) []steer.Finding {
 	c, ok := p.Call()
 	if !ok || c.Failed || c.AgentID != "" || payload == nil || !fileEdit(c.Tool) {
 		return nil
 	}
-	recent := lanes.Recent(st, c.Session, env.Now)
-	if len(recent) == 0 {
+	if scope, _ := store.RecordScopeMarker(st.Root()); scope != store.RecordScopeV5 || p.Unheard(env) {
 		return nil
 	}
-	if scope, _ := store.RecordScopeMarker(st.Root()); scope != store.RecordScopeV5 || p.Unheard(env) {
+	recent := lanes.Recent(st, c.Session, env.Now)
+	if len(recent) == 0 {
 		return nil
 	}
 	path := shape.DeclaredPath(c.Tool, c.Input)

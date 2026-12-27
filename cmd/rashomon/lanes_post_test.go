@@ -49,6 +49,15 @@ func (r *noteRig) at(rel string) string {
 	return filepath.Join(r.project, filepath.FromSlash(rel))
 }
 
+// stamp is when id's records were last written, the time its run is ordered by.
+func (r *noteRig) stamp(id string, ago time.Duration) {
+	r.t.Helper()
+	at := time.Now().Add(-ago)
+	if err := os.Chtimes(filepath.Join(r.peers.st.RunDir(id), store.FileRecords), at, at); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // noteCall is one call of the rig's own session.
 type noteCall struct {
 	prompt, tool, agent string
@@ -316,29 +325,100 @@ func TestLAN2c_ToldOncePerWriteAndTwicePerPrompt(t *testing.T) {
 func TestLAN2d_OnlyTheFourLastWrittenRunsAreOpened(t *testing.T) {
 	r := newNoteRig(t, store.RecordScopeV5)
 	r.peer("writer", time.Minute).edit(r.at("x.go"))
-	stamp := func(id string, ago time.Duration) {
-		at := time.Now().Add(-ago)
-		if err := os.Chtimes(filepath.Join(r.peers.st.RunDir(id), store.FileRecords), at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	stamp("writer", 31*time.Minute)
+	r.stamp("writer", 31*time.Minute)
 	if got := r.edit("p1", "x.go"); got != "" {
 		t.Errorf("a run last written 31 minutes ago was opened: %q", got)
 	}
-	stamp("writer", 10*time.Minute)
+	r.stamp("writer", 10*time.Minute)
 	for i := range 4 {
 		id := fmt.Sprintf("other-%d", i)
 		r.peer(id, time.Minute).edit(r.at("y.go"))
-		stamp(id, time.Duration(i+1)*time.Minute)
+		r.stamp(id, time.Duration(i+1)*time.Minute)
 	}
 	if got := r.edit("p2", "x.go"); got != "" {
 		t.Errorf("a fifth run was opened: %q", got)
 	}
-	stamp("writer", 0)
+	r.stamp("writer", 0)
 	if got, want := r.edit("p3", "x.go"), laneNote("x.go", "1 minute ago", "the same checkout"); got != want {
 		t.Errorf("told %q, want %q", got, want)
 	}
+}
+
+// TestLAN2g_TheRunsOfThisRepositoryAreChosenFirst: runs of other
+// repositories take none of the four places; of six in this repository only
+// the four last written are opened; a run whose repository cannot be told
+// takes only a place they leave; and no run past the 32nd is looked at.
+func TestLAN2g_TheRunsOfThisRepositoryAreChosenFirst(t *testing.T) {
+	// wrote is a session in dir that wrote rel of the rig's repository a
+	// minute ago, its records last written ago.
+	wrote := func(r *noteRig, id, dir, rel string, ago time.Duration) {
+		r.peers.session(id, dir, time.Minute).edit(r.at(rel))
+		r.stamp(id, ago)
+	}
+	// elsewhere is another repository, with n sessions written ago and later.
+	elsewhere := func(r *noteRig, n int, ago time.Duration) {
+		other := t.TempDir()
+		r.peers.file(other, ".git/HEAD", "ref: refs/heads/main\n")
+		for i := range n {
+			id := fmt.Sprintf("elsewhere-%d", i)
+			r.peers.session(id, other, time.Minute).edit(filepath.Join(other, "x.go"))
+			r.stamp(id, ago-time.Duration(i)*time.Second)
+		}
+	}
+	// edits is each file in a prompt of its own, told or not.
+	edits := func(r *noteRig, want map[string]bool) {
+		t.Helper()
+		for rel, told := range want {
+			note := ""
+			if told {
+				note = laneNote(rel, "1 minute ago", "the same checkout")
+			}
+			if got := r.edit("p-"+rel, rel); got != note {
+				t.Errorf("%s: told %q, want %q", rel, got, note)
+			}
+		}
+	}
+
+	t.Run("five of six in other repositories", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		wrote(r, "writer", r.project, "x.go", 10*time.Minute)
+		elsewhere(r, 5, time.Minute)
+		edits(r, map[string]bool{"x.go": true})
+	})
+	t.Run("six in this repository", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		for i, rel := range []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go"} {
+			wrote(r, "peer-"+rel, r.project, rel, time.Duration(i+1)*time.Minute)
+		}
+		edits(r, map[string]bool{"d.go": true, "e.go": false, "f.go": false})
+	})
+	t.Run("a run of unknown repository takes a place left", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		wrote(r, "here-1", r.project, "a.go", 2*time.Minute)
+		wrote(r, "here-2", r.project, "b.go", 3*time.Minute)
+		wrote(r, "no-repo", t.TempDir(), "c.go", 4*time.Minute)
+		// A run with no record of where it started.
+		rigSession{r.peers, "no-start", r.project, time.Minute}.edit(r.at("d.go"))
+		r.stamp("no-start", 5*time.Minute)
+		wrote(r, "third", t.TempDir(), "e.go", 6*time.Minute)
+		elsewhere(r, 5, time.Minute)
+		edits(r, map[string]bool{"c.go": true, "d.go": true, "e.go": false})
+	})
+	t.Run("and none from four of this repository", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		wrote(r, "no-repo", t.TempDir(), "u.go", time.Minute)
+		for i, rel := range []string{"a.go", "b.go", "c.go", "d.go"} {
+			wrote(r, "peer-"+rel, r.project, rel, time.Duration(i+2)*time.Minute)
+		}
+		edits(r, map[string]bool{"d.go": true, "u.go": false})
+	})
+	t.Run("thirty-two runs are looked at", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		wrote(r, "writer", r.project, "x.go", 10*time.Minute)
+		wrote(r, "second", r.project, "y.go", 11*time.Minute)
+		elsewhere(r, 31, time.Minute)
+		edits(r, map[string]bool{"x.go": true, "y.go": false})
+	})
 }
 
 // TestLAN2f_OneFileByTwoSpellings: on a disk that ignores case, a write of a

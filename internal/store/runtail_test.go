@@ -55,3 +55,31 @@ func TestLAN2e_ReadRunTailReadsTheEndOfEachFile(t *testing.T) {
 		t.Errorf("a run with no files: %v, %d records", err, len(run.Declarations))
 	}
 }
+
+// TestLAN2h_ReadRunStartReadsTheStartOfCoverage: the coverage records within
+// the first head bytes are read and no later one, and a run with no coverage
+// file is empty.
+func TestLAN2h_ReadRunStartReadsTheStartOfCoverage(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"/first", "/second", "/third"} {
+		if err := st.AppendCoverage(Coverage{Type: TypeCoverage, SchemaVersion: SessionSchemaVersion,
+			SessionID: "s", Phase: PhaseStart, State: StateVerified, CWD: dir}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole, err := os.ReadFile(filepath.Join(st.RunDir("s"), FileCoverage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(whole), "\n")
+	run, err := st.ReadRunStart("s", int64(len(lines[0])+len(lines[1])/2))
+	if err != nil || len(run.Coverage) != 1 || run.Coverage[0].CWD != "/first" {
+		t.Fatalf("the first line and half the next: %v, read %+v", err, run)
+	}
+	if run, err := st.ReadRunStart("none", 64); err != nil || len(run.Coverage) != 0 {
+		t.Errorf("a run with no coverage: %v, read %+v", err, run)
+	}
+}

@@ -3,8 +3,9 @@ package lanes
 // What the note on an edit reads of the other sessions: which of them are
 // live and wrote the file the call edited. The hook asks on every file edit,
 // so the read is bounded: one listing of the runs with a stat of each one's
-// records where no other session was recorded lately, and at most peerRuns
-// runs opened, peerTail bytes of each file, where some were.
+// records where no other session was recorded lately; where some were, the
+// first peerHead bytes of at most peerLooked runs' coverage, and at most
+// peerRuns runs opened, peerTail bytes of each file.
 
 import (
 	"cmp"
@@ -19,13 +20,16 @@ import (
 )
 
 const (
-	peerRuns = 4
-	peerTail = 256 << 10
+	peerLooked = 32
+	peerRuns   = 4
+	peerHead   = 4 << 10
+	peerTail   = 256 << 10
 )
 
 // Recent is the run directories, other than self's, whose records were
-// written within LiveWindow of now, newest first and at most peerRuns of
-// them. A listing that fails names none.
+// written within LiveWindow of now, newest first and at most peerLooked (32)
+// of them: Writers looks at no other run, and opens at most peerRuns (4) of
+// these. A listing that fails names none.
 func Recent(st *store.Store, self string, now time.Time) []string {
 	runs := filepath.Join(st.Root(), store.DirRuns)
 	entries, err := os.ReadDir(runs)
@@ -50,7 +54,7 @@ func Recent(st *store.Store, self string, now time.Time) []string {
 	}
 	slices.SortFunc(found, func(a, b written) int { return cmp.Or(b.at.Compare(a.at), cmp.Compare(a.name, b.name)) })
 	var names []string
-	for _, w := range found[:min(len(found), peerRuns)] {
+	for _, w := range found[:min(len(found), peerLooked)] {
 		names = append(names, w.name)
 	}
 	return names
@@ -65,28 +69,55 @@ type Writer struct {
 	LastMS       int64
 }
 
+// peers is the runs of recent that Writers opens: the first peerRuns that
+// started in this repository and, where those are fewer, as many as are left
+// of the first whose repository cannot be told. A run of another repository
+// is never one of them.
+func (r *repository) peers(st *store.Store, recent []string) []string {
+	var ours, unknown []string
+	for _, name := range recent {
+		if len(ours) == peerRuns {
+			break
+		}
+		var started place
+		if run, err := st.ReadRunStart(name, peerHead); err == nil {
+			if dir := lastDirectory(run); filepath.IsAbs(dir) {
+				started = r.locate(dir)
+			}
+		}
+		switch {
+		case started.root != "":
+			ours = append(ours, name)
+		case !started.elsewhere:
+			unknown = append(unknown, name)
+		}
+	}
+	all := append(ours, unknown...)
+	return all[:min(len(all), peerRuns)]
+}
+
 // Writers is the file at the absolute path as its repository names it, and
-// each session among the runs recent that has not ended and wrote that file
-// within LiveWindow of now, latest write first. A path in no git repository
-// has no writers. Only a call that ended ok, in the foreground, and names the
-// file it wrote counts: a record with no path, as record scope v4 holds it,
-// shows no write.
+// each session among those of recent it opens (peers) that has not ended and
+// wrote that file within LiveWindow of now, latest write first. A path in no
+// git repository has no writers. Only a call that ended ok, in the foreground,
+// and names the file it wrote counts: a record with no path, as record scope
+// v4 holds it, shows no write.
 func Writers(st *store.Store, recent []string, path string, now time.Time) (rel string, out []Writer) {
-	at, _, ok := Locator(filepath.Dir(path))
+	repo, _, ok := openRepo(filepath.Dir(path))
 	if !ok {
 		return "", nil
 	}
-	worktree, rel, ok := at(path)
+	worktree, rel, ok := repo.file(path)
 	if !ok {
 		return "", nil
 	}
 	since := now.Add(-LiveWindow).UnixMilli()
-	for _, name := range recent {
+	for _, name := range repo.peers(st, recent) {
 		run, err := st.ReadRunTail(name, peerTail)
 		if err != nil || ended(run) {
 			continue
 		}
-		if w, ok := lastWrite(at, run, worktree, rel, since); ok {
+		if w, ok := lastWrite(repo.file, run, worktree, rel, since); ok {
 			out = append(out, w)
 		}
 	}
