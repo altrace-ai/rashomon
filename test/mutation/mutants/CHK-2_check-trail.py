@@ -493,7 +493,7 @@ m("CHK-2 measure refuses a note the window never withholds", M,
   "if steer.PassesWindow(pattern.ID(l.Pattern), steer.Kind(l.Kind)) {", "if false {", "TestFailFix_MeasureReadsTheWindow")
 
 m("CHK-2 a red gate is named twice", SF,
-  "if c.Gate == \"\" || verified {", "if true || verified {", "TestFailFix_OpenLines")
+  "if (c.Gate == \"\" || verified) && ", "if (true || verified) && ", "TestFailFix_OpenLines")
 m("CHK-2 every open check is named", SF,
   "names[:min(len(names), openShown)]", "names[:len(names)]", "TestFailFix_OpenLines")
 m("CHK-2 a check edited since it failed reads as still failing", SF,
@@ -512,9 +512,29 @@ m("CHK-2 a push after the read is not passed to the line", TB,
   "recap.OpenCheck{CI: c.Name, Seq: c.Seq, Since: c.Pushed}", "recap.OpenCheck{CI: c.Name, Seq: c.Seq}", "TestFailFix_AShellEditAndTheName")
 m("CHK-2 a push before the read is a push since it", I,
   "\t\tc.PushSince = false\n", "", "TestFailFix_TheIncidentInCI")
-m("CHK-2 an open check does not open the line", "internal/recap/endline.go",
-  "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); open != \"\" {",
-  "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); false && open != \"\" {", "TestFailFix_EndLineNames")
+EL = "internal/recap/endline.go"
+m("CHK-2 an open check is not named at the turn's end", EL,
+  "switch open := openLines(p.Open, verified, b.String()); {", "switch open := \"\"; {", "TestFailFix_EndLineNames")
+m("CHK-2 an open check opens every line", EL,
+  "case open != \"\" && first:", "case open != \"\":", "TestFailFix_EndLineNames")
+m("CHK-2 an open check opens no line", EL,
+  "case open != \"\" && first:", "case false:", "TestFailFix_EndLineNames")
+m("CHK-2 an open check opens a line after a problem sentence", EL,
+  "first := verified && sentences == \"\"", "first := verified", "TestFailFix_TheLineKeepsItsOrder")
+m("CHK-2 an open check opens a line that does not say verified", EL,
+  "first := verified && sentences == \"\"", "first := sentences == \"\"", "TestFailFix_EndLineNames")
+m("CHK-2 the line's first sentence keeps the prefix under an open check", EL,
+  "\t\t\tif b.Reset(); led {\n", "\t\t\tif b.Reset(); false {\n", "TestFailFix_EndLineNames")
+m("CHK-2 an open check alone is no line", EL,
+  "if first = p.Summary && len(p.Open) > 0; !first {", "if first = false; !first {", "TestFailFix_EndLineNames")
+m("CHK-2 an open check alone speaks with the summary off", EL,
+  "if first = p.Summary && len(p.Open) > 0; !first {", "if first = len(p.Open) > 0; !first {", "TestFailFix_EndLineNames")
+m("CHK-2 a gate alone opens a line with no sentence", EL,
+  "\t\tcase !strings.HasPrefix(b.String(), prefix):\n\t\t\treturn \"\", false", "\t\tcase false:\n\t\t\treturn \"\", false", "TestFailFix_EndLineNames")
+m("CHK-2 a call the line names is named again", SF,
+  "if (c.Gate == \"\" || verified) && !namesCall(said, c.Seq) {", "if c.Gate == \"\" || verified {", "TestFailFix_EndLineNames")
+m("CHK-2 call 4 is named by call 40", SF,
+  "if after == \"\" || after[0] < '0' || after[0] > '9' {", "if true {", "TestFailFix_EndLineNames")
 
 m("CHK-2 a check's name holds a word no note says", SC,
   "[...][]string{said, approvedBanned}", "[...][]string{approvedBanned}", "TestFailFix_CheckName")

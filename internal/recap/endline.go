@@ -69,8 +69,8 @@ type EndParts struct {
 	// Summary is the summary switch: off, parts 3 and 5 do not print (R2).
 	Summary bool
 
-	// Open is the checks the turn ends with open (openLines). With the
-	// summary switch on they are named ahead of every other part.
+	// Open is the checks the turn ends with open (openLines), named with the
+	// summary switch on.
 	Open []OpenCheck
 
 	// Speaks is whether the Stop speaks (a Stop, or its catch-up).
@@ -159,19 +159,16 @@ func (p *EndParts) Fill(shown string) (evidence string) {
 }
 
 // compose is p's line with sentences as part 2 and state as part 3, ""
-// where none of parts 1 to 3 and no rule head prints (R5); counts is whether
-// the counts printed. tail is the pointer.
+// where none of parts 1 to 3, no rule head and no open check prints (R5);
+// counts is whether the counts printed. tail is the pointer. With the summary
+// switch on the open checks' sentences (openLines) follow everything else but
+// the counts and the pointer; they open the line only where the state
+// sentence would open it on "verified", or where nothing else prints.
 func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line string, counts bool) {
 	v := p.View
 	var b strings.Builder
-	if p.Summary {
-		if open := openLines(p.Open, strings.HasPrefix(state, "verified")); open != "" {
-			b.WriteString(prefix + open)
-		}
-	}
-	opened := b.Len()
 	if p.Flag != "" {
-		b.WriteString(endLead(b.Len()) + p.Flag + "\n" + p.FlagOwed)
+		b.WriteString(prefix + p.Flag + "\n" + p.FlagOwed)
 	}
 	if sentences != "" {
 		b.WriteString(endLead(b.Len()) + sentences + ".\n")
@@ -179,15 +176,16 @@ func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line 
 	if state != "" {
 		b.WriteString(endLead(b.Len()) + state + ".\n" + p.StateOwed + p.Confirmed)
 	}
-	if b.Len() == opened {
+	verified := strings.HasPrefix(state, "verified")
+	first := verified && sentences == ""
+	if b.Len() == 0 {
 		head := ruleHead(len(v.Violations), len(liveConflicts(v)))
 		if head == "" {
-			// The open checks' lines stand alone where no rule has a head.
-			if opened == 0 {
+			if first = p.Summary && len(p.Open) > 0; !first {
 				return "", false
 			}
 		} else {
-			b.WriteString(endLead(b.Len()) + head + ".\n")
+			b.WriteString(prefix + head + ".\n")
 		}
 	}
 	holds := p.Flag != "" || state != ""
@@ -209,6 +207,18 @@ func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line 
 		if c := clause(p.Impact); c != "" {
 			tail = continuation() + c + "\n" + tail
 			counts = true
+		}
+		switch open := openLines(p.Open, verified, b.String()); {
+		case open != "" && first:
+			rest, led := strings.CutPrefix(b.String(), prefix)
+			if b.Reset(); led {
+				rest = continuation() + rest
+			}
+			b.WriteString(prefix + open + rest)
+		case open != "":
+			tail = continuation() + open + tail
+		case !strings.HasPrefix(b.String(), prefix):
+			return "", false // every open check was left out, and nothing else opens the line
 		}
 	}
 	b.WriteString(conflictLines(v, fromPlugin, b.String()+tail))

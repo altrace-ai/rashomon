@@ -24,15 +24,16 @@ type OpenCheck struct {
 // openShown is how many open checks the line names; the rest are counted.
 const openShown = 3
 
-// openLines is the end line's opening where the turn ends with a check open,
-// one line each and without the first lead, "" for none. A turn's line never
-// opens on a pass while a check is open. A gate is named only where verified
-// is set, the state sentence after it saying "verified": every other sentence
-// about a red gate already says it failed.
-func openLines(open []OpenCheck, verified bool) string {
+// openLines is the end line's sentences for the checks the turn ends with
+// open, one line each and without the first lead, "" for none. A gate is
+// named only where verified is set, the state sentence saying "verified":
+// every other sentence about a red gate already says it failed. A check is
+// left out, and not counted, where said, the line so far, already names the
+// call it failed at.
+func openLines(open []OpenCheck, verified bool, said string) string {
 	var names []string
 	for _, c := range open {
-		if c.Gate == "" || verified {
+		if (c.Gate == "" || verified) && !namesCall(said, c.Seq) {
 			names = append(names, openName(c))
 		}
 	}
@@ -50,6 +51,22 @@ func openLines(open []OpenCheck, verified bool) string {
 		b.WriteString(continuation() + strconv.Itoa(more) + " more whose last run or read failed.\n")
 	}
 	return b.String()
+}
+
+// namesCall reports the words "call n" in said, n not the start of a longer
+// number.
+func namesCall(said string, n int64) bool {
+	word := "call " + strconv.FormatInt(n, 10)
+	for {
+		_, after, found := strings.Cut(said, word)
+		if !found {
+			return false
+		}
+		if after == "" || after[0] < '0' || after[0] > '9' {
+			return true
+		}
+		said = after
+	}
 }
 
 // openName is one open check's sentence: still failing where nothing was

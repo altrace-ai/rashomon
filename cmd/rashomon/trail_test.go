@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -245,7 +246,7 @@ func TestFailFix_TheLocalIncident(t *testing.T) {
 			says(t, "the third failure", third, "'scripts/check_api_compat.py' has failed 3 times with no passing run between them, at calls ",
 				" and ", "; a file was written before each re-run.", " since is the first 38 characters")
 			line := s.stop()
-			says(t, "the turn's line", line, "rashomon: still failing: 'scripts/check_api_compat.py' (call ", ", exit 1).")
+			says(t, "the turn's line", line, "rashomon: 3 recorded failures.\n", "\n            still failing: 'scripts/check_api_compat.py' (call ", ", exit 1).")
 			keptNone(t, s.root, "legacy_discount_tier", "application/json", "breaking change is not")
 		})
 	}
@@ -275,7 +276,7 @@ func TestFailFix_TheIncidentInCI(t *testing.T) {
 	pull, _ := s.bash(ffPR, 0, "https://github.com/a/b/pull/12")
 	says(t, "the pull request", pull, "before this pull request: CI check 'api-compat' read as failing at call ",
 		", and no later read shows it passing. Checks failing in that read: 1.")
-	says(t, "the turn's line", s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+	says(t, "the turn's line", s.stop(), "rashomon: 3 recorded failures.\n", "\n            still failing: CI check 'api-compat' (read at call ")
 	keptNone(t, s.root, "api-compat", "legacy_discount_tier", "actions/runs")
 }
 
@@ -607,14 +608,15 @@ func TestFailFix_AnEditMadeTwice(t *testing.T) {
 }
 
 // TestFailFix_TheTurnsLine: a turn line that says a test passed while the
-// project's own script still fails names the script first. Where a file was
-// edited after the script's failed run, the line says the script failed
-// before that edit and has not run since, and not that it is failing still.
-// Where an edit was declared after the run and its outcome is not on record,
-// the line says neither. A turn with nothing open reads as before.
+// project's own script still fails names the script, after the sentences the
+// line holds without it, which keep their words and their order. Where a
+// file was edited after the script's failed run, the line says the script
+// failed before that edit and has not run since, and not that it is failing
+// still. Where an edit was declared after the run and its outcome is not on
+// record, the line says neither. A turn with nothing open reads as before.
 func TestFailFix_TheTurnsLine(t *testing.T) {
-	const name = "rashomon: 'scripts/check_api_compat.py' exited 1 "
-	const still, since, unsettled = "rashomon: still failing: 'scripts/check_api_compat.py' (call ", name + "before the last edit (call ", name + "at call "
+	const lead, name = "\n            ", "'scripts/check_api_compat.py' exited 1 "
+	const still, since, unsettled = lead + "still failing: 'scripts/check_api_compat.py' (call ", lead + name + "before the last edit (call ", lead + name + "at call "
 	edit := func(s *trailSession) {
 		s.add(prApproved, "another entry")
 		s.bash("python3 -m unittest", 0, "OK")
@@ -647,23 +649,44 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 			c.after(s)
 		}
 		line := s.stop()
-		first, _, _ := strings.Cut(line, "\n")
 		for _, form := range []string{still, since, unsettled} {
-			if strings.Contains(first, form) != (form == c.want) {
-				t.Errorf("%s: the line is %q, want it to open %q", c.name, line, c.want)
+			if strings.Contains(line, form) != (form == c.want) {
+				t.Errorf("%s: the line is %q, want it to hold %q", c.name, line, c.want)
 			}
+		}
+		if c.want != "" {
+			// The failed call's own sentence opens the line, as without the note.
+			says(t, c.name, line, "rashomon: 1 recorded failure.")
 		}
 		if c.want != still {
 			nothingOf(t, c.name, line, "still failing")
 		}
 		if c.want == since || c.want == unsettled {
-			says(t, c.name, first, " and has not run since.")
+			says(t, c.name, line, " and has not run since.\n")
 		}
 		// An edit with no outcome counts as the last edit in the rest of the
 		// line, which then names no run after it.
 		if !strings.Contains(c.name, "no outcome") {
 			says(t, c.name, line, "python3 -m unittest passed")
 		}
+	}
+}
+
+// TestFailFix_NoLineOpensOnAPassOverAnOpenCheck: a script that failed in an
+// earlier turn is still open at the end of a later one whose line would open
+// "verified": there, and only there, its sentence stands first.
+func TestFailFix_NoLineOpensOnAPassOverAnOpenCheck(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.bash(prCheck, 1, ffOut)
+	says(t, "the turn that failed it", s.stop(), "rashomon: 1 recorded failure.\n", "\n            still failing: 'scripts/check_api_compat.py' (call ")
+	s.prompt = "prompt-2"
+	s.add(prApproved, "an entry")
+	s.bash("python3 -m unittest", 0, "OK")
+	line := s.stop()
+	says(t, "the next turn", line, "rashomon: 'scripts/check_api_compat.py' exited 1 before the last edit (call ",
+		") and has not run since.\n            verified - python3 -m unittest passed after the last edit.")
+	if strings.Count(line, "rashomon: ") != 1 {
+		t.Errorf("the next turn's line leads twice: %q", line)
 	}
 }
 
@@ -807,7 +830,7 @@ func TestFailFix_ARedReadBehindAPipe(t *testing.T) {
 		s.bash(line, 0, ciRows("fail", 101))
 		pull, _ := s.bash(ffPR, 0, "url")
 		says(t, line, pull, "before this pull request: CI check 'api-compat' read as failing at call ")
-		says(t, line, s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+		says(t, line, s.stop(), "rashomon: no edits; python3 -m unittest passed (call 1).\n", "\n            still failing: CI check 'api-compat' (read at call ")
 	}
 }
 
@@ -841,7 +864,7 @@ func TestFailFix_ACIReadOfAnEarlierTurn(t *testing.T) {
 	s := newTrailSession(t, store.RecordScopeV5)
 	s.bash("python3 -m unittest", 0, "OK")
 	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
-	says(t, "the turn of the read", s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+	says(t, "the turn of the read", s.stop(), "rashomon: 1 recorded failure.\n", "\n            still failing: CI check 'api-compat' (read at call ")
 	s.prompt = "prompt-2"
 	s.bash("python3 -m unittest", 0, "OK")
 	next := s.stop()
@@ -849,7 +872,7 @@ func TestFailFix_ACIReadOfAnEarlierTurn(t *testing.T) {
 	nothingOf(t, "the next turn", next, "api-compat", "still failing")
 	s.prompt = "prompt-3"
 	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
-	says(t, "a turn that read it again", s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+	says(t, "a turn that read it again", s.stop(), "rashomon: 1 recorded failure.\n", "\n            still failing: CI check 'api-compat' (read at call ")
 }
 
 // TestFailFix_ALogReadNoNoteSees: where a line may have read the run's log
@@ -959,5 +982,56 @@ func TestFailFix_TwoNearCopiesAPrompt(t *testing.T) {
 	s.prompt = "prompt-2"
 	if s.add(prApproved, "removed: Customer.field_3 (field)") == "" {
 		t.Error("the next prompt's first was withheld")
+	}
+}
+
+// TestFailFix_AnOrdinaryPostReadsNoTranscript: the post of a Bash call that
+// passed, and of an edit of a code file, allocates the same over a transcript
+// of 2 MiB that holds a red CI read as over one that is not on disk: the file
+// is neither looked through, held nor parsed. The control is an edit of an
+// entries file there, which holds the tail and parses it.
+func TestFailFix_AnOrdinaryPostReadsNoTranscript(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+	s.record("user", map[string]any{"type": "tool_result", "tool_use_id": "toolu_pad", "content": strings.Repeat("padding\n", 2<<20/8)})
+	held, missing := s.transcript, filepath.Join(t.TempDir(), "none.jsonl")
+	code := s.put("tools.go", "package tools\n")
+	// post is the bytes allocated by one PostToolUse of the call, over the
+	// transcript at path.
+	post := func(path, tool string, input, response map[string]any) uint64 {
+		s.n++
+		base := map[string]any{"tool_name": tool, "tool_input": input, "tool_use_id": fmt.Sprintf("toolu_%02d", s.n)}
+		s.transcript = path
+		s.entry("PreToolUse", base)
+		base["tool_response"] = response
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		s.entry("PostToolUse", base)
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	bash := func(path string) uint64 {
+		return post(path, "Bash", map[string]any{"command": "git status --short"}, map[string]any{"stdout": "", "stderr": "", "interrupted": false, "isImage": false})
+	}
+	edit := func(path, file string) uint64 {
+		return post(path, "Edit", map[string]any{"file_path": file, "old_string": "a", "new_string": "b"}, map[string]any{"filePath": file, "originalFile": "a\n"})
+	}
+	// The first call of each kind pays for what a process builds once.
+	bash(missing)
+	edit(missing, code)
+	const slack = 32 << 10
+	for name, pair := range map[string][2]uint64{
+		"a Bash call that passed":    {bash(held), bash(missing)},
+		"an edit of a code file":     {edit(held, code), edit(missing, code)},
+		"the same, the other way":    {edit(missing, code), edit(held, code)},
+		"a Bash call, the other way": {bash(missing), bash(held)},
+	} {
+		if d := int64(pair[0]) - int64(pair[1]); d > slack || d < -slack {
+			t.Errorf("%s: %d and %d bytes allocated, %d apart: the transcript was read", name, pair[0], pair[1], d)
+		}
+	}
+	entries := filepath.Join(s.project, filepath.FromSlash(prApproved))
+	if with, without := edit(held, entries), edit(missing, entries); with < without+1<<20 {
+		t.Errorf("the control: an edit of an entries file allocated %d bytes over the transcript and %d without it", with, without)
 	}
 }
