@@ -31,14 +31,14 @@ m("DRIFT-1 the brief's key is not the writer's", D,
 m("DRIFT-1 any keyed line names places", D,
   "\tif ev.Key == promptBriefKey {\n", "\tif ev.Key != \"\" {\n", ENDS)
 m("DRIFT-1 a unit a brief opens is no place", D,
-  "if (r.Pred == steer.PredOpenedUnit || r.Pred == steer.PredEditedOrVerified) &&",
-  "if (r.Pred == steer.PredEditedOrVerified) &&", RUN)
+  "if (r.Pred == predOpenedUnit || r.Pred == predEditedOrVerified) &&",
+  "if (r.Pred == predEditedOrVerified) &&", RUN)
 m("DRIFT-1 a file a brief names to edit or verify is no place", D,
-  "if (r.Pred == steer.PredOpenedUnit || r.Pred == steer.PredEditedOrVerified) &&",
-  "if (r.Pred == steer.PredOpenedUnit) &&", RUN)
+  "if (r.Pred == predOpenedUnit || r.Pred == predEditedOrVerified) &&",
+  "if (r.Pred == predOpenedUnit) &&", RUN)
 m("DRIFT-1 any predicate of the brief names a place", D,
-  "if (r.Pred == steer.PredOpenedUnit || r.Pred == steer.PredEditedOrVerified) &&",
-  "if (r.Pred == steer.PredOpenedUnit || r.Pred == steer.PredEditedOrVerified || r.Pred != \"\") &&", ENDS)
+  "if (r.Pred == predOpenedUnit || r.Pred == predEditedOrVerified) &&",
+  "if (r.Pred == predOpenedUnit || r.Pred == predEditedOrVerified || r.Pred != \"\") &&", ENDS)
 m("DRIFT-1 a place named twice is two places", D,
   " && !slices.Contains(w.places, r.Arg) {\n", " && r.Arg != \"\\x00\" {\n", ENDS)
 

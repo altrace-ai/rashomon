@@ -21,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -100,46 +99,6 @@ func TestEvent_Decode(t *testing.T) {
 	}
 }
 
-// TestEvent_DecodeWrites: a declaration's written paths decode as verify
-// reads a write: the project prefix first, else the cwd prefix, cleaned, and
-// nothing outside the project; a declaration that names a path outside it is
-// marked (WroteOutside), its inside paths kept. Only a declaration names
-// writes (an instructions record's file_path is the file it loaded), and a
-// Read's declaration names no path.
-func TestEvent_DecodeWrites(t *testing.T) {
-	for _, c := range []struct {
-		name, line string
-		want       []string
-		outside    bool
-	}{
-		{"edit under the project", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/p/internal/a/x.go","project":"/w/p","cwd":"/w/p"}`, []string{"internal/a/x.go"}, false},
-		{"project before cwd", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/p/sub/x.go","project":"/w/p","cwd":"/w/p/sub"}`, []string{"sub/x.go"}, false},
-		{"cwd without a project", `{"type":"declaration","seq":3,"tool_name":"Write","file_path":"/w/p/x.go","project":null,"cwd":"/w/p"}`, []string{"x.go"}, false},
-		{"relative, cleaned", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"./a/../b/c.go","project":"/w/p","cwd":"/w/p"}`, []string{"b/c.go"}, false},
-		{"climbs out", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"../q/x.go","project":"/w/p","cwd":"/w/p"}`, nil, true},
-		{"outside the project", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/etc/hosts","project":"/w/p","cwd":"/w/p"}`, nil, true},
-		{"an alias of the project", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/tmp/t/x.go","project":"/private/tmp/t","cwd":"/private/tmp/t"}`, nil, true},
-		{"a sibling is not below", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/pab/x.go","project":"/w/p","cwd":null}`, nil, true},
-		{"the project itself", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/p","project":"/w/p","cwd":null}`, nil, true},
-		{"the project's parent", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/p/..","project":"/w/p","cwd":null}`, nil, true},
-		{"a project with a trailing slash", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/p/x.go","project":"/w/p/","cwd":null}`, []string{"x.go"}, false},
-		{"the root is no prefix", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/etc/hosts","project":"/","cwd":null}`, nil, true},
-		{"a drive letter without case", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"c:\\r\\a\\b.go","project":"C:\\r","cwd":null}`, []string{"a/b.go"}, false},
-		{"another drive", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"D:\\o\\x.go","project":"C:\\r","cwd":null}`, nil, true},
-		{"a shell line's paths", `{"type":"declaration","seq":3,"tool_name":"Bash","written_paths":["a.go","/w/p/sub/b.go","/etc/x"],"project":"/w/p","cwd":"/w/p"}`, []string{"a.go", "sub/b.go"}, true},
-		{"a withheld path", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":null,"file_path_withheld":"no_consent","project":"/w/p","cwd":"/w/p"}`, nil, false},
-		{"an instructions file is not a write", `{"type":"instructions","seq":3,"file_path":"/w/p/CLAUDE.md","project":"/w/p","cwd":"/w/p"}`, nil, false},
-		{"a shell line inside only", `{"type":"declaration","seq":3,"tool_name":"Bash","written_paths":["a.go","/w/p/sub/b.go"],"project":"/w/p","cwd":"/w/p"}`, []string{"a.go", "sub/b.go"}, false},
-		{"a shell line outside only", `{"type":"declaration","seq":3,"tool_name":"Bash","written_paths":["/tmp/build.out"],"project":"/w/p","cwd":"/w/p"}`, nil, true},
-		{"an instructions file outside is not a write", `{"type":"instructions","seq":3,"file_path":"/etc/x.md","project":"/w/p","cwd":"/w/p"}`, nil, false},
-	} {
-		ev, ok, err := RecordEvent([]byte(c.line))
-		if err != nil || !ok || !reflect.DeepEqual(ev.Wrote, c.want) || ev.WroteOutside != c.outside {
-			t.Errorf("%s: Wrote %q, outside %v, %v, %v; want %q, outside %v", c.name, ev.Wrote, ev.WroteOutside, ok, err, c.want, c.outside)
-		}
-	}
-}
-
 // TestInProject_DecidesAsVerify: inProject is a copy of verify's
 // projectPath(relativise(...)) (its doc), so it must decide inside or outside
 // as verify does. Each row pins the copy's decision and
@@ -190,82 +149,6 @@ func TestInProject_DecidesAsVerify(t *testing.T) {
 	}
 }
 
-// ledgerLineSynthetic is a ledger line built by a test, never recorded: no
-// ledger writer exists yet, so every ledger line in this file is SYNTHETIC.
-// Its rows are real verify.Obligation values marshalled by encoding/json, so
-// a decode reads verify's own keys; tail adds keys after the rows.
-func ledgerLineSynthetic(t *testing.T, seq int64, rows []verify.Obligation, tail string) []byte {
-	t.Helper()
-	b, err := json.Marshal(rows)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return []byte(`{"type":"ledger","seq":` + strconv.FormatInt(seq, 10) + `,"point":"stop","obligations":` + string(b) + tail + `}`)
-}
-
-// TestCheckpoint_PointIsVerifys: the fold's Stop point is verify's, named in
-// the fold because it imports no verify outside its tests.
-func TestCheckpoint_PointIsVerifys(t *testing.T) {
-	if stopPoint != verify.PointStop {
-		t.Fatalf("stopPoint %q, verify.PointStop %q", stopPoint, verify.PointStop)
-	}
-}
-
-// TestEvent_DecodeCheckpoint: a verify record at point stop is a Stop's
-// checkpoint; a verify record at another point or with none, and any other
-// record carrying the key, are not.
-func TestEvent_DecodeCheckpoint(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		line string
-		want bool
-	}{
-		{"a stop checkpoint", `{"type":"verify","seq":12,"point":"stop","point_seq":11}`, true},
-		{"a subagent_stop checkpoint", `{"type":"verify","seq":12,"point":"` + verify.PointSubagentStop + `","point_seq":11}`, false},
-		{"no point", `{"type":"verify","seq":12}`, false},
-		{"a ledger line is no checkpoint", `{"type":"ledger","seq":12,"point":"stop","obligations":[]}`, false},
-		{"a declaration is no checkpoint", `{"type":"declaration","seq":12,"point":"stop"}`, false},
-	} {
-		ev, ok, err := RecordEvent([]byte(c.line))
-		if err != nil || !ok || ev.Checkpoint != c.want {
-			t.Errorf("%s: Checkpoint %v, %v, %v; want %v", c.name, ev.Checkpoint, ok, err, c.want)
-		}
-	}
-}
-
-// TestEvent_DecodeVerdictSynthetic: a ledger line's done_flagged, unmet and
-// checkpoint_seq decode as its verdict, a present false or 0 as a value; a
-// line without any one of the three, or with one null, has no verdict, never
-// false or 0. Only a ledger line carries one. SYNTHETIC lines.
-func TestEvent_DecodeVerdictSynthetic(t *testing.T) {
-	rows := []verify.Obligation{{ID: "ob-a", Scope: verify.ScopeSession, Kind: verify.GateAfterWrite, Source: "spec", State: verify.ObligationOpen, Evidence: []int64{}}}
-	type verdictOf struct {
-		verdict, doneFlagged bool
-		unmet                int
-		at                   int64
-	}
-	for _, c := range []struct {
-		name string
-		line []byte
-		want verdictOf
-	}{
-		{"a verdict", ledgerLineSynthetic(t, 11, rows, `,"checkpoint_seq":10,"done_flagged":true,"unmet":2`), verdictOf{true, true, 2, 10}},
-		{"false and 0 are values", ledgerLineSynthetic(t, 11, rows, `,"checkpoint_seq":10,"done_flagged":false,"unmet":0`), verdictOf{true, false, 0, 10}},
-		{"no done_flagged", ledgerLineSynthetic(t, 11, rows, `,"checkpoint_seq":10,"unmet":2`), verdictOf{}},
-		{"no unmet", ledgerLineSynthetic(t, 11, rows, `,"checkpoint_seq":10,"done_flagged":true`), verdictOf{}},
-		{"done_flagged null", ledgerLineSynthetic(t, 11, rows, `,"checkpoint_seq":10,"done_flagged":null,"unmet":2`), verdictOf{}},
-		{"no checkpoint_seq", ledgerLineSynthetic(t, 11, rows, `,"done_flagged":true,"unmet":2`), verdictOf{}},
-		{"an older line", ledgerLineSynthetic(t, 11, rows, ""), verdictOf{}},
-		{"a verify record is no ledger line", []byte(`{"type":"verify","seq":11,"point":"stop","checkpoint_seq":10,"done_flagged":true,"unmet":2}`), verdictOf{}},
-	} {
-		ev, ok, err := RecordEvent(c.line)
-		got := verdictOf{ev.Verdict, ev.DoneFlagged, ev.Unmet, ev.CheckpointSeq}
-		if err != nil || !ok || got != c.want {
-			t.Errorf("%s: %+v, %v, %v; want %+v", c.name, got, ok, err, c.want)
-		}
-	}
-}
-
 // sessionLineSynthetic is a session record built by a test, never recorded:
 // no writer records a session record yet, so every session record in this
 // file is SYNTHETIC. It is a real store.Session marshalled by encoding/json,
@@ -279,95 +162,6 @@ func sessionLineSynthetic(t *testing.T, seq int64, source string) []byte {
 	return b
 }
 
-// TestEvent_DecodeBoundarySynthetic: a session record whose SessionStart
-// source is compact or resume is a boundary; startup, clear, no source, and
-// any other record carrying the key are not. SYNTHETIC session records.
-func TestEvent_DecodeBoundarySynthetic(t *testing.T) {
-	for _, c := range []struct {
-		name     string
-		line     []byte
-		boundary bool
-	}{
-		{"compact", sessionLineSynthetic(t, 4, events.Compact), true},
-		{"resume", sessionLineSynthetic(t, 4, events.Resume), true},
-		{"startup", sessionLineSynthetic(t, 4, "startup"), false},
-		{"clear", sessionLineSynthetic(t, 4, events.Clear), false},
-		{"no source", []byte(`{"type":"session","seq":4}`), false},
-		{"source null", []byte(`{"type":"session","seq":4,"source":null}`), false},
-		{"a compact record is no boundary", []byte(`{"type":"compact","seq":4,"trigger":"auto","source":"compact"}`), false},
-		{"a declaration is no boundary", []byte(`{"type":"declaration","seq":4,"source":"resume"}`), false},
-	} {
-		ev, ok, err := RecordEvent(c.line)
-		if err != nil || !ok || ev.Boundary != c.boundary || ev.Seq != 4 {
-			t.Errorf("%s: Boundary %v, seq %d, %v, %v; want %v, 4", c.name, ev.Boundary, ev.Seq, ok, err, c.boundary)
-		}
-	}
-}
-
-// TestEvent_DecodeLedgerSynthetic: a ledger line decodes to its rows' id,
-// kind, unit and state by verify.Obligation's keys, with its two cut counts,
-// 0 when absent. Scope is opaque: a scope no list names decodes as any other.
-// Only a ledger line's rows are the ledger: a verify record or a declaration
-// carrying the same keys is not one. SYNTHETIC lines.
-func TestEvent_DecodeLedgerSynthetic(t *testing.T) {
-	rows := []verify.Obligation{
-		{ID: "ob-a", Scope: verify.ScopeSession, Kind: verify.GateAfterWrite, Source: "spec", State: verify.ObligationMet, Evidence: []int64{4, 9}},
-		{ID: "ob-b", Scope: "turn", Kind: verify.ExpectedEvidence, Source: "requirement", State: verify.ObligationUnknown, Evidence: []int64{}, Unit: "g:r1#unit:go:internal/a"},
-		{ID: "ob-c", Scope: "a scope no list names", Kind: verify.PlatformImpact, Source: "graph", State: verify.ObligationOpen, Unit: "g:r1#unit:go:internal/b"},
-		{ID: "ob-d", Scope: verify.ScopeSession, Kind: verify.ExitUnmasked, Source: "run", State: verify.ObligationUnmet},
-	}
-	var all []ObligationRef
-	for _, r := range rows {
-		all = append(all, ObligationRef{ID: r.ID, Kind: string(r.Kind), Unit: r.Unit, State: string(r.State)})
-	}
-	for _, c := range []struct {
-		name              string
-		line              []byte
-		ledger            bool
-		obs               []ObligationRef
-		omitted, unitsCut int
-	}{
-		{"a ledger line", ledgerLineSynthetic(t, 12, rows, `,"obligations_omitted":2,"unit_rows_cut":5`), true, all, 2, 5},
-		{"no cut keys", ledgerLineSynthetic(t, 12, rows[:1], ""), true, all[:1], 0, 0},
-		{"no rows", ledgerLineSynthetic(t, 12, []verify.Obligation{}, ""), true, []ObligationRef{}, 0, 0},
-		{"rows null", ledgerLineSynthetic(t, 12, nil, ""), true, []ObligationRef{}, 0, 0},
-		{"a verify record is no ledger line", []byte(`{"type":"verify","seq":12,"point":"stop","obligations":[{"id":"ob-a","state":"met"}],"unit_rows_cut":5}`), false, nil, 0, 0},
-		{"a declaration is no ledger line", []byte(`{"type":"declaration","seq":12,"obligations":[{"id":"ob-a","state":"met"}],"obligations_omitted":2}`), false, nil, 0, 0},
-	} {
-		ev, ok, err := RecordEvent(c.line)
-		if err != nil || !ok || ev.Ledger != c.ledger || !reflect.DeepEqual(ev.Obligations, c.obs) || ev.ObligationsOmitted != c.omitted || ev.UnitRowsCut != c.unitsCut {
-			t.Errorf("%s: Ledger %v, %+v, omitted %d, cut %d, %v, %v; want %v, %+v, %d, %d", c.name, ev.Ledger, ev.Obligations, ev.ObligationsOmitted, ev.UnitRowsCut, ok, err, c.ledger, c.obs, c.omitted, c.unitsCut)
-		}
-	}
-}
-
-// TestEvent_DecodeWithheld: a declaration whose write path the record
-// withheld is marked, whatever the reason, so the frontier can say Touched is
-// cut. A withheld cwd or project alone (a Read below record scope v5) is no
-// write, and only a declaration's paths are writes. Below v5 a shell line's
-// list is keyed withheld only when it named a path (store.GateDeclaration),
-// so one that named none is not marked.
-func TestEvent_DecodeWithheld(t *testing.T) {
-	for _, c := range []struct {
-		name, line string
-		want       bool
-		wrote      []string
-	}{
-		{"a file tool below v5", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":null,"file_path_withheld":"no_consent","project":null,"project_withheld":"no_consent","cwd":null,"cwd_withheld":"no_consent"}`, true, nil},
-		{"a shell list below v5", `{"type":"declaration","seq":3,"tool_name":"Bash","written_paths":null,"written_paths_complete":false,"written_paths_withheld":"no_consent","project":null,"project_withheld":"no_consent"}`, true, nil},
-		{"a shell line with no list below v5", `{"type":"declaration","seq":3,"tool_name":"Bash","command":null,"command_withheld":"no_consent","written_paths":null,"written_paths_complete":false,"project":null,"project_withheld":"no_consent","cwd":null,"cwd_withheld":"no_consent"}`, false, nil},
-		{"an oversize path", `{"type":"declaration","seq":3,"tool_name":"Write","file_path":null,"file_path_withheld":"oversize","project":"/w/p","cwd":"/w/p"}`, true, nil},
-		{"a path in clear", `{"type":"declaration","seq":3,"tool_name":"Edit","file_path":"/w/p/x.go","file_path_withheld":null,"project":"/w/p","cwd":"/w/p"}`, false, []string{"x.go"}},
-		{"a read below v5", `{"type":"declaration","seq":3,"tool_name":"Read","project":null,"project_withheld":"no_consent","cwd":null,"cwd_withheld":"no_consent"}`, false, nil},
-		{"an instructions file", `{"type":"instructions","seq":3,"file_path":null,"file_path_withheld":"oversize"}`, false, nil},
-	} {
-		ev, ok, err := RecordEvent([]byte(c.line))
-		if err != nil || !ok || ev.WroteWithheld != c.want || !reflect.DeepEqual(ev.Wrote, c.wrote) {
-			t.Errorf("%s: WroteWithheld %v, Wrote %q, %v, %v; want %v and %q", c.name, ev.WroteWithheld, ev.Wrote, ok, err, c.want, c.wrote)
-		}
-	}
-}
-
 // TestEvent_HoldsNoWords: an event keeps the order key and the fields a rule
 // reads, never a line's words (model_text, user_text). A string field not
 // named here fails by name.
@@ -379,15 +173,31 @@ func TestEvent_HoldsNoWords(t *testing.T) {
 		"Key":      "a finding's dedupe key: a unit id and a digest",
 		"Kind":     "a closed steer.Kind name, or empty",
 		"PromptID": "a prompt id (a UUID), never the prompt's words",
-		"Wrote[]":  "a project-relative path a call named as written, never a file's contents",
+		"Wrote[]":  "a project-relative path an execution landed, never a file's contents",
 
 		"Stated[].Pred": "a compliance predicate's name, from steer.Compliance's closed set",
 		"Stated[].Arg":  "a graph line's subject: a path as the line holds it, its keyed digest at record scope v4, or a decision id",
 
-		"Obligations[].ID":    "an obligation id, verify.ObligationID's digest",
-		"Obligations[].Kind":  "a closed verify.ObligationKind name",
+		"Obligations[].ID":    "what is owed: a gate's, rule's or check's id, or a conflict's file and key digests",
+		"Obligations[].Kind":  "a gate, rule, integrity or conflict kind name",
 		"Obligations[].Unit":  "a unit's global id, or its digest below record scope v5",
 		"Obligations[].State": "a closed verify.ObligationState name",
+		"ConflictFile":        "a file id's keyed digest",
+		"RuleID":              "a spec rule's id, its owner's word",
+		"RuleState":           "a closed verify.ObligationState name",
+
+		"Continues":                           "a session id",
+		"Directives[].Op":                     "a directive op name",
+		"Directives[].Replaces[]":             "a directive fact id",
+		"Directives[].Ref.FactID":             "a directive fact id",
+		"Directives[].Ref.Kind":               "a directive kind name",
+		"Directives[].Ref.Polarity":           "a polarity name",
+		"Directives[].Ref.SaidDigest":         "the keyed digest of the person's clause",
+		"Directives[].Ref.ScopePaths[]":       "a path that exists in the repository, at record scope v5 alone",
+		"Directives[].Ref.ScopePathDigests[]": "the keyed digest of such a path",
+		"Directives[].Ref.Programs[]":         "a closed program or runner token",
+		"Directives[].Ref.ScopePathsWithheld": "a withheld reason name, or empty",
+		"Directives[].Ref.Status":             "a ReqStatus, which Step sets",
 	}
 	var got []string
 	stringLeaves(reflect.TypeOf(Event{}), "", &got)
@@ -483,9 +293,9 @@ func TestStep_Touched(t *testing.T) {
 	}
 }
 
-// TestStep_TouchedWithheld: each declaration whose write path was withheld
-// counts once, so a frontier below record scope v5 says its empty Touched is
-// cut, not that the session wrote nothing.
+// TestStep_TouchedWithheld: each execution whose landed list is not complete
+// counts once, so a frontier says its Touched is cut, not that the session
+// wrote nothing more.
 func TestStep_TouchedWithheld(t *testing.T) {
 	f := newFrontier("s1")
 	for _, ev := range []Event{
@@ -502,169 +312,7 @@ func TestStep_TouchedWithheld(t *testing.T) {
 	}
 }
 
-// TestStep_BoundarySynthetic: LastBoundary is the seq of the last boundary; a
-// session record that is none (startup, clear) and any other record leave it
-// as it was. SYNTHETIC events.
-func TestStep_BoundarySynthetic(t *testing.T) {
-	f := newFrontier("s1")
-	for _, ev := range []Event{
-		{Seq: 3, Type: store.TypeSession, Boundary: true},
-		{Seq: 4, Type: "declaration", Wrote: []string{"a.go"}},
-		{Seq: 5, Type: store.TypeSession},
-		{Seq: 8, Type: store.TypeSession, Boundary: true},
-		{Seq: 9, Type: store.TypeSession},
-		{Seq: 10, Type: "verify"},
-	} {
-		Step(&f, ev)
-	}
-	if f.LastBoundary != 8 {
-		t.Fatalf("LastBoundary %d, want 8", f.LastBoundary)
-	}
-}
-
-// TestStep_VerdictSynthetic: each Stop checkpoint is in StopsWithoutVerdict
-// until a ledger line's verdict names it; a verdict is copied as its
-// checkpoint's VerdictRef, one per checkpoint, the first kept; a ledger line
-// with no verdict adds none; and each checkpoint is in Verdicts or
-// StopsWithoutVerdict (conservation). SYNTHETIC events.
-func TestStep_VerdictSynthetic(t *testing.T) {
-	rows := []ObligationRef{{ID: "ob-a", Kind: "gate_after_write", State: "open"}}
-	f := newFrontier("s1")
-	stops := 0
-	for _, ev := range []Event{
-		{Seq: 10, Type: "verify", Checkpoint: true},
-		{Seq: 11, Type: ledgerType, Ledger: true, Obligations: rows, Verdict: true, DoneFlagged: false, Unmet: 1, CheckpointSeq: 10},
-		{Seq: 20, Type: "verify", Checkpoint: true},
-		{Seq: 21, Type: ledgerType, Ledger: true, Obligations: rows},
-		{Seq: 30, Type: "verify", Checkpoint: true},
-		{Seq: 31, Type: ledgerType, Ledger: true, Obligations: rows, Verdict: true, DoneFlagged: true, Unmet: 0, CheckpointSeq: 30},
-		{Seq: 32, Type: ledgerType, Ledger: true, Obligations: rows, Verdict: true, DoneFlagged: false, Unmet: 5, CheckpointSeq: 30},
-		{Seq: 40, Type: "verify", Checkpoint: true},
-	} {
-		Step(&f, ev)
-		if ev.Checkpoint {
-			stops++
-		}
-	}
-	if len(f.Verdicts)+len(f.StopsWithoutVerdict) != stops {
-		t.Errorf("%d verdicts + %d without one, want %d stop checkpoints", len(f.Verdicts), len(f.StopsWithoutVerdict), stops)
-	}
-	want := []VerdictRef{{Seq: 10, DoneFlagged: false, Unmet: 1}, {Seq: 30, DoneFlagged: true, Unmet: 0}}
-	if !reflect.DeepEqual(f.Verdicts, want) || !reflect.DeepEqual(f.StopsWithoutVerdict, []int64{20, 40}) {
-		t.Fatalf("Verdicts %+v, without %v; want %+v, [20 40]", f.Verdicts, f.StopsWithoutVerdict, want)
-	}
-}
-
-// TestStep_VerdictBindsBySeqSynthetic: a ledger line binds to the checkpoint
-// its checkpoint_seq names, not to the record before it, since a record can
-// land between a Stop's two appends: here a write declaration and a
-// subagent_stop checkpoint. SYNTHETIC events.
-func TestStep_VerdictBindsBySeqSynthetic(t *testing.T) {
-	f := newFrontier("s1")
-	for _, ev := range []Event{
-		{Seq: 10, Type: "verify", Checkpoint: true},
-		{Seq: 11, Type: "declaration"},
-		{Seq: 12, Type: "verify"},
-		{Seq: 13, Type: ledgerType, Ledger: true, Obligations: []ObligationRef{}, Verdict: true, DoneFlagged: true, Unmet: 2, CheckpointSeq: 10},
-	} {
-		Step(&f, ev)
-	}
-	if want := []VerdictRef{{Seq: 10, DoneFlagged: true, Unmet: 2}}; !reflect.DeepEqual(f.Verdicts, want) || len(f.StopsWithoutVerdict) != 0 {
-		t.Fatalf("Verdicts %+v, without %v; want %+v, none", f.Verdicts, f.StopsWithoutVerdict, want)
-	}
-}
-
-// TestStep_VerdictWithoutCheckpointSynthetic: a ledger line whose
-// checkpoint_seq names no stop checkpoint read before it, a verify record at
-// another point or one at a later seq, adds no verdict, and its rows still
-// apply. SYNTHETIC events.
-func TestStep_VerdictWithoutCheckpointSynthetic(t *testing.T) {
-	rows := []ObligationRef{{ID: "ob-a", Kind: "gate_after_write", State: "unmet"}}
-	f := newFrontier("s1")
-	for _, ev := range []Event{
-		{Seq: 5, Type: "verify"},
-		{Seq: 10, Type: ledgerType, Ledger: true, Obligations: rows, Verdict: true, DoneFlagged: true, Unmet: 1, CheckpointSeq: 5},
-		{Seq: 20, Type: ledgerType, Ledger: true, Obligations: rows, Verdict: true, DoneFlagged: true, Unmet: 1, CheckpointSeq: 21},
-		{Seq: 21, Type: "verify", Checkpoint: true},
-	} {
-		Step(&f, ev)
-	}
-	if len(f.Verdicts) != 0 || !reflect.DeepEqual(f.StopsWithoutVerdict, []int64{21}) {
-		t.Errorf("Verdicts %+v, without %v; want none, [21]", f.Verdicts, f.StopsWithoutVerdict)
-	}
-	if !reflect.DeepEqual(f.Obligations, rows) || f.ObligationsAt != 20 {
-		t.Errorf("Obligations %+v at %d; want %+v at 20: rows apply without a verdict", f.Obligations, f.ObligationsAt, rows)
-	}
-}
-
-// TestStep_VerdictLeavesCopies: a verdict cuts its checkpoint from
-// StopsWithoutVerdict without writing into the list that a Frontier copied
-// before the Step still holds. SYNTHETIC events.
-func TestStep_VerdictLeavesCopies(t *testing.T) {
-	f := newFrontier("s1")
-	Step(&f, Event{Seq: 10, Type: "verify", Checkpoint: true})
-	Step(&f, Event{Seq: 20, Type: "verify", Checkpoint: true})
-	g := f
-	Step(&f, Event{Seq: 21, Type: ledgerType, Ledger: true, Obligations: []ObligationRef{}, Verdict: true, Unmet: 1, CheckpointSeq: 10})
-	if !reflect.DeepEqual(g.StopsWithoutVerdict, []int64{10, 20}) || !reflect.DeepEqual(f.StopsWithoutVerdict, []int64{20}) {
-		t.Errorf("copy %v, stepped %v; want [10 20], [20]", g.StopsWithoutVerdict, f.StopsWithoutVerdict)
-	}
-}
-
-// TestStep_CheckpointWithoutLedgerSynthetic: a Stop whose checkpoint no
-// ledger line follows (a kill, a lock timeout) keeps the obligations of the
-// Stop before, as of that line's seq, but gets no verdict: a verdict belongs
-// to one Stop, and the Stop is in StopsWithoutVerdict, never read as not
-// done. SYNTHETIC events.
-func TestStep_CheckpointWithoutLedgerSynthetic(t *testing.T) {
-	rows := []ObligationRef{{ID: "ob-a", Kind: "gate_after_write", State: "unmet"}}
-	f := newFrontier("s1")
-	for _, ev := range []Event{
-		{Seq: 10, Type: "verify", Checkpoint: true},
-		{Seq: 11, Type: ledgerType, Ledger: true, Obligations: rows, Verdict: true, DoneFlagged: false, Unmet: 1, CheckpointSeq: 10},
-		{Seq: 20, Type: "verify", Checkpoint: true},
-	} {
-		Step(&f, ev)
-	}
-	if !reflect.DeepEqual(f.Obligations, rows) || f.ObligationsAt != 11 {
-		t.Errorf("Obligations %+v at %d; want %+v at 11: they carry over", f.Obligations, f.ObligationsAt, rows)
-	}
-	if want := []VerdictRef{{Seq: 10, DoneFlagged: false, Unmet: 1}}; !reflect.DeepEqual(f.Verdicts, want) || !reflect.DeepEqual(f.StopsWithoutVerdict, []int64{20}) {
-		t.Errorf("Verdicts %+v, without %v; want %+v, [20]: a verdict does not carry over", f.Verdicts, f.StopsWithoutVerdict, want)
-	}
-}
-
-// TestStep_LedgerSynthetic: the last ledger line is the frontier's
-// obligations, as of its seq, with its own cut counts, each line replacing
-// the one before; one ref per id, the first kept; each state as written, so
-// unknown stays unknown and open stays open; and a record that is no ledger
-// line leaves them as they were. SYNTHETIC events: no ledger writer exists
-// yet.
-func TestStep_LedgerSynthetic(t *testing.T) {
-	first := []ObligationRef{{ID: "ob-a", Kind: "gate_after_write", State: "unmet"}}
-	second := []ObligationRef{
-		{ID: "ob-b", Kind: "expected_evidence", Unit: "g:r1#unit:go:internal/a", State: "unknown"},
-		{ID: "ob-a", Kind: "gate_after_write", State: "met"},
-		{ID: "ob-b", Kind: "expected_evidence", Unit: "g:r1#unit:go:internal/z", State: "met"},
-		{ID: "ob-c", Kind: "platform_impact", State: "open"},
-	}
-	f := newFrontier("s1")
-	for _, ev := range []Event{
-		{Seq: 3, Type: ledgerType, Ledger: true, Obligations: first, ObligationsOmitted: 1, UnitRowsCut: 4},
-		{Seq: 5, Type: ledgerType, Ledger: true, Obligations: second, UnitRowsCut: 3},
-		{Seq: 6, Type: "declaration", Wrote: []string{"a.go"}},
-		{Seq: 6, Steer: true, AtUnixMS: 1, ID: "d1", Type: "steer", State: "delivered", Key: "k"},
-		{Seq: 7, Type: "verify"},
-	} {
-		Step(&f, ev)
-	}
-	want := []ObligationRef{second[0], second[1], second[3]}
-	if !reflect.DeepEqual(f.Obligations, want) || f.ObligationsAt != 5 || f.ObligationsOmitted != 0 || f.UnitRowsCut != 3 {
-		t.Fatalf("Obligations %+v at %d, omitted %d, cut %d; want %+v at 5, 0, 3", f.Obligations, f.ObligationsAt, f.ObligationsOmitted, f.UnitRowsCut, want)
-	}
-}
-
-// TestStep_TouchedOutside: each declaration that named a path outside the
+// TestStep_TouchedOutside: each execution that landed a path outside the
 // project counts once, beside the inside paths it adds to Touched, and the
 // two cut counts move apart.
 func TestStep_TouchedOutside(t *testing.T) {
@@ -829,8 +477,8 @@ func TestStep_KnownHole_SubdirLookalikeMeets(t *testing.T) {
 	}{
 		{`{"type":"steer","id":"h1","at_unix_ms":1,"after_seq":2,"state":"delivered","key":"graph","kind":"","prompt_id":"p1","project":"/p",` +
 			`"slots":{"line1":{"kind":"unit","path":"pkg","digest":""}}}`, true, ReqOpen, 0},
-		{`{"type":"declaration","seq":3,"file_path":"/p/sub/pkg/b.go","project":"/p","cwd":"/p/sub"}`, false, ReqOpen, 0},
-		{`{"type":"declaration","seq":4,"file_path":"/p/pkg/a.go","project":"/p","cwd":"/p/sub"}`, false, ReqMetOnce, 4},
+		{executionLine(t, 3, "/p", "/p/sub", "/p/sub/pkg/b.go"), false, ReqOpen, 0},
+		{executionLine(t, 4, "/p", "/p/sub", "/p/pkg/a.go"), false, ReqMetOnce, 4},
 	} {
 		decode := RecordEvent
 		if c.steer {
@@ -862,11 +510,11 @@ func TestStep_LineStatesEachPredSynthetic(t *testing.T) {
 		{`{"type":"steer","id":"q1","at_unix_ms":1,"after_seq":3,"state":"delivered","key":"graph","kind":"","prompt_id":"p1","slots":{` +
 			`"line1":{"kind":"unit","path":"internal/u"},"line2":{"kind":"code","path":"internal/r.go","role":"reuse"},` +
 			`"line3":{"kind":"code","path":"internal/c.go","role":"consumer"},"line4":{"kind":"decision","id":"dec:D1","path":"internal/d"}}}`, true},
-		{`{"type":"declaration","seq":4,"file_path":"/p/internal/r.go","project":"/p","cwd":"/p"}`, false},
-		{`{"type":"declaration","seq":5,"file_path":"/p/internal/c.go","project":"/p","cwd":"/p"}`, false},
-		{`{"type":"declaration","seq":6,"file_path":"/p/internal/d/x.go","project":"/p","cwd":"/p"}`, false},
-		{`{"type":"declaration","seq":7,"file_path":"/p/internal/u/a.go","project":"/p","cwd":"/p"}`, false},
-		{`{"type":"declaration","seq":8,"file_path":"/p/internal/u/b.go","project":"/p","cwd":"/p"}`, false},
+		{executionLine(t, 4, "/p", "/p", "/p/internal/r.go"), false},
+		{executionLine(t, 5, "/p", "/p", "/p/internal/c.go"), false},
+		{executionLine(t, 6, "/p", "/p", "/p/internal/d/x.go"), false},
+		{executionLine(t, 7, "/p", "/p", "/p/internal/u/a.go"), false},
+		{executionLine(t, 8, "/p", "/p", "/p/internal/u/b.go"), false},
 	} {
 		decode := RecordEvent
 		if c.steer {
@@ -1092,38 +740,58 @@ func TestReq_MetOnceIsFinalSupersededReopensByLine(t *testing.T) {
 // foldEventsSynthetic is one session's events in the merged order, at least
 // one for every rule Step applies: a briefing line, three prompts' unit lines
 // (a supersede, a restatement that reopens, met_once by writes), a suppressed
-// line, writes inside, withheld and outside the project, a startup and a
-// compact session record, three Stop checkpoints and three ledger lines, two
-// with a verdict and one with a repeated row id. SYNTHETIC events.
+// line, writes inside, withheld and outside the project, a startup, a compact
+// and a resume session record, two Stops with a snapshot (one with a repeated
+// row id) around a bare one, conflicts raised, kept over a Stop and cleared, a
+// rule hit and cleared, directives added, replaced, revoked and stated again,
+// and a prompt record with an id and one without. SYNTHETIC events.
 func foldEventsSynthetic() []Event {
 	suppressed := unitLine(6, "l3", "p2", "internal/x")
 	suppressed.State, suppressed.AtUnixMS = string(steer.LineStateSuppressed), 7
+	conflict := func(seq int64, file string, keys ...string) Event {
+		ev := Event{Seq: seq, Type: store.TypeConflictCheck, ConflictFile: file}
+		for _, k := range keys {
+			ev.Obligations = append(ev.Obligations, ObligationRef{ID: conflictsOf(file) + k, Kind: "boundary_cross", Unit: "unit:a", State: owedUnmet})
+		}
+		return ev
+	}
+	add := func(id string, replaces ...string) DirectiveOp {
+		return DirectiveOp{Op: opAdd, Replaces: replaces, Ref: DirectiveRef{FactID: id, Kind: "directive", Polarity: "neg", SaidDigest: "said-" + id, SaidBytes: 20,
+			ScopePaths: []string{"b/" + id, "a/" + id}, ScopePathDigests: []string{"d2", "d1"}, Programs: []string{"npm", "git"}}}
+	}
 	return []Event{
 		unitLine(0, "b0", "", "internal/brief"),
-		{Seq: 1, Type: store.TypeSession},
+		{Seq: 1, Type: store.TypeSession, Continues: "s0"},
 		unitLine(1, "l1", "p1", "internal/a", "internal/b"),
-		{Seq: 2, Type: store.TypeDeclaration, Wrote: []string{"internal/a/x.go"}},
-		{Seq: 3, Type: store.TypeDeclaration, WroteWithheld: true},
-		{Seq: 4, Type: store.TypeDeclaration, Wrote: []string{"c.go"}, WroteOutside: true},
-		{Seq: 5, Type: store.TypeVerify, Checkpoint: true},
-		{Seq: 6, Type: ledgerType, Ledger: true, Obligations: []ObligationRef{
-			{ID: "ob2", Kind: "expected_evidence", State: "unknown"},
-			{ID: "ob1", Kind: "gate_after_write", Unit: "unit:a", State: "met"},
-			{ID: "ob1", Kind: "gate_after_write", Unit: "unit:a", State: "open"},
-		}, ObligationsOmitted: 1, Verdict: true, DoneFlagged: true, CheckpointSeq: 5},
+		{Seq: 2, Type: store.TypeExecution, Wrote: []string{"internal/a/x.go"}},
+		{Seq: 3, Type: store.TypeExecution, WroteWithheld: true},
+		{Seq: 4, Type: store.TypeExecution, Wrote: []string{"c.go"}, WroteOutside: true},
+		{Seq: 5, Type: store.TypeVerify, Checkpoint: true, Verdict: true, DoneFlagged: true, ObligationsOmitted: 1, Obligations: []ObligationRef{
+			{ID: "gate:b", Kind: "build", State: owedUnknown},
+			{ID: "gate:a", Kind: "test", State: owedMet},
+			{ID: "gate:a", Kind: "test", State: owedUnmet},
+		}},
+		conflict(6, "f1", "k2", "k1"),
 		unitLine(6, "l2", "p2", "internal/c"),
 		suppressed,
-		{Seq: 7, Type: store.TypeSession, Boundary: true},
+		{Seq: 7, Type: store.TypeSession, Boundary: true, Compacted: true},
 		unitLine(7, "l4", "p2", "internal/b"),
-		{Seq: 8, Type: store.TypeDeclaration, Wrote: []string{"internal/c/y.go", "internal/b/z.go"}},
+		{Seq: 8, Type: store.TypeExecution, Wrote: []string{"internal/c/y.go", "internal/b/z.go"}},
 		{Seq: 9, Type: store.TypeVerify, Checkpoint: true},
-		{Seq: 10, Type: ledgerType, Ledger: true, Obligations: []ObligationRef{{ID: "ob3", Kind: "gate_after_write", Unit: "unit:c", State: "open"}}, UnitRowsCut: 2},
+		{Seq: 10, Type: store.TypeSpecEvent, RuleID: "spec:r1", RuleState: owedUnmet},
 		unitLine(10, "l5", "p3", "internal/d"),
-		{Seq: 11, Type: store.TypeVerify, Checkpoint: true},
-		{Seq: 12, Type: ledgerType, Ledger: true, Obligations: []ObligationRef{
-			{ID: "ob4", Kind: "expected_evidence", State: "unmet"},
-			{ID: "ob3", Kind: "gate_after_write", Unit: "unit:c", State: "unmet"},
-		}, ObligationsOmitted: 3, UnitRowsCut: 1, Verdict: true, Unmet: 2, CheckpointSeq: 11},
+		{Seq: 11, Type: store.TypeDirective, Directives: []DirectiveOp{add("x1"), add("x2"), add("x3")}},
+		{Seq: 12, Type: store.TypePrompt, Intent: true, PromptID: "p4"},
+		conflict(13, "f2", "k1"),
+		{Seq: 14, Type: store.TypeDirective, Directives: []DirectiveOp{add("x4", "x1"), {Op: opRevoke, Replaces: []string{"x2"}, Ref: DirectiveRef{Kind: opRevoke}}, add("x3")}},
+		{Seq: 15, Type: store.TypeVerify, Checkpoint: true, Verdict: true, ObligationsOmitted: 3, Obligations: []ObligationRef{
+			{ID: "rule:spec:r1", Kind: kindSpecRule, State: owedUnmet},
+			{ID: "gate:a", Kind: "test", State: owedOpen},
+		}},
+		{Seq: 16, Type: store.TypeSpecEvent, RuleID: "spec:r1", RuleState: owedMet},
+		conflict(17, "f1"),
+		{Seq: 18, Type: store.TypeSession, Boundary: true},
+		{Seq: 19, Type: store.TypePrompt, Intent: true},
 	}
 }
 
@@ -1278,29 +946,31 @@ func TestFold_LateLineRefoldsSynthetic(t *testing.T) {
 // TestCatch_FromOneFrontierTwiceSynthetic: two Catches from one frontier
 // share no list. The saved frontier has room past every length, as one read
 // back does (canon's copies), and each tail appends an intent, a delivered
-// line, a checkpoint and a verdict, so a Step's in-place append would write
+// line, a bare checkpoint, a verdict and a directive, so a Step's in-place append would write
 // the other Catch's array. The first Catch's frontier is the same after the
 // second, and each is the fold over its whole log. SYNTHETIC events.
 func TestCatch_FromOneFrontierTwiceSynthetic(t *testing.T) {
 	head := []Event{
 		unitLine(1, "l1", "p1", "a"),
 		{Seq: 2, Type: store.TypeVerify, Checkpoint: true},
-		{Seq: 3, Type: ledgerType, Ledger: true, Verdict: true, CheckpointSeq: 2},
+		{Seq: 3, Type: store.TypeVerify, Checkpoint: true, Verdict: true, Obligations: []ObligationRef{{ID: "gate:a", State: owedMet}}},
 	}
-	tail := func(id, p, unit string, done bool, unmet int) []Event {
+	tail := func(id, p, unit string, bare int64, done bool, state string) []Event {
 		return []Event{
 			unitLine(4, id, p, unit),
-			{Seq: 5, Type: store.TypeVerify, Checkpoint: true},
-			{Seq: 6, Type: ledgerType, Ledger: true, Verdict: true, DoneFlagged: done, Unmet: unmet, CheckpointSeq: 5},
+			{Seq: bare, Type: store.TypeVerify, Checkpoint: true},
+			{Seq: 7, Type: store.TypeVerify, Checkpoint: true, Verdict: true, DoneFlagged: done, Obligations: []ObligationRef{{ID: "gate:" + id, State: state}}},
+			{Seq: 8, Type: store.TypeDirective, Directives: []DirectiveOp{{Op: opAdd, Ref: DirectiveRef{FactID: id}}}},
 		}
 	}
-	tailA, tailB := tail("la", "pa", "x", false, 1), tail("lb", "pb", "y", true, 0)
+	tailA, tailB := tail("la", "pa", "x", 5, false, owedUnmet), tail("lb", "pb", "y", 6, true, owedMet)
 	saved := Fold("s1", head)
 	saved.Intents = slices.Grow(saved.Intents, 8)
 	saved.Reqs = slices.Grow(saved.Reqs, 8)
 	saved.Delivered = slices.Grow(saved.Delivered, 8)
 	saved.Verdicts = slices.Grow(saved.Verdicts, 8)
 	saved.StopsWithoutVerdict = slices.Grow(saved.StopsWithoutVerdict, 8)
+	saved.Directives = slices.Grow(saved.Directives, 8)
 	a, okA := Catch(saved, tailA)
 	first := mustMarshal(t, a)
 	b, okB := Catch(saved, tailB)
@@ -1392,8 +1062,9 @@ func goldenDir() string {
 // alone, and the set holds no golden without a source. -update writes the set
 // once, into a directory that does not exist. The limit is foldVersion's: a
 // Step change that neither the synthetic events nor the recorded sessions
-// exercise passes unbumped, and the recorded ones hold no ledger line or
-// session record (testdata/sessions/PROVENANCE.txt).
+// exercise passes unbumped, and the recorded ones hold no landed write, no
+// verify snapshot and no session, directive, conflict_check or spec_event
+// record (testdata/sessions/keys.txt).
 func TestFold_GoldenTiesFoldVersion(t *testing.T) {
 	evs := foldEventsSynthetic()
 	inMergedOrder(t, evs)
@@ -1610,7 +1281,7 @@ func TestFixtures_SumsHold(t *testing.T) {
 		}
 	}
 	rel := "stores/r1/runs/s1/records.ndjson"
-	body := []byte(`{"type":"declaration","seq":1,"cwd":"/p","project":"/p","file_path":"/p/a.go"}` + "\n")
+	body := []byte(`{"type":"execution","seq":1,"cwd":"/p","project":"/p","landed":[{"path":"/p/a.go","op":"modify"}],"landed_complete":true}` + "\n")
 	sum := sha256.Sum256(body)
 	write("SHA256SUMS.txt", []byte(hex.EncodeToString(sum[:])+"  "+rel+"\n"))
 	write(rel, body)
@@ -1660,13 +1331,13 @@ func jsonTagPaths(t *testing.T, typ reflect.Type, prefix string, out *[]string) 
 	}
 }
 
-// TestFixtures_KeysAreTheDecodersTags: the keys the fixtures were cut to
-// (testdata/sessions/keys.txt, also the generator's input) are the json tags
-// recordHead and steerHead decode, both ways. A tag the decoders gain is a
-// key the cut dropped from every fixture line, so the fixtures would test the
-// new rule on nothing: regenerate testdata/sessions from the raw set
-// (PROVENANCE.txt). A tag they lose is a key the fixtures keep that the fold
-// no longer reads.
+// TestFixtures_KeysAreTheDecodersTags: testdata/sessions/keys.txt, the
+// generator's input, is the json tags recordHead and steerHead decode, both
+// ways. A tag the decoders gain is a key the cut dropped from every fixture
+// line, so the fixtures test the new rule on nothing until they are cut again
+// from a raw set that has it (PROVENANCE.txt); keys.txt says which those are
+// today. A tag they lose is a key the fixtures keep that the fold no longer
+// reads.
 func TestFixtures_KeysAreTheDecodersTags(t *testing.T) {
 	var got []string
 	for _, h := range []struct {
@@ -1840,11 +1511,12 @@ func TestFixtures_DecodeAsTheRawSet(t *testing.T) {
 // under /private/tmp, and 29 of its declarations, seq 154 to 422, each name
 // one write through /tmp, that directory's alias: a path inside the project
 // once /private is put back. inProject reads a path as text, as verify does,
-// so today each of the 29 decodes outside: WroteOutside set, and the path not
-// in Wrote. The test finds the 29 by its own reading of each line, not the
-// decoder's. A fix that resolves the /tmp alias turns them inside, and must
-// change this test by name, never a golden silently; the generator kept these
-// paths verbatim for it.
+// so today each of the 29, landed as the declaration named it, decodes
+// outside: WroteOutside set, and the path not in Wrote. The recorded
+// executions have no landed list, so the test builds one from the paths it
+// finds by its own reading of each declaration. A fix that resolves the /tmp
+// alias turns them inside, and must change this test by name, never a golden
+// silently; the generator kept these paths verbatim for it.
 func TestFixtures_KnownHole_AliasWritesDecodeOutside(t *testing.T) {
 	dir := filepath.Join("testdata", "sessions", "stores", "t1c-r6", "runs")
 	sids, err := os.ReadDir(dir)
@@ -1861,6 +1533,7 @@ func TestFixtures_KnownHole_AliasWritesDecodeOutside(t *testing.T) {
 			Type         string   `json:"type"`
 			Seq          int64    `json:"seq"`
 			Project      string   `json:"project"`
+			CWD          string   `json:"cwd"`
 			FilePath     *string  `json:"file_path"`
 			WrittenPaths []string `json:"written_paths"`
 		}
@@ -1883,10 +1556,7 @@ func TestFixtures_KnownHole_AliasWritesDecodeOutside(t *testing.T) {
 		if len(alias) == 0 {
 			continue
 		}
-		ev, _, err := RecordEvent(ln)
-		if err != nil {
-			t.Fatalf("seq %d: %v", h.Seq, err)
-		}
+		ev := recordEvent(t, executionLine(t, h.Seq, h.Project, h.CWD, paths...))
 		if !ev.WroteOutside {
 			t.Errorf("seq %d: a write through the /tmp alias left WroteOutside unset", h.Seq)
 		}

@@ -21,14 +21,18 @@ const FrontierSchema = 1
 // its golden is the frontier its events fold to under this version. The
 // limit is the golden's inputs: a Step change no golden input exercises
 // passes unbumped.
-const foldVersion = 1
+//
+// Version 2 reads the records the hooks write (contract C5): Touched from an
+// execution's landed writes and never from a declaration, Obligations and
+// Verdicts from the Stop's verify record, conflict_check and spec_event, and
+// Directives and CompactionEpoch from the directive and session records.
+const foldVersion = 2
 
-// ledgerVersion is the version of the ledger line the fold reads (ledgerType;
-// RecordEvent's ledger keys, ledger, verdict), written as "ledger_version":
-// it moves with what an obligation id names (verify's ObligationID), since a
-// change there makes the ids a saved frontier holds another ledger's. A
-// ledger row's req key needs no bump: the ledger line carries it from its
-// first version.
+// ledgerVersion is the version of the obligation ids the fold makes
+// (checkpointRows, conflictsOf, ruleOwed), written as "ledger_version": it moves
+// with what an id names, since a change there makes the ids a saved frontier
+// holds another ledger's. The ids of fold_version 2 are its first: no writer
+// ever wrote the ledger line that version 1 read.
 const ledgerVersion = 1
 
 // Mark is an event's place in the merged order (Event.Before): its seq,
@@ -49,15 +53,16 @@ type Mark struct {
 // prompt's delivered line moves past it (supersede). superseded goes to
 // met_once at evidence as open does, or back to open only when a delivered
 // line states the same Pred and Arg again, never by evidence, a prompt alone
-// or time (require). met_once is final. dropped is written only by an
-// explicit drop line, which v1 has no writer for. met_once is history and
+// or time (require). met_once is final. dropped is written on no requirement,
+// only on a directive the person revoked. met_once is history and
 // named for it: satisfied at least once after StatedAt, MetAt the first such
 // seq, so a later red run or a removed call never undoes it. Whether a
-// requirement holds now is the Stop's verdict (its ledger row, bound by
-// checkpoint_seq as VerdictRef is), which the fold copies and never
-// computes; a reader never renders met_once as met, holds or verified.
-// superseded is not met: a list or count of unfinished requirements
-// includes it, marked.
+// requirement holds now is the Stop's to say; a reader never renders met_once
+// as met, holds or verified. superseded is not met: a list or count of
+// unfinished requirements includes it, marked.
+//
+// A DirectiveRef takes three of them: open while it stands, superseded once a
+// later directive replaces it and dropped once the person revokes it.
 type ReqStatus string
 
 const (
@@ -78,12 +83,12 @@ const (
 // and a field the record cannot give would make the frontier more than a
 // function of its logs; no Drift yet, which a later fold_version adds;
 // ObligationsAt, because obligations carry over from one Stop to the next
-// and a reader must know which ledger line they are from; ObligationsOmitted
-// and UnitRowsCut, the rows the ledger line cut, so a short list is never
+// and a reader must know which record they are from; ObligationsOmitted, the
+// rows the Stop's record cut, so a short list is never
 // read as a complete one; Touched holds files, not units, for the same
 // reason (its doc); TouchedWithheld and TouchedOutside, the writes Touched
 // cannot place in the project, counted for the same reason;
-// StopsWithoutVerdict, the Stop checkpoints no verdict names; VerdictRef's
+// StopsWithoutVerdict, the Stop checkpoints that hold no verdict; VerdictRef's
 // DoneFlagged and Unmet, named for what the writer decides (VerdictRef's
 // doc); a ReqState keyed Pred:Arg, not by its line's key, because one steer
 // line's slots hold up to five graph lines; and ReqState's LastStatedAt,
@@ -126,50 +131,44 @@ type Frontier struct {
 	Reqs      []ReqState    `json:"reqs"`
 	Decisions []DecisionRef `json:"decisions"`
 	// Touched are file ids: the graph.FileID of each project-relative path
-	// the session's calls named as written, sorted and unique, so one log
-	// always folds to one list. Written only, never a read: the record names
-	// a path only for a file-changing call (shape.DeclaredPath) or a shell
-	// line's written_paths. Files, not units: a unit id needs the language's
+	// an execution's landed list says was created, modified or deleted,
+	// sorted and unique, so one log always folds to one list. Landed only,
+	// never declared: a call that was denied or failed wrote nothing, and a
+	// declaration says only what was asked. Below record scope v5 an execution
+	// holds no landed list, so Touched is empty there and no count says so.
+	// Files, not units: a unit id needs the language's
 	// resolver, and pylite's units come from the index, not the record, so a
 	// unit here would make the frontier more than a function of its logs. The
 	// unit form and the global form are the reader's, made at read time:
 	// lang.Registry maps a file to its unit, and the repo id makes the global
 	// id (graph.GlobalID).
 	Touched []string `json:"touched"`
-	// TouchedWithheld counts write declarations, not files: each declaration
-	// whose write path the record withheld counts once (Event.WroteWithheld),
-	// whatever the reason (no_consent below record scope v5, oversize,
-	// switched_off). Below v5 the gate nulls a shell line's written_paths
-	// whole and keys it no_consent only when the line named a path
-	// (store.GateDeclaration), so a Bash line that named three paths counts
-	// 1, and one that named none holds no key and counts 0. When it is above
-	// zero Touched is not every file the calls named, and nothing built from
-	// it may say every. Touched is never every file written in any case: a
-	// shell line that may write names no path when its written_paths list is
-	// incomplete (verify's unnamed writes).
+	// TouchedWithheld counts executions, not files: each whose landed list the
+	// record says is not complete (landed_complete false: over the list's
+	// caps, or a tree that could not be read whole) counts once, beside the
+	// paths it does hold. When it is above zero Touched is not every file the
+	// session wrote, and nothing built from it may say every.
 	TouchedWithheld int `json:"touched_withheld"`
-	// TouchedOutside counts write declarations, not files, that named a
-	// path outside the project: still absolute after the project and cwd
-	// prefixes are cut, climbing out, or on another drive (inProject). A
-	// declaration with paths on both sides adds its inside ones to Touched
+	// TouchedOutside counts executions, not files, that landed a write
+	// outside the project: still absolute after the project and cwd
+	// prefixes are cut, climbing out, or on another drive (inProject). An
+	// execution with paths on both sides adds its inside ones to Touched
 	// and counts once here. No symlink is resolved, so a path written
-	// through an alias of the project (/tmp for /private/tmp) is outside: a
-	// session launched by an alias has an empty Touched and every write
-	// here. Both counts at zero still do not make an empty Touched "wrote
-	// nothing": a shell line that may write names no path when its list is
-	// incomplete, so a reader says at most "named no written file".
+	// through an alias of the project (/tmp for /private/tmp) is outside.
+	// Both counts at zero still do not make an empty Touched "wrote nothing":
+	// a record below scope v5, or written before the landed list, holds none.
 	TouchedOutside int `json:"touched_outside"`
-	// Obligations are copied from the last ledger line, as of its seq
-	// (ObligationsAt); the fold never computes one and never cuts one.
-	// Each row's state is verify's as written (open, met, unmet, unknown):
-	// unknown never reads unmet, which would claim a failure nobody saw.
-	// ObligationsOmitted is the ledger line's own cut count, rows its writer
-	// left off the line; UnitRowsCut is the unit rows verify never made past
-	// its cap of 32 per Stop (verify.MaxTurnUnitRows), 0 when the line has
-	// none. Two
-	// counts, not one, since the causes differ. When either is above zero
-	// the list is not every obligation, and nothing built from it may say
-	// every.
+	// Obligations are the rows the last Stop's verify record left, one per
+	// gate, spec rule and integrity check, with what the records since have
+	// changed, as of the last such record's seq (ObligationsAt): a
+	// conflict_check replaces the conflicts of its file, a rule_hit raises
+	// its rule's row and a code_checked clears it. A conflict outlives a Stop,
+	// since the verify record holds none. Each state is one of open, met,
+	// unmet and unknown: unknown never reads unmet, which would claim a
+	// failure nobody saw. ObligationsOmitted is the rows the Stop's record cut
+	// to fit; above zero, the list is not every obligation, and nothing built
+	// from it may say every. UnitRowsCut is 0: no record holds a unit row or
+	// a count of the ones cut.
 	Obligations        []ObligationRef `json:"obligations"`
 	ObligationsAt      int64           `json:"obligations_at"`
 	ObligationsOmitted int             `json:"obligations_omitted"`
@@ -177,16 +176,19 @@ type Frontier struct {
 	Delivered          []LineRef       `json:"delivered"`
 	Verdicts           []VerdictRef    `json:"verdicts"`
 	// StopsWithoutVerdict are the seqs of the Stop checkpoints the record
-	// holds that Verdicts has no entry for: no ledger line followed (a kill,
-	// a lock timeout), or its line carried no verdict keys (an older line).
-	// The Stop was judged; its verdict was not logged, and nothing may read
-	// it as not done. A list, not a count: a ledger line binds
-	// by seq to a checkpoint read before it, and a Catch continuing a saved
-	// frontier must still know those checkpoints; the count is its length.
-	// Each checkpoint is in Verdicts or here, never both, so len(Verdicts) +
-	// len(StopsWithoutVerdict) is the record's Stop checkpoints. A Stop a
-	// Catch reads between its two appends is here until its line lands.
+	// holds that Verdicts has no entry for: the record has no snapshot keys
+	// (record_green absent). The Stop happened; its verdict was not logged,
+	// and nothing may read it as not done. Each checkpoint is in Verdicts or
+	// here, never both, so len(Verdicts) + len(StopsWithoutVerdict) is the
+	// record's Stop checkpoints.
 	StopsWithoutVerdict []int64 `json:"stops_without_verdict"`
+	// CompactionEpoch counts the session records at source compact, 0 before
+	// the first: the key a compaction's briefing is given under.
+	CompactionEpoch int `json:"compaction_epoch"`
+	// Directives are what the person asked to stand, by digest and closed
+	// token, one per FactID, each with whether it still stands. A replaced or
+	// revoked one stays, marked, so a reader can say what changed.
+	Directives []DirectiveRef `json:"directives"`
 	// LastBoundary is the seq of the last session record whose SessionStart
 	// source is compact or resume, where the session's context was rebuilt;
 	// 0 for none. Startup is no boundary, and neither is clear: clear starts
@@ -230,7 +232,27 @@ type DecisionRef struct {
 	Action string   `json:"action"`
 }
 
-// ObligationRef is one ledger row as the ledger line carried it.
+// DirectiveRef is one directive as its record states it: a value with no
+// pointer, so ScopePathsWithheld is "" where the record's key is null, and no
+// word of the person's, only the clause's keyed digest and length. ScopePaths
+// is empty below record scope v5, where only ScopePathDigests are kept.
+// StatedAt is the seq of the last directive record that added it.
+type DirectiveRef struct {
+	FactID             string    `json:"fact_id"`
+	Kind               string    `json:"kind"`
+	Polarity           string    `json:"polarity"`
+	SaidDigest         string    `json:"said_digest"`
+	SaidBytes          int       `json:"said_bytes"`
+	ScopePaths         []string  `json:"scope_paths"`
+	ScopePathDigests   []string  `json:"scope_path_digests"`
+	Programs           []string  `json:"programs"`
+	ScopePathsWithheld string    `json:"scope_paths_withheld"`
+	StatedAt           int64     `json:"stated_at"`
+	Status             ReqStatus `json:"status"`
+}
+
+// ObligationRef is one row owed: "gate:", "rule:", "integrity:" or
+// "conflict:" and what it names, with its state.
 type ObligationRef struct {
 	ID    string `json:"id"`
 	Kind  string `json:"kind"`
@@ -249,17 +271,15 @@ type LineRef struct {
 
 // VerdictRef is a Stop's verdict, by the seq of its checkpoint record: the
 // verify record at point stop, whose point_seq, the last call record it
-// judged, stays on that record. Both values are the ledger line's, copied,
-// never computed: its writer evaluates each once.
-// DoneFlagged is recap.DoneFlag's second return at that Stop, the decision
-// the next prompt's note is given: true when the flag fired (a strict claim
-// the record does not back, or a strict done claim with an expected kind
-// unmet); false when it did not, which includes a Stop with no claim, so
-// false is never read as done or verified. Unmet counts the Stop's ledger
-// rows of scope session in state unmet, before any cut the line applies;
-// open and unknown rows are not counted, since neither is a failure seen.
-// The names say what the writer decided, not "done" and "owed": a false
-// DoneFlagged is not done, and Unmet is not every row still owed.
+// judged, stays on that record.
+// DoneFlagged is true when the record holds a strict claim whose verdict is a
+// gate state other than green (unsupportedStrict): one of the grounds
+// recap.DoneFlag fires on, and the one the record alone can show, so the two
+// can differ. False includes a Stop with no claim, so it is never read as
+// done or verified. Unmet counts the rows of Obligations in state unmet once
+// the Stop's are in, standing conflicts included; open and unknown rows are
+// not counted, since neither is a failure seen. A false DoneFlagged is not
+// done, and Unmet is not every row still owed.
 type VerdictRef struct {
 	Seq         int64 `json:"seq"`
 	DoneFlagged bool  `json:"done_flagged"`
@@ -274,7 +294,7 @@ func newFrontier(sessionID string) Frontier {
 // slice empty, so one state has one encoding. It copies; f is not changed.
 // The order is total only while every sort key is unique, which the fold
 // keeps: one ReqState per Pred:Arg, one VerdictRef per checkpoint seq, one
-// LineRef per steer line id. Two elements equal on the key and different
+// LineRef per steer line id, one DirectiveRef per FactID. Two elements equal on the key and different
 // elsewhere would let two input orders encode differently.
 func canon(f Frontier) Frontier {
 	g := f
@@ -311,7 +331,23 @@ func canon(f Frontier) Frontier {
 	sort.Slice(g.Verdicts, func(i, j int) bool { return g.Verdicts[i].Seq < g.Verdicts[j].Seq })
 	g.StopsWithoutVerdict = append([]int64{}, f.StopsWithoutVerdict...)
 	sort.Slice(g.StopsWithoutVerdict, func(i, j int) bool { return g.StopsWithoutVerdict[i] < g.StopsWithoutVerdict[j] })
+	g.Directives = append([]DirectiveRef{}, f.Directives...)
+	for i := range g.Directives {
+		d := &g.Directives[i]
+		d.ScopePaths, d.ScopePathDigests, d.Programs = sorted(d.ScopePaths), sorted(d.ScopePathDigests), sorted(d.Programs)
+	}
+	sort.Slice(g.Directives, func(i, j int) bool {
+		a, b := g.Directives[i], g.Directives[j]
+		return a.StatedAt < b.StatedAt || a.StatedAt == b.StatedAt && a.FactID < b.FactID
+	})
 	return g
+}
+
+// sorted is a sorted copy of list, empty for a nil one.
+func sorted(list []string) []string {
+	s := append([]string{}, list...)
+	sort.Strings(s)
+	return s
 }
 
 // MarshalFrontier encodes f in its canonical order: two orders of one state

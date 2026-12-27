@@ -9,11 +9,26 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
-	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+)
+
+// The closed names of a steer line the fold reads. steer sits above this
+// package, so the fold names them, and TestConstants_AreTheWriters ties each
+// to steer's or slot's own.
+const (
+	steerLine     = "steer"
+	lineDelivered = "delivered"
+
+	lineUnit     = "unit"
+	lineDecision = "decision"
+	roleReuse    = "reuse"
+	roleConsumer = "consumer"
+
+	predOpenedUnit       = "opened_unit"
+	predCalledSymbol     = "called_symbol"
+	predEditedOrVerified = "edited_or_verified"
+	predPathsUntouched   = "paths_untouched"
 )
 
 // Event is one record line or steer line, decoded to its place in the
@@ -31,7 +46,7 @@ type Event struct {
 	// lines at one seq. A record leaves them zero.
 	AtUnixMS int64
 	ID       string
-	// Type is the record's type, or steer.LineType.
+	// Type is the record's type, or steerLine.
 	Type string
 	// State, Key and Kind are a steer line's state (steer.LineState), its
 	// finding's dedupe key and its kind, which the Delivered rule reads. A
@@ -39,62 +54,52 @@ type Event struct {
 	State string
 	Key   string
 	Kind  string
-	// PromptID is a steer line's prompt_id, an id the Intents rule reads;
-	// a line with no prompt (a briefing: prompt_id null) leaves it empty.
+	// PromptID is a steer line's or a prompt record's prompt_id, an id the
+	// Intents rule reads; a line with no prompt (a briefing: prompt_id null)
+	// leaves it empty.
 	PromptID string
+	// Intent is true for an event that is a prompt itself (a prompt record, or
+	// a typed line `learn fold` reads), which is an intent even where PromptID
+	// is empty: no key was there to digest it, or its id was withheld.
+	Intent bool
 	// Stated are the requirements a steer line's graph lines state (slots
 	// line1..line5, graphSlot.stated), in slot order. The Reqs rule reads
 	// them on a delivered line (require). A record leaves it nil.
 	Stated []StatedReq
-	// Wrote are the project-relative paths a declaration names as written,
-	// which the Touched rule reads (wrote). Every other record and every
-	// steer line leave it nil.
+	// Wrote are the project-relative paths an execution landed, which the
+	// Touched rule reads. Every other record and every steer line leave it nil.
 	Wrote []string
-	// WroteWithheld is true for a declaration whose write path the record
-	// withheld (file_path_withheld or written_paths_withheld set: no_consent
-	// below record scope v5, oversize, switched_off), which TouchedWithheld
-	// counts. A withheld cwd or project alone is no write.
+	// WroteWithheld is true for an execution whose landed list is not complete
+	// (landed_complete false), which TouchedWithheld counts.
 	WroteWithheld bool
-	// WroteOutside is true for a declaration that names a path as written
-	// outside the project (inProject false), which TouchedOutside counts;
-	// the declaration's paths inside the project are still in Wrote.
+	// WroteOutside is true for an execution that landed a write outside the
+	// project (inProject false), which TouchedOutside counts; its paths inside
+	// the project are still in Wrote.
 	WroteOutside bool
-	// Ledger is true for a ledger line (ledgerType), whose rows and cut
-	// counts the Obligations rule copies (ledger). Every other record and
-	// every steer line leave all four empty.
-	Ledger             bool
-	Obligations        []ObligationRef
-	ObligationsOmitted int
-	UnitRowsCut        int
 	// Boundary is true for a session record whose SessionStart source is
-	// compact or resume, which sets LastBoundary (Step). Startup and clear
-	// are not boundaries (Frontier.LastBoundary). No writer records a
-	// session record yet.
-	Boundary bool
-	// Checkpoint is true for a Stop's verify checkpoint record (type verify,
-	// point stop), which StopsWithoutVerdict holds until a ledger line's
-	// verdict names it.
-	Checkpoint bool
-	// Verdict is true for a ledger line that carried done_flagged, unmet and
-	// checkpoint_seq, all three, which DoneFlagged, Unmet and CheckpointSeq
-	// copy. A line without one adds no VerdictRef, never false or 0, and its
-	// rows still apply.
-	Verdict       bool
-	DoneFlagged   bool
-	Unmet         int
-	CheckpointSeq int64
+	// compact or resume, which sets LastBoundary, and Compacted for compact
+	// alone, which begins a CompactionEpoch. Startup and clear are neither.
+	Boundary, Compacted bool
+	// Continues is the session a session record says it continues, or empty.
+	Continues string
+	// Directives are a directive record's items, in order (direct).
+	Directives []DirectiveOp
+	// Checkpoint is true for a Stop's verify record (point stop), and Verdict
+	// for one that holds the Stop's snapshot, whose rows, cut count and flag
+	// Obligations, ObligationsOmitted and DoneFlagged are (snapshot). A
+	// checkpoint without one adds no VerdictRef, never false or 0.
+	Checkpoint         bool
+	Verdict            bool
+	DoneFlagged        bool
+	ObligationsOmitted int
+	// Obligations are a snapshot's rows, or the conflicts a conflict_check
+	// leaves in ConflictFile (conflicts).
+	Obligations  []ObligationRef
+	ConflictFile string
+	// RuleID is the spec rule a spec_event is of, and RuleState what it makes
+	// of the rule's row (ruleSeen). Every other record leaves both empty.
+	RuleID, RuleState string
 }
-
-// ledgerType is the record type of a ledger line, the verify ledger at a
-// point. No ledger writer exists yet and no store constant names the type,
-// so the fold names it as the agreed record format does; the writer's
-// constant replaces this one when it lands.
-const ledgerType = "ledger"
-
-// stopPoint is the point of a Stop's verify checkpoint record
-// (verify.PointStop). The fold imports no verify outside its tests, so it
-// names the point, and TestCheckpoint_PointIsVerifys ties the two.
-const stopPoint = "stop"
 
 // Before reports whether e sorts before o in the merged order (seq, record
 // before line, at_unix_ms, id). Record seqs are unique (nextSeq allocates
@@ -193,7 +198,7 @@ func Catch(f Frontier, tail []Event) (Frontier, bool) {
 // clipped is f with every list's capacity cut to its length, so the first
 // append a Step makes to any of them allocates. canon's copies keep room past
 // their lengths (an append rounds a capacity up), and intent, deliver, the
-// checkpoint rule and verdict append in place: without the clip two Catches
+// checkpoint rule and snapshot append in place: without the clip two Catches
 // from one frontier would write one array. Decisions is clipped with the rest
 // though no rule writes it; its elements' IDs are not, since clipping one
 // would write f's array, and no rule writes them either.
@@ -206,113 +211,11 @@ func clipped(f Frontier) Frontier {
 	f.Delivered = slices.Clip(f.Delivered)
 	f.Verdicts = slices.Clip(f.Verdicts)
 	f.StopsWithoutVerdict = slices.Clip(f.StopsWithoutVerdict)
+	f.Directives = slices.Clip(f.Directives)
 	return f
 }
 
 var errUnplaced = errors.New("session: a line the merge cannot place")
-
-// recordHead is the part of a records.ndjson line RecordEvent decodes: every
-// key the fold reads from a record, and no other, since a key with no tag
-// here is never decoded. Its tags are testdata/sessions/keys.txt's records
-// list, the keys the session fixtures were cut to, so a tag added here fails
-// TestFixtures_KeysAreTheDecodersTags until the fixtures are regenerated from
-// the raw set (testdata/sessions/PROVENANCE.txt).
-type recordHead struct {
-	Type         string   `json:"type"`
-	Seq          *int64   `json:"seq"`
-	FilePath     *string  `json:"file_path"`
-	WrittenPaths []string `json:"written_paths"`
-	Project      *string  `json:"project"`
-	CWD          *string  `json:"cwd"`
-	// FileWithheld and WrittenWithheld are the two write paths'
-	// withheld reasons; WroteWithheld reads only whether one is set.
-	FileWithheld    *string `json:"file_path_withheld"`
-	WrittenWithheld *string `json:"written_paths_withheld"`
-	// Obligations are a ledger line's rows by verify.Obligation's own
-	// keys, not ObligationRef's, so the frontier's names never decide
-	// what a ledger line reads. Scope, source and evidence are not read.
-	Obligations []struct {
-		ID    string `json:"id"`
-		Kind  string `json:"kind"`
-		Unit  string `json:"unit"`
-		State string `json:"state"`
-	} `json:"obligations"`
-	ObligationsOmitted int `json:"obligations_omitted"`
-	UnitRowsCut        int `json:"unit_rows_cut"`
-	// Source is a session record's SessionStart source.
-	Source *string `json:"source"`
-	// Point is a verify record's point kind.
-	Point *string `json:"point"`
-	// DoneFlagged, Unmet and CheckpointSeq are a ledger line's verdict,
-	// each a pointer so an absent or null key never reads as false or 0.
-	DoneFlagged   *bool  `json:"done_flagged"`
-	Unmet         *int   `json:"unmet"`
-	CheckpointSeq *int64 `json:"checkpoint_seq"`
-}
-
-// RecordEvent decodes one records.ndjson line. Every record with a type and
-// a seq is an event; a rule that has no use for its type passes it by. Only
-// a declaration's paths are writes: an instructions record carries a
-// file_path too, the instructions file it loaded. Only a session record's
-// source can be a boundary.
-func RecordEvent(line []byte) (ev Event, ok bool, err error) {
-	var h recordHead
-	if err := json.Unmarshal(line, &h); err != nil {
-		return Event{}, false, fmt.Errorf("session: record line: %w", err)
-	}
-	if h.Type == "" || h.Seq == nil {
-		return Event{}, false, fmt.Errorf("%w: record without type or seq", errUnplaced)
-	}
-	ev = Event{Seq: *h.Seq, Type: h.Type}
-	if h.Type == store.TypeDeclaration {
-		ev.Wrote, ev.WroteOutside = wrote(h.FilePath, h.WrittenPaths, h.Project, h.CWD)
-		ev.WroteWithheld = h.FileWithheld != nil || h.WrittenWithheld != nil
-	}
-	if h.Type == ledgerType {
-		ev.Ledger = true
-		ev.Obligations = make([]ObligationRef, 0, len(h.Obligations))
-		for _, o := range h.Obligations {
-			ev.Obligations = append(ev.Obligations, ObligationRef{ID: o.ID, Kind: o.Kind, Unit: o.Unit, State: o.State})
-		}
-		ev.ObligationsOmitted, ev.UnitRowsCut = h.ObligationsOmitted, h.UnitRowsCut
-		ev.Verdict = h.DoneFlagged != nil && h.Unmet != nil && h.CheckpointSeq != nil
-		if ev.Verdict {
-			ev.DoneFlagged, ev.Unmet, ev.CheckpointSeq = *h.DoneFlagged, *h.Unmet, *h.CheckpointSeq
-		}
-	}
-	if h.Type == store.TypeSession && h.Source != nil {
-		ev.Boundary = *h.Source == events.Compact || *h.Source == events.Resume
-	}
-	if h.Type == store.TypeVerify && h.Point != nil && *h.Point == stopPoint {
-		ev.Checkpoint = true
-	}
-	return ev, true, nil
-}
-
-// wrote is the paths a declaration names as written, in the project's
-// terms, as verify reads a write: file_path, which only a file-changing
-// tool's declaration carries (shape.DeclaredPath: Edit, Write, MultiEdit,
-// NotebookEdit; never Read), then each written_paths entry (a shell line's),
-// each through inProject: a path in the project is in paths, and one
-// outside it is dropped and sets outside. A withheld path is null and names
-// nothing, inside or out.
-func wrote(file *string, shell []string, project, cwd *string) (paths []string, outside bool) {
-	add := func(p string) {
-		rel, ok := inProject(p, project, cwd)
-		if !ok {
-			outside = true
-			return
-		}
-		paths = append(paths, rel)
-	}
-	if file != nil {
-		add(*file)
-	}
-	for _, p := range shell {
-		add(p)
-	}
-	return paths, outside
-}
 
 // inProject is p relative to the project and whether it lies in it, by
 // verify's two rules composed as its rule check composes them
@@ -418,24 +321,23 @@ func (g graphSlot) stated() (StatedReq, bool) {
 	if arg == "" {
 		arg = g.Digest
 	}
-	var k steer.Kind
+	var pred string
 	switch {
-	case g.Kind == string(steer.KindUnit):
-		k = steer.KindUnit
-	case g.Kind == codeKind && g.Role == slot.RoleReuse:
-		k = steer.KindReuse
-	case g.Kind == codeKind && g.Role == slot.RoleConsumer:
-		k = steer.KindConsumer
-	case g.Kind == string(steer.KindDecision):
-		k, arg = steer.KindDecision, g.ID
+	case g.Kind == lineUnit:
+		pred = predOpenedUnit
+	case g.Kind == codeKind && g.Role == roleReuse:
+		pred = predCalledSymbol
+	case g.Kind == codeKind && g.Role == roleConsumer:
+		pred = predEditedOrVerified
+	case g.Kind == lineDecision:
+		pred, arg = predPathsUntouched, g.ID
 	default:
 		return StatedReq{}, false
 	}
 	if arg == "" {
 		return StatedReq{}, false
 	}
-	preds, _ := steer.Compliance(k)
-	return StatedReq{Pred: preds[0], Arg: arg}, true
+	return StatedReq{Pred: pred, Arg: arg}, true
 }
 
 // steerHead is the part of a steer.ndjson line SteerEvent decodes: every key
@@ -461,7 +363,7 @@ type steerHead struct {
 	} `json:"slots"`
 }
 
-// SteerEvent decodes one steer.ndjson line. Only a steer.LineType line is an
+// SteerEvent decodes one steer.ndjson line. Only a steerLine line is an
 // event: a steer_evidence line (steer.EvidenceLineType) carries no after_seq
 // and feeds no frontier field, so ok is false and err nil; its bytes still
 // move the steer cursor.
@@ -470,7 +372,7 @@ func SteerEvent(line []byte) (ev Event, ok bool, err error) {
 	if err := json.Unmarshal(line, &h); err != nil {
 		return Event{}, false, fmt.Errorf("session: steer line: %w", err)
 	}
-	if h.Type != steer.LineType {
+	if h.Type != steerLine {
 		return Event{}, false, nil
 	}
 	if h.AfterSeq == nil || h.ID == "" {
@@ -495,17 +397,17 @@ func SteerEvent(line []byte) (ev Event, ok bool, err error) {
 // I/O, no clock and no graph, so what it writes depends on f and ev alone,
 // and a fold over a prefix then the tail equals a fold over the whole. It
 // writes no element a Frontier copied before it can see: it appends, or
-// rebuilds a list it changes in place (touch, require, openedUnit, verdict),
-// so the copy keeps every field as it was (TestStep_LeavesCopies). Stepping
+// rebuilds a list it changes in place (touch, require, openedUnit, direct,
+// snapshot, conflicts, ruleSeen), so the copy keeps every field as it was (TestStep_LeavesCopies). Stepping
 // both copies is not supported, since they share arrays past their lengths;
 // fork one with ParseFrontier(MarshalFrontier(f)). Catch may continue one
 // frontier twice: it clips every list before its first Step (clipped). Step
 // leaves Through to Fold and Catch, which set it once per run of events.
 func Step(f *Frontier, ev Event) {
-	if ev.PromptID != "" {
+	if ev.Intent || ev.PromptID != "" {
 		intent(f, ev)
 	}
-	if ev.State == string(steer.LineStateDelivered) { // only SteerEvent sets State
+	if ev.State == lineDelivered { // only SteerEvent sets State
 		deliver(f, ev)
 		require(f, ev)
 	}
@@ -519,63 +421,27 @@ func Step(f *Frontier, ev Event) {
 	if ev.WroteOutside {
 		f.TouchedOutside++
 	}
-	if ev.Ledger {
-		ledger(f, ev)
+	if ev.Compacted {
+		f.CompactionEpoch++
 	}
 	if ev.Boundary {
 		f.LastBoundary = ev.Seq
 	}
+	if ev.Continues != "" {
+		f.Continues = ev.Continues
+	}
+	direct(f, ev)
 	if ev.Checkpoint {
 		f.StopsWithoutVerdict = append(f.StopsWithoutVerdict, ev.Seq)
 	}
-	if ev.Verdict {
-		verdict(f, ev)
+	switch {
+	case ev.Verdict:
+		snapshot(f, ev)
+	case ev.Type == store.TypeConflictCheck:
+		conflicts(f, ev)
+	case ev.RuleID != "":
+		ruleSeen(f, ev)
 	}
-}
-
-// verdict copies a ledger line's verdict as the VerdictRef of the checkpoint
-// its checkpoint_seq names, never computing one: the Stop decided it from
-// evidence the fold does not hold. The line binds by that seq, never by
-// adjacency: a record can land between a Stop's two appends. It binds only
-// to a stop checkpoint read before it and still in StopsWithoutVerdict,
-// which the checkpoint then leaves. A line naming none (no checkpoint at
-// that seq, one not yet read, or one already judged) adds no verdict, so of
-// two lines naming one checkpoint the first is kept; its rows apply either
-// way (ledger). A checkpoint with no ledger line gets none: obligations
-// carry over to the next Stop, a verdict belongs to one Stop. The list is
-// cloned before the cut, so a Frontier copied before the Step keeps its own.
-func verdict(f *Frontier, ev Event) {
-	i := slices.Index(f.StopsWithoutVerdict, ev.CheckpointSeq)
-	if i < 0 {
-		return
-	}
-	f.StopsWithoutVerdict = slices.Delete(slices.Clone(f.StopsWithoutVerdict), i, i+1)
-	f.Verdicts = append(f.Verdicts, VerdictRef{Seq: ev.CheckpointSeq, DoneFlagged: ev.DoneFlagged, Unmet: ev.Unmet})
-}
-
-// ledger makes a ledger line's rows the frontier's obligations, as of the
-// line's seq (ObligationsAt), with its two cut counts: the last ledger line
-// is the session's ledger, and the fold copies it, never computing a row:
-// the Stop that wrote it decided each row. A row is keyed by its id alone,
-// one ref per id with the first kept, since canon orders the rows by id.
-// State is copied as the line wrote it, so open, met, unmet and unknown stay
-// four states and unknown never reads unmet, which would claim a failure
-// nobody saw; scope is opaque and not read. A record that is no ledger line
-// never reaches here, so it leaves the obligations as they were.
-func ledger(f *Frontier, ev Event) {
-	obs := make([]ObligationRef, 0, len(ev.Obligations))
-	seen := make(map[string]bool, len(ev.Obligations))
-	for _, o := range ev.Obligations {
-		if seen[o.ID] {
-			continue
-		}
-		seen[o.ID] = true
-		obs = append(obs, o)
-	}
-	f.Obligations = obs
-	f.ObligationsAt = ev.Seq
-	f.ObligationsOmitted = ev.ObligationsOmitted
-	f.UnitRowsCut = ev.UnitRowsCut
 }
 
 // touch adds the file a call wrote to Touched as its graph.FileID, kept
@@ -644,6 +510,9 @@ func require(f *Frontier, ev Event) {
 // empties it. A line with no prompt (a briefing) has no IntentRef and
 // supersedes nothing.
 func supersede(f *Frontier, ev Event, named map[string]bool) {
+	if ev.PromptID == "" { // an intent with no digest is no line's prompt
+		return
+	}
 	i := slices.IndexFunc(f.Intents, func(p IntentRef) bool { return p.Digest == ev.PromptID })
 	if i < 0 {
 		return
@@ -668,7 +537,7 @@ func states(ev Event, pred string) bool {
 // prompt's graph line.
 func lineBrought(pred string) bool {
 	switch pred {
-	case steer.PredOpenedUnit, steer.PredCalledSymbol, steer.PredEditedOrVerified, steer.PredPathsUntouched:
+	case predOpenedUnit, predCalledSymbol, predEditedOrVerified, predPathsUntouched:
 		return true
 	}
 	return false
@@ -687,8 +556,7 @@ func lineBrought(pred string) bool {
 // record holds them: the slot path relative to the hook's working directory
 // when the line was written (relTo, cmd/rashomon/graph.go), and a written
 // path relative to the project (inProject). They agree when the hook ran at
-// the project root, as it did for 4205 of the 4280 fixture declarations that
-// name both; the steer line names no cwd, so a line written from a
+// the project root; the steer line names no cwd, so a line written from a
 // subdirectory is read as if from the root, and a write to the same path
 // there meets its Req (a lookalike the record cannot tell apart). A path that
 // climbs, ".", or a keyed digest (record scope v4) matches no written path,
@@ -697,7 +565,7 @@ func lineBrought(pred string) bool {
 func openedUnit(f *Frontier, ev Event) {
 	cloned := false
 	for i, r := range f.Reqs {
-		if r.Pred != steer.PredOpenedUnit || r.Status != ReqOpen && r.Status != ReqSuperseded || !wroteUnder(ev.Wrote, r.Arg) {
+		if r.Pred != predOpenedUnit || r.Status != ReqOpen && r.Status != ReqSuperseded || !wroteUnder(ev.Wrote, r.Arg) {
 			continue
 		}
 		if !cloned {
@@ -728,16 +596,18 @@ func deliver(f *Frontier, ev Event) {
 	f.Delivered = append(f.Delivered, LineRef{ID: ev.ID, Key: ev.Key, Kind: ev.Kind, Seq: ev.Seq})
 }
 
-// intent keeps each prompt's first steer line, in any state, as an
-// IntentRef. n is the prompt's order of first appearance in the merged
-// order, counted from 1 as the graph's prompt nodes are, so ID is that
-// node's id; Digest is the prompt id, because no line carries a prompt
-// digest; StatedAt is the line's after_seq; Status is open (v1 closes no
-// intent). A prompt that wrote no steer line has no IntentRef and shifts
-// every later n: the record holds no prompt line to count from.
+// intent keeps each prompt's first event, its own record or a steer line in
+// any state, as an IntentRef. n is the prompt's order of first appearance in
+// the merged order, counted from 1 as the graph's prompt nodes are, so ID is
+// that node's id; Digest is the prompt id, because no line carries a prompt
+// digest; StatedAt is the event's seq; Status is open (no rule closes an
+// intent). A prompt with no id (Event.Intent alone) is one of its own, with
+// no Digest: nothing says it is one seen before. In a log with no prompt
+// record, a prompt that wrote no steer line has no IntentRef and shifts every
+// later n.
 func intent(f *Frontier, ev Event) {
 	for _, r := range f.Intents {
-		if r.Digest == ev.PromptID {
+		if ev.PromptID != "" && r.Digest == ev.PromptID {
 			return
 		}
 	}

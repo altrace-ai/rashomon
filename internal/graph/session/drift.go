@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -24,7 +23,10 @@ import (
 // the agent itself went to; a decision to leave paths alone; and a symbol
 // to reuse, which is a file to call.
 //
-// An act is a declaration that names a write. It is inside when one of its
+// An act is a declaration that names a write. RecordEvent gives a declaration
+// no writes since fold_version 2 (an execution's landed list holds them), so
+// over a decoded record every count of acts is 0 until the act moves to the
+// execution. It is inside when one of its
 // paths is a place or lies under one (the root unit, ".", holds the root's
 // own files), and outside when none is, a write outside the project
 // included. A run is the acts in a row that are outside. An inside act ends
@@ -100,7 +102,7 @@ func (w *driftFold) step(ev Event) {
 	}
 	if ev.Key == promptBriefKey {
 		for _, r := range ev.Stated {
-			if (r.Pred == steer.PredOpenedUnit || r.Pred == steer.PredEditedOrVerified) && !slices.Contains(w.places, r.Arg) {
+			if (r.Pred == predOpenedUnit || r.Pred == predEditedOrVerified) && !slices.Contains(w.places, r.Arg) {
 				w.places = append(w.places, r.Arg)
 			}
 		}
