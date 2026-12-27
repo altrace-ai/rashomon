@@ -10,6 +10,7 @@ package lang
 import (
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
@@ -54,6 +55,19 @@ type InProcess interface {
 	ExtractInProcess(root string, files []string, rev graph.Rev) ([]graph.Record, error)
 	SourceProducer() string
 	ToolRan(root string) bool
+}
+
+// InProcessBounded is an InProcess whose reading of the source takes every
+// file of the language in one call and stops reading at a deadline:
+// ExtractInProcessBounded is ExtractInProcess until deadline, and past it the
+// records of the files read by then, with each file not read among the
+// graph.Refusals returned beside them. The zero deadline is none. An index
+// built to a time budget asks it (index.BuildAutoInMemory) in place of
+// handing the files over a part at a time, since what a file names in a file
+// of another part would not be found.
+type InProcessBounded interface {
+	InProcess
+	ExtractInProcessBounded(root string, files []string, rev graph.Rev, deadline time.Time) ([]graph.Record, error)
 }
 
 // Versioned is a Resolver that states the producer of the records it

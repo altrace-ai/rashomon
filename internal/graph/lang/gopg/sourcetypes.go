@@ -1,39 +1,36 @@
 package gopg
 
-import (
-	"go/ast"
-	"slices"
-)
+import "slices"
 
 // maxTypeSteps bounds how far one type or one value is followed, so a
 // chain a file could spell without end, or a type declared by itself, is a
 // type not known. Past it the source says less, never wrong.
 const maxTypeSteps = 32
 
-// texpr is a type as the source spells it, the file it is spelled in, whose
-// imports give its names their meaning, and the names that are no package's
-// there: type parameters, and what the function around it declares. The
-// zero is a type not known.
+// texpr is a type as the source spells it, lowered (typeNode), the file it
+// is spelled in, whose imports give its names their meaning, and the names
+// that are no package's there: type parameters, and what the function around
+// it declares. The zero is a type not known.
 type texpr struct {
-	e      ast.Expr
+	e      typeNode
 	in     *srcFile
 	params []string
 }
 
 // part is e, a part of t's spelling, as a type.
-func (t texpr) part(e ast.Expr) texpr { return texpr{e: e, in: t.in, params: t.params} }
+func (t texpr) part(e typeNode) texpr { return texpr{e: e, in: t.in, params: t.params} }
 
 // decl is the type of the repository t's name declares, nil for a type
 // with no name, a type parameter and a type of another project.
 func (t texpr) decl() *srcType {
 	switch x := t.e.(type) {
-	case *ast.Ident:
+	case *identExpr:
 		if !slices.Contains(t.params, x.Name) {
 			return t.in.pkg.types[x.Name]
 		}
-	case *ast.SelectorExpr:
-		if id, ok := x.X.(*ast.Ident); ok && t.in.imports[id.Name] != nil && !slices.Contains(t.params, id.Name) {
-			return t.in.imports[id.Name].types[x.Sel.Name]
+	case *selectorExpr:
+		if id, ok := x.X.(*identExpr); ok && t.in.imports[id.Name] != nil && !slices.Contains(t.params, id.Name) {
+			return t.in.imports[id.Name].types[x.Sel]
 		}
 	}
 	return nil
@@ -43,13 +40,13 @@ func (t texpr) decl() *srcType {
 func (t texpr) bare() texpr {
 	for {
 		switch x := t.e.(type) {
-		case *ast.StarExpr:
+		case *starExpr:
 			t.e = x.X
-		case *ast.ParenExpr:
+		case *parenExpr:
 			t.e = x.X
-		case *ast.IndexExpr:
+		case *indexExpr:
 			t.e = x.X
-		case *ast.IndexListExpr:
+		case *indexListExpr:
 			t.e = x.X
 		default:
 			return t
@@ -89,31 +86,31 @@ func (t texpr) under() texpr {
 // value is what an index of t gives too. An iterator gives what it yields.
 func (t texpr) ranged() (k, v texpr) {
 	switch x := t.e.(type) {
-	case *ast.IndexExpr:
+	case *indexExpr:
 		if stdName(x.X, "iter", "Seq") {
 			return t.part(x.Index), texpr{}
 		}
-	case *ast.IndexListExpr:
+	case *indexListExpr:
 		if stdName(x.X, "iter", "Seq2") && len(x.Indices) == 2 {
 			return t.part(x.Indices[0]), t.part(x.Indices[1])
 		}
 	}
 	switch u := t.under(); x := u.e.(type) {
-	case *ast.FuncType:
+	case *funcType:
 		if takes := u.fields(x.Params); len(takes) == 1 {
 			yield := takes[0].under()
-			if f, ok := yield.e.(*ast.FuncType); ok {
+			if f, ok := yield.e.(*funcType); ok {
 				gives := append(yield.fields(f.Params), texpr{}, texpr{})
 				return gives[0], gives[1]
 			}
 		}
-	case *ast.ArrayType:
+	case *arrayType:
 		return texpr{}, u.part(x.Elt)
-	case *ast.Ellipsis:
+	case *ellipsis:
 		return texpr{}, u.part(x.Elt)
-	case *ast.MapType:
+	case *mapType:
 		return u.part(x.Key), u.part(x.Value)
-	case *ast.ChanType:
+	case *chanType:
 		return u.part(x.Value), u.part(x.Value)
 	}
 	return texpr{}, texpr{}
@@ -121,12 +118,12 @@ func (t texpr) ranged() (k, v texpr) {
 
 // stdName reports whether e names name of the standard library's package
 // pkg, under its own name.
-func stdName(e ast.Expr, pkg, name string) bool {
-	x, ok := e.(*ast.SelectorExpr)
-	if !ok || x.Sel.Name != name {
+func stdName(e typeNode, pkg, name string) bool {
+	x, ok := e.(*selectorExpr)
+	if !ok || x.Sel != name {
 		return false
 	}
-	id, ok := x.X.(*ast.Ident)
+	id, ok := x.X.(*identExpr)
 	return ok && id.Name == pkg
 }
 
@@ -134,11 +131,11 @@ func stdName(e ast.Expr, pkg, name string) bool {
 // made of embeds.
 func (t texpr) embeds() []*srcType {
 	u := t.under()
-	var list *ast.FieldList
+	var list *fieldList
 	switch x := u.e.(type) {
-	case *ast.StructType:
+	case *structType:
 		list = x.Fields
-	case *ast.InterfaceType:
+	case *interfaceType:
 		list = x.Methods
 	default:
 		return nil
@@ -157,11 +154,11 @@ func (t texpr) embeds() []*srcType {
 // plain reports whether e is a type with no field and no method: one with
 // no name that is neither a struct nor an interface, or a number, a string
 // or a truth value.
-func plain(e ast.Expr) bool {
+func plain(e typeNode) bool {
 	switch x := e.(type) {
-	case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType:
+	case *arrayType, *mapType, *chanType, *funcType:
 		return true
-	case *ast.Ident:
+	case *identExpr:
 		switch x.Name {
 		case "bool", "string", "byte", "rune", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
 			"float32", "float64", "complex64", "complex128":
@@ -174,7 +171,7 @@ func plain(e ast.Expr) bool {
 // results is the type of each result of a function of type t.
 func (t texpr) results() []texpr {
 	u := t.under()
-	f, ok := u.e.(*ast.FuncType)
+	f, ok := u.e.(*funcType)
 	if !ok || f.Results == nil {
 		return nil
 	}
@@ -183,7 +180,10 @@ func (t texpr) results() []texpr {
 
 // fields is the type of each name of a field list, one for a field with
 // none.
-func (t texpr) fields(l *ast.FieldList) []texpr {
+func (t texpr) fields(l *fieldList) []texpr {
+	if l == nil {
+		return nil
+	}
 	var out []texpr
 	for _, f := range l.List {
 		for range max(len(f.Names), 1) {
@@ -217,12 +217,12 @@ func member(t texpr, name string) (*srcFunc, texpr) {
 					continue
 				}
 			}
-			var list *ast.FieldList
+			var list *fieldList
 			u := t.under()
 			switch x := u.e.(type) {
-			case *ast.StructType:
+			case *structType:
 				list = x.Fields
-			case *ast.InterfaceType:
+			case *interfaceType:
 				list = x.Methods
 			default:
 				apart = apart || !plain(u.e)
@@ -236,11 +236,11 @@ func member(t texpr, name string) (*srcFunc, texpr) {
 					}
 				}
 				for _, n := range f.Names {
-					if n.Name != name {
+					if n != name {
 						continue
 					}
 					field, hits = u.part(f.Type), hits+1
-					if _, ok := u.e.(*ast.InterfaceType); ok && d != nil && d.spec.Type == u.e {
+					if _, ok := u.e.(*interfaceType); ok && d != nil && d.spec.Type == u.e {
 						fn = &srcFunc{kind: "method", qual: d.name + "." + name, pkg: d.pkg, typ: field, abstract: true}
 					}
 				}
@@ -259,9 +259,12 @@ func member(t texpr, name string) (*srcFunc, texpr) {
 
 // recvOrSel is the name an embedded type gives its field: Store of
 // *b.Store.
-func recvOrSel(e ast.Expr) string {
-	if x, ok := (texpr{e: e}).bare().e.(*ast.SelectorExpr); ok {
-		return x.Sel.Name
+func recvOrSel(e typeNode) string {
+	switch x := (texpr{e: e}).bare().e.(type) {
+	case *selectorExpr:
+		return x.Sel
+	case *identExpr:
+		return x.Name
 	}
-	return recvName(e)
+	return ""
 }

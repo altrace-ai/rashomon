@@ -8,6 +8,51 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
+// fieldList is a field list lowered, as go/ast's FieldList has it: the
+// parameters or the results of a function, the fields of a struct, the
+// methods and embedded types of an interface.
+type fieldList struct{ List []typeField }
+
+// typeField is one field: its names, none for an embedded type or a
+// parameter with no name, and its type.
+type typeField struct {
+	Names []string
+	Type  typeNode
+}
+
+// fields is fl lowered, nil for none.
+func (l *lowering) fields(fl *ast.FieldList) *fieldList {
+	if fl == nil {
+		return nil
+	}
+	out := &fieldList{List: make([]typeField, len(fl.List))}
+	for i, f := range fl.List {
+		out.List[i] = typeField{Names: identNames(f.Names), Type: l.expr(f.Type)}
+	}
+	return out
+}
+
+// NumFields is how many values the list holds: one for each name, and one
+// for a field with none.
+func (l *fieldList) NumFields() int {
+	n := 0
+	if l != nil {
+		for _, f := range l.List {
+			n += max(len(f.Names), 1)
+		}
+	}
+	return n
+}
+
+// spelled is spelled of each field's type.
+func (l *fieldList) spelled(visit func(name string)) {
+	if l != nil {
+		for _, f := range l.List {
+			spelled(f.Type, visit)
+		}
+	}
+}
+
 // standsFor is a type of the repository and an interface of it the type may
 // stand behind.
 type standsFor struct{ typ, iface *srcType }
@@ -38,7 +83,7 @@ func (s *source) matchInterfaces() (found []standsFor, behind map[graph.ID][]*sr
 			if d.spec.Assign.IsValid() || len(d.params) > 0 {
 				continue
 			}
-			if _, ok := d.made().under().e.(*ast.InterfaceType); ok {
+			if _, ok := d.made().under().e.(*interfaceType); ok {
 				ifaces = append(ifaces, d)
 				continue
 			}
@@ -170,9 +215,11 @@ func (ms *methodSets) of(d *srcType) map[string]bool {
 			for m := range d.pkg.methods[d.name] {
 				out[m] = true
 			}
-			if x, ok := d.made().under().e.(*ast.InterfaceType); ok {
-				for _, m := range fieldNames(x.Methods) {
-					out[m] = true
+			if x, ok := d.made().under().e.(*interfaceType); ok {
+				for _, f := range x.Methods.List {
+					for _, m := range f.Names {
+						out[m] = true
+					}
 				}
 			}
 			for _, e := range d.made().embeds() {
@@ -221,7 +268,7 @@ func (w *srcRecords) reach(id graph.ID, fns []*srcFunc) {
 type askedFor struct {
 	name string
 	id   graph.ID
-	typ  *ast.FuncType
+	typ  *funcType
 	pkg  *srcPkg
 	of   *srcType
 }
@@ -243,7 +290,7 @@ const (
 // nil where none does, and the interface it is made of.
 type askKey struct {
 	d *srcType
-	x *ast.InterfaceType
+	x *interfaceType
 }
 
 // listed is what one interface asks for, ok false where the source does
@@ -271,7 +318,7 @@ type asking struct {
 // at maxTypeSteps, which read from nearer by may be listed whole.
 func (a *asking) asked(t texpr, depth int) ([]askedFor, bool) {
 	d, u := t.named(), t.under()
-	x, ok := u.e.(*ast.InterfaceType)
+	x, ok := u.e.(*interfaceType)
 	if !ok {
 		return nil, false
 	}
@@ -302,7 +349,7 @@ func (a *asking) asked(t texpr, depth int) ([]askedFor, bool) {
 
 // list is asked for the interface x that u spells and d declares, read
 // where it is written.
-func (a *asking) list(d *srcType, u texpr, x *ast.InterfaceType, depth int) ([]askedFor, bool) {
+func (a *asking) list(d *srcType, u texpr, x *interfaceType, depth int) ([]askedFor, bool) {
 	var out []askedFor
 	for _, f := range x.Methods.List {
 		if len(f.Names) == 0 {
@@ -315,10 +362,10 @@ func (a *asking) list(d *srcType, u texpr, x *ast.InterfaceType, depth int) ([]a
 			}
 		}
 		for _, n := range f.Names {
-			typ, _ := f.Type.(*ast.FuncType)
-			m := askedFor{name: n.Name, typ: typ, pkg: u.in.pkg, of: d}
+			typ, _ := f.Type.(*funcType)
+			m := askedFor{name: n, typ: typ, pkg: u.in.pkg, of: d}
 			if d != nil {
-				m.id = graph.SymID(Lang, d.pkg.dir, "method", d.name+"."+n.Name)
+				m.id = graph.SymID(Lang, d.pkg.dir, "method", d.name+"."+n)
 			}
 			out = append(out, m)
 		}
@@ -336,7 +383,7 @@ func (d *srcType) answers(asks []askedFor) []*srcFunc {
 		if fn == nil || (fn.pkg != m.pkg && !ast.IsExported(m.name)) {
 			return nil
 		}
-		has, ok := fn.typ.e.(*ast.FuncType)
+		has, ok := fn.typ.e.(*funcType)
 		if !ok || m.typ == nil || has.Params.NumFields() != m.typ.Params.NumFields() || has.Results.NumFields() != m.typ.Results.NumFields() {
 			return nil
 		}

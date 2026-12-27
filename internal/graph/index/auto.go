@@ -110,27 +110,8 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, maxWalk
 	wrote := map[string]string{}
 	var refused []graph.Refusal
 	for i, p := range ps {
-		files := w.files[i]
-		for start := 0; start < len(files); start += autoExtractChunk {
-			if time.Now().After(deadline) {
-				for _, skipped := range files[start:] {
-					refused = append(refused, graph.Refusal{Path: skipped, Reason: "auto-index time budget reached"})
-				}
-				break
-			}
-			end := min(start+autoExtractChunk, len(files))
-			recs, err := m.extract(p.res, root, files[start:end], rev)
-			var rf graph.Refusals
-			switch {
-			case errors.As(err, &rf):
-				refused = append(refused, rf...)
-			case err != nil:
-				return Result{}, err
-			}
-			if v, ok := producerOf(p.res, recs); ok && wrote[p.res.Lang()] == "" {
-				wrote[p.res.Lang()] = v
-			}
-			apply(s, recs)
+		if err := m.extractAuto(s, p.res, root, w.files[i], rev, deadline, wrote, &refused); err != nil {
+			return Result{}, err
 		}
 	}
 	apply(s, declared(c, rev))
@@ -151,6 +132,49 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, maxWalk
 		Refused: len(refused), RefusedFiles: slices.Clone(refused[:min(len(refused), graph.MaxRefusedNamed)]),
 		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)])}
 	return Result{Store: s, Header: h, Files: w.total, Refused: refused, Left: w.left, Skipped: w.skipped}, nil
+}
+
+// extractAuto reads files, the files one resolver claims, into s until
+// deadline, and names in wrote the producer of what it read. A resolver that
+// reads its source to a deadline (lang.InProcessBounded) is handed every
+// file and the deadline in one call: what a file names in another package
+// is found only where both are read together, so its files are never cut
+// into parts. Any other is handed autoExtractChunk files at a time, the
+// deadline looked at before each part. A file the resolver refused, or one
+// the deadline came before, is added to refused, and what was read beside it
+// is kept; any other error is returned. m reads the source where no tool has
+// run (buildAutoRepo), which is what the bounded call does too.
+func (m reading) extractAuto(s *graph.Store, res lang.Resolver, root string, files []string, rev graph.Rev,
+	deadline time.Time, wrote map[string]string, refused *[]graph.Refusal) error {
+	keep := func(recs []graph.Record, err error) error {
+		var rf graph.Refusals
+		switch {
+		case errors.As(err, &rf):
+			*refused = append(*refused, rf...)
+		case err != nil:
+			return err
+		}
+		if v, ok := producerOf(res, recs); ok && wrote[res.Lang()] == "" {
+			wrote[res.Lang()] = v
+		}
+		apply(s, recs)
+		return nil
+	}
+	if bounded, ok := res.(lang.InProcessBounded); ok {
+		return keep(bounded.ExtractInProcessBounded(root, files, rev, deadline))
+	}
+	for start := 0; start < len(files); start += autoExtractChunk {
+		if time.Now().After(deadline) {
+			for _, skipped := range files[start:] {
+				*refused = append(*refused, graph.Refusal{Path: skipped, Reason: "auto-index time budget reached"})
+			}
+			break
+		}
+		if err := keep(m.extract(res, root, files[start:min(start+autoExtractChunk, len(files))], rev)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxClaimed int, deadline time.Time) (walked, error) {

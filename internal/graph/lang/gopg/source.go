@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/platform"
@@ -44,6 +45,9 @@ const srcCallConf = 0.9
 // language bound it.
 const maxSourceBytes = 1 << 20
 
+// budgetReached is why a file the deadline came before was not read.
+const budgetReached = "auto-index time budget reached"
+
 // ExtractInProcess is Extract where root holds a pgraph sync, and where it
 // holds none the records of files' own source (lang.InProcess): the same
 // packages, files, declarations and imports under the same ids, the types a
@@ -53,21 +57,36 @@ const maxSourceBytes = 1 << 20
 // constraint applied. A sync that is there and does not read is its error. A file that does not read or parse is among
 // the graph.Refusals returned beside the rest.
 func (r Resolver) ExtractInProcess(root string, files []string, rev graph.Rev) ([]graph.Record, error) {
+	return r.ExtractInProcessBounded(root, files, rev, time.Time{})
+}
+
+// ExtractInProcessBounded is ExtractInProcess that reads no file of the
+// source past deadline, the zero one being none (lang.InProcessBounded):
+// each file the deadline came before is among the graph.Refusals, and the
+// records are those of the files read by then, with every call, import and
+// interface among them the source of those files names. All of files are
+// read as one source, so what one file names in a package of another is
+// found wherever both were read.
+func (r Resolver) ExtractInProcessBounded(root string, files []string, rev graph.Rev, deadline time.Time) ([]graph.Record, error) {
 	recs, err := r.Extract(root, files, rev)
 	if !errors.Is(err, platform.ErrNotSynced) {
 		return recs, err
 	}
-	return readSource(root, files, rev)
+	return readSourceBounded(root, files, rev, deadline)
 }
 
-// srcFile is one file read: its syntax, its package, and the packages of
-// the repository its imports name, by the name the file calls each.
+// srcFile is one file read: its package, the imports it spells until link
+// reads them, the packages of the repository those name, by the name the
+// file calls each, the symbols it declares in the order it declares them,
+// and the contracts its functions hold. Nothing of its syntax is kept.
 type srcFile struct {
 	rel, digest string
-	syntax      *ast.File
 	pkg         *srcPkg
+	specs       []srcImport
 	imports     map[string]*srcPkg
 	dirs        []string // the directory of each package it imports, once each
+	decls       []srcDecl
+	contracts   []graph.Record
 }
 
 // srcPkg is one package: the files of one directory that state one name,
@@ -96,7 +115,7 @@ type srcType struct {
 	name   string
 	pkg    *srcPkg
 	in     *srcFile
-	spec   *ast.TypeSpec
+	spec   *typeSpec
 	params []string
 }
 
@@ -106,7 +125,7 @@ func (d *srcType) id() graph.ID { return graph.SymID(Lang, d.pkg.dir, "type", d.
 // the i-th name of its declaration, and its type once asked for.
 type srcVar struct {
 	in    *srcFile
-	spec  *ast.ValueSpec
+	spec  *valueSpec
 	i     int
 	asked bool
 	typ   texpr
@@ -116,41 +135,29 @@ type srcVar struct {
 type goModule struct{ path, dir string }
 
 // source is every package read, and the modules they lie in. rt is the root
-// its files and their go.mod files are read through.
+// its files and their go.mod files are read through. It holds no syntax and
+// no positions: Pass 1 (parse) lowers each file as it is parsed and lets its
+// syntax go, and Pass 2 (records) reads what was lowered of all of them.
 type source struct {
 	rt    *os.Root
 	rev   graph.Rev
-	fset  *token.FileSet
 	pkgs  map[string][]*srcPkg // by directory
 	mods  map[string]goModule  // the module a directory lies in, by directory
 	named []goModule           // the modules one directory alone holds, the longest path first
 	isDir func(dir string) bool
 }
 
-func readSource(root string, files []string, rev graph.Rev) ([]graph.Record, error) {
+// readSourceBounded is the records of files' source in two passes: each file
+// parsed and lowered on its own until deadline, then every name followed
+// through all that was read.
+func readSourceBounded(root string, files []string, rev graph.Rev, deadline time.Time) ([]graph.Record, error) {
 	rt, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
 	defer rt.Close() //nolint:errcheck // the root holds only a directory handle
-	s := &source{rt: rt, rev: rev, fset: token.NewFileSet(), pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: DirUnder(root)}
-	var refused graph.Refusals
-	for _, rel := range files {
-		if strings.HasSuffix(rel, "_test.go") || skippedByGo(path.Dir(rel)) || vendored(path.Dir(rel)) {
-			continue
-		}
-		b, err := rootio.ReadRegular(rt, filepath.FromSlash(rel), maxSourceBytes)
-		if err != nil {
-			refused = append(refused, unread(rel, err))
-			continue
-		}
-		f, err := parser.ParseFile(s.fset, rel, b, parser.SkipObjectResolution|parser.ParseComments)
-		if err != nil {
-			refused = append(refused, unread(rel, err))
-			continue
-		}
-		s.add(&srcFile{rel: rel, digest: graph.ContentDigest(b), syntax: f})
-	}
+	s := &source{rt: rt, rev: rev, pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: DirUnder(root)}
+	refused := s.parse(files, deadline)
 	s.nameModules()
 	for _, p := range s.sorted() {
 		for _, f := range p.files {
@@ -162,6 +169,39 @@ func readSource(root string, files []string, rev graph.Rev) ([]graph.Record, err
 	} else {
 		return recs, refused
 	}
+}
+
+// parse is Pass 1: each of files read, parsed with positions of its own and
+// lowered (addParsed), its bytes, its syntax and its positions let go before
+// the next is read. A file that does not read or parse is refused, and so is
+// every file from the first the deadline came before, read or not: the zero
+// deadline is none.
+func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
+	var refused graph.Refusals
+	for i, rel := range files {
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			for _, skipped := range files[i:] {
+				refused = append(refused, graph.Refusal{Path: skipped, Reason: budgetReached})
+			}
+			break
+		}
+		if strings.HasSuffix(rel, "_test.go") || skippedByGo(path.Dir(rel)) || vendored(path.Dir(rel)) {
+			continue
+		}
+		b, err := rootio.ReadRegular(s.rt, filepath.FromSlash(rel), maxSourceBytes)
+		if err != nil {
+			refused = append(refused, unread(rel, err))
+			continue
+		}
+		fset := token.NewFileSet()
+		syntax, err := parser.ParseFile(fset, rel, b, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			refused = append(refused, unread(rel, err))
+			continue
+		}
+		s.addParsed(fset, syntax, rel, graph.ContentDigest(b))
+	}
+	return refused
 }
 
 // vendored reports whether dir, a slash path, is in a vendor directory,
@@ -182,9 +222,27 @@ func unread(rel string, err error) graph.Refusal {
 	return graph.Refusal{Path: rel, Reason: err.Error()}
 }
 
-// add puts f in the package its directory and its package clause name.
-func (s *source) add(f *srcFile) {
-	dir, name := path.Dir(f.rel), f.syntax.Name.Name
+// addParsed is Pass 1 of one file: the file rel, parsed as syntax with its
+// positions in fset, is put in the package its directory and its package
+// clause name, what it declares is entered in that package's tables, and of
+// the syntax only what Pass 2 reads is kept, lowered: the imports, each
+// symbol with its line and its doc, the types, the steps of each body, and
+// the contracts. Nothing the file is reached by holds syntax or fset after.
+func (s *source) addParsed(fset *token.FileSet, syntax *ast.File, rel, digest string) *srcFile {
+	f := &srcFile{rel: rel, digest: digest}
+	f.contracts = pass1{source: s, fset: fset}.contracts(parsed{srcFile: f, syntax: syntax})
+	for _, spec := range syntax.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		imp := srcImport{Path: p}
+		if spec.Name != nil {
+			imp.Name = &identExpr{Name: spec.Name.Name}
+		}
+		f.specs = append(f.specs, imp)
+	}
+	dir, name := path.Dir(rel), syntax.Name.Name
 	i := slices.IndexFunc(s.pkgs[dir], func(p *srcPkg) bool { return p.name == name })
 	if i < 0 {
 		i = len(s.pkgs[dir])
@@ -195,14 +253,45 @@ func (s *source) add(f *srcFile) {
 	}
 	f.pkg = s.pkgs[dir][i]
 	f.pkg.files = append(f.pkg.files, f)
-	for _, d := range f.syntax.Decls {
+	l := &lowering{fset: fset, calls: map[*ast.CallExpr]*callExpr{}}
+	for _, d := range syntax.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
-			f.declareFunc(d)
+			f.declareFunc(l, d)
 		case *ast.GenDecl:
-			f.declareGen(d)
+			f.declareGen(l, d)
 		}
 	}
+	f.decls = slices.Clone(f.decls)
+	return f
+}
+
+// pass1 is the source with the positions of the one file Pass 1 is on, and
+// parsed that file with its syntax. Both are made in addParsed and let go
+// when it returns: nothing the source keeps holds either.
+type pass1 struct {
+	*source
+	fset *token.FileSet
+}
+
+type parsed struct {
+	*srcFile
+	syntax *ast.File
+}
+
+// contracts is the contracts f's functions hold (contractRecs). They are read
+// from syntax, so here in Pass 1, and records writes them in Pass 2. A file
+// that declares no function holds none and is not walked for them. The line
+// that reads them is the one the sweep's VD-1 mutant of the source takes out.
+func (s pass1) contracts(f parsed) []graph.Record {
+	var out []graph.Record
+	for _, d := range f.syntax.Decls {
+		if _, ok := d.(*ast.FuncDecl); ok {
+			out = append(out, contractRecs(s.fset, f.syntax, f.rel, s.rev)...)
+			break
+		}
+	}
+	return out
 }
 
 // module is the module dir lies in, the nearest go.mod's that names one at
@@ -274,15 +363,12 @@ func (s *source) importedDir(dir, p string) (string, bool) {
 	return "", false
 }
 
-// link fills in what the imports of f end at.
+// link fills in what the imports of f end at, and lets go of them as they
+// were spelled: it reads a file once.
 func (s *source) link(f *srcFile) {
 	f.imports = map[string]*srcPkg{}
-	for _, spec := range f.syntax.Imports {
-		p, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			continue
-		}
-		dir, ok := s.importedDir(f.pkg.dir, p)
+	for _, spec := range f.specs {
+		dir, ok := s.importedDir(f.pkg.dir, spec.Path)
 		if !ok || dir == f.pkg.dir {
 			continue
 		}
@@ -298,6 +384,7 @@ func (s *source) link(f *srcFile) {
 			f.imports[q.name] = q
 		}
 	}
+	f.specs = nil
 }
 
 // importable is the package of one directory an import of it names: the
@@ -321,44 +408,80 @@ func (s *source) sorted() []*srcPkg {
 	return out
 }
 
-// declareFunc enters a function or a method in its package's tables. An
-// init function has no name a call can use and is not entered.
-func (f *srcFile) declareFunc(d *ast.FuncDecl) {
-	fn := &srcFunc{kind: "func", qual: d.Name.Name, pkg: f.pkg, typ: texpr{e: d.Type, in: f, params: fieldNames(d.Type.TypeParams)}}
+// symbol adds to the symbols f declares the one name names, at the line of
+// name, and gives it to be filled in.
+func (f *srcFile) symbol(l *lowering, kind, qual string, name *ast.Ident, doc string) *srcDecl {
+	f.decls = append(f.decls, srcDecl{kind: kind, qual: qual, line: l.fset.Position(name.Pos()).Line, doc: synopsis(doc)})
+	return &f.decls[len(f.decls)-1]
+}
+
+// declareFunc enters a function or a method in its package's tables, and
+// among its file's symbols with its body lowered. An init function has no
+// name a call can use and is entered in neither, nor is a function with no
+// name or a method of no named type a symbol.
+func (f *srcFile) declareFunc(l *lowering, d *ast.FuncDecl) {
+	body := &srcBody{tparams: fieldNames(d.Type.TypeParams), Type: l.funcType(d.Type)}
+	fn := &srcFunc{kind: "func", qual: d.Name.Name, pkg: f.pkg, typ: texpr{e: body.Type, in: f, params: body.tparams}}
+	kind, qual := "func", d.Name.Name
 	if d.Recv == nil || len(d.Recv.List) == 0 {
 		if d.Name.Name != "init" && f.pkg.funcs[fn.qual] == nil {
 			f.pkg.funcs[fn.qual] = fn
 		}
+	} else {
+		of := recvName(d.Recv.List[0].Type)
+		if f.pkg.methods[of] == nil {
+			f.pkg.methods[of] = map[string]*srcFunc{}
+		}
+		kind, qual = "method", of+"."+qual
+		body.Recv, body.rparams = l.fields(d.Recv), recvParams(d.Recv.List[0].Type)
+		fn.kind, fn.qual, fn.typ.params = kind, qual, body.rparams
+		if f.pkg.methods[of][d.Name.Name] == nil {
+			f.pkg.methods[of][d.Name.Name] = fn
+		}
+		if of == "" {
+			return
+		}
+	}
+	if d.Name.Name == "_" || qual == "init" {
 		return
 	}
-	of := recvName(d.Recv.List[0].Type)
-	if f.pkg.methods[of] == nil {
-		f.pkg.methods[of] = map[string]*srcFunc{}
-	}
-	fn.kind, fn.qual, fn.typ.params = "method", of+"."+d.Name.Name, recvParams(d.Recv.List[0].Type)
-	if f.pkg.methods[of][d.Name.Name] == nil {
-		f.pkg.methods[of][d.Name.Name] = fn
+	sym := f.symbol(l, kind, qual, d.Name, declDoc(d.Doc, nil, 1))
+	if d.Body != nil {
+		body.ops = l.body(d.Body)
+		sym.fn = body
 	}
 }
 
-// declareGen enters the types, variables and constants of one declaration.
-// A constant that states neither a type nor a value has those of the one
-// before it.
-func (f *srcFile) declareGen(d *ast.GenDecl) {
-	var said *ast.ValueSpec
+// declareGen enters the types, variables and constants of one declaration
+// in its package's tables and among its file's symbols. A constant that
+// states neither a type nor a value has those of the one before it.
+func (f *srcFile) declareGen(l *lowering, d *ast.GenDecl) {
+	var said *valueSpec
 	for _, spec := range d.Specs {
 		switch spec := spec.(type) {
 		case *ast.TypeSpec:
+			made := &typeSpec{Name: &identExpr{Name: spec.Name.Name}, TypeParams: fieldNames(spec.TypeParams), Assign: spec.Assign, Type: l.expr(spec.Type)}
 			if f.pkg.types[spec.Name.Name] == nil {
-				f.pkg.types[spec.Name.Name] = &srcType{name: spec.Name.Name, pkg: f.pkg, in: f, spec: spec, params: fieldNames(spec.TypeParams)}
+				f.pkg.types[spec.Name.Name] = &srcType{name: spec.Name.Name, pkg: f.pkg, in: f, spec: made, params: made.TypeParams}
 			}
+			if spec.Name.Name == "_" {
+				continue
+			}
+			sym := f.symbol(l, "type", spec.Name.Name, spec.Name, declDoc(spec.Doc, d.Doc, len(d.Specs)))
+			if _, ptr := spec.Type.(*ast.StarExpr); ptr || spec.Assign.IsValid() {
+				continue // a pointer embeds nothing, and an alias is another's name
+			}
+			sym.made = made
 		case *ast.ValueSpec:
 			if said == nil || spec.Type != nil || len(spec.Values) > 0 {
-				said = spec
+				said = l.valueSpec(spec)
 			}
 			for i, n := range spec.Names {
 				if f.pkg.vars[n.Name] == nil {
 					f.pkg.vars[n.Name] = &srcVar{in: f, spec: said, i: i}
+				}
+				if n.Name != "_" {
+					f.symbol(l, strings.ToLower(d.Tok.String()), n.Name, n, declDoc(spec.Doc, d.Doc, len(d.Specs)))
 				}
 			}
 		}
@@ -433,8 +556,9 @@ func (w *srcRecords) put(e graph.Edge) {
 	}
 }
 
-// records is every record of the source: the packages with their files and
-// what each declares, then the edges by key, then the contracts by file.
+// records is Pass 2, every record of the source: the packages with their
+// files and what each declares, then the edges by key, then the contracts by
+// file.
 func (s *source) records() []graph.Record {
 	w := &srcRecords{rev: s.rev, seen: map[string]bool{}}
 	found, behind := s.matchInterfaces()
@@ -458,7 +582,7 @@ func (s *source) records() []graph.Record {
 	out := append(w.nodes, w.edges...)
 	for _, p := range s.sorted() {
 		for _, f := range p.files {
-			out = append(out, contractRecs(s.fset, f.syntax, f.rel, s.rev)...)
+			out = append(out, f.contracts...)
 		}
 	}
 	return out
@@ -467,64 +591,33 @@ func (s *source) records() []graph.Record {
 // symbols writes what f declares, and of each the calls it makes, those it
 // may make by behind, the methods it has and the types it embeds.
 func (s *source) symbols(w *srcRecords, f *srcFile, behind map[graph.ID][]*srcFunc) {
-	declare := func(kind, qual string, name *ast.Ident, doc string) graph.ID {
-		id := graph.SymID(Lang, f.pkg.dir, kind, qual)
-		attrs := map[string]string{"name": name.Name, "symkind": kind, "pkg": f.pkg.path, "line": strconv.Itoa(s.fset.Position(name.Pos()).Line)}
-		if d := synopsis(doc); d != "" {
-			attrs["doc"] = d
+	for i := range f.decls {
+		d := &f.decls[i]
+		id := graph.SymID(Lang, f.pkg.dir, d.kind, d.qual)
+		attrs := map[string]string{"name": nameOf(d.qual), "symkind": d.kind, "pkg": f.pkg.path, "line": strconv.Itoa(d.line)}
+		if d.doc != "" {
+			attrs["doc"] = d.doc
 		}
 		w.node(id, "sym", attrs)
 		w.edge(graph.FileID(f.rel), graph.Declares, id, 1.0)
-		return id
-	}
-	for _, d := range f.syntax.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			kind, qual := "func", d.Name.Name
-			if d.Recv != nil && len(d.Recv.List) > 0 {
-				of := recvName(d.Recv.List[0].Type)
-				kind, qual = "method", of+"."+qual
-				if of == "" {
-					continue
-				}
+		if d.made != nil {
+			for _, to := range (texpr{e: d.made.Type, in: f, params: d.made.TypeParams}).embeds() {
+				w.edge(id, graph.References, to.id(), 1.0)
 			}
-			if d.Name.Name == "_" || qual == "init" {
-				continue
+		}
+		if d.kind != "func" && d.kind != "method" {
+			continue
+		}
+		if of, _, ok := strings.Cut(d.qual, "."); ok && f.pkg.types[of] != nil {
+			w.edge(graph.SymID(Lang, f.pkg.dir, "type", of), graph.Declares, id, 1.0)
+		}
+		for _, to := range s.calls(f, d.fn) {
+			if to.abstract {
+				w.node(to.id(), "sym", map[string]string{"name": nameOf(to.qual), "symkind": to.kind, "pkg": to.pkg.path})
+				w.edge(graph.UnitID(Lang, to.pkg.dir), graph.Declares, to.id(), 1.0)
 			}
-			id := declare(kind, qual, d.Name, declDoc(d.Doc, nil, 1))
-			if of, _, ok := strings.Cut(qual, "."); ok && f.pkg.types[of] != nil {
-				w.edge(graph.SymID(Lang, f.pkg.dir, "type", of), graph.Declares, id, 1.0)
-			}
-			for _, to := range s.calls(f, d) {
-				if to.abstract {
-					w.node(to.id(), "sym", map[string]string{"name": nameOf(to.qual), "symkind": to.kind, "pkg": to.pkg.path})
-					w.edge(graph.UnitID(Lang, to.pkg.dir), graph.Declares, to.id(), 1.0)
-				}
-				w.edge(id, graph.Calls, to.id(), srcCallConf)
-				w.reach(id, behind[to.id()])
-			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch spec := spec.(type) {
-				case *ast.TypeSpec:
-					if spec.Name.Name == "_" {
-						continue
-					}
-					id := declare("type", spec.Name.Name, spec.Name, declDoc(spec.Doc, d.Doc, len(d.Specs)))
-					if _, ptr := spec.Type.(*ast.StarExpr); ptr || spec.Assign.IsValid() {
-						continue // a pointer embeds nothing, and an alias is another's name
-					}
-					for _, to := range (texpr{e: spec.Type, in: f, params: fieldNames(spec.TypeParams)}).embeds() {
-						w.edge(id, graph.References, to.id(), 1.0)
-					}
-				case *ast.ValueSpec:
-					for _, n := range spec.Names {
-						if n.Name != "_" {
-							declare(strings.ToLower(d.Tok.String()), n.Name, n, declDoc(spec.Doc, d.Doc, len(d.Specs)))
-						}
-					}
-				}
-			}
+			w.edge(id, graph.Calls, to.id(), srcCallConf)
+			w.reach(id, behind[to.id()])
 		}
 	}
 }
