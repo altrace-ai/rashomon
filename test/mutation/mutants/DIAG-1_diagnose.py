@@ -77,11 +77,8 @@ m("DIAG-1 a gate that stops a clean session is drafted", W,
   "\t\tif c.Preview == nil || c.Preview.FalseBlocks > 0 {\n", "\t\tif c.Preview == nil || false && c.Preview.FalseBlocks > 0 {\n", PREVIEW)
 
 # Nothing is written, and nothing leaves.
-m("DIAG-1 a store without a key is opened", "internal/diagnose/project.go",
-  "\tif _, err := os.Stat(filepath.Join(root, store.FileInstallKey)); err != nil {\n",
-  "\tif _, err := os.Stat(filepath.Join(root, store.FileInstallKey)); false && err != nil {\n", NOWRITE)
 m("DIAG-1 a store is made where none is", "internal/diagnose/project.go",
-  "\tif _, err := os.Stat(filepath.Join(root, store.FileInstallKey)); err != nil {\n\t\treturn\n\t}\n\tst, err := store.OpenExisting(root)\n",
+  "\tst, err := store.OpenExisting(root)\n",
   "\tst, err := store.Open(root)\n", NOWRITE)
 m("DIAG-1 a pack goes over a file", W,
   "\t\tif _, err := root.Lstat(filepath.FromSlash(f.name)); err == nil {\n",
