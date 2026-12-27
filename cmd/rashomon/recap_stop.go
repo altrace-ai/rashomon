@@ -66,7 +66,7 @@ type stopTurn struct {
 	// continuedAt is the record seq at which an earlier Stop continued this
 	// turn, 0 where none did (continuedSince).
 	continuedAt int64
-	// open is the checks the turn ends with still failing (openAtStop).
+	// open is the checks the turn ends with open (openAtStop).
 	open []recap.OpenCheck
 }
 
@@ -196,7 +196,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	if t.summary {
 		// With the summary off the line names no open check, so the
 		// transcript is not read for one.
-		t.open = openAtStop(st, run, v.Snap.Gates, seq, key, p.Harness.TranscriptPath)
+		t.open = openAtStop(st, run, v.Snap.Gates, seq, key, p.Harness.TranscriptPath, d.PromptID)
 	}
 	return t, nil
 }

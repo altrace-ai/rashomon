@@ -51,8 +51,10 @@ type Check struct {
 	Last    Mark
 	State   string
 	Failing int
-	// LogSince says a line after Last may have read a run's log.
-	LogSince bool
+	// LogSince says a line after Last may have read a run's log, and
+	// PushSince that a push was made after it: the run it read is then no
+	// longer the newest.
+	LogSince, PushSince bool
 	// Rounds are the runs read as failing since the check was last read as
 	// passing, oldest first. A run read twice is one.
 	Rounds []Round
@@ -128,6 +130,7 @@ func (t *tracker) call(c *Call, m Mark) {
 			if !rejected(c.Output) && (!c.Failed || len(table) > 0 && has(ran[i:], actChecks)) {
 				for n := range t.ci.Checks {
 					t.ci.Checks[n].push = m
+					t.ci.Checks[n].PushSince = true
 				}
 			}
 		case actChecks:
@@ -185,6 +188,7 @@ func (t *tracker) read(table []row, pr string, m Mark) {
 		}
 		c := &t.ci.Checks[n]
 		c.Last, c.State, c.Failing, c.LogSince = m, r.state, failing, false
+		c.PushSince = false
 		switch r.state {
 		case statePass:
 			t.pass(c, m)

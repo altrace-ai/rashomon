@@ -149,6 +149,17 @@ func (s *trailSession) edit(rel, old, written string) string {
 	return note
 }
 
+// declared plays an edit's PreToolUse and nothing after it: the record holds
+// the edit as declared, with no outcome.
+func (s *trailSession) declared(rel, old, written string) {
+	s.t.Helper()
+	s.n++
+	id := fmt.Sprintf("toolu_%02d", s.n)
+	in := map[string]any{"file_path": filepath.Join(s.project, filepath.FromSlash(rel)), "old_string": old, "new_string": written}
+	s.record("assistant", map[string]any{"type": "tool_use", "id": id, "name": "Edit", "input": in})
+	s.entry("PreToolUse", map[string]any{"tool_name": "Edit", "tool_input": in, "tool_use_id": id})
+}
+
 // add appends one line to rel.
 func (s *trailSession) add(rel, line string) string {
 	s.t.Helper()
@@ -432,7 +443,7 @@ func TestFailFix_QuietCI(t *testing.T) {
 			before, _ := s.bash(ffPR, 0, "url")
 			push, _ := s.bash("git push", 0, "")
 			line := s.stop()
-			if strings.Contains(line, "still failing") {
+			if strings.Contains(line, "api-compat") {
 				return line
 			}
 			return before + push
@@ -479,7 +490,11 @@ func TestFailFix_AShellEditAndTheName(t *testing.T) {
 		s.bash("echo entry >> "+prApproved, 0, "")
 		pre, _ := s.bash("git push", 0, "")
 		says(t, name, pre, "before this push: "+want)
-		says(t, name, s.stop(), "still failing: ")
+		// The push went out after the read, so the line says what was read
+		// and not what CI says of the pushed commit.
+		end := s.stop()
+		says(t, name, end, " read as failing before the last push (call ", ") and has not been read since.")
+		nothingOf(t, name, end, "still failing")
 	}
 }
 
@@ -591,25 +606,64 @@ func TestFailFix_AnEditMadeTwice(t *testing.T) {
 	}
 }
 
-// TestFailFix_TheTurnsLine: a turn line that says a test passed
-// while the project's own script still fails names the script first, and a
-// turn with nothing open reads as before.
+// TestFailFix_TheTurnsLine: a turn line that says a test passed while the
+// project's own script still fails names the script first. Where a file was
+// edited after the script's failed run, the line says the script failed
+// before that edit and has not run since, and not that it is failing still.
+// Where an edit was declared after the run and its outcome is not on record,
+// the line says neither. A turn with nothing open reads as before.
 func TestFailFix_TheTurnsLine(t *testing.T) {
-	for _, open := range []bool{true, false} {
-		s := newTrailSession(t, store.RecordScopeV5)
-		exit := 0
-		if open {
-			exit = 1
-		}
-		s.bash(prCheck, exit, ffOut)
-		s.add(prApproved, "entry")
+	const name = "rashomon: 'scripts/check_api_compat.py' exited 1 "
+	const still, since, unsettled = "rashomon: still failing: 'scripts/check_api_compat.py' (call ", name + "before the last edit (call ", name + "at call "
+	edit := func(s *trailSession) {
+		s.add(prApproved, "another entry")
 		s.bash("python3 -m unittest", 0, "OK")
+	}
+	for _, c := range []struct {
+		name          string
+		exit          int
+		before, after func(s *trailSession)
+		want          string
+	}{
+		{"failed, nothing edited since", 1, nil, nil, still},
+		// An edit declared before the run, and a write that landed outside
+		// the project after it, are no edit of the project since the run.
+		{"failed, an edit with no outcome before it", 1, func(s *trailSession) { s.declared("tools.py", "x = 1", "x = 2") }, nil, still},
+		{"failed, then a file outside the project written", 1, nil, func(s *trailSession) {
+			s.call("Write", map[string]any{"file_path": filepath.Join(t.TempDir(), "note.txt"), "content": "x\n"}, false, "ok", map[string]any{"type": "create"})
+		}, still},
+		{"failed, then a file edited", 1, nil, edit, since},
+		{"failed, then an edit with no outcome on record", 1, nil, func(s *trailSession) { s.declared("tools.py", "x = 1", "x = 2") }, unsettled},
+		{"passed", 0, nil, edit, ""},
+	} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		s.add(prApproved, "an entry")
+		s.bash("python3 -m unittest", 0, "OK")
+		if c.before != nil {
+			c.before(s)
+		}
+		s.bash(prCheck, c.exit, ffOut)
+		if c.after != nil {
+			c.after(s)
+		}
 		line := s.stop()
 		first, _, _ := strings.Cut(line, "\n")
-		if strings.Contains(first, "still failing: 'scripts/check_api_compat.py'") != open || strings.Contains(line, "still failing") != open {
-			t.Errorf("open %t: the line is %q", open, line)
+		for _, form := range []string{still, since, unsettled} {
+			if strings.Contains(first, form) != (form == c.want) {
+				t.Errorf("%s: the line is %q, want it to open %q", c.name, line, c.want)
+			}
 		}
-		says(t, "the turn's line", line, "python3 -m unittest passed")
+		if c.want != still {
+			nothingOf(t, c.name, line, "still failing")
+		}
+		if c.want == since || c.want == unsettled {
+			says(t, c.name, first, " and has not run since.")
+		}
+		// An edit with no outcome counts as the last edit in the rest of the
+		// line, which then names no run after it.
+		if !strings.Contains(c.name, "no outcome") {
+			says(t, c.name, line, "python3 -m unittest passed")
+		}
 	}
 }
 
@@ -757,6 +811,24 @@ func TestFailFix_ARedReadBehindAPipe(t *testing.T) {
 	}
 }
 
+// TestFailFix_ACIReadOfAnEarlierTurn: the turn that read a CI check as
+// failing ends with its name, and a later turn that did not read it again
+// does not: the read is as old as that turn, and was named at its end.
+func TestFailFix_ACIReadOfAnEarlierTurn(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.bash("python3 -m unittest", 0, "OK")
+	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+	says(t, "the turn of the read", s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+	s.prompt = "prompt-2"
+	s.bash("python3 -m unittest", 0, "OK")
+	next := s.stop()
+	says(t, "the next turn", next, "python3 -m unittest passed")
+	nothingOf(t, "the next turn", next, "api-compat", "still failing")
+	s.prompt = "prompt-3"
+	s.bash("gh pr checks 12", 1, ciRows("fail", 101))
+	says(t, "a turn that read it again", s.stop(), "rashomon: still failing: CI check 'api-compat' (read at call ")
+}
+
 // TestFailFix_ALogReadNoNoteSees: where a line may have read the run's log
 // in a form the commands do not show, or a subagent ran gh, no note says the
 // log was left unread. Another gh call of the session, and a subagent's
@@ -817,7 +889,7 @@ func TestFailFix_APassWithOtherArguments(t *testing.T) {
 		s.bash(c.line, c.exit, "other words")
 		note := s.add(prApproved, ffShort)
 		s.bash("python3 -m unittest", 0, "OK")
-		if line := s.stop(); (note != "") != c.open || strings.Contains(line, "still failing: 'scripts/check_api_compat.py'") != c.open {
+		if line := s.stop(); (note != "") != c.open || strings.Contains(line, "'scripts/check_api_compat.py' exited 1 before the last edit") != c.open {
 			t.Errorf("after %q, exit %d: the edit was told %q and the line is %q", c.line, c.exit, note, line)
 		}
 	}

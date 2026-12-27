@@ -34,12 +34,16 @@ func ciBoundary(st *store.Store, p *hookio.Payload, run *store.Run, b verify.Bou
 	return verify.NewTrail(run, calls).CIBoundary(run, b, strings.Contains(line, "gh run view"), pt, st.Key())
 }
 
-// openAtStop is the checks the turn ends with still failing, for the person's
-// line: the failed gates and project scripts the record holds, then each CI
-// check failing in its newest read of the transcript. A script that a later
-// line of the transcript ran and passed, with other arguments, is not among
-// them (verify.Trail.PassedSince).
-func openAtStop(st *store.Store, run *store.Run, gates []verify.GateState, seq int64, root, transcript string) []recap.OpenCheck {
+// openAtStop is the checks the turn ends with open, for the person's line:
+// the failed gates and project scripts the record holds, then each CI check
+// failing in its newest read of the transcript. A script that a later line of
+// the transcript ran and passed, with other arguments, is not among them
+// (verify.Trail.PassedSince). One edited since it failed is among them as a
+// check that failed and has not run since, which is what the record holds,
+// as is one with an edit declared after it and no outcome on record, and a
+// CI check pushed over since it was read. A CI check is named at
+// the end of the turn that read it, under prompt, and at no later one.
+func openAtStop(st *store.Store, run *store.Run, gates []verify.GateState, seq int64, root, transcript, prompt string) []recap.OpenCheck {
 	failed := verify.OpenFailures(run, gates, seq, provenScripts(root, st.Key()))
 	var trail verify.Trail
 	if transcript != "" {
@@ -48,12 +52,11 @@ func openAtStop(st *store.Store, run *store.Run, gates []verify.GateState, seq i
 	var out []recap.OpenCheck
 	for _, f := range failed {
 		if !trail.PassedSince(f.Call) {
-			out = append(out, recap.OpenCheck{Gate: f.Gate, Script: f.Script, Program: f.Program, Seq: f.Seq, Exit: f.Exit})
+			out = append(out, recap.OpenCheck{Gate: f.Gate, Script: f.Script, Program: f.Program, Seq: f.Seq, Exit: f.Exit, Since: f.Edited, Unsettled: f.Unsettled})
 		}
 	}
-	names, seqs := trail.OpenCI()
-	for i, name := range names {
-		out = append(out, recap.OpenCheck{CI: name, Seq: seqs[i]})
+	for _, c := range trail.OpenCI(run, prompt) {
+		out = append(out, recap.OpenCheck{CI: c.Name, Seq: c.Seq, Since: c.Pushed})
 	}
 	return out
 }

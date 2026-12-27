@@ -7,23 +7,28 @@ import (
 	"github.com/altrace-ai/rashomon/internal/steer/render/slot"
 )
 
-// OpenCheck is a check a turn ends with still failing: a gate, a project's
-// script (or, where its file is not proven, its program), or a CI check by
-// its name. Seq is the call it failed at, or was last read at.
+// OpenCheck is a check a turn ends with open: a gate, a project's script (or,
+// where its file is not proven, its program), or a CI check by its name. Seq
+// is the call it failed at, or was last read at. Since says a file was edited
+// after that run, or a push made after that read, and Unsettled that an edit
+// was declared after the run whose outcome is not on record: in both the
+// check is said to have failed there and not to have run since, never to be
+// failing still.
 type OpenCheck struct {
 	Gate, Script, Program, CI string
 	Seq                       int64
 	Exit                      int
+	Since, Unsettled          bool
 }
 
 // openShown is how many open checks the line names; the rest are counted.
 const openShown = 3
 
-// openLines is the end line's opening where the turn ends with a check still
-// failing, one line each and without the first lead, "" for none. A turn's
-// line never opens on a pass while a check is open. A gate is named only
-// where verified is set, the state sentence after it saying "verified": every
-// other sentence about a red gate already says it failed.
+// openLines is the end line's opening where the turn ends with a check open,
+// one line each and without the first lead, "" for none. A turn's line never
+// opens on a pass while a check is open. A gate is named only where verified
+// is set, the state sentence after it saying "verified": every other sentence
+// about a red gate already says it failed.
 func openLines(open []OpenCheck, verified bool) string {
 	var names []string
 	for _, c := range open {
@@ -39,31 +44,41 @@ func openLines(open []OpenCheck, verified bool) string {
 		if i > 0 {
 			b.WriteString(continuation())
 		}
-		b.WriteString("still failing: " + name + ".\n")
+		b.WriteString(name + ".\n")
 	}
 	if more := len(names) - openShown; more > 0 {
-		b.WriteString(continuation() + "still failing: " + strconv.Itoa(more) + " more.\n")
+		b.WriteString(continuation() + strconv.Itoa(more) + " more whose last run or read failed.\n")
 	}
 	return b.String()
 }
 
-// openName is one open check in the line's words. A name the repository gave
-// that could carry a control character or read as a secret is left out, the
-// check still counted.
+// openName is one open check's sentence: still failing where nothing was
+// edited or pushed since it failed, else failed then and not run since, which
+// is all the record holds of it. A name the repository gave that could carry
+// a control character or read as a secret is left out, the check still
+// counted.
 func openName(c OpenCheck) string {
 	seq := strconv.FormatInt(c.Seq, 10)
-	exit := " (call " + seq + ", exit " + strconv.Itoa(c.Exit) + ")"
-	switch {
-	case c.CI != "":
-		return slot.NewCheckName(c.CI).Text() + " (read at call " + seq + ")"
+	if c.CI != "" {
+		if c.Since {
+			return slot.NewCheckName(c.CI).Text() + " read as failing before the last push (call " + seq + ") and has not been read since"
+		}
+		return "still failing: " + slot.NewCheckName(c.CI).Text() + " (read at call " + seq + ")"
+	}
+	name, did, exit := "a check", " exited "+strconv.Itoa(c.Exit), ", exit "+strconv.Itoa(c.Exit)
+	switch s, p := slot.Path(c.Script), slot.Program(c.Program); {
 	case c.Gate != "":
-		return "gate " + slot.Gate(c.Gate).Text() + " (call " + seq + ")"
+		name, did, exit = "gate "+slot.Gate(c.Gate).Text(), " failed", ""
+	case c.Script != "" && s.Validate() == nil:
+		name = s.Text()
+	case p.Validate() == nil:
+		name = "a " + p.Text() + " check"
 	}
-	if s := slot.Path(c.Script); c.Script != "" && s.Validate() == nil {
-		return s.Text() + exit
+	switch {
+	case c.Since:
+		return name + did + " before the last edit (call " + seq + ") and has not run since"
+	case c.Unsettled:
+		return name + did + " at call " + seq + " and has not run since"
 	}
-	if p := slot.Program(c.Program); p.Validate() == nil {
-		return "a " + p.Text() + " check" + exit
-	}
-	return "a check" + exit
+	return "still failing: " + name + " (call " + seq + exit + ")"
 }

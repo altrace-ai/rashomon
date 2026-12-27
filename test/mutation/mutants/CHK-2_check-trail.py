@@ -408,7 +408,13 @@ m("CHK-2 a push that reads the log is told", T,
 m("CHK-2 a pending newest read is red at a boundary", T,
   "\t\tif !c.Red() {\n\t\t\tcontinue", "\t\tif len(c.Rounds) == 0 {\n\t\t\tcontinue", "TestFailFix_QuietCI")
 m("CHK-2 a pending CI check is still failing at the end", T,
-  "if c.Red() && !slices.Contains(names, c.Name) {", "if !slices.Contains(names, c.Name) {", "TestFailFix_QuietCI")
+  "if c.Red() && !named && madeUnder(run, c.Last.ID, prompt) {", "if !named && madeUnder(run, c.Last.ID, prompt) {", "TestFailFix_QuietCI")
+m("CHK-2 a CI read of an earlier turn is named at every later end", T,
+  "if c.Red() && !named && madeUnder(run, c.Last.ID, prompt) {", "if c.Red() && !named {", "TestFailFix_ACIReadOfAnEarlierTurn")
+m("CHK-2 a read whose prompt the record holds is of every turn", T,
+  "return prompt == \"\" || d.PromptID == nil || *d.PromptID == prompt", "return true", "TestFailFix_ACIReadOfAnEarlierTurn")
+m("CHK-2 a check edited since it failed is still failing", T,
+  "Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled", "Seq: c.seq, Exit: c.exit, Unsettled", "TestFailFix_TheTurnsLine")
 m("CHK-2 a run inside is told as a beginning", T,
   "found.Kept, found.Whole, found.Head, f.Written)", "found.Kept, found.Whole, true, f.Written)", "TestFailFix_TheLoopsPart")
 m("CHK-2 a file written whole is said added to", T,
@@ -484,6 +490,22 @@ m("CHK-2 a red gate is named twice", SF,
   "if c.Gate == \"\" || verified {", "if true || verified {", "TestFailFix_OpenLines")
 m("CHK-2 every open check is named", SF,
   "names[:min(len(names), openShown)]", "names[:len(names)]", "TestFailFix_OpenLines")
+m("CHK-2 a check edited since it failed reads as still failing", SF,
+  "\tcase c.Since:\n", "\tcase false:\n", "TestFailFix_OpenLinesAfterAnEdit")
+m("CHK-2 a check with an edit of no recorded outcome reads as still failing", SF,
+  "\tcase c.Unsettled:\n", "\tcase false:\n", "TestFailFix_OpenLinesAfterAnEdit")
+m("CHK-2 a CI check pushed over reads as still failing", SF,
+  "\t\tif c.Since {\n\t\t\treturn slot.NewCheckName(c.CI).Text() + \" read as failing", "\t\tif false {\n\t\t\treturn slot.NewCheckName(c.CI).Text() + \" read as failing", "TestFailFix_OpenLinesAfterAnEdit")
+m("CHK-2 an edit declared with no outcome is not seen at the turn's end", T,
+  "Edited: edits > 0, Unsettled: unsettledWrite(run, c.seq)})", "Edited: edits > 0})", "TestFailFix_TheTurnsLine")
+m("CHK-2 an edit that landed is one with no outcome", T,
+  "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return d.Seq > seq && (", "TestFailFix_TheTurnsLine")
+m("CHK-2 an edit declared before the failed run is one after it", T,
+  "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return picked[d.ToolUseID] == nil && (", "TestFailFix_TheTurnsLine")
+m("CHK-2 a push after the read is not passed to the line", TB,
+  "recap.OpenCheck{CI: c.Name, Seq: c.Seq, Since: c.Pushed}", "recap.OpenCheck{CI: c.Name, Seq: c.Seq}", "TestFailFix_AShellEditAndTheName")
+m("CHK-2 a push before the read is a push since it", I,
+  "\t\tc.PushSince = false\n", "", "TestFailFix_TheIncidentInCI")
 m("CHK-2 an open check does not open the line", "internal/recap/endline.go",
   "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); open != \"\" {",
   "if open := openLines(p.Open, strings.HasPrefix(state, \"verified\")); false && open != \"\" {", "TestFailFix_EndLineNames")

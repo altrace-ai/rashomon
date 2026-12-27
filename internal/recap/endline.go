@@ -69,8 +69,8 @@ type EndParts struct {
 	// Summary is the summary switch: off, parts 3 and 5 do not print (R2).
 	Summary bool
 
-	// Open is the checks the turn ends with still failing (openLines). With
-	// the summary switch on they are named ahead of every other part.
+	// Open is the checks the turn ends with open (openLines). With the
+	// summary switch on they are named ahead of every other part.
 	Open []OpenCheck
 
 	// Speaks is whether the Stop speaks (a Stop, or its catch-up).

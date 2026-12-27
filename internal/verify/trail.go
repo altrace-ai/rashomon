@@ -279,15 +279,37 @@ func (t Trail) CIBoundary(run *store.Run, b Boundary, logRead bool, pt Point, ke
 	return nil
 }
 
-// OpenCI is the CI checks failing in their newest read: each one's name, once,
-// and the number of the call that read it.
-func (t Trail) OpenCI() (names []string, seqs []int64) {
+// OpenRead is a CI check failing in its newest read: its name, the number of
+// the call that read it, and whether a push was made after that read.
+type OpenRead struct {
+	Name   string
+	Seq    int64
+	Pushed bool
+}
+
+// OpenCI is the CI checks failing in their newest read, each name once, where
+// a call made under prompt read it: a turn's end names the reads of its own
+// turn, and one of an earlier turn was named at that turn's end.
+func (t Trail) OpenCI(run *store.Run, prompt string) []OpenRead {
+	var out []OpenRead
 	for _, c := range checktrail.State(t.calls).Checks {
-		if c.Red() && !slices.Contains(names, c.Name) {
-			names, seqs = append(names, c.Name), append(seqs, t.seq[c.Last.ID])
+		named := slices.ContainsFunc(out, func(o OpenRead) bool { return o.Name == c.Name })
+		if c.Red() && !named && madeUnder(run, c.Last.ID, prompt) {
+			out = append(out, OpenRead{Name: c.Name, Seq: t.seq[c.Last.ID], Pushed: c.PushSince})
 		}
 	}
-	return names, seqs
+	return out
+}
+
+// madeUnder reports a call the run holds as made under prompt, and any call
+// where the record does not say which prompt it or the turn is of.
+func madeUnder(run *store.Run, id, prompt string) bool {
+	for i := range run.Declarations {
+		if d := &run.Declarations[i]; d.ToolUseID == id {
+			return prompt == "" || d.PromptID == nil || *d.PromptID == prompt
+		}
+	}
+	return true
 }
 
 // unpassed is how many of the failed runs ids, oldest first, stand at its end
@@ -366,11 +388,24 @@ func keyed(key []byte, s string) string {
 
 // OpenFailure is a check the run holds as failed with no pass since: a gate,
 // or a project's script, named where the name is proven. Call is a script's
-// failed call.
+// failed call. Edited says a file of the project was written after that run:
+// the check then failed at its last run, and what it would say now is not on
+// record. Unsettled says a write was declared after it whose outcome the run
+// does not hold, so whether a file was edited is not on record either.
 type OpenFailure struct {
 	Gate, Script, Program, Call string
 	Seq                         int64
 	Exit                        int
+	Edited, Unsettled           bool
+}
+
+// unsettledWrite reports a write declared after seq with no recorded outcome.
+func unsettledWrite(run *store.Run, seq int64) bool {
+	picked := pickExecutions(run)
+	return slices.ContainsFunc(run.Declarations, func(d store.Declaration) bool {
+		file, shell := writeTargets(&d)
+		return d.Seq > seq && picked[d.ToolUseID] == nil && (file != nil || len(shell) > 0 || fileTool(d.ToolName))
+	})
 }
 
 // OpenFailures is the failed checks the note before a pull request names,
@@ -380,7 +415,9 @@ func OpenFailures(run *store.Run, gates []GateState, seq int64, script func(prog
 	failed, _ := openGates(gates, false)
 	var out []OpenFailure
 	for _, c := range slices.Concat(failed, openScripts(bashRuns(run, seq), script)) {
-		out = append(out, OpenFailure{Gate: string(c.gate), Script: c.script, Program: string(c.program), Call: c.call, Seq: c.seq, Exit: c.exit})
+		_, edits := editsBetween(run, c.seq, math.MaxInt64)
+		out = append(out, OpenFailure{Gate: string(c.gate), Script: c.script, Program: string(c.program), Call: c.call,
+			Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled: unsettledWrite(run, c.seq)})
 	}
 	return out
 }
