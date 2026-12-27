@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
@@ -74,14 +75,11 @@ func TestProvider_AColdServiceMeetsTheClientBesideItAtTheirRoute(t *testing.T) {
 		}
 		t.Errorf("the ends of %s are %v, want %v\nevery contract edge: %v", route, ends, want, all)
 	}
-	// A brief reaches two steps from what the request names (engine.Depth).
-	// One that names the handler's file reaches the route and so the client.
-	// One that names the file of a function the handler calls reaches its
-	// callers; the route is a step past the handler, and whether it is said is
-	// the engine's reach to decide, so nothing of it is asked here.
+	// Both a request that names the handler's file and one that names the
+	// exact target symbol Charge reach the route and the sibling Python client.
 	for prompt, wants := range map[string][]string{
 		"Change what Handle in internal/api/handler.go answers":          {"internal/api/handler.go", "app/client.py", "org/checkout-py"},
-		"Add currency validation to Charge in internal/charge/charge.go": {"internal/charge/batch.go", "internal/api/handler.go"},
+		"Add currency validation to Charge in internal/charge/charge.go": {"internal/charge/batch.go", "internal/api/handler.go", "app/client.py", "org/checkout-py"},
 	} {
 		res, ok := ri.TurnBrief(TurnBriefRequest{Prompt: prompt, Options: engine.Options{IDF: true}})
 		for _, w := range wants {
@@ -165,15 +163,14 @@ func TestProvider_OverlaysAreReplayedOverAPrivateIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	og, ok := base.BuildMutationOverlay("internal/charge/charge.go",
-		[]byte("package charge\n\n// Charge takes the amount.\nfunc Charge(amount int) error { return nil }\n\n// Refund gives it back.\nfunc Refund() {}\n"), 7)
-	if !ok || og.Kind != graph.OverlayLanded || og.File != "file:internal/charge/charge.go" || og.Commit != headOne || og.Seq != 7 || len(og.Recs) == 0 || og.Digest == "" {
+	og, ok := base.BuildMutationOverlay(events.LandedMutation{SessionID: "s1", ToolUseID: "t1", RelPath: "internal/charge/charge.go", LandedSeq: 7},
+		[]byte("package charge\n\n// Charge takes the amount.\nfunc Charge(amount int) error { return nil }\n\n// Refund gives it back.\nfunc Refund() {}\n"))
+	if !ok || og.Kind != graph.OverlayLanded || og.Session != "s1" || og.ToolUseID != "t1" || og.File != "file:internal/charge/charge.go" || og.Commit != headOne || og.Seq != 7 || len(og.Recs) == 0 || og.Digest == "" {
 		t.Fatalf("the overlay of an edited Go file: %+v, %v", og, ok)
 	}
-	if _, ok := base.BuildMutationOverlay("README.md", []byte("x\n"), 8); ok {
+	if _, ok := base.BuildMutationOverlay(events.LandedMutation{RelPath: "README.md", LandedSeq: 8}, []byte("x\n")); ok {
 		t.Error("a file no reader claims has an overlay")
 	}
-	og.Session, og.ToolUseID = "s1", "t1"
 	req.OverlayGroups = []graph.OverlayGroup{og}
 	mine, err := p.Open(req)
 	if err != nil {
@@ -305,7 +302,7 @@ func TestRepoIndex_SessionArtifactsAndTheUnitBriefOfALandedWrite(t *testing.T) {
 	}
 
 	// The landed write: read from the index, then from the kept file.
-	hit, ok := ri.UnitCallerBrief("s1", "", "internal/charge/charge.go", root, 3, true, UnitBriefEnv{})
+	hit, ok := ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", RelPath: "internal/charge/charge.go", CWD: root, LandedSeq: 3, ScopeV5: true}, UnitBriefEnv{})
 	if !ok || hit.Stored || hit.Unit != unit || hit.Global != graph.GlobalID(ri.Header.Repo, unit) || hit.Seq != 3 || !hit.ScopeV5 {
 		t.Fatalf("the unit of a landed write, read from the index: %+v, %v", hit, ok)
 	}
@@ -326,11 +323,11 @@ func TestRepoIndex_SessionArtifactsAndTheUnitBriefOfALandedWrite(t *testing.T) {
 		t.Errorf("against a prompt that named the caller, the built index kept %q and the saved one %q", whole[name], cut[name])
 	}
 	put(t, filepath.Join(graph.UnitBriefDir(st, "s1"), name), kept[name])
-	hit, ok = ri.UnitCallerBrief("s1", "a1", "internal/charge/charge.go", root, 4, false, UnitBriefEnv{StoreRoot: st})
+	hit, ok = ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", Actor: events.Actor{AgentID: "a1"}, RelPath: "internal/charge/charge.go", CWD: root, LandedSeq: 4, ScopeV5: false}, UnitBriefEnv{StoreRoot: st})
 	if !ok || !hit.Stored || filepath.Base(hit.File) != name || !hit.Brief.Empty() || hit.AgentID != "a1" {
 		t.Errorf("the unit of a landed write, with a brief kept: %+v, %v", hit, ok)
 	}
-	if _, ok := ri.UnitCallerBrief("s1", "", "README.md", root, 5, true, UnitBriefEnv{}); ok {
+	if _, ok := ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", RelPath: "README.md", CWD: root, LandedSeq: 5, ScopeV5: true}, UnitBriefEnv{}); ok {
 		t.Error("a file no reader claims has a unit brief")
 	}
 }
@@ -378,7 +375,7 @@ func TestWireTrees_AreTheCheckoutsTheJoinReads(t *testing.T) {
 func TestRepoIndex_WireFencesAndPackageFactsOfAColdRepository(t *testing.T) {
 	root := chargeRepo(t, t.TempDir())
 	ri := &RepoIndex{Root: root}
-	set := ri.CheckWireAndFences("internal/charge/charge.go", lang.LandedChange{From: []string{"return nil"}, To: []string{"return err"}})
+	set := ri.CheckWireAndFences(events.LandedMutation{RelPath: "internal/charge/charge.go"}, lang.LandedChange{From: []string{"return nil"}, To: []string{"return err"}})
 	if set.HasNote || set.HasFence || len(set.Worktrees) != 0 || set.Gone != 0 {
 		t.Errorf("a plain change in a cold repository meets %+v", set)
 	}

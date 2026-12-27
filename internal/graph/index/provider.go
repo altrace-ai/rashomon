@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
@@ -468,29 +469,27 @@ type UnitBriefHit struct {
 	ScopeV5      bool
 }
 
-// UnitCallerBrief is the brief for a write that landed at rel, a slash path
-// under ri's root: of the unit the reader that claims rel places it in. A
-// file no reader claims, or one in no unit, is false; so is a unit the index
-// has nothing to say of, with the hit naming the unit.
-//
-// LANDS-WITH: lane1 events.LandedMutation (the scalars are its fields).
-func (ri *RepoIndex) UnitCallerBrief(sessionID, agentID, rel, cwd string, seq int64, scopeV5 bool, env UnitBriefEnv) (UnitBriefHit, bool) {
+// UnitCallerBrief is the brief for a write that landed under ri's root: of
+// the unit the reader that claims mut.RelPath places it in. A file no reader
+// claims, or one in no unit, is false; so is a unit the index has nothing to
+// say of, with the hit naming the unit.
+func (ri *RepoIndex) UnitCallerBrief(mut events.LandedMutation, env UnitBriefEnv) (UnitBriefHit, bool) {
 	reg := env.Registry
 	if reg == nil {
 		reg = Wire()
 	}
-	r, ok, err := reg.Claim(ri.Root, rel)
+	r, ok, err := reg.Claim(ri.Root, mut.RelPath)
 	if err != nil || !ok {
 		return UnitBriefHit{}, false
 	}
-	unit, ok := r.Unit(ri.Root, rel)
+	unit, ok := r.Unit(ri.Root, mut.RelPath)
 	if !ok {
 		return UnitBriefHit{}, false
 	}
-	hit := UnitBriefHit{Unit: unit, Global: graph.GlobalID(ri.Header.Repo, unit), SessionID: sessionID, AgentID: agentID,
-		Rel: rel, Cwd: cwd, Seq: seq, ScopeV5: scopeV5}
-	if env.StoreRoot != "" && sessionID != "" {
-		hit.File = filepath.Join(graph.UnitBriefDir(env.StoreRoot, sessionID), graph.UnitBriefFileName(ri.Root, unit))
+	hit := UnitBriefHit{Unit: unit, Global: graph.GlobalID(ri.Header.Repo, unit), SessionID: mut.SessionID,
+		AgentID: mut.Actor.AgentID, Rel: mut.RelPath, Cwd: mut.CWD, Seq: mut.LandedSeq, ScopeV5: mut.ScopeV5}
+	if env.StoreRoot != "" && mut.SessionID != "" {
+		hit.File = filepath.Join(graph.UnitBriefDir(env.StoreRoot, mut.SessionID), graph.UnitBriefFileName(ri.Root, unit))
 		if fi, err := os.Lstat(hit.File); err == nil && fi.Mode().IsRegular() {
 			hit.Stored = true
 			return hit, true
@@ -510,25 +509,24 @@ func (ri *RepoIndex) UnitCallerBrief(sessionID, agentID, rel, cwd string, seq in
 	return hit, true
 }
 
-// BuildMutationOverlay is the overlay group of content, the bytes a write
-// left at rel, as the reader that claims rel reads them over ri's commit at
-// seq. A file no reader claims, a reader admitted without overlays and
-// content that reads to no record are false. The group names no session and
-// no tool call: the caller that logs it sets them.
-//
-// LANDS-WITH: lane1 events.LandedMutation (rel and seq are its fields).
-func (ri *RepoIndex) BuildMutationOverlay(rel string, content []byte, seq int64) (graph.OverlayGroup, bool) {
-	r, ok, err := Wire().Claim(ri.Root, rel)
+// BuildMutationOverlay is the overlay group of content, the bytes mut left
+// at mut.RelPath, as the reader that claims mut.RelPath reads them over ri's
+// commit at mut.LandedSeq. A file no reader claims, a reader admitted without
+// overlays and content that reads to no record are false. The group carries
+// mut's session and tool call when set.
+func (ri *RepoIndex) BuildMutationOverlay(mut events.LandedMutation, content []byte) (graph.OverlayGroup, bool) {
+	r, ok, err := Wire().Claim(ri.Root, mut.RelPath)
 	if err != nil || !ok || len(r.OverlayCarried()) == 0 {
 		return graph.OverlayGroup{}, false
 	}
 	commit := ri.Header.Rev.Commit
-	recs, err := r.Overlay(rel, content, graph.RevCommit(commit), seq)
+	recs, err := r.Overlay(mut.RelPath, content, graph.RevCommit(commit), mut.LandedSeq)
 	if err != nil || len(recs) == 0 {
 		return graph.OverlayGroup{}, false
 	}
-	return graph.OverlayGroup{Kind: graph.OverlayLanded, File: graph.FileID(rel), Digest: graph.ContentDigest(content),
-		Commit: commit, Seq: seq, Carried: r.OverlayCarried(), Recs: recs}, true
+	return graph.OverlayGroup{Kind: graph.OverlayLanded, Session: mut.SessionID, ToolUseID: mut.ToolUseID,
+		File: graph.FileID(mut.RelPath), Digest: graph.ContentDigest(content),
+		Commit: commit, Seq: mut.LandedSeq, Carried: r.OverlayCarried(), Recs: recs}, true
 }
 
 // WireFindingSet is what a landed change meets beyond its own file: the
@@ -546,16 +544,14 @@ type WireFindingSet struct {
 	Gone         int
 }
 
-// CheckWireAndFences holds ch, a change that landed at rel under ri's root,
-// against the checkouts the workspace join reads (WireTrees), the last
+// CheckWireAndFences holds ch, a change that landed at mut.RelPath under ri's
+// root, against the checkouts the workspace join reads (WireTrees), the last
 // commit, and the repository's history and work trees. It reads and writes
 // nothing under the store.
-//
-// LANDS-WITH: lane1 events.LandedMutation (rel is its field).
-func (ri *RepoIndex) CheckWireAndFences(rel string, ch lang.LandedChange) WireFindingSet {
+func (ri *RepoIndex) CheckWireAndFences(mut events.LandedMutation, ch lang.LandedChange) WireFindingSet {
 	var out WireFindingSet
 	if ch.Rel == "" {
-		ch.Rel = rel
+		ch.Rel = mut.RelPath
 	}
 	gitDir, common, isRepo := baseline.GitDirs(ri.Root)
 	if lang.WireConcerns(ch.Rel) {

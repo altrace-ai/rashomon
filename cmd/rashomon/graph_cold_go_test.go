@@ -150,14 +150,10 @@ func coldGoKept(t *testing.T, e *lessonEnv, session, name string) ([]byte, bool)
 // the head, the base and the briefs all the same, and an edit in a unit whose
 // brief is gone has it read again.
 //
-// Two things the engine decides and this does not ask of it. A brief reaches
-// two steps from what the request names (engine.Depth): from Charge's file
-// that is Charge and its callers, and the route its caller serves is a step
-// further, so the request for Charge is not told of the client though the
-// index holds it as the route's end (index's
-// TestProvider_AColdServiceMeetsTheClientBesideItAtTheirRoute). And a unit's
-// brief names the callers outside the unit (engine.UnitBrief): the caller in
-// Charge's own package is in the prompt's brief and not in the edit's.
+// A unit's brief names the callers outside the unit (engine.UnitBrief): the
+// caller in Charge's own package is in the prompt's brief and not in the
+// edit's, whereas the first prompt naming Charge reaches Charge's callers and
+// the route its handler serves into the sibling Python client.
 //
 // Break: discard a brief read from Go source with no other repository beside
 // it (autoBriefKeep), and the prompt is told nothing; keep the session's
@@ -175,7 +171,7 @@ func TestColdGoTurn1_SingleAndCrossRepoBriefAndArtifacts(t *testing.T) {
 	if took := time.Since(began); took > coldGoBudget {
 		t.Errorf("the cold first prompt took %v, over %v", took, coldGoBudget)
 	}
-	has(t, out.context, graphOpens, "internal/charge/batch.go", "internal/api/handler.go")
+	has(t, out.context, graphOpens, "internal/charge/batch.go", "internal/api/handler.go", "app/client.py", "org/checkout-py")
 	// The route's handler named, the brief reaches the route and the file of
 	// the checkout beside this one that requests it.
 	e.start("s3")

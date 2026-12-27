@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
@@ -172,38 +173,57 @@ type landedUnit struct {
 }
 
 // otherLandedUnit is the landed write of a call the overlay writer's gate
-// did not take (Post.LandedGoEdit): a Write, Edit or MultiEdit in a checkout
-// with no saved index, or a shell line's write targets under either kind of
-// index, in a session whose content is kept (record scope v5 and the
+// did not take (Post.LandedGoEdit): a Write, Edit, MultiEdit or Bash mutation
+// (Post.LandedMutations, falling back to input paths where no pre-state was
+// kept) in a checkout with no saved index, or a shell mutation under either
+// kind of index, in a session whose content is kept (record scope v5 and the
 // session-content marker, the gate's own rule). Under a saved index the gate
 // has the last word on a file a Write, Edit or MultiEdit names, so such a
-// call is never read twice. The checks run cheapest first: the call's own
-// facts, the marker, the paths its input names, the index's header (a saved
-// index's first line, else the session's head), and last the reader's claim,
-// its configuration and the unit, for the first path that has one.
+// call is never read twice.
 func otherLandedUnit(st *store.Store, p *hook.Post) (landedUnit, bool) {
 	call, ok := p.Call()
 	if !ok || call.Failed || call.Interrupted || call.Event != string(steer.EventPostToolUse) || call.Seq <= 0 ||
 		call.Session == "" || call.Session == store.UnattributedSession || !p.ScopeV5() || !store.SessionContentMarker(st.Root()) {
 		return landedUnit{}, false
 	}
-	var paths []string
-	shell := false
-	if d := shape.DeclaredPath(call.Tool, call.Input); d != nil {
-		paths = []string{*d}
-	} else if paths, _ = shape.WrittenPaths(call.Tool, call.Input); len(paths) > 0 {
-		shell = true
+	type cand struct {
+		path    string
+		agentID string
+		shell   bool
 	}
-	if len(paths) == 0 {
+	var cands []cand
+	for _, m := range p.LandedMutations() {
+		if m.Op == store.MutDelete {
+			continue
+		}
+		cands = append(cands, cand{
+			path:    filepath.Join(m.ProjectRoot, filepath.FromSlash(m.RelPath)),
+			agentID: m.Actor.AgentID,
+			shell:   m.Source != store.MutSourceTool,
+		})
+	}
+	if len(cands) == 0 {
+		if d := shape.DeclaredPath(call.Tool, call.Input); d != nil {
+			cands = []cand{{path: *d, agentID: call.AgentID}}
+		} else if paths, _ := shape.WrittenPaths(call.Tool, call.Input); len(paths) > 0 {
+			for _, w := range paths {
+				cands = append(cands, cand{path: w, agentID: call.AgentID, shell: true})
+			}
+		}
+	}
+	if len(cands) == 0 {
 		return landedUnit{}, false
 	}
 	hdr, root, onDisk, ok := sessionIndexHeader(st.Root(), call.Session, call.Cwd)
-	if !ok || onDisk && !shell {
+	if !ok {
 		return landedUnit{}, false
 	}
 	reg := index.Wire()
-	for _, written := range paths {
-		rel, ok := relUnderRoot(root, call.Cwd, written)
+	for _, c := range cands {
+		if onDisk && !c.shell {
+			continue
+		}
+		rel, ok := relUnderRoot(root, call.Cwd, c.path)
 		if !ok {
 			continue
 		}
@@ -221,7 +241,7 @@ func otherLandedUnit(st *store.Store, p *hook.Post) (landedUnit, bool) {
 		if !ok {
 			continue
 		}
-		return landedUnit{session: call.Session, agentID: call.AgentID, root: root, rel: rel, cwd: call.Cwd, seq: call.Seq,
+		return landedUnit{session: call.Session, agentID: c.agentID, root: root, rel: rel, cwd: call.Cwd, seq: call.Seq,
 			scopeV5: true, onDisk: onDisk, unit: unit, hdr: hdr}, true
 	}
 	return landedUnit{}, false
@@ -323,7 +343,15 @@ func unitBriefOnDemand(st *store.Store, p *hook.Post, env hook.SteerEnv, lu land
 	opt := hookScorer()
 	opt.Rel = relTo(lu.cwd, lu.root)
 	opt.Refused = ri.Header.Refused
-	hit, ok := ri.UnitCallerBrief(lu.session, lu.agentID, lu.rel, lu.cwd, lu.seq, lu.scopeV5, index.UnitBriefEnv{Reader: rd, Options: opt})
+	hit, ok := ri.UnitCallerBrief(events.LandedMutation{
+		SessionID:   lu.session,
+		Actor:       events.Actor{AgentID: lu.agentID},
+		ProjectRoot: lu.root,
+		RelPath:     lu.rel,
+		CWD:         lu.cwd,
+		LandedSeq:   lu.seq,
+		ScopeV5:     lu.scopeV5,
+	}, index.UnitBriefEnv{Reader: rd, Options: opt})
 	if !ok || hit.Unit != lu.unit {
 		return miss(store.UnitBriefAbsent)
 	}

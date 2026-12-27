@@ -144,6 +144,13 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	for i, s := range b.Seeds {
 		ids[i] = s.ID
 	}
+	if b.Roles.Basis == BasisNamed {
+		for _, id := range b.Roles.Targets {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
 	nb := Traverse(g, ids, Depth, rev)
 	b.Neighborhood = len(nb.Distance)
 	b.Candidates = Rank(g, nb, b.Rows, outside, opt.RankWeights)
