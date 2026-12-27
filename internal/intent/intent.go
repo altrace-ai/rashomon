@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/v2/internal/figure"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
@@ -76,9 +75,11 @@ type Project struct {
 	NowMS int64
 	// Lstat looks up a root-relative slash path; nil confines lookups to Root.
 	Lstat func(rel string) (fs.FileInfo, error)
-	// Symbols is what the project's platform graph proves of the names a
-	// request named, at most MaxSymbolNames of them (PW1b-ON-230 step 3);
-	// nil reads no graph.
+	// Symbols is asked the names a request named, at most MaxSymbolNames of
+	// them, and its answer is dropped: the prompt's read of the platform graph
+	// is deleted (Rule 6), and cmd's plan check still wires this for its own
+	// count of the units a plan names. nil asks nothing.
+	// SHIM-DELETE-AT-LANE6
 	Symbols func(names []string) []Symbol
 	// Inferred is the name of the test command read from the project's own
 	// files where no spec declares a test gate (verify.InferredName): a row
@@ -137,15 +138,12 @@ func DoneGates(p Project) slot.GateRefs {
 // MaxSymbolNames is how many named identifiers a request looks up.
 const MaxSymbolNames = 4
 
-// Symbol is a symbol the request named as the platform graph proves it
-// (Project.Symbols): its spelling after its package, the directory of the
-// package that declares it, and its direct callers and their packages.
-// FanIn is the symbol's fan-in as the platform graph's Figures reads it: the
-// zero figure, unknown, adds nothing to the note's line.
+// Symbol is what Project.Symbols answers of a name: its spelling, the
+// directory that declares it and its direct callers. No note carries one.
+// SHIM-DELETE-AT-LANE6
 type Symbol struct {
-	Name, Dir         string
-	Callers, Packages int
-	FanIn             figure.Figure
+	Name, Dir string
+	Callers   int
 }
 
 // Rule is a spec rule that applies to the request.
@@ -191,9 +189,9 @@ type Intent struct {
 	Truncated bool
 	// Named says the request named a path or an identifier, found or not.
 	Named bool
-	// Symbols is the named identifiers the platform graph proves, as
-	// Project.Symbols gave them: a request's word is kept only where the
-	// repository declares it, as a path is only where the project holds it.
+	// Symbols is set by no Resolve and read by no note: cmd's report still
+	// clears it.
+	// SHIM-DELETE-AT-LANE6
 	Symbols []Symbol
 	// Opening is Project.Opening for a request that named nothing, the one
 	// request it changes: a request that named something is resolved as it
@@ -207,7 +205,6 @@ const (
 	unknownUntrusted = "spec present, untrusted"
 	unknownSpecError = "spec unreadable"
 	unknownNoHistory = "no gate history for this project"
-	unknownSymbols   = "symbols not matched, no platform graph log"
 	unknownCut       = "request over 16 KiB, the rest not read"
 	unknownNoPath    = "no named path exists in the project"
 	unknownNoModule  = "no go.mod, packages not counted"
@@ -255,7 +252,7 @@ func Resolve(prompt []byte, cut bool, p Project) Intent {
 	in.Opening = p.Opening && !in.Named
 	in.Paths = resolvePaths(named, p)
 	if len(idents) > 0 && p.Symbols != nil {
-		in.Symbols = p.Symbols(idents)
+		_ = p.Symbols(idents) // SHIM-DELETE-AT-LANE6
 	}
 
 	sp := p.Spec
@@ -302,7 +299,6 @@ func Resolve(prompt []byte, cut bool, p Project) Intent {
 	say(sp != nil && slices.ContainsFunc(sp.Sources, func(s spec.Source) bool { return !trusted(s.Trust) }), unknownUntrusted)
 	say(sp != nil && len(sp.Errors) > 0, unknownSpecError)
 	say(p.Index == nil, unknownNoHistory)
-	say(symbols && len(in.Symbols) == 0, unknownSymbols)
 	say(in.Truncated, unknownCut)
 	say(len(named) > 0 && len(in.Paths) == 0, unknownNoPath)
 	return in

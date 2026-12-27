@@ -1,13 +1,11 @@
 # PL11-BOUND1: the call boundaries and the unnamed write (PF-PL11). A live call
 # into package reflect, and a file that imports "C", are places past which the
 # log cannot follow a call: the package reads call_boundary and owes an unknown
-# row, no figure counts none past one, the graph's file nodes and its impact
-# say so, and the Stop and the ledger verb warn. A write whose path the record
-# does not hold owes one unknown row of its own in a Go project. With them, the
-# prompt's read of a name (PF-PL7: both counts, the named records alone) and of
-# a renamed one (PF-PL10).
+# row, the graph's file nodes and its impact say so, and the Stop and the
+# ledger verb warn. A write whose path the record does not hold owes one
+# unknown row of its own in a Go project. The prompt's read of a name (PF-PL7)
+# and of a renamed one (PF-PL10) are deleted (Rule 6), and their rows with it.
 B = "internal/platform/boundary.go"
-F = "internal/platform/figures.go"
 U = "internal/verify/platform_unnamed.go"
 
 m("PL11-BOUND1 a retracted reflect call still counts", B,
@@ -27,15 +25,6 @@ m("PL11-BOUND1 a package with a boundary reads as the log has it", "internal/pla
 m("PL11-BOUND1 a green run meets a boundary package's row", "internal/verify/platform.go",
   "\t\tif f.Facts == FactsBoundary {\n", "\t\tif false && f.Facts == FactsBoundary {\n",
   "TestPL11_BoundaryPackageOwesUnknownRow")
-m("PL11-BOUND1 a zero past a boundary is a known zero", F,
-  "\tf.ProvenKnown = f.ProvenKnown && f.Proven > 0\n", "\tf.ProvenKnown = f.ProvenKnown && f.Proven >= 0\n",
-  "TestPL11_FiguresNeverReportsZeroWithBoundary")
-m("PL11-BOUND1 the zero bound holds the whole log", F,
-  "\tif bound.Depth <= 0 || bound.Nodes <= 0 {\n", "\tif false && (bound.Depth <= 0 || bound.Nodes <= 0) {\n",
-  "TestPL7_ZeroBoundAllocatesOnlyNamed")
-m("PL11-BOUND1 a renamed symbol is not looked up in the links", F,
-  "\t\tif len(ids) == 0 {\n\t\t\tids = slices.DeleteFunc(", "\t\tif false && len(ids) == 0 {\n\t\t\tids = slices.DeleteFunc(",
-  "TestPL10_ReadLinksResolvesRenamedSymbol")
 m("PL11-BOUND1 an unnamed write owes no platform row", U,
   "\tif in.Platform != nil && hasUnnamedPlatformWrite(", "\tif false && in.Platform != nil && hasUnnamedPlatformWrite(",
   "TestPL11_UnnamedWriteOwesUnknownPlatformRow")
@@ -56,5 +45,3 @@ m("PL11-BOUND1 the ledger does not warn of a boundary", "cmd/rashomon/report_pla
 m("PL11-BOUND1 the unnamed row prints no family", "cmd/rashomon/report_ledger.go",
   "[]string{verify.PlatformMore, verify.PlatformUnnamed}", "[]string{verify.PlatformMore}",
   "TestPL11_LedgerPrintsUnnamedPlatformRow")
-m("PL11-BOUND1 the prompt's symbol has the proven count alone", "cmd/rashomon/report_platform.go",
-  ", FanIn: s.FanIn})\n", "})\n", "TestPL7_PromptSymbolsSurfacesDispatchFanIn")

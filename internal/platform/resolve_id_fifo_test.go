@@ -10,8 +10,8 @@ import (
 
 // TestResolve_ANamedPipeNeverHoldsTheRead: a named pipe where the symbols,
 // the digests or the links file was is refused at once, never waited on for a
-// writer: Resolve is an error, and Figures answers without the links. Break:
-// open one of them with os.Open, and a prompt hangs on it.
+// writer: Resolve is an error, and so is ReadLinks. Break: open one of them
+// with os.Open, and a read hangs on it.
 func TestResolve_ANamedPipeNeverHoldsTheRead(t *testing.T) {
 	for name, at := range map[string]func(string) string{"symbols": symbolsPath, "digests": digestsPath} {
 		root := snapSynced(t)
@@ -30,16 +30,22 @@ func TestResolve_ANamedPipeNeverHoldsTheRead(t *testing.T) {
 			t.Fatalf("a named pipe for the %s holds Resolve", name)
 		}
 	}
-	root := dispatchSynced(t, dispatchRows)
+	root := snapSynced(t)
 	fifoAt(t, LinksPath(root))
-	done := make(chan int, 1)
-	go func() { done <- len(Figures(context.Background(), root, []string{"Total"}, Bound{})) }()
+	done := make(chan error, 1)
+	go func() {
+		links, err := ReadLinks(root)
+		if links != nil {
+			err = nil
+		}
+		done <- err
+	}()
 	select {
-	case n := <-done:
-		if n != 1 {
-			t.Errorf("a named pipe for the links: %d entries for Total, want 1", n)
+	case err := <-done:
+		if err == nil {
+			t.Error("a named pipe for the links: read, want an error and no link")
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("a named pipe for the links holds Figures")
+		t.Fatal("a named pipe for the links holds ReadLinks")
 	}
 }

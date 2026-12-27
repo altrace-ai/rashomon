@@ -16,7 +16,7 @@ import (
 // The name and the header are the boundary, as LogHeader is. No sync writes
 // it and the walk file does not vouch for it, so a link is a hint of where a
 // symbol went and never proof that it is there: a reader takes the id a link
-// gives only where the vouched log declares it (Figures).
+// gives only where the vouched log declares it.
 const (
 	linksFile = "pgraph.links"
 	// LinksHeader is the one links format this package reads.
@@ -162,34 +162,4 @@ func (x *linkIndex) resolve(id string) string {
 		way = append(way, at)
 		at = step.to
 	}
-}
-
-// renamed is, for each of names, the ids that links say symbols it spells
-// became, sorted and each once. The index of the links is built when the
-// first link spells one of names, so a read that asks after names no link
-// spells, as most do, builds none.
-func renamed(links []SymbolLink, names []string) map[string][]string {
-	out := map[string][]string{}
-	if len(links) == 0 || len(names) == 0 {
-		return out
-	}
-	var x *linkIndex
-	for _, l := range links {
-		for _, name := range names {
-			if !named([]byte(l.FromID), name) {
-				continue
-			}
-			if x == nil {
-				x = indexLinks(links)
-			}
-			if to := x.resolve(l.FromID); to != l.FromID {
-				out[name] = append(out[name], to)
-			}
-		}
-	}
-	for name, ids := range out {
-		slices.Sort(ids)
-		out[name] = slices.Compact(ids)
-	}
-	return out
 }

@@ -193,8 +193,8 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 			inferred = inferredName(proj.key, sp, st.Key(), &p.manifests)
 		}
 		resolved := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Root: root, Cwd: cwd, Spec: sp, Index: idx, NowMS: env.Now.UnixMilli(),
-			Symbols: promptSymbols(root), Inferred: inferred, Opening: standing})
-		in = withoutGraphSymbols(resolved, graphNote)
+			Inferred: inferred, Opening: standing})
+		in = &resolved
 	}
 	found := promptFindings(in, proj.lessons, lines, run.LastSeq(), digest)
 	if graphNote {

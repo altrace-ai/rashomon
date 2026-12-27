@@ -1,10 +1,9 @@
 package main
 
 import (
-	"context"
 	"time"
 
-	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
@@ -39,45 +38,28 @@ func stopPlatformRead(root string, written []string) verify.PlatformRead {
 	return platformReadWithin(root, written, stopPlatformGuard)
 }
 
-// promptPlatformGuard is the prompt's guard on its symbol read, well inside
-// the UserPromptSubmit entry's 10 s timeout, as the Stop's is inside its own.
-const promptPlatformGuard = 2 * time.Second
-
-// promptSymbols is intent's Project.Symbols for a prompt resolved against
-// root (PW1b-ON-230 step 3): platform.Figures of the pair the walk file
-// vouches for under root, under promptPlatformGuard and the zero Bound, which
-// walks no reach and so holds the named symbols' records alone. What it
-// reads, a person running pgraph reads: the walk file, the log, the digests,
-// the links file where there is one, every file the digests list for the
-// packages its answer rests on, and the Go files beside them for an import of
-// "C". It writes nothing.
-//
-// Callers is the PROVEN count and FanIn both. A symbol whose proven count is
-// not known is left out, since the note would print its 0 as a count: one
-// that rests on a package edited since the sync, and one no proven call
-// reaches where a call the log cannot follow may (PF-PL11).
-func promptSymbols(root string) func(names []string) []intent.Symbol {
-	return func(names []string) []intent.Symbol {
-		ctx, cancel := context.WithTimeout(context.Background(), promptPlatformGuard)
-		defer cancel()
-		var out []intent.Symbol
-		for _, s := range platform.Figures(ctx, root, names, platform.Bound{}) {
-			if !s.FanIn.ProvenKnown {
-				continue
-			}
-			out = append(out, intent.Symbol{Name: s.Name, Dir: s.Dir, Callers: s.FanIn.Proven, Packages: s.CallerPackages, FanIn: s.FanIn})
-		}
-		return out
-	}
-}
-
+// platformReadWithin is platform.Read under guard, in the ledger's own types:
+// internal/platform imports no internal/verify, so its states and families
+// are spelled over here, word for word (TestPlatformRead_TheStatesAreTheLedgersWords).
+// Families is never nil, as platform.Read's is not.
 func platformReadWithin(root string, written []string, guard time.Duration) verify.PlatformRead {
 	run := platform.RunView{Root: root, WrittenPaths: written, Deadline: guard}
 	if root != "" {
 		run.LogPath = platform.LogPath(root)
 	}
-	return platform.Read(run)
+	res := platform.Read(run)
+	out := verify.PlatformRead{Log: verify.LogState(res.Log), Families: []verify.PlatformFamily{}, More: res.More, TrackedConfigs: res.TrackedConfigs}
+	for _, f := range res.Families {
+		out.Families = append(out.Families, verify.PlatformFamily{Package: f.Package, Dir: f.Dir, ModuleDir: f.ModuleDir,
+			Facts: verify.FactsState(f.Facts), Hash: f.Hash, Tests: f.Tests,
+			UntrackedFiles: f.UntrackedFiles, Boundary: f.Boundary, BoundaryFiles: f.BoundaryFiles})
+	}
+	return out
 }
+
+// blastPort is the step's port for the deleted blast-radius read.
+// SHIM-DELETE-AT-LANE6
+func blastPort() hook.BlastPort { return hook.BlastPort{} }
 
 // platformWarning is the ledger's warning under platformHeader for each
 // package with a written file no tracked build configuration compiles

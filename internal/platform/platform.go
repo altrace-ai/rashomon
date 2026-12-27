@@ -26,8 +26,8 @@ import (
 )
 
 // Lang is the language of the packages the fact log records: pgraph writes
-// a log of this one language's packages, so every site Locate gives and
-// every caller Callers reads is in it, and a port built on the two serves
+// a log of this one language's packages, so every family Read gives and
+// every place Resolve names is in it, and a reader built on the log serves
 // this language's files and no other.
 const Lang = "go"
 

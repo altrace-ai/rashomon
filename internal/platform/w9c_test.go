@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestW9C_M2_AFileLinkedIntoTwoPackagesIsVouchedForBoth (Wave IX M2): a Go
@@ -74,10 +72,9 @@ func endless(t *testing.T, p string) {
 // TestW9C_L3_HashingEndsAtTheDeadline (Wave IX L3): the digests list files of
 // any size and up to maxHashed of them, and the hashing looked at no deadline,
 // so a Stop or a prompt's hook ran on past its own bound. Read says the log
-// timed out, never that the package is stale; Callers returns the deadline's
-// error; Symbols and Figures give nothing. Each control, the same tree before
+// timed out, never that the package is stale. The control, the same tree before
 // the file grew, answers. Break: drop the deadline from hashFile's read, and
-// each runs for minutes; report a cut hash as stale, and Read names a package
+// it runs for minutes; report a cut hash as stale, and Read names a package
 // changed that nobody changed.
 func TestW9C_L3_HashingEndsAtTheDeadline(t *testing.T) {
 	const bound = 300 * time.Millisecond
@@ -106,49 +103,14 @@ func TestW9C_L3_HashingEndsAtTheDeadline(t *testing.T) {
 	t.Run("Read", func(t *testing.T) {
 		root, lp := synced(t)
 		run := RunView{Root: root, WrittenPaths: []string{"b/b.go"}, LogPath: lp, Deadline: 10 * time.Second}
-		if r := Read(run); r.Log != verify.LogRead {
+		if r := Read(run); r.Log != LogRead {
 			t.Fatalf("premise: the log reads %v", r.Log)
 		}
 		endless(t, filepath.Join(root, "b", "b.go"))
 		run.Deadline = bound
 		inTime(t, "Read", func() {
-			if r := Read(run); r.Log != verify.LogTimedOut || len(r.Families) != 0 {
+			if r := Read(run); r.Log != LogTimedOut || len(r.Families) != 0 {
 				t.Errorf("Read = %v with %d families, want timed out with none", r.Log, len(r.Families))
-			}
-		})
-	})
-	t.Run("Callers", func(t *testing.T) {
-		root := ai1Synced(t)
-		site, ok := Locate(root, filepath.Join(root, "a", "a.go"))
-		if got, err := Callers(site, 10*time.Second); !ok || err != nil || len(got) != 2 {
-			t.Fatalf("premise: Callers = %+v, %v", got, err)
-		}
-		endless(t, filepath.Join(root, "b", "b.go"))
-		inTime(t, "Callers", func() {
-			if got, err := Callers(site, bound); got != nil || !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("Callers = %+v, %v; want none and the deadline's error", got, err)
-			}
-		})
-	})
-	t.Run("Symbols and Figures", func(t *testing.T) {
-		root := symSynced(t, true)
-		names := []string{"F"}
-		if len(Symbols(context.Background(), root, names)) != 1 || len(Figures(context.Background(), root, names, Bound{})) != 1 {
-			t.Fatal("premise: F is not read")
-		}
-		endless(t, filepath.Join(root, "c", "c.go"))
-		inTime(t, "Symbols", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), bound)
-			defer cancel()
-			if got := Symbols(ctx, root, names); got != nil {
-				t.Errorf("Symbols = %+v, want none", got)
-			}
-		})
-		inTime(t, "Figures", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), bound)
-			defer cancel()
-			if got := Figures(ctx, root, names, Bound{}); got != nil {
-				t.Errorf("Figures = %+v, want none", got)
 			}
 		})
 	})
@@ -188,7 +150,7 @@ func TestW9C_L3_TheLookForCgoEndsAtTheDeadline(t *testing.T) {
 		}
 	}
 	run := RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp, Deadline: 10 * time.Second}
-	if r := Read(run); len(r.Families) != 1 || r.Families[0].Facts != verify.FactsBoundary {
+	if r := Read(run); len(r.Families) != 1 || r.Families[0].Facts != FactsBoundary {
 		t.Fatalf("premise: Read = %+v, want a boundary package", r)
 	}
 	// Files as long as one may be, none of them on the disk: seconds to read.
@@ -200,7 +162,7 @@ func TestW9C_L3_TheLookForCgoEndsAtTheDeadline(t *testing.T) {
 		}
 	}
 	run.Deadline = 200 * time.Millisecond
-	if r := Read(run); r.Log != verify.LogTimedOut || len(r.Families) != 0 {
+	if r := Read(run); r.Log != LogTimedOut || len(r.Families) != 0 {
 		t.Errorf("Read = %v with %d families, want timed out with none", r.Log, len(r.Families))
 	}
 }
@@ -220,7 +182,7 @@ func TestW9C_L11_NoLogIsOpenedThatNothingVouchesFor(t *testing.T) {
 	if err := os.Remove(filepath.Join(out, logFile)); err != nil {
 		t.Fatal(err)
 	}
-	if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: LogPath(root)}); r.Log != verify.LogUnreadable || len(r.Families) != 0 {
+	if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: LogPath(root)}); r.Log != LogUnreadable || len(r.Families) != 0 {
 		t.Errorf("Read = %v with %d families, want unreadable with none", r.Log, len(r.Families))
 	}
 }
@@ -300,16 +262,13 @@ func TestW9C_L11_TheStateOfAnotherTreeIsNotRead(t *testing.T) {
 		linkAt(t, to, at)
 		return root
 	}
-	logOf := func(root string) verify.PlatformRead {
+	logOf := func(root string) ReadResult {
 		return Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: LogPath(root)})
 	}
 	t.Run("a link inside the root", func(t *testing.T) {
 		root := moved(t, "state", true)
-		if r := logOf(root); r.Log != verify.LogRead {
+		if r := logOf(root); r.Log != LogRead {
 			t.Errorf("Read = %v, want the log read", r.Log)
-		}
-		if got := Symbols(ctx, root, []string{"F"}); len(got) != 1 {
-			t.Errorf("Symbols = %+v, want F", got)
 		}
 		if _, err := ReadLinks(root); err != nil {
 			t.Errorf("ReadLinks: %v", err)
@@ -321,14 +280,8 @@ func TestW9C_L11_TheStateOfAnotherTreeIsNotRead(t *testing.T) {
 			if _, err := os.Stat(LogPath(root)); err != nil {
 				t.Fatalf("premise: the log is not behind the link: %v", err)
 			}
-			if r := logOf(root); r.Log != verify.LogUnreadable {
+			if r := logOf(root); r.Log != LogUnreadable {
 				t.Errorf("Read = %v, want unreadable", r.Log)
-			}
-			if got := Symbols(ctx, root, []string{"F"}); len(got) != 0 {
-				t.Errorf("Symbols = %+v, want none", got)
-			}
-			if s, ok := Locate(root, filepath.Join(root, "a", "a.go")); ok {
-				t.Errorf("Locate = %+v, want none", s)
 			}
 			if _, err := ReadSnapshot(ctx, root); err == nil {
 				t.Error("ReadSnapshot read another tree's snapshot")
@@ -368,17 +321,9 @@ func TestW9C_L11_AStateFileOfAnotherTreeIsNotRead(t *testing.T) {
 				if _, err := os.ReadFile(at); err != nil {
 					t.Fatalf("premise: the link leads to no file: %v", err)
 				}
-				pair := !out || name == symbolsFile // Read, Symbols and Callers read no symbols file
-				if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: LogPath(root)}); (r.Log == verify.LogRead) != pair {
+				pair := !out || name == symbolsFile // Read reads no symbols file
+				if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: LogPath(root)}); (r.Log == LogRead) != pair {
 					t.Errorf("Read = %v, want the log read %v", r.Log, pair)
-				}
-				if got := Symbols(ctx, root, []string{"F"}); (len(got) == 1) != pair {
-					t.Errorf("Symbols = %+v, want F given %v", got, pair)
-				}
-				if site, ok := Locate(root, filepath.Join(root, "a", "a.go")); ok {
-					if _, err := Callers(site, 10*time.Second); (err == nil) != pair {
-						t.Errorf("Callers: %v, want them given %v", err, pair)
-					}
 				}
 				if _, err := ReadSnapshot(ctx, root); (err == nil) != !out {
 					t.Errorf("ReadSnapshot: %v, want it read %v", err, !out)

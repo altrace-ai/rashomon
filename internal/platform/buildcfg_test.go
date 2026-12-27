@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 const darwinCfg = "darwin/arm64/cgo=0/tags="
@@ -123,7 +121,7 @@ func TestPL12b_ReadNamesTheUntrackedFiles(t *testing.T) {
 			continue
 		}
 		f := r.Families[0]
-		if !slices.Equal(f.UntrackedFiles, c.files) || f.Facts == verify.FactsUntracked && f.Hash != "" {
+		if !slices.Equal(f.UntrackedFiles, c.files) || f.Facts == FactsUntracked && f.Hash != "" {
 			t.Errorf("%s: family %+v, want the files %q and no hash beside them", c.name, f, c.files)
 		}
 	}

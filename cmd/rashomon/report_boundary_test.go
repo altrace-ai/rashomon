@@ -1,16 +1,12 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/v2/internal/figure"
-	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
@@ -96,62 +92,5 @@ func TestPL11_LedgerPrintsUnnamedPlatformRow(t *testing.T) {
 		if len(got) != rows || !strings.HasPrefix(got[0], "open "+pkg) || unnamed && got[1] != "unknown "+verify.PlatformUnnamed {
 			t.Errorf("a write that names no path %v: rows %q, want the open package's and %d in all", unnamed, got, rows)
 		}
-	}
-}
-
-// TestPL7_PromptSymbolsSurfacesDispatchFanIn (PF-PL7): the prompt's read of a
-// name gives both of its caller counts, the proven one and the one with the
-// callers that may reach it through an interface, and how many packages the
-// proven ones are in. Beside a reflect call the counts are the least they can
-// be, and a name with no proven caller is left out: the note would print a
-// zero nobody read. Break: fill the proven count alone, and a method called
-// only through its interface reads as called by nobody.
-func TestPL7_PromptSymbolsSurfacesDispatchFanIn(t *testing.T) {
-	root := t.TempDir()
-	write := func(rel, body string) {
-		p := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
-	const m = "example.com/m/"
-	const a, b = "package a\n", "package b\n"
-	write("a/a.go", a)
-	write("b/b.go", b)
-	digests := platform.DigestsHeader + "\n" + m + "a\ta/a.go\t" + sum(a) + "\n" + m + "b\tb/b.go\t" + sum(b) + "\n"
-	write(".pgraph/pgraph.digests", digests)
-	log := platform.LogHeader + "\n" +
-		plFact("pkg:"+m+"a", "declares", "func:"+m+"a.F", platform.TierProven) +
-		plFact("type:"+m+"a.T", "declares", "method:"+m+"a.T.M", platform.TierProven) +
-		plFact("func:"+m+"a.G", "calls", "func:"+m+"a.F", platform.TierProven) +
-		plFact("func:"+m+"b.G", "calls", "func:"+m+"a.F", platform.TierProven) +
-		plFact("func:"+m+"b.H", "may-call", "func:"+m+"a.F", platform.TierAlgorithmic) +
-		plFact("func:"+m+"b.H", "may-call", "method:"+m+"a.T.M", platform.TierAlgorithmic)
-	sync := func(text string) {
-		write(".pgraph/pgraph.log", text)
-		write(".pgraph/pgraph.walk", "pgraph-walk v0\nwalk\t"+sum("walk")+"\nlog\t"+sum(text)+"\ndigests\t"+sum(digests)+"\n")
-	}
-	count := func(proven, inclusive int, least bool) figure.Figure {
-		return figure.Figure{Proven: proven, Inclusive: inclusive, ProvenKnown: true, InclusiveKnown: true, Truncated: least}
-	}
-	names := []string{"F", "T.M", "Nope"}
-
-	sync(log)
-	want := []intent.Symbol{
-		{Name: "F", Dir: "a", Callers: 2, Packages: 2, FanIn: count(2, 3, false)},
-		{Name: "T.M", Dir: "a", FanIn: count(0, 1, false)},
-	}
-	if got := promptSymbols(root)(names); !slices.Equal(got, want) {
-		t.Errorf("promptSymbols = %+v, want %+v", got, want)
-	}
-
-	sync(log + plFact("func:"+m+"b.G", "calls", "method:reflect.Value.Call", platform.TierProven))
-	want = []intent.Symbol{{Name: "F", Dir: "a", Callers: 2, Packages: 2, FanIn: count(2, 3, true)}}
-	if got := promptSymbols(root)(names); !slices.Equal(got, want) {
-		t.Errorf("beside a reflect call: promptSymbols = %+v, want %+v", got, want)
 	}
 }

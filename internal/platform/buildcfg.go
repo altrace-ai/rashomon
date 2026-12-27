@@ -16,7 +16,7 @@ import (
 // under one build configuration at a time and stores its name on every fact.
 // A written file no such configuration compiles is a file the log can say
 // nothing of, and one a run of the package's tests under it never built, so
-// Read says so of its package (verify.FactsUntracked).
+// Read says so of its package (FactsUntracked).
 //
 // The rules are the go tool's (go/build: matchFile, goodOSArchFile, matchTag).
 // Two are not read. A file that imports "C" is out of every build with cgo

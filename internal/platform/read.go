@@ -9,11 +9,10 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // MaxFamilies caps the packages one Read gives a family. The rest are
-// counted in PlatformRead.More, and the ledger owes one unknown row for
+// counted in ReadResult.More, and the ledger owes one unknown row for
 // them, so a session that wrote a thousand packages costs the same as one
 // that wrote sixty-four.
 const MaxFamilies = 64
@@ -22,6 +21,90 @@ const MaxFamilies = 64
 // find a test file: past it, a directory with none among them reads as
 // having none, so its package is never met.
 const maxDirEntries = 4096
+
+// LogState is what Read found of the pgraph log. The words are the ledger's
+// own (verify.LogState), which this package does not import: cmd's
+// platformReadWithin hands a ReadResult to verify by converting each.
+type LogState string
+
+const (
+	// LogNone: no log at the project root, so no package is judged.
+	LogNone LogState = "none"
+	// LogRead: the log was read whole.
+	LogRead LogState = "read"
+	// LogUnreadable: a log is there and could not be read whole (an unknown
+	// header, over its byte cap, a malformed record, not a regular file).
+	LogUnreadable LogState = "unreadable"
+	// LogTimedOut: the read passed the crash guard, or RunView.Deadline.
+	LogTimedOut LogState = "timed_out"
+)
+
+// FactsState is what the pgraph log says of one package's facts, in the
+// ledger's words (verify.FactsState).
+type FactsState string
+
+const (
+	// FactsKnown: the log holds the package and every file of it the sync's
+	// digests list, and every .go file of it the run wrote, reads as the sync
+	// read it; Hash is its family hash.
+	FactsKnown FactsState = "known"
+	// FactsStale: the log holds the package and a file of it reads otherwise,
+	// is not listed, cannot be read, or lies past the hash cap; no Hash.
+	FactsStale FactsState = "stale"
+	// FactsNew: the log was read and holds no such package.
+	FactsNew FactsState = "new"
+	// FactsUntracked: the run wrote a file of the package that no build
+	// configuration the log tracks compiles (PF-PL12); no Hash.
+	FactsUntracked FactsState = "untracked_config"
+	// FactsBoundary: the package calls through package reflect, or holds a
+	// file that imports "C" (PF-PL11); no Hash.
+	FactsBoundary FactsState = "call_boundary"
+	// FactsUnknown: there is no log.
+	FactsUnknown FactsState = "unknown"
+)
+
+// PackageFamily is one Go package the run's writes touched, as Read read it.
+// Package is its import path (Go's rule, D132); Dir and ModuleDir are the
+// package's directory and its go.mod's, project-relative and slash-separated,
+// "." for the project root; Hash is the hex SHA-256 of its live facts, set
+// only where Facts is FactsKnown. Tests says a _test.go file is in Dir now.
+// UntrackedFiles is the written files no tracked build configuration
+// compiles, project-relative and sorted, set only where Facts is
+// FactsUntracked. Boundary is the kinds of call boundary in the package,
+// "reflect", "cgo" or both joined by a comma, and BoundaryFiles the files
+// that make the cgo one, project-relative and sorted.
+type PackageFamily struct {
+	Package, Dir, ModuleDir string
+	Facts                   FactsState
+	Hash                    string
+	Tests                   bool
+	UntrackedFiles          []string
+	Boundary                string
+	BoundaryFiles           []string
+}
+
+// Family is the string a ledger row's id digests, as verify.PlatformFamily's
+// Family spells it: the package and its hash, or the package and the word for
+// why there is none.
+func (f PackageFamily) Family() string {
+	if f.Facts == FactsKnown {
+		return f.Package + "@" + f.Hash
+	}
+	return f.Package + "@" + string(f.Facts)
+}
+
+// ReadResult is what Read read: the log's state, one family per package up
+// to MaxFamilies, sorted by Package, never nil (none where the log was
+// unreadable or timed out), and how many packages the cap left out.
+// TrackedConfigs is the build configurations the log holds facts under, in
+// pgraph's spelling (goos/goarch/cgo=0/tags=a,b), sorted; none where the log
+// was not read.
+type ReadResult struct {
+	Log            LogState
+	Families       []PackageFamily
+	More           int
+	TrackedConfigs []string
+}
 
 // Read is the ledger verb's and the Stop's view of the platform graph for
 // the run's writes: one family per Go package a written .go file belongs
@@ -45,8 +128,8 @@ const maxDirEntries = 4096
 // no .go file, or in no package, names none, and so does every path when
 // Root is "": a relative path would be read against the process's
 // directory.
-func Read(run RunView) verify.PlatformRead {
-	out := verify.PlatformRead{Log: verify.LogNone, Families: []verify.PlatformFamily{}}
+func Read(run RunView) ReadResult {
+	out := ReadResult{Log: LogNone, Families: []PackageFamily{}}
 	if run.Root == "" {
 		return out
 	}
@@ -86,27 +169,27 @@ func Read(run RunView) verify.PlatformRead {
 		// with no walk file a log is looked for and never read (vouchedImpact).
 		vouched, verr := readVouch(run.Root)
 		if verr != nil {
-			return verify.PlatformRead{Log: verify.LogUnreadable, Families: []verify.PlatformFamily{}}
+			return ReadResult{Log: LogUnreadable, Families: []PackageFamily{}}
 		}
 		fams, err := vouchedImpact(ctx, run, paths, vouched, seen)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case errors.Is(err, context.DeadlineExceeded):
-			return verify.PlatformRead{Log: verify.LogTimedOut, Families: []verify.PlatformFamily{}}
+			return ReadResult{Log: LogTimedOut, Families: []PackageFamily{}}
 		case err != nil:
-			return verify.PlatformRead{Log: verify.LogUnreadable, Families: []verify.PlatformFamily{}}
+			return ReadResult{Log: LogUnreadable, Families: []PackageFamily{}}
 		default:
-			out.Log = verify.LogRead
+			out.Log = LogRead
 		}
 		for _, f := range fams {
 			hashes[f.Package] = f.Hash
 		}
-		if out.Log == verify.LogRead {
+		if out.Log == LogRead {
 			var err error
 			dg, err = readDigests(run.Root)
 			dg.within(ctx)
 			if err != nil || dg.sum != vouched.digests {
-				return verify.PlatformRead{Log: verify.LogUnreadable, Families: []verify.PlatformFamily{}}
+				return ReadResult{Log: LogUnreadable, Families: []PackageFamily{}}
 			}
 			cfgs = seen.tracked()
 			for _, c := range cfgs {
@@ -117,32 +200,32 @@ func Read(run RunView) verify.PlatformRead {
 	hashed := 0
 	for _, pkg := range pkgs {
 		l := locs[pkg]
-		f := verify.PlatformFamily{Package: pkg, Dir: l.dir, ModuleDir: l.modDir, Facts: verify.FactsUnknown}
-		if out.Log == verify.LogRead {
+		f := PackageFamily{Package: pkg, Dir: l.dir, ModuleDir: l.modDir, Facts: FactsUnknown}
+		if out.Log == LogRead {
 			f.Tests = hasTests(run.Root, l.dir)
 			f.UntrackedFiles = untracked(run.Root, written[pkg], cfgs)
 			var err error
 			if f.Boundary, f.BoundaryFiles, err = packageBoundary(until, run.Root, l.dir, seen.within(pkg)); err != nil {
-				return verify.PlatformRead{Log: verify.LogTimedOut, Families: []verify.PlatformFamily{}}
+				return ReadResult{Log: LogTimedOut, Families: []PackageFamily{}}
 			}
 			h, held := hashes[pkg]
 			switch {
 			case len(f.UntrackedFiles) > 0:
-				f.Facts = verify.FactsUntracked
+				f.Facts = FactsUntracked
 			case f.Boundary != "":
-				f.Facts = verify.FactsBoundary
+				f.Facts = FactsBoundary
 			case !held:
-				f.Facts = verify.FactsNew
+				f.Facts = FactsNew
 			case fresh(run.Root, dg, pkg, written[pkg], &hashed):
-				f.Facts, f.Hash = verify.FactsKnown, h
+				f.Facts, f.Hash = FactsKnown, h
 			default:
-				f.Facts = verify.FactsStale
+				f.Facts = FactsStale
 			}
 		}
 		out.Families = append(out.Families, f)
 	}
 	if dg.timedOut() {
-		return verify.PlatformRead{Log: verify.LogTimedOut, Families: []verify.PlatformFamily{}}
+		return ReadResult{Log: LogTimedOut, Families: []PackageFamily{}}
 	}
 	return out
 }

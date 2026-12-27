@@ -8,8 +8,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // fifoAt replaces p with a named pipe no one writes, and wakes any reader
@@ -39,23 +37,23 @@ func TestPLW1y_ANamedPipeNeverHoldsTheRead(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		pipe func(root string) string
-		want func(verify.PlatformRead) bool
+		want func(ReadResult) bool
 	}{
 		{"go.mod", func(r string) string { return filepath.Join(r, "go.mod") },
-			func(p verify.PlatformRead) bool { return len(p.Families) == 0 }},
+			func(p ReadResult) bool { return len(p.Families) == 0 }},
 		{"the log", func(r string) string { return LogPath(r) },
-			func(p verify.PlatformRead) bool { return p.Log == verify.LogUnreadable }},
+			func(p ReadResult) bool { return p.Log == LogUnreadable }},
 		{"the digests", func(r string) string { return digestsPath(r) },
-			func(p verify.PlatformRead) bool { return p.Log == verify.LogUnreadable }},
+			func(p ReadResult) bool { return p.Log == LogUnreadable }},
 		{"a written file", func(r string) string { return filepath.Join(r, "a", "a.go") },
-			func(p verify.PlatformRead) bool {
-				return len(p.Families) == 1 && p.Families[0].Facts == verify.FactsStale
+			func(p ReadResult) bool {
+				return len(p.Families) == 1 && p.Families[0].Facts == FactsStale
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root, lp := synced(t)
 			fifoAt(t, c.pipe(root))
-			done := make(chan verify.PlatformRead, 1)
+			done := make(chan ReadResult, 1)
 			go func() { done <- Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}) }()
 			select {
 			case got := <-done:

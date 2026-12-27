@@ -1,8 +1,6 @@
 package platform
 
 import (
-	"context"
-	"reflect"
 	"testing"
 )
 
@@ -18,13 +16,10 @@ func linksText(rows ...string) string {
 // TestPL10_ReadLinksResolvesRenamedSymbol (PF-PL10): the links file reads as
 // pgraph writes it, none is no error, and one pgraph's decoder would refuse is
 // refused whole. A link is followed to the last name a symbol took, never
-// round a cycle and never where a step has two answers. A name no live record
-// declares is then given by Figures as the symbol it became, under the zero
-// Bound and a walk's alike, only where the log declares that one, and a name
-// the log does declare is never moved. Break: look a renamed name up by its
-// old id alone, and the prompt's note loses it on the day of the rename.
+// round a cycle and never where a step has two answers. Break: read a torn or
+// an unsorted file for what it holds, or follow the first of two answers.
 func TestPL10_ReadLinksResolvesRenamedSymbol(t *testing.T) {
-	root := dispatchSynced(t, dispatchRows)
+	root := t.TempDir()
 	if links, err := ReadLinks(root); links != nil || err != nil {
 		t.Errorf("no links file: %+v, %v; want none and no error", links, err)
 	}
@@ -40,9 +35,6 @@ func TestPL10_ReadLinksResolvesRenamedSymbol(t *testing.T) {
 		put(t, LinksPath(root), []byte(text))
 		if links, err := ReadLinks(root); links != nil || err == nil {
 			t.Errorf("%s: %+v, %v; want refused whole", name, links, err)
-		}
-		if got := figuresFor(t, Figures(context.Background(), root, []string{"Total"}, Bound{}), "Total"); got.FanIn != readFigure(1, 1) {
-			t.Errorf("%s: Total's fan-in %+v beside links that do not read, want it unchanged", name, got.FanIn)
 		}
 	}
 	put(t, LinksPath(root), []byte(linksText()))
@@ -71,30 +63,17 @@ func TestPL10_ReadLinksResolvesRenamedSymbol(t *testing.T) {
 		}
 	}
 
-	const app = "func:" + dispatchModule + "/app."
-	for _, bound := range []Bound{{}, DefaultBound} {
-		put(t, LinksPath(root), []byte(linksText()))
-		if got := Figures(context.Background(), root, []string{"Sum"}, bound); len(got) != 0 {
-			t.Fatalf("premise: Sum with no link gives %+v, want nothing", got)
-		}
-		put(t, LinksPath(root), []byte(linksText(
-			"c1\tc2\t"+app+"Gone\t"+app+"Missing",
-			"c1\tc2\t"+app+"Sum\t"+app+"Tally",
-			"c1\tc2\t"+app+"Total\t"+app+"RunAll",
-			"c2\tc3\t"+app+"Tally\t"+app+"Total2")))
-		links, err := ReadLinks(root)
-		if want := (SymbolLink{"c1", "c2", app + "Sum", app + "Tally"}); err != nil || len(links) != 4 || links[1] != want {
-			t.Fatalf("ReadLinks = %+v, %v; want four links, the second %+v", links, err, want)
-		}
-		if got := Figures(context.Background(), root, []string{"Gone", "Sum"}, bound); len(got) != 0 {
-			t.Errorf("links to symbols the log does not declare: %+v, want nothing", got)
-		}
-		live := Figures(context.Background(), root, []string{"Total"}, bound)
-		figuresFor(t, live, "Total")
-
-		put(t, LinksPath(root), []byte(linksText("c1\tc2\t"+app+"Sum\t"+app+"Tally", "c2\tc3\t"+app+"Tally\t"+app+"Total")))
-		if got := Figures(context.Background(), root, []string{"Sum"}, bound); !reflect.DeepEqual(got, live) {
-			t.Errorf("Sum, renamed twice to Total: %+v, want Total's own %+v", got, live)
-		}
+	const app = "func:example.com/m/app."
+	put(t, LinksPath(root), []byte(linksText(
+		"c1\tc2\t"+app+"Gone\t"+app+"Missing",
+		"c1\tc2\t"+app+"Sum\t"+app+"Tally",
+		"c1\tc2\t"+app+"Total\t"+app+"RunAll",
+		"c2\tc3\t"+app+"Tally\t"+app+"Total2")))
+	links, err := ReadLinks(root)
+	if want := (SymbolLink{"c1", "c2", app + "Sum", app + "Tally"}); err != nil || len(links) != 4 || links[1] != want {
+		t.Fatalf("ReadLinks = %+v, %v; want four links, the second %+v", links, err, want)
+	}
+	if got := ResolveLink(links, app+"Sum"); got != app+"Total2" {
+		t.Errorf("Sum, renamed twice: ResolveLink = %s, want %sTotal2", got, app)
 	}
 }

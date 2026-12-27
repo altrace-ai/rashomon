@@ -1,13 +1,11 @@
 package acceptance
 
-// PW1b-ON-230 step 3 (WED-SLICE row 1(c) and row 4): the platform graph
-// reaches the model before it acts. A prompt that names a Go symbol gets,
-// in its task-preflight note, the package that declares it and its direct
-// callers, read from the pair `pgraph sync` vouched for, and only while
-// every package the answer rests on is as the sync read it. The packages a
-// turn changed and never tested, which step 2's Stop names to the person,
-// reach the model at the next prompt (ARCH-INLINE1 item 3, #218): inside
-// the owed gate's note when one is owed, else as a note of their own.
+// PW1b-ON-230 step 3 (WED-SLICE row 4): the platform graph reaches the model
+// before it acts. The packages a turn changed and never tested, which step
+// 2's Stop names to the person, reach the model at the next prompt
+// (ARCH-INLINE1 item 3, #218): inside the owed gate's note when one is owed,
+// else as a note of their own. The prompt's own read of a named symbol (row
+// 1(c)) is deleted (Rule 6).
 
 import (
 	"encoding/json"
@@ -19,6 +17,20 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 )
 
+// ai1Write writes body to dir's file, outside the session. It was the
+// deleted blast-radius test's (Rule 6) and is kept here for the tests of
+// other lanes that still call it.
+func ai1Write(t *testing.T, dir, file, body string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // pw1b3Files is a module whose package a declares CountRows, called from
 // b and from c.
 var pw1b3Files = map[string]string{
@@ -27,63 +39,6 @@ var pw1b3Files = map[string]string{
 	"a/a_test.go": "package a\n",
 	"b/b.go":      "package b\n\nimport \"example.com/m/a\"\n\nfunc SumRows() int { return a.CountRows() + 1 }\n",
 	"c/c.go":      "package c\n\nimport \"example.com/m/a\"\n\nfunc Twice() int { return 2 * a.CountRows() }\n",
-}
-
-const pw1b3Line = "symbols named: 'CountRows' declared in 'a', direct callers 2 in 2 packages"
-
-// pw1b3GateOnly is the note a prompt in pw1b3Files gets where no symbol is
-// proven: the inferred test command, and no path or symbol.
-const pw1b3GateOnly = "rashomon record: preflight for this request from the repository; the request text is not kept.\n" +
-	"gates before done: 'go test' (inferred)" + gatesCaveat
-
-// TestPW1b3_APromptNamingASymbolGivesItsPackageAndDirectCallers: after a
-// sync, a prompt naming CountRows gives the model its package and its two
-// callers, and no symbols-unknown. Controls: with no sync, and after an
-// edit to c, a caller's package, the prompt's note has no symbols line: the
-// symbol is all it names and nothing proves it. The note the model is sent
-// there is the preflight's first line and the project's inferred test
-// command (its go.mod gives go test), which is new to the session, and
-// nothing else.
-// Break: leave Project.Symbols unset in the prompt path, or skip the
-// freshness of the callers' packages.
-func TestPW1b3_APromptNamingASymbolGivesItsPackageAndDirectCallers(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		sync, edit bool
-		line       bool
-	}{
-		{"synced", true, false, true},
-		{"no sync", false, false, false},
-		{"a caller edited since the sync", true, true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newSteerEnv(t)
-			dir := gi1Project(t, pw1b3Files)
-			if tc.sync {
-				h156Sync(t, dir)
-			}
-			if tc.edit {
-				if err := os.WriteFile(filepath.Join(dir, "c", "c.go"), []byte(pw1b3Files["c/c.go"]+"\nfunc Thrice() int { return 3 }\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			_, out := e.prompt(dir, "make CountRows return 2", "p1")
-			model := out.HookSpecificOutput.AdditionalContext
-			t.Logf("note:\n%s", model)
-			if got := strings.Contains(model, "\n"+pw1b3Line); got != tc.line {
-				t.Errorf("the symbols line is in the note: %v, want %v", got, tc.line)
-			}
-			if !tc.line && model != pw1b3GateOnly {
-				t.Errorf("no symbol proven: the note is\n%s\nwant the inferred gate alone:\n%s", model, pw1b3GateOnly)
-			}
-			if tc.line && strings.Contains(model, "symbols not matched") {
-				t.Errorf("the symbols-unknown beside a proven symbol:\n%s", model)
-			}
-			if !strings.Contains(out.SystemMessage, pw1b3Line) && tc.line {
-				t.Errorf("the person's mirror lacks the symbols line:\n%s", out.SystemMessage)
-			}
-		})
-	}
 }
 
 // TestPW1b3_TheNextPromptGivesTheModelTheOwedPackages: in a project whose CI
