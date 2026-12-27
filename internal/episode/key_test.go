@@ -265,9 +265,8 @@ func TestW8A4_ADrivePathIsAbsolute(t *testing.T) {
 // the digest is pinned, so a change to the rule shows here and needs a new
 // FingerprintVersion.
 func TestFingerprint_StableAcrossWhatVaries(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "tool"}
 	fp := func(out string) string {
-		f, _ := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: out}, nil)
+		f, _ := Fingerprint(&trace.ResultStep{Failed: true, Output: out})
 		return f
 	}
 	a := fp("ERROR at /src/a/b.py:12: cannot open 'config.yaml' (id deadbeefcafe)")
@@ -276,35 +275,55 @@ func TestFingerprint_StableAcrossWhatVaries(t *testing.T) {
 	if a != b || a == c || a == "" {
 		t.Errorf("fingerprints %q %q %q", a, b, c)
 	}
-	if a != "ef6dac778ea7c5fa" {
+	if a != "cc940b76a3c82825" {
 		t.Errorf("pinned digest moved: %q; bump FingerprintVersion if the rule changed", a)
 	}
 }
 
-// TestFingerprint_BaselineAndTies: a line a passing run also prints is never
-// picked; among the rest the most fixed words wins, ties to the later line;
-// a named tool error is keyed by its name; an output with no candidate line
-// has no fingerprint.
-func TestFingerprint_BaselineAndTies(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "tool"}
-	b := Baseline{}
-	b.AddPassing(sig, "running all the checks now\nall checks passed")
-	_, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "running all the checks now\nfirst bad thing\nsecond bad thing"}, b)
-	if tmpl != "second bad thing" {
+// TestFingerprint_Ties: the most fixed words wins, ties to the later line; a
+// named tool error is keyed by its name; an output with no candidate line has
+// no fingerprint.
+func TestFingerprint_Ties(t *testing.T) {
+	_, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: "running all the checks now\nfirst bad thing\nsecond bad thing"})
+	if tmpl != "running all the checks now" {
 		t.Errorf("template %q", tmpl)
 	}
-	_, tmpl = Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "running all the checks now\nfirst bad thing"}, nil)
-	if tmpl != "running all the checks now" {
-		t.Errorf("first-run template %q", tmpl)
+	if _, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: "first bad thing\nsecond bad thing"}); tmpl != "second bad thing" {
+		t.Errorf("a tie: template %q", tmpl)
 	}
-	if fp, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Error: trace.ErrorStaleWrite, Output: "anything"}, b); fp == "" || tmpl != "tool error stale-write" {
+	if fp, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Error: trace.ErrorStaleWrite, Output: "anything"}); fp == "" || tmpl != "tool error stale-write" {
 		t.Errorf("tool error %q %q", fp, tmpl)
 	}
-	if _, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "FAIL\nbad thing\n42"}, nil); tmpl != "bad thing" {
+	if _, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: "FAIL\nbad thing\n42"}); tmpl != "bad thing" {
 		t.Errorf("a two-word line is a candidate: template %q", tmpl)
 	}
-	if fp, _ := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "FAIL\n42\n"}, nil); fp != "" {
+	if fp, _ := Fingerprint(&trace.ResultStep{Failed: true, Output: "FAIL\n42\n"}); fp != "" {
 		t.Errorf("fingerprint of no candidate %q", fp)
+	}
+}
+
+// TestDetect_ALinePassingRunsPrintKeysAlikeAndIsMarked (one-fp1): what a
+// reader saw pass before changes no key, so two readers with different
+// history agree; it marks the episode Common, which makes no lesson.
+// Break: drop the mark, or key on the baseline.
+func TestDetect_ALinePassingRunsPrintKeysAlikeAndIsMarked(t *testing.T) {
+	s := newSession("/w")
+	s.exec("tool run widgets", "running all the checks now\nfirst bad thing", false)
+	s.exec("tool run widgets", "all widgets ran", true)
+	plain := only(t, Detect(s.steps, Options{}), ActFailure)[0]
+	sig := plain.Key.Act
+	seen := Baseline{}
+	seen.AddPassing(sig, "running all the checks now")
+	other := Baseline{}
+	other.AddPassing(sig, "some other banner line")
+	for name, c := range map[string]struct {
+		b      Baseline
+		common bool
+	}{"seen passing": {seen, true}, "another line seen": {other, false}} {
+		e := only(t, Detect(s.steps, Options{Baseline: c.b}), ActFailure)[0]
+		if e.Key != plain.Key || e.Common != c.common {
+			t.Errorf("%s: key %+v common %v, want key %+v common %v", name, e.Key, e.Common, plain.Key, c.common)
+		}
 	}
 }
 
@@ -314,9 +333,8 @@ func TestFingerprint_BaselineAndTies(t *testing.T) {
 // longer line ranks no higher, so an error's sentence after a traceback's
 // echoed source line is picked.
 func TestFingerprint_AsTheTerminalShowsIt(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "tool"}
 	fp := func(out string) (string, string) {
-		return Fingerprint(sig, &trace.ResultStep{Failed: true, Output: out}, nil)
+		return Fingerprint(&trace.ResultStep{Failed: true, Output: out})
 	}
 	plain, tmpl := fp("Error: Cannot find module 'left-pad'")
 	if tmpl != "Error Cannot find module <*>" {
@@ -399,16 +417,14 @@ tests/test_app.py .                                                      [100%]
 // (/w/app.py)" keeps six by mask's rule. pytest 9.0.3 prints the Hint line
 // only for a collection error that is an import error, so a collection
 // error of another kind has none. A passing run never prints it, so a
-// baseline does not exclude it.
+// baseline does not mark it.
 func TestFingerprint_APytestCollectionError(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "pytest"}
 	b := Baseline{}
-	b.AddPassing(sig, pytestPass)
+	b.AddPassing(ActSig{Class: trace.ActExec, Program: "pytest"}, pytestPass)
 	const hint = "Hint make sure your test <*> have valid Python names"
-	for name, base := range map[string]Baseline{"no baseline": nil, "the passing run's baseline": b} {
-		if _, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: pytestCollectionError}, base); tmpl != hint {
-			t.Errorf("%s: template %q, want %q", name, tmpl, hint)
-		}
+	_, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: pytestCollectionError})
+	if _, common := b[ActSig{Class: trace.ActExec, Program: "pytest"}][tmpl]; tmpl != hint || common {
+		t.Errorf("template %q (printed by a passing run: %v), want %q", tmpl, common, hint)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/altrace-ai/rashomon/internal/failtext"
 	"github.com/altrace-ai/rashomon/internal/hookio"
 )
 
@@ -189,7 +190,7 @@ func FuzzRES5_IntakeMatchesTheStructDecode(f *testing.F) {
 				npp.HookEventName != opp.HookEventName || npp.CWD != opp.CWD ||
 				npp.PromptID != opp.PromptID || npp.AgentID != opp.AgentID || npp.PermissionMode != opp.PermissionMode || !bytes.Equal(npp.ToolInput, opp.ToolInput) ||
 				!sameBool(npp.IsInterrupt, opp.IsInterrupt) || !sameInt(npp.DurationMS, opp.DurationMS) ||
-				!strings.HasPrefix(opp.Error, npp.Error) || (len(opp.Error) <= errorHeadBytes && npp.Error != opp.Error) {
+				npp.Error != failtext.Window(opp.Error) {
 				t.Fatalf("PostPayload on %q:\n scan %+v\nwant %+v", raw, npp, opp)
 			}
 		}

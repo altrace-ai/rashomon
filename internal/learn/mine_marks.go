@@ -27,7 +27,7 @@ func readMarks(path string) (map[string]mark, []byte) {
 		return nil, nil
 	}
 	var f marksFile
-	if decode(b, &f) != nil {
+	if decode(b, &f) != nil || f.Schema == marksSchemaByRule {
 		return nil, b
 	}
 	m := make(map[string]mark, len(f.Marks))

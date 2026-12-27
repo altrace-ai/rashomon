@@ -100,6 +100,8 @@ type group struct {
 	sigs  map[string]int
 	first map[string]*episode.Resolution
 	tmpl  string
+	// common is set where any episode's line is one passing runs print too.
+	common bool
 	// barred holds, per signature, the first delta that is not learnable.
 	barred map[string]*episode.Delta
 }
@@ -164,6 +166,7 @@ func Replay(sessions []ReplaySession) ReplayReport {
 			}
 			g.n++
 			g.sessions[i] = struct{}{}
+			g.common = g.common || e.Common
 			at := e.At
 			if at.IsZero() {
 				at = s.Start
@@ -218,7 +221,9 @@ func Replay(sessions []ReplaySession) ReplayReport {
 		ev := Evidence{Episodes: g.n, Sessions: n, Days: len(g.days), Consistency: float64(best) / float64(g.n)}
 		// The counts are asked first: contradictions compares every pair of the
 		// key's resolutions, and most keys fall to a count.
-		if !Candidate(ev) {
+		// A line passing runs print too is no sign of this failure, however
+		// often its key was met.
+		if g.common || !Candidate(ev) {
 			continue
 		}
 		if ev.Contradictions = contradictions(g.first); ev.Contradictions > 0 {

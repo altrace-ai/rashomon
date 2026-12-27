@@ -21,9 +21,9 @@ m("HD-8 a subagent's question is the agent's", S,
 m("HD-8 the replay reads no pushback", "cmd/rashomon/learn_replay.go",
   "Pushback: episode.DefaultPushback}", "Pushback: nil}", "TestLearnReplay_CountsAPushback")
 m("HD-8 the miner has no default lexicon", "internal/learn/mine.go",
-  "\tif m.o.Pushback == nil {\n", "\tif false && m.o.Pushback == nil {\n", "TestMine_APushbackIsKept")
+  "\tif pushback == nil {\n", "\tif false && pushback == nil {\n", "TestMine_APushbackIsKept")
 m("HD-8 the miner ignores the lexicon it is given", "internal/learn/mine.go",
-  "\tif m.o.Pushback == nil {\n", "\tif true || m.o.Pushback == nil {\n", "TestMine_APushbackIsKept")
+  "\tif pushback == nil {\n", "\tif true || pushback == nil {\n", "TestMine_APushbackIsKept")
 m("HD-8 the X-Ray reads no pushback", "internal/xray/session.go",
   "Pushback: episode.DefaultPushback}", "Pushback: nil}", "TestAPushbackIsACorrectionAndNoRefusal")
 m("HD-8 a pushback is named a refusal", "internal/xray/mistakes.go",

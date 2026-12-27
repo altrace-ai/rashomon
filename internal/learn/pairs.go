@@ -59,6 +59,7 @@ const (
 	WhySteerOff = "the session ran with every note withheld (a lab arm), so its arms do not differ in the lesson alone"
 	WhyUnplaced = "the session's steps do not hold the call the lesson's trigger fired at"
 	WhyNoRule   = "no rule is registered for the kind of the lesson's key"
+	WhyOldKey   = "its failure key is of an earlier rule, so a repeat of the mistake cannot be seen"
 )
 
 // IdleClose is how long a session with no recorded end stays open (section
@@ -212,6 +213,11 @@ func (s PairSession) pairRow(ls Lesson, lines []Shown, rows []LabelV3) (row Labe
 	trigger := slices.Index(s.Seqs, first.AfterSeq)
 	if first.AfterSeq <= 0 || trigger < 0 || trigger >= len(s.Steps) {
 		return row, WhyUnplaced
+	}
+	// Read under the old key, every pair would end confirmed: unknown is not
+	// that the mistake stayed away.
+	if ls.Key.OldRule() {
+		return row, WhyOldKey
 	}
 	prev, had := latestRow(rows, ls.ID, s.ID)
 	v, err := LabelV2(Pair{Key: *ls.Key, Steps: s.Steps, Trigger: trigger, Options: s.Options, Prev: prev.Label})

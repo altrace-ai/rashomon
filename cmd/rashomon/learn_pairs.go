@@ -6,7 +6,6 @@ import (
 	"io"
 	"time"
 
-	"github.com/altrace-ai/rashomon/internal/episode"
 	"github.com/altrace-ai/rashomon/internal/learn"
 	"github.com/altrace-ai/rashomon/internal/regfile"
 	"github.com/altrace-ai/rashomon/internal/report"
@@ -54,7 +53,7 @@ func labelPairs(l *learn.Ledger, st *store.Store, sessionID string, now time.Tim
 	// The pushback lexicon is the miner's (learn.Mine), so a lesson mined from
 	// a pushback is looked for in the session by the rule that found it.
 	s := learn.PairSession{ID: sessionID, Shown: shown, Steps: steps, Seqs: pairSeqs(run, steps),
-		Options: episode.Options{Pushback: episode.DefaultPushback},
+		Options: learn.DetectOptions(sessionRoot(steps), nil),
 		Closed:  pairClosed(run, steps, now), AtUnixMS: now.UnixMilli()}
 	rows, left := learn.PairRows(l.Lessons(), l.LabelRows(), s)
 	if err := l.AppendLabelV3(rows...); err != nil {
@@ -114,6 +113,18 @@ func pairSteps(run *store.Run) ([]trace.Step, error) {
 		return nil, fmt.Errorf("%d record(s) of the session's transcript could not be read whole", skipped)
 	}
 	return steps, nil
+}
+
+// sessionRoot is the checkout the session is of as its steps spell it, which
+// is what the miner reads paths against (claudeSessionOf); "" where no step
+// records a directory.
+func sessionRoot(steps []trace.Step) string {
+	for _, s := range steps {
+		if s.Cwd != "" {
+			return checkoutOf(s.Cwd)
+		}
+	}
+	return ""
 }
 
 // pairSeqs is the record seq of each step: a call's is its declaration's

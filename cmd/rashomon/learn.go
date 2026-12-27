@@ -311,7 +311,7 @@ func printLessons(w io.Writer, lessons []learn.Lesson, tally func(id string) lea
 		if lb, ok := last(ls.ID); ok && lb.Basis != "" {
 			fmt.Fprintf(w, "    last label %s in session %s: %s\n", lb.Label, lb.SessionID, lb.Basis)
 		}
-		fmt.Fprint(w, notSentLine(ls))
+		fmt.Fprint(w, notSentLine(ls), oldKeyLine(ls))
 	}
 }
 
@@ -332,6 +332,21 @@ func notSentLine(ls learn.Lesson) string {
 		return fmt.Sprintf("    approved before this build; approve again to send it: `rashomon learn approve %s`\n", ls.ID)
 	}
 	return ""
+}
+
+// oldKeyLine is the line under a lesson whose failure key an earlier rule
+// made, "" for any other: it stays in the ledger and is no longer sent
+// (learn.Lesson.Silent), or, preventive and proven, is sent with no repeat
+// of the failure counted.
+func oldKeyLine(ls learn.Lesson) string {
+	if ls.Key == nil || !ls.Key.OldRule() {
+		return ""
+	}
+	effect := "repeats not counted"
+	if ls.Silent() {
+		effect = "no longer fires"
+	}
+	return fmt.Sprintf("    old failure key: %s; `rashomon learn mine` may propose anew\n", effect)
 }
 
 // importLessons is `rashomon learn import FILE`. The file is one a person

@@ -48,7 +48,13 @@ type episodeRow struct {
 // mask. The resolution is no part of the id either: the episode is the same
 // one before its fix and after (supersedes).
 func newEpisodeRow(session string, e episode.Episode) episodeRow {
-	r := episodeRow{Session: session, Key: e.Key, Template: hideCommand(e.Template, e.Words)}
+	r := episodeRow{Session: session, Key: e.Key}
+	// A line passing runs print too is not kept, and a row with a fingerprint
+	// and no line says so to every later run, which may not have read the
+	// passing run (episode).
+	if !e.Common {
+		r.Template = hideCommand(e.Template, e.Words)
+	}
 	if !e.At.IsZero() {
 		r.AtUnix = e.At.Unix()
 	}
@@ -104,7 +110,7 @@ func nthID(id string, n int) string {
 }
 
 func (r episodeRow) episode() episode.Episode {
-	e := episode.Episode{Key: r.Key, Session: r.Session, Template: r.Template}
+	e := episode.Episode{Key: r.Key, Session: r.Session, Template: r.Template, Common: r.Key.FP != "" && r.Template == ""}
 	if r.AtUnix != 0 {
 		e.At = time.Unix(r.AtUnix, 0).UTC()
 	}
@@ -123,6 +129,11 @@ func rowCandidates(rows []episodeRow, shared map[episode.Key]string) []Proposal 
 	byID := map[string]*ReplaySession{}
 	var order []string
 	for _, r := range rows {
+		// A row an earlier fingerprint rule keyed is read by no candidate: its
+		// transcript is read again (marksSchema) and gives this rule's row.
+		if r.Key.FPV != 0 && r.Key.FPV != episode.FingerprintVersion {
+			continue
+		}
 		s := byID[r.Session]
 		if s == nil {
 			s = &ReplaySession{ID: r.Session}
@@ -157,9 +168,12 @@ func (r episodeRow) resolved() bool {
 // The id alone does not make it the same episode: an id is a field of a line
 // in a file, and a line that carries another row's id with another session,
 // time, key or template would otherwise take that row's place and put its own
-// resolution on it. What the id is a digest of has to be the same too.
+// resolution on it. What the id is a digest of has to be the same too. The
+// template may also be gone from either: a run that saw a passing run print
+// the line keeps none (episode.Episode.Common), and one that did not keeps it.
 func (r episodeRow) supersedes(old episodeRow) bool {
-	same := r.ID == old.ID && r.Session == old.Session && r.AtUnix == old.AtUnix && r.Key == old.Key && r.Template == old.Template
+	line := r.Template == old.Template || r.Template == "" || old.Template == ""
+	same := r.ID == old.ID && r.Session == old.Session && r.AtUnix == old.AtUnix && r.Key == old.Key && line
 	return same && r.resolved() && !old.resolved()
 }
 
@@ -228,6 +242,9 @@ func (m *miner) keep(fresh []episodeRow) (fit bool, err error) {
 		if dup && !late {
 			m.res.Known++
 			continue
+		}
+		if late && m.rows[at].Template == "" {
+			r.Template = "" // a line once seen from a passing run stays marked
 		}
 		b, err := json.Marshal(r)
 		if err != nil {
