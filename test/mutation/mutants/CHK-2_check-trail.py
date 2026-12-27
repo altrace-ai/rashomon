@@ -420,7 +420,7 @@ m("CHK-2 a pull request is told of a check read for another", T,
 m("CHK-2 a pull request named by its URL is another", I,
   "pullOf(c.pr) == pullOf(selector)", "c.pr == selector", "TestFailFix_ThePullRequestTheReadWasOf")
 m("CHK-2 a check edited since it failed is still failing", T,
-  "Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled", "Seq: c.seq, Exit: c.exit, Unsettled", "TestFailFix_TheTurnsLine")
+  "Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled", "Seq: c.seq, Exit: c.exit, Edited: edits < 0, Unsettled", "TestFailFix_TheTurnsLine")
 m("CHK-2 a run inside is told as a beginning", T,
   "found.Kept, found.Whole, found.Head, f.Written)", "found.Kept, found.Whole, true, f.Written)", "TestFailFix_TheLoopsPart")
 m("CHK-2 a file written whole is said added to", T,
@@ -505,7 +505,7 @@ m("CHK-2 a CI check pushed over reads as still failing", SF,
 m("CHK-2 an edit declared with no outcome is not seen at the turn's end", T,
   "Edited: edits > 0, Unsettled: unsettledWrite(run, c.seq)})", "Edited: edits > 0})", "TestFailFix_TheTurnsLine")
 m("CHK-2 an edit that landed is one with no outcome", T,
-  "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return d.Seq > seq && (", "TestFailFix_TheTurnsLine")
+  "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return d.Seq > seq && (picked[d.ToolUseID] == nil || true) && (", "TestFailFix_TheTurnsLine")
 m("CHK-2 an edit declared before the failed run is one after it", T,
   "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return picked[d.ToolUseID] == nil && (", "TestFailFix_TheTurnsLine")
 m("CHK-2 a push after the read is not passed to the line", TB,
@@ -524,7 +524,7 @@ m("CHK-2 an open check opens a line after a problem sentence", EL,
 m("CHK-2 an open check opens a line that does not say verified", EL,
   "first := verified && sentences == \"\"", "first := sentences == \"\"", "TestFailFix_EndLineNames")
 m("CHK-2 the line's first sentence keeps the prefix under an open check", EL,
-  "\t\t\tif b.Reset(); led {\n", "\t\t\tif b.Reset(); false {\n", "TestFailFix_EndLineNames")
+  "\t\t\tif b.Reset(); led {\n", "\t\t\tif b.Reset(); led && false {\n", "TestFailFix_EndLineNames")
 m("CHK-2 an open check alone is no line", EL,
   "if first = p.Summary && len(p.Open) > 0; !first {", "if first = false; !first {", "TestFailFix_EndLineNames")
 m("CHK-2 an open check alone speaks with the summary off", EL,
@@ -537,7 +537,7 @@ m("CHK-2 call 4 is named by call 40", SF,
   "if after == \"\" || after[0] < '0' || after[0] > '9' {", "if true {", "TestFailFix_EndLineNames")
 
 m("CHK-2 a check's name holds a word no note says", SC,
-  "[...][]string{said, approvedBanned}", "[...][]string{approvedBanned}", "TestFailFix_CheckName")
+  "[...][]string{said, approvedBanned}", "[...][]string{said[:0], approvedBanned}", "TestFailFix_CheckName")
 m("CHK-2 a check's name of any length", SC,
   "checkNameMax   = 80", "checkNameMax   = 200", "TestFailFix_CheckName")
 m("CHK-2 a check's name holds any byte", SC,

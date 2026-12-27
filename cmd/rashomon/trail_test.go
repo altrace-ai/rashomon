@@ -605,6 +605,27 @@ func TestFailFix_AnEditMadeTwice(t *testing.T) {
 			t.Errorf("the fifth failure was told %q", told[4])
 		}
 	}
+	// An edit that is only the one before the first failure again repeats
+	// none of the edits between the runs.
+	s := newTrailSession(t, store.RecordScopeV5)
+	before, err := os.ReadFile(filepath.Join(s.project, "tools.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fifth := ""
+	for i := range 5 {
+		switch i {
+		case 0:
+			s.edit("tools.py", "x = 1", "x = 2")
+		case 4:
+			s.put("tools.py", string(before))
+			s.edit("tools.py", "x = 1", "x = 2")
+		default:
+			s.add(prApproved, fmt.Sprintf("entry %d", i))
+		}
+		_, fifth = s.bash(prCheck, 1, ffOut)
+	}
+	nothingOf(t, "the edit before the first failure, made again", fifth, "has failed", " repeats the edit")
 }
 
 // TestFailFix_TheTurnsLine: a turn line that says a test passed while the
@@ -708,7 +729,7 @@ func TestFailFix_WhatRestartsTheCount(t *testing.T) {
 				// The first edit copies a printed line short, which is what
 				// the third failure is told for.
 				line := fmt.Sprintf("entry %d", i)
-				if i == 1 {
+				if !strings.Contains(steps[:i], "e") {
 					line = ffShort
 				}
 				s.add(prApproved, line)

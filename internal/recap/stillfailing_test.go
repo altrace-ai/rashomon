@@ -99,6 +99,10 @@ func TestFailFix_EndLineNamesTheOpenCheck(t *testing.T) {
 	if only, _, _ := EndLine(parts("go test failed in a wrapper (call 4)", named[:1]), "s", false); strings.Contains(only, "still failing") {
 		t.Errorf("the one call named twice: %q", only)
 	}
+	// And a sentence that names call 40 does not name call 4.
+	if other, _, _ := EndLine(parts("go test failed in a wrapper (call 40)", named[:1]), "s", false); !strings.Contains(other, "still failing: 'scripts/t.sh' (call 4, exit 1).") {
+		t.Errorf("call 4 beside a sentence that names call 40: %q", other)
+	}
 	verified, _, _ := EndLine(parts("verified - go test passed after the last edit", open), "s", false)
 	first, rest, _ := strings.Cut(verified, "\n")
 	if first+"\n" != prefix+still || !strings.HasPrefix(rest, continuation()+"verified - go test passed") || strings.Count(verified, prefix) != 1 {
