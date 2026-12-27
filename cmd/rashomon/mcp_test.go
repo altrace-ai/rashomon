@@ -271,7 +271,7 @@ func TestMCP_TheListNamesFourReadOnlyTools(t *testing.T) {
 			t.Errorf("%s: annotations %v", tool["name"], a)
 		}
 	}
-	if want := []string{"autosteer_brief", "autosteer_impact", "autosteer_check_conflicts", "autosteer_audit"}; !slices.Equal(names, want) || !slices.Equal(steer.ExposureTools(), want) {
+	if want := []string{"rashomon_brief", "rashomon_impact", "rashomon_check_conflicts", "rashomon_audit"}; !slices.Equal(names, want) || !slices.Equal(steer.ExposureTools(), want) {
 		t.Errorf("tools %q, exposure tools %q, want %q", names, steer.ExposureTools(), want)
 	}
 }
@@ -332,17 +332,17 @@ func TestMCP_ALastLineWithNoNewlineIsServed(t *testing.T) {
 // callers, and a private helper reads as shared.
 func TestMCP_ImpactNamesWhoCallsAndImports(t *testing.T) {
 	root := mcpFx(t)
-	sym, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"target": "FooBar"})
+	sym, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"target": "FooBar"})
 	if isErr || !strings.Contains(sym, "FooBar (func), internal/graph/g.go\n") || !strings.Contains(sym, "called by 2:\n") ||
 		!strings.Contains(sym, "T.Do, internal/graph/g.go:8") || !strings.Contains(sym, "HookIt, internal/hookio/h.go") {
 		t.Errorf("symbol: %v\n%s", isErr, sym)
 	}
-	if may, _ := mcpText(t, root, "autosteer_impact", map[string]any{"target": "T.Do"}); !strings.Contains(may, "called by: none in the index") || strings.Contains(may, "not read") ||
+	if may, _ := mcpText(t, root, "rashomon_impact", map[string]any{"target": "T.Do"}); !strings.Contains(may, "called by: none in the index") || strings.Contains(may, "not read") ||
 		!strings.Contains(may, "may be called by 1 (not certain):") {
 		t.Errorf("a possible caller:\n%s", may)
 	}
 	for _, target := range []string{"internal/graph/g.go", "./internal/graph/g.go", filepath.Join(root, "internal", "graph", "g.go"), "internal/graph"} {
-		got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"target": target})
+		got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"target": target})
 		if isErr || !strings.Contains(got, "imported by 1:\n") || !strings.Contains(got, "called by 1:\n") || strings.Contains(got, "T.Do, internal/graph/g.go:8") {
 			t.Errorf("%s: %v\n%s", target, isErr, got)
 		}
@@ -351,13 +351,13 @@ func TestMCP_ImpactNamesWhoCallsAndImports(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil { // what makes the directory one inside it
 		t.Fatal(err)
 	}
-	if got, _ := mcpText(t, filepath.Join(root, "internal", "hookio"), "autosteer_impact", map[string]any{"target": "../graph/g.go"}); !strings.Contains(got, "HookIt, h.go") {
+	if got, _ := mcpText(t, filepath.Join(root, "internal", "hookio"), "rashomon_impact", map[string]any{"target": "../graph/g.go"}); !strings.Contains(got, "HookIt, h.go") {
 		t.Errorf("relative to the directory:\n%s", got)
 	}
-	if got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"target": "Nowhere"}); !isErr || !strings.Contains(got, `"Nowhere"`) {
+	if got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"target": "Nowhere"}); !isErr || !strings.Contains(got, `"Nowhere"`) {
 		t.Errorf("an unknown name: %v %q", isErr, got)
 	}
-	if got, isErr := mcpText(t, t.TempDir(), "autosteer_impact", map[string]any{"target": "FooBar"}); !isErr || !strings.Contains(got, "rashomon graph index") {
+	if got, isErr := mcpText(t, t.TempDir(), "rashomon_impact", map[string]any{"target": "FooBar"}); !isErr || !strings.Contains(got, "rashomon graph index") {
 		t.Errorf("no index: %v %q", isErr, got)
 	}
 }
@@ -369,7 +369,7 @@ func TestMCP_ImpactNamesWhoCallsAndImports(t *testing.T) {
 func TestMCP_ImpactNeverSaysNoneOfCallsItDidNotRead(t *testing.T) {
 	_, dir := agentHome(t)
 	for _, target := range []string{"loadIndex", "src/graph/load.ts"} {
-		got, isErr := mcpText(t, dir, "autosteer_impact", map[string]any{"target": target})
+		got, isErr := mcpText(t, dir, "rashomon_impact", map[string]any{"target": target})
 		if isErr || !strings.Contains(got, "called by 2:") || strings.Contains(got, "not read") {
 			t.Errorf("%s: %v\n%s", target, isErr, got)
 		}
@@ -393,7 +393,7 @@ func TestMCP_ImpactNeverSaysNoneOfCallsItDidNotRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, target := range []string{"loadIndex", "src/Load.php"} {
-			got, isErr := mcpText(t, php, "autosteer_impact", map[string]any{"target": target})
+			got, isErr := mcpText(t, php, "rashomon_impact", map[string]any{"target": target})
 			if isErr {
 				t.Errorf("php, %s, %s: an error: %s", c.name, target, got)
 			}
@@ -423,7 +423,7 @@ func TestMCP_ImpactSaysWhenTheIndexIsBehind(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("0123456789abcdef0123456789abcdef01234567\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := mcpText(t, root, "autosteer_impact", map[string]any{"target": "FooBar"})
+	got, _ := mcpText(t, root, "rashomon_impact", map[string]any{"target": "FooBar"})
 	if !strings.Contains(got, "index at commit c1") || !strings.Contains(got, "HEAD is 0123456789ab") {
 		t.Errorf("behind HEAD:\n%s", got)
 	}
@@ -437,7 +437,7 @@ func TestMCP_ImpactSaysWhenTheIndexIsBehind(t *testing.T) {
 		if err := graph.SaveFile(root, s, h); err != nil {
 			t.Fatal(err)
 		}
-		got, _ := mcpText(t, root, "autosteer_impact", map[string]any{"target": "FooBar"})
+		got, _ := mcpText(t, root, "rashomon_impact", map[string]any{"target": "FooBar"})
 		return got
 	}
 	const edited = "internal/graph/g.go has changed since the index read it"
@@ -461,22 +461,22 @@ func TestMCP_ConflictsNamesEachRuleAPlanMeets(t *testing.T) {
 		"text":  {"plan": "edit internal/graph/g.go and call FooBar"},
 		"paths": {"paths": []string{"internal/graph/g.go"}},
 	} {
-		got, isErr := mcpText(t, root, "autosteer_check_conflicts", args)
+		got, isErr := mcpText(t, root, "rashomon_check_conflicts", args)
 		if isErr || !strings.Contains(got, "internal/graph/g.go") || !strings.Contains(got, "rule no-graph") {
 			t.Errorf("%s: %v\n%s", name, isErr, got)
 		}
 	}
-	if got, isErr := mcpText(t, root, "autosteer_check_conflicts", map[string]any{"paths": []string{"internal/hookio/h.go"}}); isErr ||
+	if got, isErr := mcpText(t, root, "rashomon_check_conflicts", map[string]any{"paths": []string{"internal/hookio/h.go"}}); isErr ||
 		!strings.Contains(got, "no rule") || !strings.Contains(got, "1 file") {
 		t.Errorf("no conflict: %v\n%s", isErr, got)
 	}
-	if got, isErr := mcpText(t, root, "autosteer_check_conflicts", map[string]any{"plan": "think about it"}); !isErr || strings.Contains(got, "no rule") {
+	if got, isErr := mcpText(t, root, "rashomon_check_conflicts", map[string]any{"plan": "think about it"}); !isErr || strings.Contains(got, "no rule") {
 		t.Errorf("a plan naming nothing: %v\n%s", isErr, got)
 	}
-	if got, isErr := mcpText(t, root, "autosteer_check_conflicts", map[string]any{}); !isErr {
+	if got, isErr := mcpText(t, root, "rashomon_check_conflicts", map[string]any{}); !isErr {
 		t.Errorf("no plan and no paths: %v\n%s", isErr, got)
 	}
-	if got, isErr := mcpText(t, t.TempDir(), "autosteer_check_conflicts", map[string]any{"plan": "edit a.go"}); !isErr || !strings.Contains(got, "rashomon graph index") {
+	if got, isErr := mcpText(t, t.TempDir(), "rashomon_check_conflicts", map[string]any{"plan": "edit a.go"}); !isErr || !strings.Contains(got, "rashomon graph index") {
 		t.Errorf("no index: %v\n%s", isErr, got)
 	}
 }
@@ -491,28 +491,28 @@ func TestMCP_ConflictsSaysWhatItDidNotRead(t *testing.T) {
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
 	root := mcpFx(t)
 	args := map[string]any{"paths": []string{"internal/graph/g.go"}}
-	if got, isErr := mcpText(t, root, "autosteer_check_conflicts", args); isErr || !strings.Contains(got, "nothing to check against") || strings.Contains(got, "no rule covers") {
+	if got, isErr := mcpText(t, root, "rashomon_check_conflicts", args); isErr || !strings.Contains(got, "nothing to check against") || strings.Contains(got, "no rule covers") {
 		t.Errorf("no rule declared: %v\n%s", isErr, got)
 	}
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeRepoSpec(t, root, mcpRules)
-	if got, isErr := mcpText(t, root, "autosteer_check_conflicts", args); isErr || !strings.Contains(got, "not read: 1 rule in a spec the person has not trusted") || strings.Contains(got, "no rule covers") {
+	if got, isErr := mcpText(t, root, "rashomon_check_conflicts", args); isErr || !strings.Contains(got, "not read: 1 rule in a spec the person has not trusted") || strings.Contains(got, "no rule covers") {
 		t.Errorf("an untrusted spec: %v\n%s", isErr, got)
 	}
 	writeRepoSpec(t, root, `{"rashomon_spec": 1, "rules": [`)
-	if got, isErr := mcpText(t, root, "autosteer_check_conflicts", args); isErr || !strings.Contains(got, "not read: 1 spec file") || strings.Contains(got, "no rule covers") {
+	if got, isErr := mcpText(t, root, "rashomon_check_conflicts", args); isErr || !strings.Contains(got, "not read: 1 spec file") || strings.Contains(got, "no rule covers") {
 		t.Errorf("a spec that does not parse: %v\n%s", isErr, got)
 	}
 	mcpSpec(t, home, root)
 	paths := []string{"internal/hookio/h.go", "internal/graph/new.go", "nowhere/x.go"}
-	if got, _ := mcpText(t, root, "autosteer_check_conflicts", map[string]any{"paths": paths}); !strings.Contains(got, "not checked: nowhere/x.go") ||
+	if got, _ := mcpText(t, root, "rashomon_check_conflicts", map[string]any{"paths": paths}); !strings.Contains(got, "not checked: nowhere/x.go") ||
 		!strings.Contains(got, "the plan adds internal/graph/new.go; rule no-graph") {
 		t.Errorf("a planned file and one that is nowhere:\n%s", got)
 	}
 	long := "edit " + strings.Repeat("internal/hookio/h.go ", 9)
-	if got, _ := mcpText(t, root, "autosteer_check_conflicts", map[string]any{"plan": long}); !strings.Contains(got, "not checked: the rest of the plan") {
+	if got, _ := mcpText(t, root, "rashomon_check_conflicts", map[string]any{"plan": long}); !strings.Contains(got, "not checked: the rest of the plan") {
 		t.Errorf("a plan past the cap:\n%s", got)
 	}
 }
@@ -524,11 +524,11 @@ func TestMCP_ConflictsSaysWhatItDidNotRead(t *testing.T) {
 func TestMCP_ARowNobodyTrustedIsCounted(t *testing.T) {
 	_, dir := newKnowRepo(t)
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
-	got, isErr := mcpText(t, dir, "autosteer_check_conflicts", map[string]any{"paths": []string{"services/auth/sessions.py"}})
+	got, isErr := mcpText(t, dir, "rashomon_check_conflicts", map[string]any{"paths": []string{"services/auth/sessions.py"}})
 	if isErr || !strings.Contains(got, "not read: 2 rows of the .rashomon folder") || strings.Contains(got, knowClause) {
 		t.Errorf("conflicts: %v\n%s", isErr, got)
 	}
-	got, isErr = mcpText(t, dir, "autosteer_brief", map[string]any{"prompt": "change how services/auth/sessions.py sets the session lifetime"})
+	got, isErr = mcpText(t, dir, "rashomon_brief", map[string]any{"prompt": "change how services/auth/sessions.py sets the session lifetime"})
 	if isErr || !strings.Contains(got, "2 rows of the repository's .rashomon folder are left out") || strings.Contains(got, knowClause) {
 		t.Errorf("brief: %v\n%s", isErr, got)
 	}
@@ -551,15 +551,15 @@ func TestMCP_BriefIsTheVerbsAndWritesNothing(t *testing.T) {
 	if err := cmdBrief([]string{root}, &verb); err != nil {
 		t.Fatal(err)
 	}
-	plain, isErr := mcpText(t, root, "autosteer_brief", nil)
+	plain, isErr := mcpText(t, root, "rashomon_brief", nil)
 	if isErr || plain != strings.TrimSuffix(verb.String(), "\n") {
 		t.Errorf("brief: %v\n%s\nwant\n%s", isErr, plain, verb.String())
 	}
-	with, _ := mcpText(t, root, "autosteer_brief", map[string]any{"prompt": "change how services/auth/sessions.py sets the session lifetime"})
+	with, _ := mcpText(t, root, "rashomon_brief", map[string]any{"prompt": "change how services/auth/sessions.py sets the session lifetime"})
 	if !strings.HasPrefix(with, plain) || !strings.Contains(with[len(plain):], "jobs/purge_sessions.py") {
 		t.Errorf("with a prompt:\n%s", with)
 	}
-	if none, _ := mcpText(t, root, "autosteer_brief", map[string]any{"prompt": "hello"}); !strings.Contains(none, "nothing for that task") {
+	if none, _ := mcpText(t, root, "rashomon_brief", map[string]any{"prompt": "hello"}); !strings.Contains(none, "nothing for that task") {
 		t.Errorf("a prompt the index has nothing for:\n%s", none)
 	}
 	for _, f := range storeFiles(t, home) {
@@ -594,10 +594,10 @@ func TestMCP_AuditIsTheVerbsCard(t *testing.T) {
 	if err := cmdAudit([]string{"--days", "3"}, &verb); err != nil {
 		t.Fatal(err)
 	}
-	if got, isErr := mcpText(t, t.TempDir(), "autosteer_audit", map[string]any{"days": 3}); isErr || got != strings.TrimSuffix(verb.String(), "\n") {
+	if got, isErr := mcpText(t, t.TempDir(), "rashomon_audit", map[string]any{"days": 3}); isErr || got != strings.TrimSuffix(verb.String(), "\n") {
 		t.Errorf("audit: %v\n%s\nwant\n%s", isErr, got, verb.String())
 	}
-	if got, isErr := mcpText(t, t.TempDir(), "autosteer_audit", map[string]any{"days": 0}); !isErr || !strings.Contains(got, "whole number of days") {
+	if got, isErr := mcpText(t, t.TempDir(), "rashomon_audit", map[string]any{"days": 0}); !isErr || !strings.Contains(got, "whole number of days") {
 		t.Errorf("0 days: %v %q", isErr, got)
 	}
 }
@@ -611,10 +611,10 @@ func TestMCP_ABadArgumentIsToldToTheAgent(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		"unknown key": {"autosteer_impact", map[string]any{"taget": "x"}, "taget"},
-		"wrong type":  {"autosteer_audit", map[string]any{"days": "x"}, "days"},
-		"no target":   {"autosteer_impact", map[string]any{"target": " "}, "target"},
-		"bad dir":     {"autosteer_brief", map[string]any{"dir": "no-such-dir"}, "no-such-dir"},
+		"unknown key": {"rashomon_impact", map[string]any{"taget": "x"}, "taget"},
+		"wrong type":  {"rashomon_audit", map[string]any{"days": "x"}, "days"},
+		"no target":   {"rashomon_impact", map[string]any{"target": " "}, "target"},
+		"bad dir":     {"rashomon_brief", map[string]any{"dir": "no-such-dir"}, "no-such-dir"},
 	} {
 		if got, isErr := mcpText(t, t.TempDir(), c.tool, c.args); !isErr || !strings.Contains(got, c.want) {
 			t.Errorf("%s: isError %v, %q; want it to name %q", name, isErr, got, c.want)
@@ -634,15 +634,15 @@ func TestMCP_EachCallLeavesOneExposureLine(t *testing.T) {
 	mcpTalk(t, root,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"codex mcp\nclient","version":"0.9"}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-		mcpCall(t, "autosteer_impact", map[string]any{"target": "FooBar"}),
-		mcpCall(t, "autosteer_check_conflicts", map[string]any{"paths": []string{"internal/graph/g.go"}}),
-		mcpCall(t, "autosteer_impact", map[string]any{"target": "SecretName"}),
+		mcpCall(t, "rashomon_impact", map[string]any{"target": "FooBar"}),
+		mcpCall(t, "rashomon_check_conflicts", map[string]any{"paths": []string{"internal/graph/g.go"}}),
+		mcpCall(t, "rashomon_impact", map[string]any{"target": "SecretName"}),
 		mcpCall(t, "no_such_tool", nil))
 	got := mcpLines(t, home)
 	if len(got) != 3 {
 		t.Fatalf("%d lines, want 3", len(got))
 	}
-	tools := []string{"autosteer_impact", "autosteer_check_conflicts", "autosteer_impact"}
+	tools := []string{"rashomon_impact", "rashomon_check_conflicts", "rashomon_impact"}
 	for i, l := range got {
 		if l.Type != steer.LineType || l.Pattern != tools[i] || l.Channel != steer.ChannelMCP || l.Event != string(steer.EventMCPCall) ||
 			l.State != steer.LineStateDelivered || l.Delivery == nil || *l.Delivery != steer.DeliveryDelivered || l.MirroredToUser {
@@ -677,7 +677,7 @@ func TestMCP_NoStoreAndAPauseRecordNothing(t *testing.T) {
 	root := mcpFx(t)
 	home := filepath.Join(t.TempDir(), "none")
 	t.Setenv("RASHOMON_HOME", home)
-	if got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"target": "FooBar"}); isErr || !strings.Contains(got, "called by 2") {
+	if got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"target": "FooBar"}); isErr || !strings.Contains(got, "called by 2") {
 		t.Errorf("no store: %v %q", isErr, got)
 	}
 	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
@@ -687,7 +687,7 @@ func TestMCP_NoStoreAndAPauseRecordNothing(t *testing.T) {
 	if _, _, err := store.Pause(paused, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"target": "FooBar"}); isErr || !strings.Contains(got, "called by 2") {
+	if got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"target": "FooBar"}); isErr || !strings.Contains(got, "called by 2") {
 		t.Errorf("paused: %v %q", isErr, got)
 	}
 	if n := len(mcpLines(t, paused)); n != 0 {
@@ -704,7 +704,7 @@ func TestMCP_TheOffArmGetsNoAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("RASHOMON_STEER_ARM", "off")
-	got, isErr := mcpText(t, mcpFx(t), "autosteer_impact", map[string]any{"target": "FooBar"})
+	got, isErr := mcpText(t, mcpFx(t), "rashomon_impact", map[string]any{"target": "FooBar"})
 	if !isErr || strings.Contains(got, "HookIt") {
 		t.Errorf("the off arm was answered: %v %q", isErr, got)
 	}
@@ -721,7 +721,7 @@ func TestMCP_TheOffArmGetsNoAnswer(t *testing.T) {
 // it, and the report shows a session that never was.
 func TestMCP_OnlyTheSteerLogShowsAnExposure(t *testing.T) {
 	mcpStore(t)
-	mcpText(t, mcpFx(t), "autosteer_impact", map[string]any{"target": "FooBar"})
+	mcpText(t, mcpFx(t), "rashomon_impact", map[string]any{"target": "FooBar"})
 	out := func(args ...string) string {
 		var stdout, stderr bytes.Buffer
 		if code := run(args, strings.NewReader(""), &stdout, &stderr); code != exitOK {
@@ -729,7 +729,7 @@ func TestMCP_OnlyTheSteerLogShowsAnExposure(t *testing.T) {
 		}
 		return stdout.String()
 	}
-	if log := out("steer", "log"); !strings.Contains(log, "mcp_call  autosteer_impact  level nudge  delivered") {
+	if log := out("steer", "log"); !strings.Contains(log, "mcp_call  rashomon_impact  level nudge  delivered") {
 		t.Errorf("steer log:\n%s", log)
 	}
 	if sc := out("scorecard"); !strings.Contains(sc, "no decisions recorded") {

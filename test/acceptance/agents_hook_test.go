@@ -59,7 +59,7 @@ func TestAgentHooks_WhatWatchInstallsAnswers(t *testing.T) {
 			t.Errorf("%s, no payload: exit %d, %q", path, res.exitCode, res.stdout)
 		}
 	}
-	if res := e.run("", nil, "steer", "log", "--all"); strings.Count(res.stdout, "agent_hook  autosteer_brief") != 3 {
+	if res := e.run("", nil, "steer", "log", "--all"); strings.Count(res.stdout, "agent_hook  rashomon_brief") != 3 {
 		t.Errorf("steer log says\n%s%s", res.stdout, res.stderr)
 	}
 	if res := e.run("", nil, "detach"); res.exitCode != 0 {

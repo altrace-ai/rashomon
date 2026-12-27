@@ -12,7 +12,7 @@ import (
 )
 
 // scorecardUsage is the usage screen's lines for the scorecard verb.
-const scorecardUsage = `  rashomon scorecard [--json]  what AutoSteer decided, by pattern: how many notes
+const scorecardUsage = `  rashomon scorecard [--json]  what rashomon decided, by pattern: how many notes
                                reached the agent, how many were shown to you only,
                                held out, or not printed, and why; counts only
 

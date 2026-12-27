@@ -315,6 +315,50 @@ func TestSTC1c_SteerLogPrintsClosedFields(t *testing.T) {
 	}
 }
 
+// TestSTC1c_RowOfNamesAToolByItsNameNowAndByTheOneItWasLoggedBy (C6): the
+// four tools are served as rashomon_*, and a steer log an earlier build wrote
+// holds them as autosteer_*. The reader names both, on a server's line and on
+// another agent's hook line, and any other name is "?", so a line a hand wrote
+// still puts no text of its own on the screen. A tool's name is no note's
+// pattern: on a hook event of Claude Code's it is "?" too. Break: read
+// steer.ExposureTools alone in rowOf, and a log from before the rename prints
+// "?" for every answer the agent asked for.
+func TestSTC1c_RowOfNamesAToolByItsNameNowAndByTheOneItWasLoggedBy(t *testing.T) {
+	served := steer.ExposureTools()
+	if want := []string{"rashomon_brief", "rashomon_impact", "rashomon_check_conflicts", "rashomon_audit"}; strings.Join(served, " ") != strings.Join(want, " ") {
+		t.Fatalf("the tools are served as %q, want %q", served, want)
+	}
+	legacy := []string{"autosteer_brief", "autosteer_impact", "autosteer_check_conflicts", "autosteer_audit"}
+	if got := legacyExposureTools(); strings.Join(got, " ") != strings.Join(legacy, " ") {
+		t.Errorf("the names read from an older log are %q, want %q", got, legacy)
+	}
+	for _, name := range legacy {
+		for _, now := range served {
+			if name == now {
+				t.Errorf("%q is served now and is no older name", name)
+			}
+		}
+	}
+	for _, event := range []string{string(steer.EventMCPCall), string(steer.EventAgentHook)} {
+		for _, name := range append(append([]string{}, served...), legacy...) {
+			r := rowOf(steer.Line{Event: event, Pattern: name})
+			if r.Event != event || r.Pattern != name {
+				t.Errorf("a %s line of %s reads as event %q, pattern %q", event, name, r.Event, r.Pattern)
+			}
+		}
+		for _, name := range []string{"", "autosteer_", "rashomon_", "rashomon_brief ", "AUTOSTEER_BRIEF", "ghp_NotAToolAnyoneServes", "regression-location"} {
+			if r := rowOf(steer.Line{Event: event, Pattern: name}); r.Pattern != "?" {
+				t.Errorf("a %s line of the unknown tool %q reads as pattern %q, want ?", event, name, r.Pattern)
+			}
+		}
+	}
+	for _, name := range []string{"rashomon_brief", "autosteer_brief"} {
+		if r := rowOf(steer.Line{Event: "PostToolUse", Pattern: name}); r.Pattern != "?" {
+			t.Errorf("a note's line with the tool name %q as its pattern reads as %q, want ?", name, r.Pattern)
+		}
+	}
+}
+
 func TestSTC1c_SteerLogIsTheLastTwentyUnlessAll(t *testing.T) {
 	st, _ := stcStore(t)
 	for i := range 25 {

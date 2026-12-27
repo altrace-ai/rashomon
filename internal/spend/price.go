@@ -10,7 +10,7 @@ import (
 // because a price table compiled into a binary is right on the day it was
 // written and only on that day: a reader must be able to see how old the
 // number's premise is without reading this file.
-const PriceSnapshot = "2026-09-30"
+const PriceSnapshot = "2026-12-27"
 
 // WebSearchFee is web search's per-search fee on the same dated page. It is
 // not priced -- usage.server_tool_use.web_search_requests is not read -- and
@@ -57,7 +57,9 @@ func mtok(hundredths int64) int64 { return hundredths * 10 }
 // one. Fast-mode responses are counted and the output says they are priced
 // here at standard rates (FastMode); Claude Code does not send its requests
 // through the Batch API. A long-context premium is not priced, because no
-// long-context rate is on the dated page; partner pricing has no field; and
+// long-context rate is on the dated page (a "[1m]" id is priced flat at its
+// base row); a Bedrock or Vertex id is priced at its API row and counted
+// (Summary.PartnerResponses), so the output says so, never silently; and
 // usage.server_tool_use.web_search_requests is not read (WebSearchFee).
 // Pricing at plain list rates is a stated basis where the premium would be a
 // guess or is not read.
@@ -72,14 +74,17 @@ func mtok(hundredths int64) int64 { return hundredths * 10 }
 func table() map[string]Rates {
 	tableOnce.Do(func() {
 		tableOnce.v = map[string]Rates{
+			"claude-fable-5-2": {Input: mtok(800), Output: mtok(4000), CacheRead: mtok(20)},
 			"claude-fable-5-1": {Input: mtok(1000), Output: mtok(5000), CacheRead: mtok(25)},
 			"claude-fable-5":   {Input: mtok(1000), Output: mtok(5000), CacheRead: mtok(100)},
+			"claude-opus-5-6":  {Input: mtok(400), Output: mtok(2000), CacheRead: mtok(20)},
 			"claude-opus-5-5":  {Input: mtok(400), Output: mtok(2000), CacheRead: mtok(20)},
 
 			// The Mythos models, invite only, at their Fable twins' rates -- cache
 			// reads included, which differ between the two
 			// (https://platform.claude.com/docs/en/models/mythos-5-1/overview,
 			// https://platform.claude.com/docs/en/models/mythos-5/overview).
+			"claude-mythos-5-2": {Input: mtok(800), Output: mtok(4000), CacheRead: mtok(20)},
 			"claude-mythos-5-1": {Input: mtok(1000), Output: mtok(5000), CacheRead: mtok(25)},
 			"claude-mythos-5":   {Input: mtok(1000), Output: mtok(5000), CacheRead: mtok(100)},
 
@@ -91,6 +96,7 @@ func table() map[string]Rates {
 			"claude-opus-4-1": {Input: mtok(1500), Output: mtok(7500), CacheRead: mtok(150)},
 			"claude-opus-4":   {Input: mtok(1500), Output: mtok(7500), CacheRead: mtok(150)},
 
+			"claude-sonnet-5-6": {Input: mtok(200), Output: mtok(1000), CacheRead: mtok(10)},
 			"claude-sonnet-5-5": {Input: mtok(200), Output: mtok(1000), CacheRead: mtok(20)},
 			"claude-sonnet-5":   {Input: mtok(200), Output: mtok(1000), CacheRead: mtok(20)},
 			"claude-sonnet-4-6": {Input: mtok(300), Output: mtok(1500), CacheRead: mtok(30)},
@@ -120,23 +126,91 @@ var tableOnce struct {
 // match is the obvious shortcut and it is wrong in this very table:
 // "claude-opus-5-5" begins with "claude-opus-5", and a prefix rule would price
 // Opus 5.5 at Opus 5's rates -- 25% high on input, silently, on the model most
-// sessions use. Anything else -- a "[1m]" context marker, a provider-prefixed
-// id, a model this table never heard of -- is left unmatched, and an unmatched
-// model is priced as unknown, never as zero and never as its nearest
-// neighbour. An unknown cost is a gap the reader can see; a wrong cost is not.
+// sessions use. Before that exact lookup three closed shapes are taken off,
+// and nothing else: a trailing "[1m]" context marker (priced flat at the base
+// row), a Bedrock id's region and "anthropic." prefix with its "-v1:0" /
+// ":0" version suffix, and a Vertex id's "@YYYYMMDD" snapshot. A model this
+// table never heard of is left unmatched, and an unmatched model is priced as
+// unknown, never as zero and never as its nearest neighbour. An unknown cost
+// is a gap the reader can see; a wrong cost is not.
 func PriceKey(model string) (string, bool) {
-	if _, ok := table()[model]; ok {
-		return model, true
+	key, _, ok := priceKey(model)
+	return key, ok
+}
+
+// PartnerPriced reports whether model is a Bedrock or Vertex id that PriceKey
+// put on an API list-price row. Such a response is priced at Anthropic's API
+// rates, which are not what the partner bills, and every rendering says how
+// many there were (Summary.PartnerResponses).
+func PartnerPriced(model string) bool {
+	_, partner, ok := priceKey(model)
+	return ok && partner
+}
+
+// priceKey is PriceKey and whether the id was a partner's. It slices model
+// and never allocates.
+func priceKey(model string) (key string, partner, ok bool) {
+	id := strings.TrimSuffix(model, "[1m]")
+	id, partner = partnerBase(id)
+	if _, ok := table()[id]; ok {
+		return id, partner, true
 	}
-	i := strings.LastIndexByte(model, '-')
-	if i < 0 || !isDate(model[i+1:]) {
-		return "", false
+	i := strings.LastIndexByte(id, '-')
+	if i < 0 || !isDate(id[i+1:]) {
+		return "", false, false
 	}
-	base := model[:i]
+	base := id[:i]
 	if _, ok := table()[base]; ok {
-		return base, true
+		return base, partner, true
 	}
-	return "", false
+	return "", false, false
+}
+
+// partnerBase takes a Bedrock or Vertex id to the API id it names, and says
+// whether it was one. Bedrock: an optional region prefix, then "anthropic.",
+// the API id, and a version suffix "-vN:M" or ":M". Vertex: the API id, "@",
+// and an eight-digit snapshot, which keeps the same row as "-YYYYMMDD" would.
+// Anything else is returned as it is.
+func partnerBase(id string) (string, bool) {
+	rest := id
+	// The cross-region inference prefixes a Bedrock id may carry.
+	for _, r := range [...]string{"us.", "eu.", "ap.", "apac.", "global."} {
+		if after, ok := strings.CutPrefix(rest, r); ok {
+			rest = after
+			break
+		}
+	}
+	if after, ok := strings.CutPrefix(rest, "anthropic."); ok {
+		return trimBedrockVersion(after), true
+	}
+	if i := strings.LastIndexByte(id, '@'); i > 0 && isDate(id[i+1:]) {
+		return id[:i], true
+	}
+	return id, false
+}
+
+// trimBedrockVersion takes ":M" and then "-vN" off the end of a Bedrock id,
+// each only when it is there with digits.
+func trimBedrockVersion(id string) string {
+	if i := strings.LastIndexByte(id, ':'); i >= 0 && allDigits(id[i+1:]) {
+		id = id[:i]
+	}
+	if i := strings.LastIndex(id, "-v"); i >= 0 && allDigits(id[i+2:]) {
+		id = id[:i]
+	}
+	return id
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // isDate reports whether s is exactly eight ASCII digits. It does not check

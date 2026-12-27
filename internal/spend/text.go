@@ -20,8 +20,8 @@ import (
 func Text(w io.Writer, s *Summary) error {
 	var b bytes.Buffer
 
-	fmt.Fprintf(&b, "SPEND  last %d days · %s · est. %s at API list prices (%s)\n",
-		s.Days, countOf(s.Sessions, "session"), headline(s.Total), s.Pricing.Snapshot)
+	fmt.Fprintf(&b, "SPEND  last %d days · %s · est. %s at API list prices (%s)%s\n",
+		s.Days, countOf(s.Sessions, "session"), headline(s.Total), s.Pricing.Snapshot, PartnerClause(s.PartnerResponses))
 	fmt.Fprintf(&b, "       %s\n", s.Pricing.Note)
 	if a := s.ExtraAttempts; a.Attempts > 0 {
 		fmt.Fprintf(&b, "       the total leaves out %s tokens on %s (cost unknown)\n",
@@ -103,6 +103,16 @@ func Text(w io.Writer, s *Summary) error {
 
 	_, err := w.Write(b.Bytes())
 	return err
+}
+
+// PartnerClause is what the SPEND line adds when n Bedrock or Vertex responses
+// were priced at Anthropic API list rates, and "" when n is 0, so the line is
+// unchanged byte for byte without them. diagnose's Spend line uses it too.
+func PartnerClause(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return " · " + countOf(n, "Bedrock/Vertex response") + " priced at Anthropic API list rates"
 }
 
 // headline is the total as the header states it. A wholly unpriced total is

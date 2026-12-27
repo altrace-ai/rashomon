@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/altrace-ai/rashomon/v2/internal/spend"
 )
 
 // shown bounds the clusters printed of one bucket; the JSON holds every one.
@@ -41,8 +43,8 @@ func Text(w io.Writer, r Report) error {
 		fmt.Fprintln(b, "No agent session of this project was found in the window.")
 		return b.Flush()
 	}
-	fmt.Fprintf(b, "Spend: %s estimated at API list prices; at least %s of it on repeated failures, in %s\n",
-		dollars(r.TotalSpendNanos), dollars(r.WastedSpendNanos), plural(r.WastedTurns, "turn"))
+	fmt.Fprintf(b, "Spend: %s estimated at API list prices; at least %s of it on repeated failures, in %s%s\n",
+		dollars(r.TotalSpendNanos), dollars(r.WastedSpendNanos), plural(r.WastedTurns, "turn"), spend.PartnerClause(r.PartnerResponses))
 	if r.SessionsUnpriced > 0 {
 		fmt.Fprintf(b, "  the cost of %s is not known and is not in these figures\n", plural(r.SessionsUnpriced, "session"))
 	}

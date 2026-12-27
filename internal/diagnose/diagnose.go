@@ -79,6 +79,9 @@ type Report struct {
 	TotalSpendNanos  int64 `json:"total_spend_nanos"`
 	WastedSpendNanos int64 `json:"wasted_spend_nanos"`
 	WastedTurns      int   `json:"wasted_turns"`
+	// PartnerResponses counts the Bedrock/Vertex responses in TotalSpendNanos,
+	// priced at Anthropic API list rates; the Spend line says so when not 0.
+	PartnerResponses int `json:"partner_responses,omitempty"`
 
 	GraphPresent     bool `json:"graph_present"`
 	GraphStale       bool `json:"graph_stale"`
@@ -207,8 +210,8 @@ func Run(o Options) (Report, error) {
 	rep := Report{
 		Schema: Schema, Repo: p.repo, WindowDays: o.Days, GeneratedAt: o.Now.UTC(),
 		SessionsScanned: len(ss), SessionsUnread: unread, SessionsUnpriced: money.unpriced,
-		TotalSpendNanos: money.total,
-		GraphPresent:    p.graph, GraphStale: p.stale, WorkspacePresent: p.workspace, SpecPresent: p.spec != nil,
+		TotalSpendNanos: money.total, PartnerResponses: money.partner,
+		GraphPresent: p.graph, GraphStale: p.stale, WorkspacePresent: p.workspace, SpecPresent: p.spec != nil,
 		Findings: []Finding{}, BucketCounts: map[string]int{}, Warnings: warnings,
 	}
 	for _, b := range Buckets {

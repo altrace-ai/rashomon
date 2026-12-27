@@ -34,8 +34,13 @@ func takeFlag(args []string, flag string) (rest []string, on bool) {
 // cmdWatchAgents is `rashomon watch [--agent NAME] [--index]`: the install,
 // then the first index of the repository it was typed in, or the line that
 // names how to build it (firstIndex). Neither follows an install that failed,
-// was declined, or was only shown.
+// was declined, or was only shown. With --upgrade-plugin it is none of that:
+// the installed plugin's upgrade (cmdUpgradePlugin), which takes the flag
+// alone.
 func cmdWatchAgents(args []string, stdout io.Writer) error {
+	if rest, upgrade := takeFlag(args, flagUpgradePlugin); upgrade {
+		return cmdUpgradePlugin(rest, stdout)
+	}
 	args, now := takeFlag(args, flagIndex)
 	installed, err := watchAgents(args, stdout)
 	if err != nil || !installed {

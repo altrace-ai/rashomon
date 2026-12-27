@@ -203,7 +203,7 @@ func TestHookAgent_AFreshContextIsGivenTheBrief(t *testing.T) {
 	if len(lines) != fresh || len(runs) != 4 {
 		t.Errorf("%d lines in %d logs, want %d in 4", len(lines), len(runs), fresh)
 	}
-	if log, _, _ := said(t, "steer", "log", "--all"); strings.Count(log, "  agent_hook  autosteer_brief  level nudge  delivered") != fresh {
+	if log, _, _ := said(t, "steer", "log", "--all"); strings.Count(log, "  agent_hook  rashomon_brief  level nudge  delivered") != fresh {
 		t.Errorf("steer log says\n%s", log)
 	}
 }

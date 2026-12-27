@@ -155,9 +155,9 @@ func SummaryOf(s *Session) SessionSummary {
 	}
 	switch {
 	case a == nil:
-		out.UnreadNote = "AutoSteer's findings were not read here, so none is listed."
+		out.UnreadNote = "Rashomon's findings were not read here, so none is listed."
 	case a.Stop == nil:
-		out.UnreadNote = "No Stop was recorded, so AutoSteer's findings were not read and none is listed."
+		out.UnreadNote = "No Stop was recorded, so Rashomon's findings were not read and none is listed."
 	}
 	return out
 }

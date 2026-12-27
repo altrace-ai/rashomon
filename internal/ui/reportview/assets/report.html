@@ -198,7 +198,7 @@ function summaryFor(s) {
     attention: [],
     attention_read: false,
     none_line: "None observed among read checks.",
-    unread_note: "AutoSteer's findings were not read here, so none is listed."
+    unread_note: "Rashomon's findings were not read here, so none is listed."
   };
 }
 
@@ -329,7 +329,7 @@ function renderGADCards(s) {
 
   let aBody;
   if (!stopRead) {
-    aBody = el("p", { style: "color:var(--mute);margin:0" }, "AutoSteer guidance record was not read (no Stop replayed).");
+    aBody = el("p", { style: "color:var(--mute);margin:0" }, "Rashomon guidance record was not read (no Stop replayed).");
   } else if (deliv.length) {
     const items = deliv.slice(0, 8).map(n => el("li", {}, el("code", {}, n.pattern || n.title || "note"), " at call #" + (n.seq || 0)));
     if (deliv.length > 8) items.push(el("li", { style: "color:var(--mute)" }, "and " + (deliv.length - 8) + " more"));
@@ -359,7 +359,7 @@ function renderGADCards(s) {
     : "Hosts named by tool calls: 0.";
   const stopLine = !stopRead
     ? "Last Stop: not recorded or not read."
-    : a.clause ? "AutoSteer clause: " + a.clause : "Last Stop recorded at call #" + (a.stop.seq || 0) + " (no AutoSteer clause counts).";
+    : a.clause ? "Rashomon clause: " + a.clause : "Last Stop recorded at call #" + (a.stop.seq || 0) + " (no Rashomon clause counts).";
 
   return el("section", { class: "gad3" },
     el("div", { class: "card" }, el("div", { class: "eyebrow" }, el("span", { class: "badge G" }, "G"), "Project knowledge"), gBody),
@@ -436,7 +436,7 @@ function render() {
     el("div", { class: "kpi" }, el("span", {}, "Tool calls recorded"), el("strong", {}, String(d.recorded || 0)), el("small", {}, plural((s.executions && s.executions.recorded) || 0, "execution"))),
     el("div", { class: "kpi" }, el("span", {}, "Guidance delivered"),
       el("strong", {}, stopRead ? String(deliv.length) : "–"),
-      el("small", {}, !stopRead ? "AutoSteer record not read" : findings.length ? resolved + " / " + findings.length + " findings settled" : "0 findings recorded")),
+      el("small", {}, !stopRead ? "Rashomon record not read" : findings.length ? resolved + " / " + findings.length + " findings settled" : "0 findings recorded")),
     el("div", { class: "kpi" }, el("span", {}, "Test runs observed"), el("strong", {}, trKPI.val), el("small", {}, trKPI.sub)),
     el("div", { class: "kpi" }, el("span", {}, "Failed calls"), el("strong", {}, String(sf.failed || 0)), el("small", {}, failedCallsSubtitle(sf)))
   ));

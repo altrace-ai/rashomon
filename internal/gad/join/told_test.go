@@ -189,7 +189,7 @@ func TestTold_PlacedByTime(t *testing.T) {
 // since a line that reads as before everything puts every break on the agent.
 func TestTold_AToolsAnswerHasNoSeqOfItsOwn(t *testing.T) {
 	l := line(t, func(l *steer.Line) {
-		l.Pattern, l.Key, l.Channel, l.Event = "autosteer_brief", "autosteer_brief", "mcp", "mcp_call"
+		l.Pattern, l.Key, l.Channel, l.Event = steer.ToolBrief, steer.ToolBrief, "mcp", "mcp_call"
 		l.AfterSeq, l.AtUnixMS = 0, 1700
 		l.Slots = map[string]json.RawMessage{"rule_ids": json.RawMessage(`["ledger"]`)}
 	})

@@ -35,21 +35,21 @@ m("TRU-1 allowManagedHooksOnly is read from the user layer", "internal/settings/
 m("TRU-1 a signal during the write is not held", "cmd/rashomon/watch.go",
   "\tgate.hold()\n", "",
   "TestTRU1_SignalDuringTheWriteIsHeld")
-m("TRU-1 a failed write undoes nothing", "cmd/rashomon/watch.go",
+m("TRU-1 a failed write undoes nothing", "cmd/rashomon/watch_undo.go",
   "\tfor i := len(w.done) - 1; i >= 0; i-- {\n\t\tif uerr := w.done[i].undo(); uerr != nil {",
   "\tfor i := len(w.done) - 1; i >= len(w.done); i-- {\n\t\tif uerr := w.done[i].undo(); uerr != nil {",
   "TestTRU1_AFailedWriteIsUndoneInReverse")
-m("TRU-1 undoing the store leaves the directories it made", "cmd/rashomon/watch.go",
+m("TRU-1 undoing the store leaves the directories it made", "cmd/rashomon/watch_undo.go",
   "\t\terrs = append(errs, removeDirs(created))\n", "",
   "TestTRU1_AFailedWriteIsUndoneInReverse")
-m("TRU-1 undoing the settings edit leaves the edit", "cmd/rashomon/watch.go",
+m("TRU-1 undoing the settings edit leaves the edit", "cmd/rashomon/watch_undo.go",
   "\t\treturn settings.Write(path, res.after, res.before)\n", "\t\treturn nil\n",
   "TestTRU1_AFailedWriteIsUndoneInReverse")
-m("TRU-1 undoing a new file leaves it", "cmd/rashomon/watch.go",
+m("TRU-1 undoing a new file leaves it", "cmd/rashomon/watch_undo.go",
   "\t\tif !existed {\n\t\t\tif err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {",
   "\t\tif !existed && false {\n\t\t\tif err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {",
   "TestTRU1_AFailedWriteIsUndoneInReverse")
-m("TRU-1 a failure does not name its step", "cmd/rashomon/watch.go",
+m("TRU-1 a failure does not name its step", "cmd/rashomon/watch_undo.go",
   "\tmsg := fmt.Sprintf(\"%s failed: %v\", step, err)\n", "\tmsg := fmt.Sprintf(\"a write failed: %v\", err)\n",
   "TestTRU1_AFailedWriteIsUndoneInReverse")
 m("TRU-1 --yes overwrites an Agent SDK answer on file", "cmd/rashomon/watch.go",

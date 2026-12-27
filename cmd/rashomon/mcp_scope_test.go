@@ -31,19 +31,19 @@ func TestMCP_ADirectoryOutsideTheProjectServedIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		dirs["by a link"] = "link"
-		if got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"dir": "own/graph", "target": "FooBar"}); isErr {
+		if got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"dir": "own/graph", "target": "FooBar"}); isErr {
 			t.Errorf("a link inside the project is refused: %s", got)
 		}
 	}
 	for name, dir := range dirs {
-		got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"dir": dir, "target": "FooBar"})
+		got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"dir": dir, "target": "FooBar"})
 		if want := fmt.Sprintf("%q is not a directory of the project served that this process can read", dir); !isErr || got != want {
 			t.Errorf("%s: %v %q, want %q", name, isErr, got, want)
 		}
 	}
 	// The served directory may be one inside the project: the project is served.
 	for _, dir := range []string{"", ".", "../hookio", root} {
-		if got, isErr := mcpText(t, filepath.Join(root, "internal", "graph"), "autosteer_impact", map[string]any{"dir": dir, "target": "FooBar"}); isErr {
+		if got, isErr := mcpText(t, filepath.Join(root, "internal", "graph"), "rashomon_impact", map[string]any{"dir": dir, "target": "FooBar"}); isErr {
 			t.Errorf("dir %q of the project served is refused: %s", dir, got)
 		}
 	}
@@ -62,15 +62,15 @@ func TestMCP_AnIndexAboveTheProjectServedIsNotRead(t *testing.T) {
 		}
 	}
 	ask := map[string]map[string]any{
-		"autosteer_impact":          {"target": "../internal/graph/g.go"},
-		"autosteer_brief":           {"prompt": "change how FooBar works"},
-		"autosteer_check_conflicts": {"plan": "edit internal/graph/g.go and call FooBar"},
+		"rashomon_impact":          {"target": "../internal/graph/g.go"},
+		"rashomon_brief":           {"prompt": "change how FooBar works"},
+		"rashomon_check_conflicts": {"plan": "edit internal/graph/g.go and call FooBar"},
 	}
 	for tool, args := range ask {
 		for _, dir := range []string{"", "src"} {
 			args["dir"] = dir
 			got, isErr := mcpText(t, project, tool, args)
-			if !strings.Contains(got, mcpIndexAbove) || strings.Contains(got, "HookIt") || isErr == (tool == "autosteer_brief") {
+			if !strings.Contains(got, mcpIndexAbove) || strings.Contains(got, "HookIt") || isErr == (tool == "rashomon_brief") {
 				t.Errorf("%s from %q: %v\n%s", tool, dir, isErr, got)
 			}
 		}
@@ -80,7 +80,7 @@ func TestMCP_AnIndexAboveTheProjectServedIsNotRead(t *testing.T) {
 			t.Errorf("%s with the folder served:\n%s", tool, got)
 		}
 	}
-	if got, isErr := mcpText(t, above, "autosteer_impact", map[string]any{"target": "FooBar", "dir": "public"}); isErr || !strings.Contains(got, "HookIt") {
+	if got, isErr := mcpText(t, above, "rashomon_impact", map[string]any{"target": "FooBar", "dir": "public"}); isErr || !strings.Contains(got, "HookIt") {
 		t.Errorf("with the folder served: %v\n%s", isErr, got)
 	}
 }
@@ -100,7 +100,7 @@ func TestMCP_ADirectorySpelledAsTheOneServedIsChecked(t *testing.T) {
 		t.Skipf("no link can be made: %v", err)
 	}
 	t.Chdir(root)
-	got, isErr := mcpText(t, "src", "autosteer_impact", map[string]any{"dir": "src", "target": "FooBar"})
+	got, isErr := mcpText(t, "src", "rashomon_impact", map[string]any{"dir": "src", "target": "FooBar"})
 	if want := `"src" is not a directory of the project served that this process can read`; !isErr || got != want {
 		t.Errorf("%v %q, want %q", isErr, got, want)
 	}
@@ -144,10 +144,10 @@ func TestMCP_AFileSpelledThroughALinkToTheProjectIsFound(t *testing.T) {
 	}
 	file := filepath.Join(link, "internal", "graph", "g.go")
 	for _, dir := range []string{"", ".", "internal", link} {
-		if got, isErr := mcpText(t, link, "autosteer_impact", map[string]any{"dir": dir, "target": file}); isErr || !strings.Contains(got, "called by 1:") {
+		if got, isErr := mcpText(t, link, "rashomon_impact", map[string]any{"dir": dir, "target": file}); isErr || !strings.Contains(got, "called by 1:") {
 			t.Errorf("impact from %q: %v\n%s", dir, isErr, got)
 		}
-		if got, isErr := mcpText(t, link, "autosteer_check_conflicts", map[string]any{"dir": dir, "paths": []string{file}}); isErr || !strings.Contains(got, "no-graph") {
+		if got, isErr := mcpText(t, link, "rashomon_check_conflicts", map[string]any{"dir": dir, "paths": []string{file}}); isErr || !strings.Contains(got, "no-graph") {
 			t.Errorf("conflicts from %q: %v\n%s", dir, isErr, got)
 		}
 	}
@@ -161,7 +161,7 @@ func TestMCP_AnIndexThatDoesNotLoadIsNotAnEmptyOne(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(graph.GraphFile)), []byte("not an index\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := mcpText(t, root, "autosteer_brief", ask); !strings.Contains(got, "does not read") || strings.Contains(got, "holds nothing") {
+	if got, _ := mcpText(t, root, "rashomon_brief", ask); !strings.Contains(got, "does not read") || strings.Contains(got, "holds nothing") {
 		t.Errorf("a corrupt index:\n%s", got)
 	}
 }
@@ -191,7 +191,7 @@ func TestMCP_ConflictsNamesWhatOfThePlanItPassedOver(t *testing.T) {
 		"over four of one name": {"edit internal/hookio/h.go and rework CloseIt", []string{"2 more of the symbols named CloseIt"}, nil},
 		"nothing passed over":   {"edit internal/hookio/h.go and call FooBar", nil, []string{"not checked"}},
 	} {
-		got, isErr := mcpText(t, p.root, "autosteer_check_conflicts", map[string]any{"plan": c.plan})
+		got, isErr := mcpText(t, p.root, "rashomon_check_conflicts", map[string]any{"plan": c.plan})
 		if isErr {
 			t.Errorf("%s: an error: %s", name, got)
 		}
@@ -240,7 +240,7 @@ func TestMCP_ImpactSaysWhatItCouldNotCompare(t *testing.T) {
 	if err := os.Mkdir(p, 0o755); err != nil { // there, and no file
 		t.Fatal(err)
 	}
-	got, _ := mcpText(t, root, "autosteer_impact", map[string]any{"target": "FooBar"})
+	got, _ := mcpText(t, root, "rashomon_impact", map[string]any{"target": "FooBar"})
 	for _, want := range []string{"HEAD could not be read", "internal/graph/g.go could not be read, so whether it has changed since is unknown"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
@@ -280,7 +280,7 @@ func TestMCP_ImpactOfAWholePackageIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	got, isErr := mcpText(t, root, "autosteer_impact", map[string]any{"target": "big"})
+	got, isErr := mcpText(t, root, "rashomon_impact", map[string]any{"target": "big"})
 	took := time.Since(start)
 	if isErr || !strings.Contains(got, fmt.Sprintf("called by %d:", callers)) || strings.Contains(got, "may be called by") {
 		t.Errorf("%v\n%.600s", isErr, got)

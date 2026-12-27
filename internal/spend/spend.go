@@ -155,6 +155,10 @@ type Summary struct {
 	Refusals      Refusals      `json:"refusals"`
 	ExtraAttempts ExtraAttempts `json:"extra_attempts"`
 	FastMode      FastMode      `json:"fast_mode"`
+	// PartnerResponses counts the windowed responses whose model is a
+	// Bedrock or Vertex id priced at an Anthropic API list-price row
+	// (PartnerPriced): the SPEND line states the count whenever it is not 0.
+	PartnerResponses int `json:"partner_responses"`
 
 	SilentFailureTurns SilentFailureTurns `json:"silent_failure_turns"`
 
@@ -586,6 +590,9 @@ func Build(sc *Scan, now time.Time, days int) *Summary {
 		if r.Fast {
 			s.FastMode.Responses++
 		}
+		if PartnerPriced(r.Model) {
+			s.PartnerResponses++
+		}
 	}
 	s.Sessions = len(sessions)
 	s.Refusals.ByCategory = sortedRefusals(refusals)
@@ -593,22 +600,7 @@ func Build(sc *Scan, now time.Time, days int) *Summary {
 	for _, m := range models {
 		s.ByModel = append(s.ByModel, *m)
 	}
-	// Most expensive first; unpriced after every priced model, by tokens,
-	// since there is no dollar figure to order them by; name breaks ties so
-	// the order is stable.
-	sort.Slice(s.ByModel, func(i, j int) bool {
-		a, b := s.ByModel[i], s.ByModel[j]
-		if a.Priced != b.Priced {
-			return a.Priced
-		}
-		if a.Priced && a.Cost.Nano != b.Cost.Nano {
-			return a.Cost.Nano > b.Cost.Nano
-		}
-		if !a.Priced && a.Tokens.Total() != b.Tokens.Total() {
-			return a.Tokens.Total() > b.Tokens.Total()
-		}
-		return a.Model < b.Model
-	})
+	sortModels(s.ByModel)
 	for _, p := range sessions {
 		s.PerSession = append(s.PerSession, *p)
 	}
@@ -816,4 +808,22 @@ func gapMS(prev, cur int64) int64 {
 		return gap
 	}
 	return math.MaxInt64
+}
+
+// sortModels orders priced models most expensive first, then unpriced models by
+// token count, with model name breaking ties.
+func sortModels(ms []ModelSpend) {
+	sort.Slice(ms, func(i, j int) bool {
+		a, b := ms[i], ms[j]
+		if a.Priced != b.Priced {
+			return a.Priced
+		}
+		if a.Priced && a.Cost.Nano != b.Cost.Nano {
+			return a.Cost.Nano > b.Cost.Nano
+		}
+		if !a.Priced && a.Tokens.Total() != b.Tokens.Total() {
+			return a.Tokens.Total() > b.Tokens.Total()
+		}
+		return a.Model < b.Model
+	})
 }
