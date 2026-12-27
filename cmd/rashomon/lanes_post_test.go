@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -319,106 +320,216 @@ func TestLAN2c_ToldOncePerWriteAndTwicePerPrompt(t *testing.T) {
 	}
 }
 
-// TestLAN2d_OnlyTheFourLastWrittenRunsAreOpened: a run whose records are
-// older than the window by their file's time, or behind four written later,
-// is not opened.
-func TestLAN2d_OnlyTheFourLastWrittenRunsAreOpened(t *testing.T) {
+// wrote is a session in dir that wrote the file at path a minute ago, its
+// records last written ago.
+func (r *noteRig) wrote(id, dir, path string, ago time.Duration) rigSession {
+	r.t.Helper()
+	s := r.peers.session(id, dir, time.Minute)
+	s.edit(path)
+	r.stamp(id, ago)
+	return s
+}
+
+// movedHere is a session that started in another repository, made thirty calls
+// there, more than 4 KiB of coverage, now works in the rig's, and wrote rel
+// there a minute ago, its records last written ago.
+func (r *noteRig) movedHere(id, rel string, ago time.Duration) {
+	r.t.Helper()
+	s := r.peers.session(id, r.otherRepo(), time.Minute)
+	for range 30 {
+		s.coverage(store.PhaseCall)
+	}
+	s.cwd = r.project
+	s.coverage(store.PhaseCall)
+	s.edit(r.at(rel))
+	r.stamp(id, ago)
+}
+
+// otherRepo is a new repository that is not the rig's.
+func (r *noteRig) otherRepo() string {
+	r.t.Helper()
+	other := r.t.TempDir()
+	r.peers.file(other, ".git/HEAD", "ref: refs/heads/main\n")
+	return other
+}
+
+// busyElsewhere is n live sessions, each in a repository of its own, each
+// with ten edits of its own x.go: records that name a file of the edited
+// file's name. The first was written ago, each next one a second later.
+func (r *noteRig) busyElsewhere(n int, ago time.Duration) {
+	r.t.Helper()
+	for i := range n {
+		other := r.otherRepo()
+		id := fmt.Sprintf("elsewhere-%d-%s", i, ago)
+		s := r.peers.session(id, other, time.Minute)
+		for range 10 {
+			s.edit(filepath.Join(other, "x.go"))
+		}
+		r.stamp(id, ago-time.Duration(i)*time.Second)
+	}
+}
+
+// liveHere is n live sessions of the rig's repository that wrote another
+// file, written from ago on, each a second later than the one before.
+func (r *noteRig) liveHere(n int, ago time.Duration) {
+	r.t.Helper()
+	for i := range n {
+		r.wrote(fmt.Sprintf("here-%d", i), r.project, r.at("other.go"), ago-time.Duration(i)*time.Second)
+	}
+}
+
+// expect is an edit of rel in a prompt of its own, told of a write a minute
+// old in the same checkout, or not told.
+func (r *noteRig) expect(rel string, told bool) {
+	r.t.Helper()
+	want := ""
+	if told {
+		want = laneNote(rel, "1 minute ago", "the same checkout")
+	}
+	if got := r.edit("p-"+rel, rel); got != want {
+		r.t.Errorf("%s: told %q, want %q", rel, got, want)
+	}
+}
+
+// TestLAN2d_EightRunsAreOpenedAndAnEndedOneTakesNoPlace: a live writer is
+// found behind seven other live sessions of the repository and not behind
+// eight; ended sessions, however many of the eight, take no place; and a run
+// whose records are older than the window by their file's time is not opened.
+func TestLAN2d_EightRunsAreOpenedAndAnEndedOneTakesNoPlace(t *testing.T) {
+	t.Run("behind seven live sessions here", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("writer", r.project, r.at("x.go"), 10*time.Minute)
+		r.liveHere(7, time.Minute)
+		r.expect("x.go", true)
+	})
+	t.Run("behind eight", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("writer", r.project, r.at("x.go"), 10*time.Minute)
+		r.liveHere(8, time.Minute)
+		r.expect("x.go", false)
+	})
+	t.Run("behind eight ended ones", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("writer", r.project, r.at("x.go"), 10*time.Minute)
+		for i := range 8 {
+			id := fmt.Sprintf("ended-%d", i)
+			s := r.wrote(id, r.project, r.at("x.go"), time.Duration(i+1)*time.Minute)
+			s.coverage(store.PhaseEnd)
+		}
+		r.expect("x.go", true)
+		lines, _, err := r.peers.st.ReadSteer(benchSessionID)
+		if err != nil || len(lines) != 1 {
+			t.Errorf("an ended session was told of: %d steer lines, %v", len(lines), err)
+		}
+	})
+	t.Run("a run older than the window", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("writer", r.project, r.at("x.go"), 31*time.Minute)
+		r.expect("x.go", false)
+		r.stamp("writer", 0)
+		if got, want := r.edit("p2", "x.go"), laneNote("x.go", "1 minute ago", "the same checkout"); got != want {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+}
+
+// TestLAN2g_WhereASessionWorksNowChoosesWhenItIsOpened: the sessions working
+// in this repository are opened first, then those whose repository cannot be
+// told, then those working elsewhere, by where each one's last record says it
+// is and not where it started.
+func TestLAN2g_WhereASessionWorksNowChoosesWhenItIsOpened(t *testing.T) {
+	t.Run("began elsewhere and works here", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.movedHere("writer", "x.go", time.Minute)
+		r.expect("x.go", true)
+	})
+	t.Run("and is chosen as one of this repository", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.movedHere("writer", "x.go", 10*time.Minute)
+		r.busyElsewhere(8, time.Minute)
+		r.expect("x.go", true)
+	})
+	t.Run("began here and works elsewhere", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		s := r.wrote("writer", r.project, r.at("x.go"), time.Minute)
+		s.cwd = r.otherRepo()
+		s.coverage(store.PhaseCall)
+		r.liveHere(8, 2*time.Minute)
+		r.expect("x.go", false)
+	})
+	t.Run("works elsewhere and writes here", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("writer", r.otherRepo(), r.at("x.go"), time.Minute)
+		r.liveHere(7, 2*time.Minute)
+		r.expect("x.go", true)
+	})
+	t.Run("unknown before elsewhere", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("away", r.otherRepo(), r.at("a.go"), time.Minute)
+		r.wrote("no-repo", t.TempDir(), r.at("b.go"), 9*time.Minute)
+		r.liveHere(7, 2*time.Minute)
+		r.expect("b.go", true)
+		r.expect("a.go", false)
+	})
+	t.Run("here before unknown", func(t *testing.T) {
+		r := newNoteRig(t, store.RecordScopeV5)
+		r.wrote("no-repo", t.TempDir(), r.at("b.go"), time.Minute)
+		r.wrote("writer", r.project, r.at("x.go"), 9*time.Minute)
+		r.liveHere(7, 2*time.Minute)
+		r.expect("x.go", true)
+		r.expect("b.go", false)
+	})
+}
+
+// TestLAN2i_AFileOfANestedRepositoryWrittenFromAnOuterRoot: two sessions that
+// started and work at an outer root edit a file of a repository nested in it.
+func TestLAN2i_AFileOfANestedRepositoryWrittenFromAnOuterRoot(t *testing.T) {
 	r := newNoteRig(t, store.RecordScopeV5)
-	r.peer("writer", time.Minute).edit(r.at("x.go"))
-	r.stamp("writer", 31*time.Minute)
-	if got := r.edit("p1", "x.go"); got != "" {
-		t.Errorf("a run last written 31 minutes ago was opened: %q", got)
-	}
-	r.stamp("writer", 10*time.Minute)
-	for i := range 4 {
-		id := fmt.Sprintf("other-%d", i)
-		r.peer(id, time.Minute).edit(r.at("y.go"))
-		r.stamp(id, time.Duration(i+1)*time.Minute)
-	}
-	if got := r.edit("p2", "x.go"); got != "" {
-		t.Errorf("a fifth run was opened: %q", got)
-	}
-	r.stamp("writer", 0)
-	if got, want := r.edit("p3", "x.go"), laneNote("x.go", "1 minute ago", "the same checkout"); got != want {
+	r.peers.file(r.project, "sub/.git/HEAD", "ref: refs/heads/main\n")
+	r.wrote("writer", r.project, r.at("sub/x.go"), time.Minute)
+	if got, want := r.edit("p1", "sub/x.go"), laneNote("x.go", "1 minute ago", "the same checkout"); got != want {
 		t.Errorf("told %q, want %q", got, want)
 	}
 }
 
-// TestLAN2g_TheRunsOfThisRepositoryAreChosenFirst: runs of other
-// repositories take none of the four places; of six in this repository only
-// the four last written are opened; a run whose repository cannot be told
-// takes only a place they leave; and no run past the 32nd is looked at.
-func TestLAN2g_TheRunsOfThisRepositoryAreChosenFirst(t *testing.T) {
-	// wrote is a session in dir that wrote rel of the rig's repository a
-	// minute ago, its records last written ago.
-	wrote := func(r *noteRig, id, dir, rel string, ago time.Duration) {
-		r.peers.session(id, dir, time.Minute).edit(r.at(rel))
-		r.stamp(id, ago)
-	}
-	// elsewhere is another repository, with n sessions written ago and later.
-	elsewhere := func(r *noteRig, n int, ago time.Duration) {
-		other := t.TempDir()
-		r.peers.file(other, ".git/HEAD", "ref: refs/heads/main\n")
-		for i := range n {
-			id := fmt.Sprintf("elsewhere-%d", i)
-			r.peers.session(id, other, time.Minute).edit(filepath.Join(other, "x.go"))
-			r.stamp(id, ago-time.Duration(i)*time.Second)
-		}
-	}
-	// edits is each file in a prompt of its own, told or not.
-	edits := func(r *noteRig, want map[string]bool) {
-		t.Helper()
-		for rel, told := range want {
-			note := ""
-			if told {
-				note = laneNote(rel, "1 minute ago", "the same checkout")
-			}
-			if got := r.edit("p-"+rel, rel); got != note {
-				t.Errorf("%s: told %q, want %q", rel, got, note)
-			}
-		}
-	}
+// TestLAN2j_ThirtyTwoRunsAreLookedAt: 31 busy sessions of other repositories,
+// all written later, hide no writer here; with 32 of them the writer is the
+// 33rd run and is not looked at.
+func TestLAN2j_ThirtyTwoRunsAreLookedAt(t *testing.T) {
+	r := newNoteRig(t, store.RecordScopeV5)
+	r.movedHere("writer", "x.go", 10*time.Minute)
+	r.busyElsewhere(31, time.Minute)
+	r.expect("x.go", true)
+	r.movedHere("second", "y.go", 11*time.Minute)
+	r.stamp("second", 10*time.Minute+time.Second)
+	r.stamp("writer", 10*time.Minute)
+	r.expect("y.go", false)
+}
 
-	t.Run("five of six in other repositories", func(t *testing.T) {
-		r := newNoteRig(t, store.RecordScopeV5)
-		wrote(r, "writer", r.project, "x.go", 10*time.Minute)
-		elsewhere(r, 5, time.Minute)
-		edits(r, map[string]bool{"x.go": true})
-	})
-	t.Run("six in this repository", func(t *testing.T) {
-		r := newNoteRig(t, store.RecordScopeV5)
-		for i, rel := range []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go"} {
-			wrote(r, "peer-"+rel, r.project, rel, time.Duration(i+1)*time.Minute)
-		}
-		edits(r, map[string]bool{"d.go": true, "e.go": false, "f.go": false})
-	})
-	t.Run("a run of unknown repository takes a place left", func(t *testing.T) {
-		r := newNoteRig(t, store.RecordScopeV5)
-		wrote(r, "here-1", r.project, "a.go", 2*time.Minute)
-		wrote(r, "here-2", r.project, "b.go", 3*time.Minute)
-		wrote(r, "no-repo", t.TempDir(), "c.go", 4*time.Minute)
-		// A run with no record of where it started.
-		rigSession{r.peers, "no-start", r.project, time.Minute}.edit(r.at("d.go"))
-		r.stamp("no-start", 5*time.Minute)
-		wrote(r, "third", t.TempDir(), "e.go", 6*time.Minute)
-		elsewhere(r, 5, time.Minute)
-		edits(r, map[string]bool{"c.go": true, "d.go": true, "e.go": false})
-	})
-	t.Run("and none from four of this repository", func(t *testing.T) {
-		r := newNoteRig(t, store.RecordScopeV5)
-		wrote(r, "no-repo", t.TempDir(), "u.go", time.Minute)
-		for i, rel := range []string{"a.go", "b.go", "c.go", "d.go"} {
-			wrote(r, "peer-"+rel, r.project, rel, time.Duration(i+2)*time.Minute)
-		}
-		edits(r, map[string]bool{"d.go": true, "u.go": false})
-	})
-	t.Run("thirty-two runs are looked at", func(t *testing.T) {
-		r := newNoteRig(t, store.RecordScopeV5)
-		wrote(r, "writer", r.project, "x.go", 10*time.Minute)
-		wrote(r, "second", r.project, "y.go", 11*time.Minute)
-		elsewhere(r, 31, time.Minute)
-		edits(r, map[string]bool{"x.go": true, "y.go": false})
-	})
+// TestLAN2k_ANameTheRecordDoesNotSpellPlainlyIsFound: a name JSON escapes,
+// and one outside ASCII, are found in another session's records.
+func TestLAN2k_ANameTheRecordDoesNotSpellPlainlyIsFound(t *testing.T) {
+	for _, name := range []string{"a&b.go", "a<b>.go", `a\b.go`, "\u00fcn\u00ef.go", "a\u2028b.go"} {
+		t.Run(fmt.Sprintf("%+q", name), func(t *testing.T) {
+			if runtime.GOOS == "windows" {
+				t.Skip("not a file name there")
+			}
+			r := newNoteRig(t, store.RecordScopeV5)
+			r.wrote("writer", r.project, r.at(name), time.Minute)
+			wantIn(t, r.edit("p1", name), "another session in this repository wrote")
+		})
+	}
+}
+
+// TestLAN2r_AWriteNamedFromItsDirectoryIsFound: a session that wrote a file
+// by a path relative to a directory below the root is found.
+func TestLAN2r_AWriteNamedFromItsDirectoryIsFound(t *testing.T) {
+	r := newNoteRig(t, store.RecordScopeV5)
+	r.peers.file(r.project, "api/list.txt", "a\n")
+	r.peers.session("peer", r.at("api"), time.Minute).call(store.Declaration{ToolName: "Bash",
+		Shape:         shape.Shape{VerbClass: shape.VerbExecute, MayWrite: true},
+		DeclarationV5: store.DeclarationV5{WrittenPaths: []string{"list.txt"}}}, store.ExecOK, 0)
+	r.expect("api/list.txt", true)
 }
 
 // TestLAN2f_OneFileByTwoSpellings: on a disk that ignores case, a write of a

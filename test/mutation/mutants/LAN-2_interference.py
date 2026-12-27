@@ -2,9 +2,11 @@
 # (agent-interference: cmd/rashomon/lanes_post.go, internal/lanes/writers.go
 # and internal/store/runtail.go). It is said of another session's write that
 # landed within 30 minutes, at the main session's landed edit, once per write
-# and twice per prompt at most; it looks at no more than 32 other runs, opens
-# at most four, those of this repository first, and reads the end of each of
-# their files. Each break below is one of those undone.
+# and twice per prompt at most; it looks at no more than 32 other runs by the
+# last 4 KiB of their coverage, opens at most eight that have not ended, those
+# working in this repository first, reads the last 256 KiB of their records and
+# spill, and parses only what may name the file. Each break below is one of
+# those undone.
 P = "cmd/rashomon/lanes_post.go"
 Q = "cmd/rashomon/post.go"
 W = "internal/lanes/writers.go"
@@ -55,31 +57,72 @@ m("LAN-2 an old run is opened", W,
 m("LAN-2 the runs written longest ago are opened", W,
   "b.at.Compare(a.at)", "a.at.Compare(b.at)", BOUND)
 
+PLACES = "TestLAN2d_"
+m("LAN-2 an ended run takes a place", W,
+  "if err != nil || ended(run) {\n",
+  "if err == nil && ended(run) {\n\t\t\tours = append(ours, &store.Run{Dir: \"-\"})\n\t\t\tcontinue\n\t\t}\n\t\tif err != nil {\n",
+  PLACES)
+m("LAN-2 a run fewer is opened", W, "peerRuns   = 8", "peerRuns   = 7", PLACES)
+m("LAN-2 a run more is opened", W, "peerRuns   = 8", "peerRuns   = 9", PLACES)
+
 CHOSEN = "TestLAN2g_"
-m("LAN-2 the cap comes before the repository", W,
-  "for _, name := range recent {\n\t\tif len(ours)",
-  "for _, name := range recent[:min(len(recent), peerRuns)] {\n\t\tif len(ours)", CHOSEN)
-m("LAN-2 another repository's run is of unknown repository", W,
-  "case !started.elsewhere:", "case true:", CHOSEN)
-m("LAN-2 a run of unknown repository takes a place first", W,
-  "all := append(ours, unknown...)", "all := append(unknown, ours...)", CHOSEN)
-m("LAN-2 a run of unknown repository is never opened", W,
-  "all := append(ours, unknown...)", "all := append(ours, unknown[:0]...)", CHOSEN)
 m("LAN-2 the opened runs are not capped", W,
   "return all[:min(len(all), peerRuns)]", "return all", CHOSEN)
-m("LAN-2 six runs of this repository are opened", W,
-  "peerRuns   = 4", "peerRuns   = 6", CHOSEN)
-m("LAN-2 every recent run is looked at", W,
-  "found[:min(len(found), peerLooked)]", "found[:max(min(len(found), peerLooked), len(found))]", CHOSEN)
-m("LAN-2 a run fewer is looked at", W,
-  "peerLooked = 32", "peerLooked = 31", CHOSEN)
+m("LAN-2 a run of unknown repository is taken as elsewhere", W,
+  "case at.elsewhere:", "case at.root == \"\":", CHOSEN)
+m("LAN-2 the runs working elsewhere are opened first", W,
+  "slices.Concat(ours, unknown, elsewhere)", "slices.Concat(elsewhere, ours, unknown)", CHOSEN)
+m("LAN-2 a run of unknown repository takes a place first", W,
+  "slices.Concat(ours, unknown, elsewhere)", "slices.Concat(unknown, ours, elsewhere)", CHOSEN)
+m("LAN-2 a run of unknown repository is never opened", W,
+  "slices.Concat(ours, unknown, elsewhere)", "slices.Concat(ours, unknown[:0], elsewhere)", CHOSEN)
+m("LAN-2 a run works where its coverage tail begins", W,
+  "if dir := lastDirectory(run); filepath.IsAbs(dir) {",
+  "if dir := append(run.Coverage, store.Coverage{})[0].CWD; filepath.IsAbs(dir) {", CHOSEN)
 
-START = "TestLAN2h_"
-m("LAN-2 the whole coverage file is read", S,
-  "return forEachLine(io.LimitReader(f, head), fn)", "return forEachLine(f, fn)", START)
+m("LAN-2 a run working elsewhere is never opened", W,
+  "slices.Concat(ours, unknown, elsewhere)", "slices.Concat(ours, unknown, elsewhere[:0])", "TestLAN2i_")
+
+LOOKED = "TestLAN2j_"
+m("LAN-2 every recent run is looked at", W,
+  "found[:min(len(found), peerLooked)]", "found[:max(min(len(found), peerLooked), len(found))]", LOOKED)
+m("LAN-2 a run fewer is looked at", W, "peerLooked = 32", "peerLooked = 31", LOOKED)
+m("LAN-2 a run more is looked at", W, "peerLooked = 32", "peerLooked = 33", LOOKED)
+
+SPELLED = "TestLAN2p_"
+m("LAN-2 a name JSON escapes is searched for as it is", W,
+  "strings.ContainsRune(`\"\\<>&`, c)", "c == 0", "TestLAN2k_")
+m("LAN-2 a name outside ASCII is searched for", W, "c > '~'", "c > 0x10ffff", SPELLED)
+m("LAN-2 the record is not lowered", W, "low[i] = c + 'a' - 'A'", "low[i] = c", SPELLED)
+m("LAN-2 the name is not lowered", W, "[]byte(strings.ToLower(base))", "[]byte(base)", SPELLED)
+m("LAN-2 the long s is not looked for", W, "'s': \"\\u017f\"", "'q': \"\\u017f\"", SPELLED)
+m("LAN-2 the Kelvin sign is not looked for", W, "'k': \"\\u212a\"", "'q': \"\\u212a\"", SPELLED)
+m("LAN-2 the whole path is searched for", W,
+  "named(filepath.Base(filepath.FromSlash(rel)))", "named(rel)", "TestLAN2r_")
+m("LAN-2 a path is placed at every write", W,
+  "if !found {\n\t\t\ta.root", "if !found || found {\n\t\t\ta.root", "TestLAN2q_")
+
+BOUNDS = "TestLAN2n_"
+m("LAN-2 less of the coverage is read", W, "peerEnd    = 4 << 10", "peerEnd    = 2 << 10", BOUNDS)
+m("LAN-2 more of the coverage is read", W, "peerEnd    = 4 << 10", "peerEnd    = 8 << 10", BOUNDS)
+m("LAN-2 less of the records is read", W, "peerTail   = 256 << 10", "peerTail   = 128 << 10", "TestLAN2o_")
+m("LAN-2 more of the records is read", W, "peerTail   = 256 << 10", "peerTail   = 512 << 10", "TestLAN2o_")
 
 TAIL = "TestLAN2e_"
-m("LAN-2 the tail is the head", S,
-  "f.Seek(info.Size()-tail, io.SeekStart)", "f.Seek(0, io.SeekStart)", TAIL)
-m("LAN-2 the line the seek cut is read", S,
-  "readChunk)\n\tfor {\n", "readChunk)\n\tif tail > 0 {\n\t\treturn forEachLine(br, fn)\n\t}\n\tfor {\n", TAIL)
+m("LAN-2 the whole file is read", S,
+  "from := max(0, info.Size()-tail)", "from := max(0, info.Size()-tail-info.Size())", TAIL)
+m("LAN-2 the tail is the head", S, "f.ReadAt(data, from)", "f.ReadAt(data, 0)", TAIL)
+m("LAN-2 the line the read cut is read", S, "if from > 0 {", "if from < 0 {", TAIL)
+
+PARSED = "TestLAN2m_"
+m("LAN-2 a run naming nothing is parsed", S, "if !held {", "if false {", PARSED)
+m("LAN-2 only the records file is searched", S,
+  "held || named(data)", "held || i == 0 && named(data)", PARSED)
+m("LAN-2 every declaration is parsed", S,
+  "case !ok || named(line):", "case !ok || named(line) || true:", PARSED)
+m("LAN-2 a line in no writer's form is passed over", S,
+  "case !ok || named(line):", "case named(line):", PARSED)
+m("LAN-2 an execution is asked for the name", S,
+  "case ok && kind == TypeExecution:", "case ok && kind == \"\":", PARSED)
+m("LAN-2 executions are parsed with no declaration", S,
+  "if len(run.Declarations) > 0 {", "if true {", PARSED)

@@ -4,10 +4,12 @@ package lanes
 // live and wrote the file the call edited. The hook asks on every file edit,
 // so the read is bounded: one listing of the runs with a stat of each one's
 // records where no other session was recorded lately; where some were, the
-// first peerHead bytes of at most peerLooked runs' coverage, and at most
-// peerRuns runs opened, peerTail bytes of each file.
+// last 4 KiB of the coverage of at most 32 of them, and of at most eight of
+// those the last 256 KiB of the records file and of the spill file, parsed
+// only where they may name the edited file.
 
 import (
+	"bytes"
 	"cmp"
 	"os"
 	"path/filepath"
@@ -21,14 +23,14 @@ import (
 
 const (
 	peerLooked = 32
-	peerRuns   = 4
-	peerHead   = 4 << 10
+	peerRuns   = 8
+	peerEnd    = 4 << 10
 	peerTail   = 256 << 10
 )
 
 // Recent is the run directories, other than self's, whose records were
 // written within LiveWindow of now, newest first and at most peerLooked (32)
-// of them: Writers looks at no other run, and opens at most peerRuns (4) of
+// of them: Writers looks at no other run, and opens at most peerRuns (8) of
 // these. A listing that fails names none.
 func Recent(st *store.Store, self string, now time.Time) []string {
 	runs := filepath.Join(st.Root(), store.DirRuns)
@@ -69,39 +71,79 @@ type Writer struct {
 	LastMS       int64
 }
 
-// peers is the runs of recent that Writers opens: the first peerRuns that
-// started in this repository and, where those are fewer, as many as are left
-// of the first whose repository cannot be told. A run of another repository
-// is never one of them.
-func (r *repository) peers(st *store.Store, recent []string) []string {
-	var ours, unknown []string
+// peers is the runs of recent that Writers opens, each as the end of its
+// coverage reads: the first peerRuns (8) of those not ended, taking the ones
+// working in this repository, then the ones whose repository cannot be told,
+// then the ones working elsewhere. A session works where the newest record in
+// the last peerEnd (4 KiB) of its coverage that names a directory says, and
+// has ended where those bytes hold its end. One working elsewhere is opened
+// in a place left over: a session at an outer root can write a file of a
+// repository nested in it.
+func (r *repository) peers(st *store.Store, recent []string) []*store.Run {
+	var ours, unknown, elsewhere []*store.Run
 	for _, name := range recent {
 		if len(ours) == peerRuns {
 			break
 		}
-		var started place
-		if run, err := st.ReadRunStart(name, peerHead); err == nil {
-			if dir := lastDirectory(run); filepath.IsAbs(dir) {
-				started = r.locate(dir)
-			}
+		run, err := st.ReadRunEnd(name, peerEnd)
+		if err != nil || ended(run) {
+			continue
+		}
+		var at place
+		if dir := lastDirectory(run); filepath.IsAbs(dir) {
+			at = r.locate(dir)
 		}
 		switch {
-		case started.root != "":
-			ours = append(ours, name)
-		case !started.elsewhere:
-			unknown = append(unknown, name)
+		case at.root != "":
+			ours = append(ours, run)
+		case at.elsewhere:
+			elsewhere = append(elsewhere, run)
+		default:
+			unknown = append(unknown, run)
 		}
 	}
-	all := append(ours, unknown...)
+	all := slices.Concat(ours, unknown, elsewhere)
 	return all[:min(len(all), peerRuns)]
 }
 
+// named reports bytes of a record that may name a file called base. The
+// record is JSON, which spells a path as the call gave it but for what it
+// escapes, and a disk may open one file by another case or another
+// normalisation form. A base of ASCII that JSON writes as it is has one form
+// and is searched for without regard to case; any other is taken to be held by
+// all bytes, which are then parsed. lastWrite compares names by case alone, so
+// a write under another normalisation form is not found by either.
+func named(base string) func([]byte) bool {
+	if strings.ContainsFunc(base, func(c rune) bool { return c < ' ' || c > '~' || strings.ContainsRune(`"\<>&`, c) }) {
+		return func([]byte) bool { return true }
+	}
+	want := []byte(strings.ToLower(base))
+	// Two letters outside ASCII fold into it: the Kelvin sign and the long s.
+	var folds [][]byte
+	for letter, other := range map[byte]string{'k': "\u212a", 's': "\u017f"} {
+		if bytes.IndexByte(want, letter) >= 0 {
+			folds = append(folds, []byte(other))
+		}
+	}
+	var low []byte // one buffer for every line asked about
+	return func(b []byte) bool {
+		low = append(low[:0], b...)
+		for i, c := range low {
+			if 'A' <= c && c <= 'Z' {
+				low[i] = c + 'a' - 'A'
+			}
+		}
+		return bytes.Contains(low, want) || slices.ContainsFunc(folds, func(f []byte) bool { return bytes.Contains(b, f) })
+	}
+}
+
 // Writers is the file at the absolute path as its repository names it, and
-// each session among those of recent it opens (peers) that has not ended and
-// wrote that file within LiveWindow of now, latest write first. A path in no
-// git repository has no writers. Only a call that ended ok, in the foreground,
-// and names the file it wrote counts: a record with no path, as record scope
-// v4 holds it, shows no write.
+// each session among those of recent it opens (peers) that wrote that file
+// within LiveWindow of now, by the last peerTail (256 KiB) of its records and
+// of its spill, latest write first. A path in no git repository has no
+// writers. Only a call that ended ok, in the foreground, and names the file it
+// wrote counts: a record with no path, as record scope v4 holds it, shows no
+// write.
 func Writers(st *store.Store, recent []string, path string, now time.Time) (rel string, out []Writer) {
 	repo, _, ok := openRepo(filepath.Dir(path))
 	if !ok {
@@ -112,12 +154,12 @@ func Writers(st *store.Store, recent []string, path string, now time.Time) (rel 
 		return "", nil
 	}
 	since := now.Add(-LiveWindow).UnixMilli()
-	for _, name := range repo.peers(st, recent) {
-		run, err := st.ReadRunTail(name, peerTail)
-		if err != nil || ended(run) {
+	holds, at := named(filepath.Base(filepath.FromSlash(rel))), once(repo.file)
+	for _, run := range repo.peers(st, recent) {
+		if st.ReadRunCalls(run, peerTail, holds) != nil {
 			continue
 		}
-		if w, ok := lastWrite(repo.file, run, worktree, rel, since); ok {
+		if w, ok := lastWrite(at, run, worktree, rel, since); ok {
 			out = append(out, w)
 		}
 	}
@@ -125,6 +167,24 @@ func Writers(st *store.Store, recent []string, path string, now time.Time) (rel 
 		return cmp.Or(cmp.Compare(b.LastMS, a.LastMS), cmp.Compare(a.Session, b.Session))
 	})
 	return rel, out
+}
+
+// once is at, asked once of each path. at lists the directories a path goes
+// through, and a session writes one file many times.
+func once(at At) At {
+	type answer struct {
+		root, rel string
+		ok        bool
+	}
+	seen := map[string]answer{}
+	return func(path string) (string, string, bool) {
+		a, found := seen[path]
+		if !found {
+			a.root, a.rel, a.ok = at(path)
+			seen[path] = a
+		}
+		return a.root, a.rel, a.ok
+	}
 }
 
 // lastWrite is run's latest write of rel since the time since, false for
