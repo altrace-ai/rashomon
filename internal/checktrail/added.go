@@ -161,11 +161,7 @@ func inner(lines []string) []string { return lines[min(1, len(lines)):max(len(li
 // It reads the words alone, and shows nothing where the shell would expand
 // one of them.
 func shellWrite(line string) (targets []string, text string, over, shown bool) {
-	in, err := json.Marshal(map[string]string{"command": line})
-	if err != nil {
-		return nil, "", false, false
-	}
-	targets, _ = shape.WrittenPaths("Bash", in)
+	targets, _ = written(line)
 	at := strings.IndexByte(line, '>')
 	if len(targets) != 1 || at < 0 {
 		return targets, "", false, false
@@ -196,6 +192,16 @@ func shellWrite(line string) (targets []string, text string, over, shown bool) {
 		text, shown = strings.ReplaceAll(strings.TrimSuffix(args[0], `\n`), `\n`, "\n"), true
 	}
 	return targets, text, over, shown
+}
+
+// written is the files a shell line names as written, and whether it names
+// every write it may make (shape.WrittenPaths).
+func written(line string) (targets []string, complete bool) {
+	in, err := json.Marshal(map[string]string{"command": line})
+	if err != nil {
+		return nil, false
+	}
+	return shape.WrittenPaths("Bash", in)
 }
 
 // hereText is the body of the here-document own opens, read from rest, the

@@ -48,7 +48,8 @@ func TestFailFix_OpenLines(t *testing.T) {
 // check pushed over since it was read, are said to have failed then and not
 // to have run since, which is what the record holds, and never to be failing
 // still. Nor is one with an edit declared after it whose outcome is not on
-// record, and that one is not said to have been edited.
+// record, and that one is not said to have been edited. One whose script a
+// later call removed is said to have been deleted there.
 func TestFailFix_OpenLinesAfterAnEdit(t *testing.T) {
 	for want, c := range map[string]OpenCheck{
 		"'scripts/a.py' exited 1 before the last edit (call 3) and has not run since.":                     {Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1, Since: true},
@@ -58,6 +59,7 @@ func TestFailFix_OpenLinesAfterAnEdit(t *testing.T) {
 		"CI check 'api-compat' read as failing before the last push (call 9) and has not been read since.": {CI: "api-compat", Seq: 9, Since: true},
 		"'scripts/a.py' exited 1 at call 3 and has not run since.":                                         {Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1, Unsettled: true},
 		"gate 'go test' failed at call 5 and has not run since.":                                           {Gate: "go test", Seq: 5, Unsettled: true},
+		"'scripts/a.py' exited 1 at call 3 and was deleted at call 7.":                                     {Script: "scripts/a.py", Program: "python3", Seq: 3, Deleted: 7, Exit: 1, Since: true},
 		"still failing: a check (call 6, exit 1).":                                                         {Program: "bad\x1b[2Jname", Seq: 6, Exit: 1},
 		"still failing: CI check 'api-compat' (read at call 9).":                                           {CI: "api-compat", Seq: 9},
 	} {

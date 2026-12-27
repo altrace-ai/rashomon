@@ -13,10 +13,11 @@ import (
 // after that run, or a push made after that read, and Unsettled that an edit
 // was declared after the run whose outcome is not on record: in both the
 // check is said to have failed there and not to have run since, never to be
-// failing still.
+// failing still. Deleted is the call that removed the script, 0 for none:
+// the check is then said to have failed and been deleted, which is neither.
 type OpenCheck struct {
 	Gate, Script, Program, CI string
-	Seq                       int64
+	Seq, Deleted              int64
 	Exit                      int
 	Since, Unsettled          bool
 }
@@ -71,7 +72,7 @@ func namesCall(said string, n int64) bool {
 
 // openName is one open check's sentence: still failing where nothing was
 // edited or pushed since it failed, else failed then and not run since, which
-// is all the record holds of it. A name the repository gave that could carry
+// is all the record holds of it, or failed then and deleted since. A name the repository gave that could carry
 // a control character or read as a secret is left out, the check still
 // counted.
 func openName(c OpenCheck) string {
@@ -92,6 +93,8 @@ func openName(c OpenCheck) string {
 		name = "a " + p.Text() + " check"
 	}
 	switch {
+	case c.Deleted > 0:
+		return name + did + " at call " + seq + " and was deleted at call " + strconv.FormatInt(c.Deleted, 10)
 	case c.Since:
 		return name + did + " before the last edit (call " + seq + ") and has not run since"
 	case c.Unsettled:

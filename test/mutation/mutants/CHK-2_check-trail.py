@@ -420,7 +420,7 @@ m("CHK-2 a pull request is told of a check read for another", T,
 m("CHK-2 a pull request named by its URL is another", I,
   "pullOf(c.pr) == pullOf(selector)", "c.pr == selector", "TestFailFix_ThePullRequestTheReadWasOf")
 m("CHK-2 a check edited since it failed is still failing", T,
-  "Seq: c.seq, Exit: c.exit, Edited: edits > 0, Unsettled", "Seq: c.seq, Exit: c.exit, Edited: edits < 0, Unsettled", "TestFailFix_TheTurnsLine")
+  "\tf.Edited = edits > 0\n", "\tf.Edited = edits < 0\n", "TestFailFix_TheTurnsLine")
 m("CHK-2 a run inside is told as a beginning", T,
   "found.Kept, found.Whole, found.Head, f.Written)", "found.Kept, found.Whole, true, f.Written)", "TestFailFix_TheLoopsPart")
 m("CHK-2 a file written whole is said added to", T,
@@ -503,11 +503,39 @@ m("CHK-2 a check with an edit of no recorded outcome reads as still failing", SF
 m("CHK-2 a CI check pushed over reads as still failing", SF,
   "\t\tif c.Since {\n\t\t\treturn slot.NewCheckName(c.CI).Text() + \" read as failing", "\t\tif false {\n\t\t\treturn slot.NewCheckName(c.CI).Text() + \" read as failing", "TestFailFix_OpenLinesAfterAnEdit")
 m("CHK-2 an edit declared with no outcome is not seen at the turn's end", T,
-  "Edited: edits > 0, Unsettled: unsettledWrite(run, c.seq)})", "Edited: edits > 0})", "TestFailFix_TheTurnsLine")
+  "Seq: c.seq, Exit: c.exit, Unsettled: unsettledWrite(run, c.seq)})", "Seq: c.seq, Exit: c.exit})", "TestFailFix_TheTurnsLine")
 m("CHK-2 an edit that landed is one with no outcome", T,
   "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return d.Seq > seq && (picked[d.ToolUseID] == nil || true) && (", "TestFailFix_TheTurnsLine")
 m("CHK-2 an edit declared before the failed run is one after it", T,
   "return d.Seq > seq && picked[d.ToolUseID] == nil && (", "return picked[d.ToolUseID] == nil && (", "TestFailFix_TheTurnsLine")
+m("CHK-2 a call that only removed a file is the last edit after a failed run", T,
+  "_, edits := editsBetween(run, f.Seq, math.MaxInt64, removal)", "_, edits := editsBetween(run, f.Seq, math.MaxInt64, nil)", "TestFailFix_TheTurnsLine")
+m("CHK-2 a failed call's removal counts", T,
+  "if c.Answered && !c.Failed && checktrail.Removed(c.Command) {", "if c.Answered && checktrail.Removed(c.Command) {", "TestFailFix_TheTurnsLine")
+m("CHK-2 a removed script is not said to be deleted", T,
+  "\t\t\tf.Deleted = d.Seq\n", "\t\t\tf.Deleted = 0\n", "TestFailFix_TheTurnsLine")
+m("CHK-2 a script removed before its failed run is deleted after it", T,
+  "if f.Script != \"\" && d.Seq > f.Seq && removal(d) && ", "if f.Script != \"\" && removal(d) && ", "TestFailFix_TheTurnsLine")
+m("CHK-2 a script written again is said to be deleted", T,
+  "slices.Contains(again, slot.Path(f.Script)) {", "len(again) < 0 {", "TestFailFix_TheTurnsLine")
+m("CHK-2 a removed script has no name", "cmd/rashomon/pretool_pr.go",
+  "files, listed = checkScripts(root, gone), true", "files, listed = checkScripts(root, nil), true", "TestFailFix_TheTurnsLine")
+m("CHK-2 a line that fails on a removed file is a run of it", "cmd/rashomon/pretool_pr.go",
+  "s.Digest == digest && (s.HookLaunch() || !slices.Contains(gone, file)) {", "s.Digest == digest {", "TestFailFix_TheTurnsLine")
+m("CHK-2 a removed script is named by no line", "cmd/rashomon/pretool_pr.go",
+  "s.Digest == digest && (s.HookLaunch() || !slices.Contains(gone, file)) {", "s.Digest == digest && !slices.Contains(gone, file) {", "TestFailFix_TheTurnsLine")
+m("CHK-2 a file removed from any folder is tried as a check", "cmd/rashomon/pretool_pr.go",
+  "if slices.Contains(dirs, path.Dir(file)) && len(out)", "if len(out)", "TestFailFix_ARemovedFileElsewhereIsNoCheck")
+m("CHK-2 a deleted check reads as edited", SF,
+  "\tcase c.Deleted > 0:\n", "\tcase false:\n", "TestFailFix_OpenLinesAfterAnEdit")
+m("CHK-2 a file removed is a file written before a re-run", F,
+  "runs[at].d.Seq, removal); edits == 0 {", "runs[at].d.Seq, nil); edits == 0 {", "TestFailFix_WhatRestartsTheCount")
+m("CHK-2 a line that removes and writes only removed", C,
+  "return whole && n > 0 && len(targets) == n", "return whole && n > 0 && len(targets) >= n", "TestCheckTrail_Removed")
+m("CHK-2 rm's option is a file it removes", C,
+  "\t\t\t\tif !strings.HasPrefix(w, \"-\") {\n\t\t\t\t\tn++", "\t\t\t\tif !strings.HasPrefix(w, \"--\") {\n\t\t\t\t\tn++", "TestCheckTrail_Removed")
+m("CHK-2 a line that removes nothing only removed", C,
+  "return whole && n > 0 && len(targets) == n", "return whole && len(targets) == n", "TestCheckTrail_Removed")
 m("CHK-2 a push after the read is not passed to the line", TB,
   "recap.OpenCheck{CI: c.Name, Seq: c.Seq, Since: c.Pushed}", "recap.OpenCheck{CI: c.Name, Seq: c.Seq}", "TestFailFix_AShellEditAndTheName")
 m("CHK-2 a push before the read is a push since it", I,

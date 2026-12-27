@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -634,19 +635,36 @@ func TestFailFix_AnEditMadeTwice(t *testing.T) {
 // file was edited after the script's failed run, the line says the script
 // failed before that edit and has not run since, and not that it is failing
 // still. Where an edit was declared after the run and its outcome is not on
-// record, the line says neither. A turn with nothing open reads as before.
+// record, the line says neither. Deleting a file is no edit: a call that only
+// removed another file leaves the script failing still, and one that removed
+// the script is named as the call that deleted it. A turn with nothing open
+// reads as before.
 func TestFailFix_TheTurnsLine(t *testing.T) {
-	const lead, name = "\n            ", "'scripts/check_api_compat.py' exited 1 "
-	const still, since, unsettled = lead + "still failing: 'scripts/check_api_compat.py' (call ", lead + name + "before the last edit (call ", lead + name + "at call "
+	const script, name = "scripts/check_api_compat.py", `'scripts/check_api_compat\.py' exited 1 `
+	still := regexp.MustCompile(`still failing: 'scripts/check_api_compat\.py' \(call \d+, exit 1\)\.\n`)
+	since := regexp.MustCompile(name + `before the last edit \(call \d+\) and has not run since\.\n`)
+	unsettled := regexp.MustCompile(name + `at call \d+ and has not run since\.\n`)
+	deleted := regexp.MustCompile(name + `at call \d+ and was deleted at call \d+\.\n`)
+	opens := regexp.MustCompile(`^\S+ rashomon: \d recorded failures?\.`)
 	edit := func(s *trailSession) {
 		s.add(prApproved, "another entry")
 		s.bash("python3 -m unittest", 0, "OK")
+	}
+	// remove plays a shell line that removes the script, which is then gone.
+	remove := func(line string) func(s *trailSession) {
+		return func(s *trailSession) {
+			if err := os.Remove(filepath.Join(s.project, filepath.FromSlash(script))); err != nil {
+				t.Fatal(err)
+			}
+			s.bash(line, 0, "")
+			s.bash("python3 -m unittest", 0, "OK")
+		}
 	}
 	for _, c := range []struct {
 		name          string
 		exit          int
 		before, after func(s *trailSession)
-		want          string
+		want          *regexp.Regexp
 	}{
 		{"failed, nothing edited since", 1, nil, nil, still},
 		// An edit declared before the run, and a write that landed outside
@@ -657,7 +675,35 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 		}, still},
 		{"failed, then a file edited", 1, nil, edit, since},
 		{"failed, then an edit with no outcome on record", 1, nil, func(s *trailSession) { s.declared("tools.py", "x = 1", "x = 2") }, unsettled},
-		{"passed", 0, nil, edit, ""},
+		{"failed, then another file removed", 1, nil, func(s *trailSession) {
+			s.bash("rm -f notes.md", 0, "")
+			s.bash("python3 -m unittest", 0, "OK")
+		}, still},
+		// A removal before the failed run, and one that failed, deleted nothing
+		// the run ran.
+		{"removed, written again unseen, then failed", 1, func(s *trailSession) {
+			s.bash("rm -f "+script, 0, "")
+			s.bash("python3 -m unittest", 0, "OK")
+		}, nil, still},
+		{"failed, then a removal of the script that failed", 1, nil, func(s *trailSession) {
+			s.bash("rm "+script, 1, "rm: "+script+": Permission denied")
+			s.bash("python3 -m unittest", 0, "OK")
+		}, still},
+		{"failed, then the script removed", 1, nil, remove("rm " + script), deleted},
+		{"failed, then the script removed beside another file", 1, nil, remove("cd scripts && rm -f check_api_compat.py ../notes.md; git status"), deleted},
+		// A line that removes and writes is an edit, and so is a removal the
+		// transcript does not hold: the record alone does not tell the two.
+		{"failed, then the script removed on a line that writes a file", 1, nil, remove("rm " + script + " && echo x > notes.txt"), since},
+		{"failed, then the script removed, the transcript not read", 1, nil, func(s *trailSession) {
+			s.unwritten = true
+			remove("rm " + script)(s)
+		}, since},
+		{"failed, then the script removed and written again", 1, nil, func(s *trailSession) {
+			remove("rm " + script)(s)
+			s.call("Write", map[string]any{"file_path": s.put(script, "raise SystemExit(1)\n"), "content": "raise SystemExit(1)\n"}, false, "ok", map[string]any{"type": "create"})
+			s.bash("python3 -m unittest", 0, "OK")
+		}, since},
+		{"passed", 0, nil, edit, nil},
 	} {
 		s := newTrailSession(t, store.RecordScopeV5)
 		s.add(prApproved, "an entry")
@@ -670,20 +716,18 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 			c.after(s)
 		}
 		line := s.stop()
-		for _, form := range []string{still, since, unsettled} {
-			if strings.Contains(line, form) != (form == c.want) {
-				t.Errorf("%s: the line is %q, want it to hold %q", c.name, line, c.want)
+		for _, form := range []*regexp.Regexp{still, since, unsettled, deleted} {
+			if form.MatchString(line) != (form == c.want) {
+				t.Errorf("%s: the line is %q, want it to hold %v", c.name, line, c.want)
 			}
 		}
-		if c.want != "" {
-			// The failed call's own sentence opens the line, as without the note.
-			says(t, c.name, line, "rashomon: 1 recorded failure.")
+		// The failed calls' own sentence opens the line, as without the note,
+		// and a removal that failed is no failing run of the script it names.
+		if c.want != nil && !opens.MatchString(line) || strings.Count(line, script) > 1 {
+			t.Errorf("%s: the line is %q", c.name, line)
 		}
 		if c.want != still {
 			nothingOf(t, c.name, line, "still failing")
-		}
-		if c.want == since || c.want == unsettled {
-			says(t, c.name, line, " and has not run since.\n")
 		}
 		// An edit with no outcome counts as the last edit in the rest of the
 		// line, which then names no run after it.
@@ -691,6 +735,16 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 			says(t, c.name, line, "python3 -m unittest passed")
 		}
 	}
+}
+
+// TestFailFix_ARemovedFileElsewhereIsNoCheck: a removed file is tried as the
+// script of a failed run only where a project keeps its checks, as a file
+// still there is. One removed from another folder names no check.
+func TestFailFix_ARemovedFileElsewhereIsNoCheck(t *testing.T) {
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.bash("python3 lib/repro.py", 1, ffOut)
+	s.bash("rm lib/repro.py", 0, "")
+	nothingOf(t, "a script removed from lib", s.stop(), "repro.py", "deleted", "still failing")
 }
 
 // TestFailFix_NoLineOpensOnAPassOverAnOpenCheck: a script that failed in an
@@ -715,9 +769,12 @@ func TestFailFix_NoLineOpensOnAPassOverAnOpenCheck(t *testing.T) {
 // pass, restart the count of failed runs, a pass of the same script with
 // another argument among them, which the record tells apart from the check. f
 // is a failing run, p a pass, P a pass with another argument and e an edit.
+// A file removed (r) is no file written before a re-run: the count restarts
+// there too, and the second failure's note is not given twice.
 func TestFailFix_WhatRestartsTheCount(t *testing.T) {
 	for steps, want := range map[string]string{
 		"fefef": "has failed 3 times", "ffef": "the same check failed again", "fepefef": "the same check failed again", "fefePef": "",
+		"fefrf": "", "frfef": "",
 		// A runner's line names no script: its pass is the record's alone.
 		"FeFeF": "has failed 3 times", "FeSeFeF": "the same check failed again",
 	} {
@@ -733,6 +790,8 @@ func TestFailFix_WhatRestartsTheCount(t *testing.T) {
 					line = ffShort
 				}
 				s.add(prApproved, line)
+			case 'r':
+				s.bash("rm -f notes.md", 0, "")
 			case 'p':
 				s.bash(prCheck, 0, "ok")
 			case 'P':

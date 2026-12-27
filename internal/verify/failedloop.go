@@ -136,7 +136,7 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTr
 	if first < 0 || !runs[first].failed() {
 		return nil // no earlier run, or one that ended ok, which may be a pass
 	}
-	paths, edits := editsBetween(run, runs[first].d.Seq, runs[last].d.Seq)
+	paths, edits := editsBetween(run, runs[first].d.Seq, runs[last].d.Seq, nil)
 	if edits == 0 {
 		return nil
 	}
@@ -147,7 +147,7 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTr
 	t := NewTrail(run, calls)
 	// A passing run of the same script that the record tells apart by its
 	// arguments ends the count (Trail.PassedSince).
-	chain := failureChain(run, runs, first, last)
+	chain := failureChain(run, runs, last, t.removals())
 	chain = chain[len(chain)-t.unpassed(idsOf(chain)):]
 	near, again := t.near(idsOf(chain), name), t.sameEdit(idsOf(chain))
 	if !told(len(chain), !near.Empty(), !again.Empty()) {
@@ -169,20 +169,20 @@ func told(n int, near, again bool) bool {
 }
 
 // failureChain is the failed runs of one check that end at runs[last], oldest
-// first: runs[first] and runs[last], which the loop already holds, and each
-// failed run before them with an edit before the run after it and no pass
-// between.
-func failureChain(run *store.Run, runs []checkRun, first, last int) []checkRun {
-	chain := []checkRun{runs[last], runs[first]}
-	at := first
-	for i := first - 1; i >= 0; i-- {
+// first: runs[last], and each failed run before it with a file written before
+// the run after it and no pass between. A call removal reports wrote none
+// (Trail.removals): a re-run after nothing but a deleted file ends the chain.
+func failureChain(run *store.Run, runs []checkRun, last int, removal func(d *store.Declaration) bool) []checkRun {
+	chain := []checkRun{runs[last]}
+	at := last
+	for i := last - 1; i >= 0; i-- {
 		if !sameCheck(runs[i], runs[at]) || !runs[i].failed() && runs[i].x.Outcome != store.ExecOK {
 			continue
 		}
 		if !runs[i].failed() {
 			break
 		}
-		if _, edits := editsBetween(run, runs[i].d.Seq, runs[at].d.Seq); edits == 0 {
+		if _, edits := editsBetween(run, runs[i].d.Seq, runs[at].d.Seq, removal); edits == 0 {
 			break
 		}
 		chain, at = append(chain, runs[i]), i
@@ -244,14 +244,15 @@ func loopKey(c checkRun) string {
 // and how many such edits there were, one for each file or, where the scope
 // withholds the path, for each file tool's call. A write outside the project
 // is no edit of it, and a shell line that may have written and names nothing
-// is not counted: the note says files were edited, so each one is shown.
-func editsBetween(run *store.Run, lo, hi int64) (paths []slot.Path, edits int) {
+// is not counted: the note says files were edited, so each one is shown. A
+// call skip reports is passed over, nil passing none.
+func editsBetween(run *store.Run, lo, hi int64, skip func(d *store.Declaration) bool) (paths []slot.Path, edits int) {
 	picked := pickExecutions(run)
 	seen := map[string]bool{}
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
 		x := picked[d.ToolUseID]
-		if d.Seq <= lo || d.Seq >= hi || x == nil || x.Outcome != store.ExecOK {
+		if d.Seq <= lo || d.Seq >= hi || x == nil || x.Outcome != store.ExecOK || skip != nil && skip(d) {
 			continue
 		}
 		file, shell := writeTargets(d)

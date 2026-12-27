@@ -41,10 +41,13 @@ func ciBoundary(st *store.Store, p *hookio.Payload, run *store.Run, b verify.Bou
 // (verify.Trail.PassedSince). One edited since it failed is among them as a
 // check that failed and has not run since, which is what the record holds,
 // as is one with an edit declared after it and no outcome on record, and a
-// CI check pushed over since it was read. A CI check is named at
-// the end of the turn that read it, under prompt, and at no later one.
+// CI check pushed over since it was read. A call that only removed files is
+// no edit, and a script one removed is among them as deleted, named by the
+// record's own word for the removed file (verify.Trail.AfterRemovals). A CI
+// check is named at the end of the turn that read it, under prompt, and at no
+// later one.
 func openAtStop(st *store.Store, run *store.Run, gates []verify.GateState, seq int64, root, transcript, prompt string) []recap.OpenCheck {
-	failed := verify.OpenFailures(run, gates, seq, provenScripts(root, st.Key()))
+	failed := verify.OpenFailures(run, gates, seq, provenScripts(root, st.Key(), verify.RemovedPaths(run)...))
 	var trail verify.Trail
 	if transcript != "" {
 		trail = verify.NewTrail(run, tailCalls(transcript, len(failed) > 0))
@@ -52,7 +55,9 @@ func openAtStop(st *store.Store, run *store.Run, gates []verify.GateState, seq i
 	var out []recap.OpenCheck
 	for _, f := range failed {
 		if !trail.PassedSince(f.Call) {
-			out = append(out, recap.OpenCheck{Gate: f.Gate, Script: f.Script, Program: f.Program, Seq: f.Seq, Exit: f.Exit, Since: f.Edited, Unsettled: f.Unsettled})
+			f = trail.AfterRemovals(run, f)
+			out = append(out, recap.OpenCheck{Gate: f.Gate, Script: f.Script, Program: f.Program, Seq: f.Seq, Deleted: f.Deleted, Exit: f.Exit,
+				Since: f.Edited, Unsettled: f.Unsettled})
 		}
 	}
 	for _, c := range trail.OpenCI(run, prompt) {
