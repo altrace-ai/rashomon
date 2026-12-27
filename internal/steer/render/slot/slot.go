@@ -104,11 +104,25 @@ type Program string
 
 var programRE = &lazyRegexp{pattern: `^[A-Za-z0-9._+-]{1,64}$`}
 
+// Validate checks the charset a byte at a time and compiles nothing: a Stop
+// asks it of a gate's word, and programRE's own program is some 60 KB. The
+// rule and the error's words are programRE's.
 func (p Program) Validate() error {
-	if err := charset("program", string(p), programRE); err != nil {
-		return err
+	if !programBytes(string(p)) {
+		return fmt.Errorf("slot: program does not match %s", programRE.pattern)
 	}
 	return screened("program", string(p))
+}
+
+// programBytes is programRE's rule: 1 to 64 bytes, each a letter, a digit or
+// one of . _ + -.
+func programBytes(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !isAlnum(c) && c != '.' && c != '_' && c != '+' && c != '-' {
+			return false
+		}
+	}
+	return len(s) >= 1 && len(s) <= 64
 }
 
 func (p Program) Text() string         { return quoted(string(p)) }

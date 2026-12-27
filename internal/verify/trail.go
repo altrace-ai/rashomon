@@ -284,6 +284,39 @@ func (t Trail) CIBoundary(run *store.Run, b Boundary, logRead bool, pt Point, ke
 	return nil
 }
 
+// OpenRead is a CI check failing in its newest read: its name, the number of
+// the call that read it, and whether a push was made after that read.
+type OpenRead struct {
+	Name   string
+	Seq    int64
+	Pushed bool
+}
+
+// OpenCI is the CI checks failing in their newest read, each name once, where
+// a call made under prompt read it: a turn's end names the reads of its own
+// turn, and one of an earlier turn was named at that turn's end.
+func (t Trail) OpenCI(run *store.Run, prompt string) []OpenRead {
+	var out []OpenRead
+	for _, c := range checktrail.State(t.calls).Checks {
+		named := slices.ContainsFunc(out, func(o OpenRead) bool { return o.Name == c.Name })
+		if c.Red() && !named && madeUnder(run, c.Last.ID, prompt) {
+			out = append(out, OpenRead{Name: c.Name, Seq: t.seq[c.Last.ID], Pushed: c.PushSince})
+		}
+	}
+	return out
+}
+
+// madeUnder reports a call the run holds as made under prompt, and any call
+// where the record does not say which prompt it or the turn is of.
+func madeUnder(run *store.Run, id, prompt string) bool {
+	for i := range run.Declarations {
+		if d := &run.Declarations[i]; d.ToolUseID == id {
+			return prompt == "" || d.PromptID == nil || *d.PromptID == prompt
+		}
+	}
+	return true
+}
+
 // unpassed is how many of the failed runs ids, oldest first, stand at its end
 // with no passing run of the same script after any but the last.
 func (t Trail) unpassed(ids []string) int {
@@ -358,9 +391,24 @@ func keyed(key []byte, s string) string {
 	return hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
+// OpenFailure is a check the run holds as failed with no pass since: a gate,
+// or a project's script, named where the name is proven. Call is a script's
+// failed call. Unsettled says a write was declared after that run whose
+// outcome the run does not hold, so whether a file was edited since is not on
+// record. What came after the run is AfterRemovals' to say: Edited, that a
+// file of the project was written after it, so the check failed at its last
+// run and what it would say now is not on record; and Deleted, the call that
+// removed the script, 0 for none.
+type OpenFailure struct {
+	Gate, Script, Program, Call string
+	Seq, Deleted                int64
+	Exit                        int
+	Edited, Unsettled           bool
+}
+
 // removals reports the calls of the trail that wrote nothing but what they
 // removed (checktrail.Removed). Deleting a file is no edit of one: such a call
-// is no write before a re-run.
+// is no write before a re-run, and no last edit after a failed run.
 func (t Trail) removals() func(d *store.Declaration) bool {
 	gone := map[string]bool{}
 	for _, c := range t.calls {
@@ -369,4 +417,73 @@ func (t Trail) removals() func(d *store.Declaration) bool {
 		}
 	}
 	return func(d *store.Declaration) bool { return gone[d.ToolUseID] }
+}
+
+// AfterRemovals is f with what came after its run, the record's edits read
+// with the removals the trail shows: a call that only removed files is no
+// edit, and where the last of them to name f's script is followed by no write
+// of it, Deleted is that call's number. A removal the trail does not hold
+// stays the edit the record counts it as.
+func (t Trail) AfterRemovals(run *store.Run, f OpenFailure) OpenFailure {
+	removal := t.removals()
+	_, edits := editsBetween(run, f.Seq, math.MaxInt64, removal)
+	f.Edited = edits > 0
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		if f.Script != "" && d.Seq > f.Seq && removal(d) && slices.Contains(shellPaths(d), f.Script) {
+			f.Deleted = d.Seq
+		}
+	}
+	if f.Deleted > 0 {
+		if again, _ := editsBetween(run, f.Deleted, math.MaxInt64, removal); slices.Contains(again, slot.Path(f.Script)) {
+			f.Deleted = 0
+		}
+	}
+	return f
+}
+
+// RemovedPaths is the files of the project the run's rm lines name. A script
+// among them is in no folder to be listed from, and the record still proves
+// which run was of it (OpenFailures' script).
+func RemovedPaths(run *store.Run) []string {
+	var out []string
+	for i := range run.Declarations {
+		if d := &run.Declarations[i]; d.Shape.Program != nil && *d.Shape.Program == "rm" {
+			out = append(out, shellPaths(d)...)
+		}
+	}
+	return out
+}
+
+// shellPaths is the files of the project d's line names as written, by their
+// names in it.
+func shellPaths(d *store.Declaration) []string {
+	var out []string
+	for _, p := range d.WrittenPaths {
+		if rel, inside := projectPath(relativise(p, d.Project, d.CWD)); inside {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+// unsettledWrite reports a write declared after seq with no recorded outcome.
+func unsettledWrite(run *store.Run, seq int64) bool {
+	picked := pickExecutions(run)
+	return slices.ContainsFunc(run.Declarations, func(d store.Declaration) bool {
+		file, shell := writeTargets(&d)
+		return d.Seq > seq && picked[d.ToolUseID] == nil && (file != nil || len(shell) > 0 || fileTool(d.ToolName))
+	})
+}
+
+// OpenFailures is the failed checks the note before a pull request names,
+// gates first: the failed gates of gates and the failed project scripts of
+// the run at seq. A gate owed a run is not among them.
+func OpenFailures(run *store.Run, gates []GateState, seq int64, script func(program, digest string) string) []OpenFailure {
+	var out []OpenFailure
+	for _, c := range slices.Concat(failedGates(gates), openScripts(bashRuns(run, seq), script)) {
+		out = append(out, OpenFailure{Gate: string(c.gate), Script: c.script, Program: string(c.program), Call: c.call,
+			Seq: c.seq, Exit: c.exit, Unsettled: unsettledWrite(run, c.seq)})
+	}
+	return out
 }

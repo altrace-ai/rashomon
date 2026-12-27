@@ -292,8 +292,11 @@ func startsCommand(line, words string) bool {
 // of which has its digest. The record holds no command line, and the digest is
 // keyed, so the name is proven by making it again from the program the record
 // does hold: a run with arguments has another digest and is not named. The
-// files are listed once, at the first command asked for.
-func provenScripts(root string, key []byte) func(program, digest string) string {
+// files are listed once, at the first command asked for. gone is files the
+// record says were removed: one in a place a project keeps its checks is
+// tried with those the folders list, and is named only by a line that
+// launches it, since `rm x` and `ls x` fail on a removed file and run none.
+func provenScripts(root string, key []byte, gone ...string) func(program, digest string) string {
 	var files []string
 	listed := false
 	return func(program, digest string) string {
@@ -301,13 +304,13 @@ func provenScripts(root string, key []byte) func(program, digest string) string 
 			return ""
 		}
 		if !listed {
-			files, listed = checkScripts(root), true
+			files, listed = checkScripts(root, gone), true
 		}
 		for _, file := range files {
 			for _, line := range plainRuns(program, file) {
 				for _, l := range []string{line, "cd " + root + " && " + line} {
 					in, err := json.Marshal(map[string]string{"command": l})
-					if err == nil && shape.Derive("Bash", in, key).Digest == digest {
+					if s := shape.Derive("Bash", in, key); err == nil && s.Digest == digest && (s.HookLaunch() || !slices.Contains(gone, file)) {
 						return file
 					}
 				}
@@ -320,10 +323,12 @@ func provenScripts(root string, key []byte) func(program, digest string) string 
 // checkScriptsMax bounds the files provenScripts digests.
 const checkScriptsMax = 64
 
-// checkScripts is the files in the places a project keeps its checks.
-func checkScripts(root string) []string {
+// checkScripts is the files in the places a project keeps its checks, and
+// those of gone that were in one.
+func checkScripts(root string, gone []string) []string {
 	var out []string
-	for _, dir := range []string{"scripts", "script", "tools", "ci", "bin", "."} {
+	dirs := []string{"scripts", "script", "tools", "ci", "bin", "."}
+	for _, dir := range dirs {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			continue
@@ -335,6 +340,11 @@ func checkScripts(root string) []string {
 			if e.Type().IsRegular() {
 				out = append(out, path.Join(dir, e.Name()))
 			}
+		}
+	}
+	for _, file := range gone {
+		if slices.Contains(dirs, path.Dir(file)) && len(out) < checkScriptsMax {
+			out = append(out, file)
 		}
 	}
 	return out
