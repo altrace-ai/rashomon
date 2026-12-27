@@ -84,8 +84,8 @@ const (
 	DigestPrefix = "sha256:"
 )
 
-// Source is one spec file that applies: the repository spec or the managed
-// spec (2.2.7).
+// Source is one spec file that applies: the managed spec, the repository spec
+// (2.2.7) or the project's local spec under the store root (LocalPath).
 type Source struct {
 	// Path is the file the spec was read from.
 	Path string
@@ -95,9 +95,9 @@ type Source struct {
 }
 
 // Compiled is a parsed, validated spec as Evaluate receives it (decided
-// 2026-10-13 for P-07): Sources in precedence order, the managed spec first
-// and then the repository spec; Digest is DigestPrefix followed by the hex
-// SHA-256 over the source digests in that order, the one value the
+// 2026-10-13 for P-07): Sources in precedence order, the managed spec first,
+// then the repository spec, then the local one; Digest is DigestPrefix
+// followed by the hex SHA-256 over the source digests in that order, the one value the
 // checkpoint's spec_digest carries; Trust is the lowest among the sources,
 // the checkpoint's spec_trust, while each rule keeps its own source's trust
 // on the fact it raises (2.2.7; archive 20.2.8). Discover builds it (README
@@ -113,16 +113,16 @@ type Compiled struct {
 	Gates []Declared
 	Rules []DeclaredRule
 	Facts []DeclaredFact
-	// Dropped is each repository declaration a managed one shadowed.
+	// Dropped is each declaration one of an earlier source shadowed.
 	Dropped []Dropped
 	// Errors has one line per file that applied nothing: "<path>: <Parse's
-	// error>", "<path>: repository spec not read: <the read's error>" or
-	// "<path>: managed spec ignored: not admin-owned"; and "<task path>:
-	// <ParseTask's or the read's error>" (3.2).
+	// error>", "<path>: repository spec not read: <the read's error>" (local
+	// spec, for the local one) or "<path>: managed spec ignored: not
+	// admin-owned"; and "<task path>: <ParseTask's or the read's error>" (3.2).
 	Errors []string
-	// Holdout is the managed spec's holdout object when it has one, else the
-	// repository spec's when that spec is trusted, else the zero Holdout: no
-	// object, so the hook's default share applies.
+	// Holdout is the managed spec's holdout object when it says anything, else
+	// the repository spec's and then the local spec's, each only when that
+	// spec is trusted, else the zero Holdout: no holdout by any file.
 	Holdout Holdout
 	// Task is the active task file (README 3.2): nil with none, and nil
 	// with an Errors line when it was refused or could not be read.
@@ -156,20 +156,23 @@ func Lowest(a, b Trust) Trust {
 }
 
 // The field holdout's bounds (PF-MS5; README 5.6): a share in basis points of
-// 500 to 2000, 1000 when the file names none, and a window of 1 to 365 days.
+// 500 to 2000, no holdout when the file names none (Ruling 1A), and a window of
+// 1 to 365 days.
 const (
 	MinHoldoutBP         = 500
-	DefaultHoldoutBP     = 1000
+	DefaultHoldoutBP     = 0
 	MaxHoldoutBP         = 2000
 	MaxHoldoutWindowDays = 365
 )
 
 // Holdout is a spec's holdout object (PF-MS5): the project's own switch for
 // the W4 field holdout, which 2.5's steer line reads through On and passes to
-// arm.Assign. The zero value means the file has no holdout object, and On of
-// the zero value is on at DefaultHoldoutBP, 1000 basis points; a Holdout that
-// Parse returns from an object is never zero, since its RateBP is 500 to 2000.
-// Started is a UTC midnight, and it is set exactly when WindowDays is.
+// arm.Assign. The holdout is opt-in (Ruling 1A): only a rate_bp the file states
+// turns it on, so the zero value, which a file with no holdout object and one
+// with an empty object both read as, is off at DefaultHoldoutBP. An object
+// that says off keeps a RateBP that is not 0, which tells a reader the file
+// decided (Parse); On is off for it whatever the rate. Started is a UTC
+// midnight, and it is set exactly when WindowDays is.
 type Holdout struct {
 	Off        bool      `json:"off,omitempty"`
 	RateBP     int       `json:"rate_bp,omitempty"`
@@ -178,9 +181,9 @@ type Holdout struct {
 }
 
 // On reports whether the holdout is on at now and, when it is, its share in
-// basis points. It is off when the file says off, and off once the window has
-// closed: the window runs from Started through the day Started plus
-// WindowDays, in UTC, and closes at the next midnight. Before Started it is on,
+// basis points. It is off when the file says off or states no rate, and off
+// once the window has closed: the window runs from Started through the day
+// Started plus WindowDays, in UTC, and closes at the next midnight. Before Started it is on,
 // as with no window: the window only ends the holdout. The rate is 0 when off.
 // On reads no clock; now is the hook's.
 func (h Holdout) On(now time.Time) (on bool, rateBP int) {
@@ -191,7 +194,7 @@ func (h Holdout) On(now time.Time) (on bool, rateBP int) {
 		return false, 0
 	}
 	if h.RateBP == 0 {
-		return true, DefaultHoldoutBP
+		return DefaultHoldoutBP > 0, DefaultHoldoutBP
 	}
 	return true, h.RateBP
 }

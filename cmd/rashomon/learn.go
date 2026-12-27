@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -38,7 +40,10 @@ const learnUsage = `  rashomon learn                 list this project's lessons
   rashomon learn withdraw ID     the same, to stop an approved lesson: once
                                the code is typed back, it no longer reaches
                                the agent until it is approved again
-  rashomon learn import FILE     add a shared lessons file's rows at proposed
+  rashomon learn import FILE     add a shared lessons file's rows at proposed;
+                               a team pack's rules and gates go into this
+                               project's local spec, which applies once
+                               rashomon spec trust --local trusts it
   rashomon learn label SESSION   label each lesson or decision the session's
                                graph brief delivered by whether the session
                                then wrote a path its line named, and each
@@ -63,8 +68,7 @@ const learnUsage = `  rashomon learn                 list this project's lessons
                                makes the moves, once you type a one-time code
   rashomon learn propose [ID]    write a request to reword each proposed
                                lesson's text (or lesson ID's) for your own
-                               agent to answer with /autosteer:propose;
-                               no model is called here
+                               agent to answer; no model is called here
   rashomon learn ingest          read the answers, check each text as a lesson
                                is checked, and keep the ones that pass, still
                                at proposed
@@ -151,6 +155,9 @@ func cmdLearn(args []string, stdout io.Writer) error {
 		return err
 	}
 	l, err := openLedgerSaying(stdout)
+	if verb == "import" && errors.Is(err, store.ErrNoStore) {
+		return importFreshPack(rest[0], err, stdout)
+	}
 	if err != nil {
 		return err
 	}
@@ -339,7 +346,10 @@ func notSentLine(ls learn.Lesson) string {
 // at the path is refused and not waited on, and a file over
 // learn.ImportMaxBytes is refused by its size, where a read cut at the cap
 // said it was no lessons file (HD6-8). A team pack is held to the repository of
-// the working directory, as `rashomon graph knowledge import` holds one.
+// the working directory, as `rashomon graph knowledge import` holds one; its
+// rows are added as lessons, and its gates and rules go into the project's local
+// spec (mergeLocalSpec) before the ledger is saved, so a pack whose rules are
+// refused adds no lesson either.
 func importLessons(l *learn.Ledger, path string, stdout io.Writer) error {
 	b, err := regfile.ReadCapped(path, learn.ImportMaxBytes)
 	if err != nil {
@@ -352,6 +362,15 @@ func importLessons(l *learn.Ledger, path string, stdout io.Writer) error {
 	rid, _, err := baseline.RepoIDErr(cwd)
 	if err != nil {
 		return err
+	}
+	var pack *spec.File
+	if knowledge.IsTeamPack(b) {
+		if b, pack, err = packLessons(b, rid); err != nil {
+			return err
+		}
+		if b == nil {
+			return importPackSpec(cwd, pack, stdout)
+		}
 	}
 	had := map[string]bool{}
 	for _, ls := range l.Lessons() {
@@ -370,6 +389,12 @@ func importLessons(l *learn.Ledger, path string, stdout io.Writer) error {
 	// whom: each row it added is tainted, whatever it says of itself, so it
 	// is promoted or shared only once a person has read it whole (--scrub).
 	l.TaintImported(had)
+	local := ""
+	if pack != nil {
+		if local, err = mergeLocalSpec(cwd, pack); err != nil {
+			return err
+		}
+	}
 	if err := l.Save(); err != nil {
 		return err
 	}
@@ -387,6 +412,9 @@ func importLessons(l *learn.Ledger, path string, stdout io.Writer) error {
 				return err
 			}
 		}
+	}
+	if pack != nil {
+		return sayPackSpec(local, pack, stdout)
 	}
 	return nil
 }

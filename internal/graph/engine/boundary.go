@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // crossingPreds are the edges that cross a boundary: a call, a possible
@@ -17,7 +18,7 @@ var crossingPreds = []graph.Pred{graph.Calls, graph.MayCall, graph.Imports, grap
 // names; an edge that only changed is not added (Diff), so a crossing that
 // stands at the base never fires. The conflict is in the source's unit and
 // about the edge's source, a symbol or a file.
-func boundaryConflicts(g Reader, d Diff, r Rule) []Conflict {
+func boundaryConflicts(g Reader, d Diff, r spec.Rule) []Conflict {
 	var out []Conflict
 	for _, rec := range d.Decls {
 		e := rec.Edge

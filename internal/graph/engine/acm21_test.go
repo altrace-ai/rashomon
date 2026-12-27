@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // TestConflicts_NoneOnThisRepositoryAtHead: AC-M2.1, the live read. It
@@ -32,7 +33,7 @@ func TestConflicts_NoneOnThisRepositoryAtHead(t *testing.T) {
 		t.Fatalf("index under %s: %v", root, err)
 	}
 	rev := graph.RevCommit(h.Rev.Commit)
-	rules := []Rule{{ID: "acm21", Kind: "boundary", From: []string{"unit:go:internal/graph"}, To: []string{"unit:go:internal/hookio"}}}
+	rules := []spec.Rule{{ID: "acm21", Kind: "boundary", From: []string{"unit:go:internal/graph"}, To: []string{"unit:go:internal/hookio"}}}
 
 	if got := Conflicts(s, Diff{Rev: rev}, rules); len(got) != 0 {
 		t.Fatalf("empty diff at %s: %s, want none", rev, cstr(got))

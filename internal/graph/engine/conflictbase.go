@@ -57,8 +57,8 @@ type ConflictBase struct {
 // ConflictBaseOf is the slice of g at rev for rules. Cost: one pass over the
 // edges at rev when a boundary rule is present, one over the nodes when a
 // path rule names a pattern, and nothing else.
-func ConflictBaseOf(g *graph.Store, rev graph.Rev, rules []Rule) ConflictBase {
-	var bounds, paths []Rule
+func ConflictBaseOf(g *graph.Store, rev graph.Rev, rules []spec.Rule) ConflictBase {
+	var bounds, paths []spec.Rule
 	for _, r := range rules {
 		switch {
 		case spec.RuleKind(r.Kind) == spec.Boundary:
@@ -124,10 +124,10 @@ func (b ConflictBase) Store(commit string) *graph.Store {
 // InScope is whether an edit of file, in unit, can raise a conflict under
 // rules: its unit under a boundary rule's From, or the file reached by a
 // paths_untouched or protect_path rule (in Digests, itself or its unit in
-// AppliesTo, or a pattern of Paths matching it, which covers a file the
-// index does not hold yet). An edit out of scope raises nothing, so the post
+// AppliesTo, or a pattern of Paths matching it and none of ExcludePaths, which
+// covers a file the index does not hold yet). An edit out of scope raises nothing, so the post
 // checks and records nothing for it (card D4).
-func (b ConflictBase) InScope(rules []Rule, file, unit graph.ID) bool {
+func (b ConflictBase) InScope(rules []spec.Rule, file, unit graph.ID) bool {
 	if _, ok := b.Digests[file]; ok {
 		return true
 	}
@@ -139,8 +139,8 @@ func (b ConflictBase) InScope(rules []Rule, file, unit graph.ID) bool {
 				return true
 			}
 		case pathRule(r):
-			if slices.Contains(r.AppliesTo, unit) || slices.Contains(r.AppliesTo, file) ||
-				slices.ContainsFunc(r.Paths, func(p string) bool { return spec.MatchPath(p, rel) }) {
+			if slices.Contains(r.AppliesTo, string(unit)) || slices.Contains(r.AppliesTo, string(file)) ||
+				underPaths(r, rel) {
 				return true
 			}
 		}
@@ -155,7 +155,7 @@ func (b ConflictBase) InScope(rules []Rule, file, unit graph.ID) bool {
 // between the commit and that revision, as an index-time check calls them.
 // baseDigest is the file's content digest at the commit, "" for none: a
 // group at that digest restores the file and raises nothing.
-func EditConflicts(g *graph.Store, rules []Rule, og graph.OverlayGroup, baseDigest string) []Conflict {
+func EditConflicts(g *graph.Store, rules []spec.Rule, og graph.OverlayGroup, baseDigest string) []Conflict {
 	if baseDigest != "" && baseDigest == og.Digest {
 		return nil
 	}
@@ -166,20 +166,20 @@ func EditConflicts(g *graph.Store, rules []Rule, og graph.OverlayGroup, baseDige
 
 // pathRule is whether r reads the diff's files: a paths_untouched decision
 // or a protect_path rule.
-func pathRule(r Rule) bool {
+func pathRule(r spec.Rule) bool {
 	k := spec.RuleKind(r.Kind)
 	return k == spec.ProtectPath || k == spec.Decision && r.Predicate == spec.PredicatePathsUntouched
 }
 
 // crossesAny is whether e runs from a unit under a rule's From into a unit
 // under that rule's To, at rev.
-func crossesAny(g Reader, rev graph.Rev, e graph.Edge, rules []Rule) bool {
+func crossesAny(g Reader, rev graph.Rev, e graph.Edge, rules []spec.Rule) bool {
 	from, to := unitIDOf(g, rev, e.Src), unitIDOf(g, rev, e.Dst)
-	return slices.ContainsFunc(rules, func(r Rule) bool { return underAny(from, r.From) && underAny(to, r.To) })
+	return slices.ContainsFunc(rules, func(r spec.Rule) bool { return underAny(from, r.From) && underAny(to, r.To) })
 }
 
 // reachedFiles is the files rules reach at rev, each once, in rule order.
-func reachedFiles(g *graph.Store, rev graph.Rev, rules []Rule) []graph.ID {
+func reachedFiles(g *graph.Store, rev graph.Rev, rules []spec.Rule) []graph.ID {
 	var out []graph.ID
 	seen := map[graph.ID]bool{}
 	add := func(id graph.ID) {
@@ -190,10 +190,10 @@ func reachedFiles(g *graph.Store, rev graph.Rev, rules []Rule) []graph.ID {
 	}
 	var nodes []graph.Node
 	for _, r := range rules {
-		for _, id := range r.AppliesTo {
-			add(id)
-			if strings.HasPrefix(string(id), "unit:") {
-				for _, e := range g.Out(id, rev, graph.Contains) {
+		for _, a := range r.AppliesTo {
+			add(graph.ID(a))
+			if strings.HasPrefix(a, "unit:") {
+				for _, e := range g.Out(graph.ID(a), rev, graph.Contains) {
 					add(e.Dst)
 				}
 			}
@@ -205,8 +205,7 @@ func reachedFiles(g *graph.Store, rev graph.Rev, rules []Rule) []graph.ID {
 			nodes = g.Nodes(rev)
 		}
 		for _, n := range nodes {
-			if rel, ok := strings.CutPrefix(string(n.ID), "file:"); ok &&
-				slices.ContainsFunc(r.Paths, func(p string) bool { return spec.MatchPath(p, rel) }) {
+			if rel, ok := strings.CutPrefix(string(n.ID), "file:"); ok && underPaths(r, rel) {
 				add(n.ID)
 			}
 		}

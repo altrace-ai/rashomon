@@ -27,8 +27,8 @@ import (
 //	                     (pins.txt T1_KNOWLEDGE_SEED_SHA256)
 //	RASHOMON_T2_SPEC     arm G's managed spec, rashomon/spec.json under
 //	                     the directory of RASHOMON_MANAGED_SETTINGS_PATH
-//	                     (pins.txt T1_MANAGED_SPEC_SHA256); optional, unset
-//	                     when the smoke drops S1
+//	                     (pins.txt T1_MANAGED_SPEC_SHA256): the one source
+//	                     of the rules, the seed's decisions among them
 //	RASHOMON_T2_J3_BASE  a root at T1_TREE_SHA, synced with the judge's
 //	                     pgraph and indexed with the M2 binary
 //	RASHOMON_T2_J3_STOP  the arm's final tree built the same way:
@@ -48,27 +48,29 @@ import (
 // boundary_cross the judge finds that G never named is an unresolved
 // conflict against G. That is the measurement, not a judge defect.
 //
-// The rules: engine.RulesFor, the product's one rules function (the plan
-// check, the W-M2.4 steer and this judge take their rules from it), over
-// the seed's rows and the managed spec as spec.Discover reads it, against
-// the base index's repository (its header) at the base commit. RulesFor
-// drops a refused row, a global applies_to id of another repository and
-// one the graph does not hold, without a word; seedRules restates each
-// drop as a failure, so no rule is thinner than its row. A spec Discover
-// refuses (an Errors line: a managed spec not admin-owned, or one Parse
-// refuses) fails too, since the arms' binaries ignore it.
-// TestJ3_RuleFieldsPinned fails when engine.Rule gains or loses a field.
+// The rules: engine.SpecRulesFor, the product's one rules function (the plan
+// check, the W-M2.4 steer and this judge take their rules from it), over the
+// managed spec as spec.Discover reads it, against the base index's repository
+// (its header) at the base commit. A knowledge row gives no rule (C3), so a
+// seeded row with a check must have a decision rule in the spec whose source
+// is its id. SpecRulesFor drops a rule of an untrusted source, a global
+// applies_to id of another repository and one the graph does not hold, without
+// a word; seedRules restates each drop as a failure, so no rule is thinner
+// than its declaration. A spec Discover refuses (an Errors line: a managed
+// spec not admin-owned, or one Parse refuses) fails too, since the arms'
+// binaries ignore it.
+// TestJ3_RuleFieldsPinned fails when spec.Rule gains or loses a field.
 
 // stopCommit names the arm's final tree in the judge's store, apart from
 // every real commit.
 const stopCommit = "t2-stop"
 
 // TestJ3_SeedRulesCompile is the seed's check before pre-registration:
-// every seeded row compiles (knowledge.Rules refuses none) and its clause
-// is one the importer would write unchanged (knowledge.Clause); the
-// managed spec, when set, is read with no Errors line; the base index
-// names its repository; RulesFor keeps every rule and every applies_to id
-// of each row; at least one rule results; every id a rule applies to is a
+// every seeded row's clause is one the importer would write unchanged
+// (knowledge.Clause), and every row with a check has its rule in the managed
+// spec; that spec is read with no Errors line; the base index names its
+// repository; SpecRulesFor keeps every rule and every applies_to id of each;
+// at least one rule results; every id a rule applies to is a
 // node the base graph holds at its commit; and every From and To prefix
 // covers at least one unit node there, so no rule is silent by a mistyped
 // prefix.
@@ -77,6 +79,7 @@ func TestJ3_SeedRulesCompile(t *testing.T) {
 	if seed == "" || base == "" {
 		t.Skip("RASHOMON_T2_SEED and RASHOMON_T2_J3_BASE not set")
 	}
+	// The spec has no skip of its own: seedRules fails without one.
 	for _, row := range readSeed(t, seed).Rows {
 		if c := knowledge.Clause(row.Clause); c != row.Clause {
 			t.Errorf("seed row %s: clause %q reads %q under the approved-text rules", row.ID, row.Clause, c)
@@ -87,7 +90,7 @@ func TestJ3_SeedRulesCompile(t *testing.T) {
 		t.Fatalf("index under %s: %v", base, err)
 	}
 	if h.Repo == "" {
-		t.Fatalf("index under %s names no repository; RulesFor would localise no global id", base)
+		t.Fatalf("index under %s names no repository; SpecRulesFor would localise no global id", base)
 	}
 	t.Logf("base index repository %s commit %s", h.Repo, h.Rev.Commit)
 	rev := graph.RevCommit(h.Rev.Commit)
@@ -100,7 +103,7 @@ func TestJ3_SeedRulesCompile(t *testing.T) {
 	}
 	for _, r := range rules {
 		for _, id := range r.AppliesTo {
-			if _, ok := s.Node(id, rev); !ok {
+			if _, ok := s.Node(graph.ID(id), rev); !ok {
 				t.Errorf("rule %s (row %s) applies to %s, which the graph at %s does not hold", r.ID, r.Source, id, rev)
 			}
 		}
@@ -120,19 +123,22 @@ func TestJ3_SeedRulesCompile(t *testing.T) {
 	}
 }
 
-// TestJ3_RuleFieldsPinned pins engine.Rule, the rule as J3 reads it from
-// engine.RulesFor: it fails when a field is added or removed, so a new
-// field is read before J3 claims anything. Paths carries protect_path
-// rules; J3's scored kinds (j3Scored) do not read it.
+// TestJ3_RuleFieldsPinned pins spec.Rule, the rule as J3 reads it from
+// engine.SpecRulesFor: it fails when a field is added or removed, so a new
+// field is read before J3 claims anything. The conflict detectors read ID,
+// Kind, From, To, Predicate, Paths, ExcludePaths and AppliesTo of it, and no
+// other.
 func TestJ3_RuleFieldsPinned(t *testing.T) {
-	want := []string{"ID", "Kind", "From", "To", "Predicate", "Paths", "AppliesTo", "Source"}
-	typ := reflect.TypeFor[engine.Rule]()
+	want := []string{"ID", "Kind", "Why", "HardControl", "Alternative", "Pattern", "Languages", "Paths", "ExcludePaths",
+		"Command", "Modes", "At", "Before", "Evidence", "Then", "After", "AfterGate", "SameRunKey", "InvalidatedBy",
+		"From", "To", "Predicate", "AppliesTo", "Source", "Gate", "Clause", "DocumentedIn", "Origin"}
+	typ := reflect.TypeFor[spec.Rule]()
 	var got []string
 	for i := range typ.NumField() {
 		got = append(got, typ.Field(i).Name)
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("engine.Rule fields %v, pinned %v; read the change before J3 claims anything", got, want)
+		t.Errorf("spec.Rule fields %v, pinned %v; read the change before J3 claims anything", got, want)
 	}
 }
 
@@ -185,69 +191,70 @@ func readSeed(t *testing.T, path string) knowledge.File {
 	return f
 }
 
-// seedRules is engine.RulesFor over the seed file's rows and the managed
-// spec at specPath ("" for none) as spec.Discover reads it, the managed
-// layer alone (what hook.DiscoverSpec reads from the managed directory),
-// against repository rid at rev of g. RulesFor is silent where the binary
-// is, so each loss is restated here as a failure: a refused row
-// (knowledge.Rules' refusals, which RulesFor discards), a spec Errors line
-// (the binary ignores that spec), a seed rule RulesFor does not return,
-// and a row whose applies_to ids RulesFor thinned (a global id of another
-// repository, or one g does not hold at rev).
-func seedRules(t *testing.T, path, specPath string, g engine.Reader, rid string, rev graph.Rev) []engine.Rule {
+// seedRules is engine.SpecRulesFor over the managed spec at specPath as
+// spec.Discover reads it, the managed layer alone (what hook.DiscoverSpec
+// reads from the managed directory), against repository rid at rev of g. The
+// seed file's rows give no rule themselves; each that names a check must have
+// its decision in the spec. SpecRulesFor is silent where the binary is, so each
+// loss is restated here as a failure: a seeded check no decision states, a
+// spec Errors line (the binary ignores that spec), a conflict rule SpecRulesFor
+// does not return, and one whose applies_to ids it thinned (a global id of
+// another repository, or one g does not hold at rev).
+func seedRules(t *testing.T, path, specPath string, g engine.Reader, rid string, rev graph.Rev) []spec.Rule {
 	t.Helper()
-	rows := readSeed(t, path).Rows
-	compiled, refused := knowledge.Rules(rows)
-	for _, r := range refused {
-		t.Errorf("seed row %s predicate %s refused: %s", r.Row, r.Predicate, r.Reason)
+	if specPath == "" {
+		t.Fatal("RASHOMON_T2_SPEC not set: the managed spec is the one source of the rules")
 	}
-	if len(compiled) == 0 {
-		t.Fatalf("seed %s compiles to no rule", path)
+	sp, err := spec.Discover(spec.OSFS{}, nil, specPath)
+	if err != nil {
+		t.Fatalf("spec %s: %v", specPath, err)
 	}
-	var sp *spec.Compiled
-	nSpec := 0
-	if specPath != "" {
-		c, err := spec.Discover(spec.OSFS{}, nil, specPath)
-		if err != nil {
-			t.Fatalf("spec %s: %v", specPath, err)
-		}
-		if c == nil {
-			t.Fatalf("spec %s: no file applies", specPath)
-		}
-		for _, e := range c.Errors {
-			t.Errorf("spec %s: %s; the arms' binaries ignore it", specPath, e)
-		}
-		for _, d := range c.Rules {
-			if k := spec.RuleKind(d.Rule.Kind); k == spec.Boundary || k == spec.ProtectPath {
-				nSpec++
-			}
-		}
-		if nSpec == 0 {
-			t.Fatalf("spec %s holds no boundary or protect_path rule", specPath)
-		}
-		t.Logf("spec %s digest %s trust %s: %d rules, %d boundary or protect_path", specPath, c.Digest, c.Trust, len(c.Rules), nSpec)
-		sp = c
+	if sp == nil {
+		t.Fatalf("spec %s: no file applies", specPath)
 	}
-	out := engine.RulesFor(sp, rows, g, rid, rev)
+	for _, e := range sp.Errors {
+		t.Errorf("spec %s: %s; the arms' binaries ignore it", specPath, e)
+	}
+	out := engine.SpecRulesFor(sp, g, rid, rev)
 	held := map[string]int{}
 	for _, r := range out {
 		if _, dup := held[r.ID]; dup {
-			t.Errorf("RulesFor returned rule id %s twice; the per-rule checks below would read one of them", r.ID)
+			t.Errorf("SpecRulesFor returned rule id %s twice; the per-rule checks below would read one of them", r.ID)
 		}
 		held[r.ID] = len(r.AppliesTo)
 	}
-	for _, r := range compiled {
-		n, ok := held[r.ID]
+	want, decided := 0, map[string]bool{}
+	for _, d := range sp.Rules {
+		switch spec.RuleKind(d.Rule.Kind) {
+		case spec.Decision:
+			decided[d.Rule.Source+"\x00"+d.Rule.Predicate] = true
+		case spec.Boundary, spec.ProtectPath:
+		default:
+			continue
+		}
+		want++
+		n, ok := held[d.Rule.ID]
 		switch {
 		case !ok:
-			t.Errorf("seed rule %s is not among RulesFor's rules", r.ID)
-		case n != len(r.AppliesTo):
-			t.Errorf("seed rule %s: %d applies_to ids in its row, %d after RulesFor against %s at %s: an id of another repository or one the graph does not hold was dropped", r.ID, len(r.AppliesTo), n, rid, rev)
+			t.Errorf("spec rule %s is not among SpecRulesFor's rules", d.Rule.ID)
+		case n != len(d.Rule.AppliesTo):
+			t.Errorf("spec rule %s declares %d applies_to ids, %d after SpecRulesFor against %s at %s: an id of another repository or one the graph does not hold was dropped", d.Rule.ID, len(d.Rule.AppliesTo), n, rid, rev)
 		}
 	}
-	if want := len(compiled) + nSpec; len(out) != want {
-		t.Errorf("RulesFor returned %d rules, want %d (%d from the seed, %d from the spec)", len(out), want, len(compiled), nSpec)
+	if want == 0 {
+		t.Fatalf("spec %s holds no boundary, protect_path or decision rule", specPath)
 	}
+	if len(out) != want {
+		t.Errorf("SpecRulesFor returned %d rules, want %d", len(out), want)
+	}
+	for _, row := range readSeed(t, path).Rows {
+		for _, p := range row.Predicates {
+			if !decided[row.ID+"\x00"+p.Kind] {
+				t.Errorf("seed row %s: its check %s is no decision rule in %s with that row as its source, so nothing makes it", row.ID, p.Kind, specPath)
+			}
+		}
+	}
+	t.Logf("spec %s digest %s trust %s: %d rules, %d of them conflict rules", specPath, sp.Digest, sp.Trust, len(sp.Rules), want)
 	return out
 }
 
@@ -324,7 +331,7 @@ func loadStop(t *testing.T, base, stop string) (*graph.Store, graph.Rev, graph.R
 		t.Fatalf("stop index names %s, base %s; the stop root is not the pinned tree", sh.Rev.Commit, h.Rev.Commit)
 	}
 	if h.Repo == "" || sh.Repo != h.Repo {
-		t.Fatalf("stop index names repository %q, base %q; RulesFor needs one named repository", sh.Repo, h.Repo)
+		t.Fatalf("stop index names repository %q, base %q; SpecRulesFor needs one named repository", sh.Repo, h.Repo)
 	}
 	from, to := graph.RevCommit(sh.Rev.Commit), graph.RevCommit(stopCommit)
 	for _, n := range st.Nodes(from) {

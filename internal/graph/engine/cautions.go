@@ -9,20 +9,21 @@ import (
 )
 
 // filesUnderPaths is the files in d.Files, in order, that a pattern of
-// r.Paths matches under spec.MatchPath on the project-relative path and that
-// r.AppliesTo does not already name: the files a Paths match adds, so a file
-// is raised once however it matched.
-func filesUnderPaths(d Diff, r Rule) []graph.ID {
+// r.Paths matches under spec.MatchPath on the project-relative path, that none
+// of r.ExcludePaths takes out, and that r.AppliesTo does not already name: the
+// files a Paths match adds, so a file is raised once however it matched. A file
+// the index does not hold yet is covered as one it does.
+func filesUnderPaths(d Diff, r spec.Rule) []graph.ID {
 	if len(r.Paths) == 0 {
 		return nil
 	}
 	var out []graph.ID
 	for _, id := range d.Files {
 		rel, ok := strings.CutPrefix(string(id), "file:")
-		if !ok || slices.Contains(r.AppliesTo, id) || slices.Contains(out, id) {
+		if !ok || slices.Contains(r.AppliesTo, string(id)) || slices.Contains(out, id) {
 			continue
 		}
-		if slices.ContainsFunc(r.Paths, func(p string) bool { return spec.MatchPath(p, rel) }) {
+		if underPaths(r, rel) {
 			out = append(out, id)
 		}
 	}
@@ -42,7 +43,7 @@ type Caution struct {
 // unit under its To (underAny, by path segment); From and To are the first
 // such units in id order. Rules of other kinds give none, and Conflicts is
 // unchanged by it.
-func BoundaryCautions(touched []graph.ID, rules []Rule) []Caution {
+func BoundaryCautions(touched []graph.ID, rules []spec.Rule) []Caution {
 	units := slices.Sorted(slices.Values(touched))
 	var out []Caution
 	for _, r := range rules {

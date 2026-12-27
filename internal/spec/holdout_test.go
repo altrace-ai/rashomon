@@ -35,30 +35,38 @@ func wantOn(t *testing.T, name string, h Holdout, now time.Time, on bool, rate i
 	}
 }
 
-// TestMS5a_NoHoldoutObjectIsOnAtDefaultRate: a file without the object, and an
-// empty object, are on at 1000 basis points; a stated rate is the rate.
-func TestMS5a_NoHoldoutObjectIsOnAtDefaultRate(t *testing.T) {
+// TestMS5a_NoStatedRateIsOff (Ruling 1A): the holdout is opt-in. A file
+// without the object, and an empty object, are off and read alike, in and out
+// of a window; a stated rate is the rate.
+func TestMS5a_NoStatedRateIsOff(t *testing.T) {
 	now := day("2026-10-29T12:00:00Z")
 	none := parsed(t, top(""))
 	if none.Holdout != (Holdout{}) {
 		t.Errorf("no holdout object read as %+v, want the zero Holdout", none.Holdout)
 	}
-	wantOn(t, "no object", none.Holdout, now, true, DefaultHoldoutBP)
+	wantOn(t, "no object", none.Holdout, now, false, 0)
 	empty := parsed(t, withHoldout(`{}`))
-	if empty.Holdout.RateBP != DefaultHoldoutBP {
-		t.Errorf("empty object rate_bp %d, want %d", empty.Holdout.RateBP, DefaultHoldoutBP)
+	if empty.Holdout != (Holdout{}) {
+		t.Errorf("empty object read as %+v, want the zero Holdout", empty.Holdout)
 	}
-	wantOn(t, "empty object", empty.Holdout, now, true, DefaultHoldoutBP)
+	wantOn(t, "empty object", empty.Holdout, now, false, 0)
+	wantOn(t, "a window with no rate", parsed(t, withHoldout(`{"started": "2026-10-27", "window_days": 30}`)).Holdout, now, false, 0)
+	wantOn(t, "rate 1000", parsed(t, withHoldout(`{"rate_bp": 1000}`)).Holdout, now, true, 1000)
 	wantOn(t, "rate 1500", parsed(t, withHoldout(`{"rate_bp": 1500}`)).Holdout, now, true, 1500)
 }
 
-// TestMS5b_OffIsOff: off true turns the holdout off at any time; off false is
-// the default.
+// TestMS5b_OffIsOff: off true turns the holdout off at any time, and its rate
+// is never 0, which the hook reads as no object; off false is the default, and
+// states no rate.
 func TestMS5b_OffIsOff(t *testing.T) {
 	now := day("2026-10-29T12:00:00Z")
 	wantOn(t, "off true", parsed(t, withHoldout(`{"off": true}`)).Holdout, now, false, 0)
 	wantOn(t, "off true with a rate", parsed(t, withHoldout(`{"off": true, "rate_bp": 2000}`)).Holdout, now, false, 0)
-	wantOn(t, "off false", parsed(t, withHoldout(`{"off": false}`)).Holdout, now, true, DefaultHoldoutBP)
+	if h := parsed(t, withHoldout(`{"off": true}`)).Holdout; h.RateBP == 0 {
+		t.Errorf("off true read as %+v, want a rate that is not 0", h)
+	}
+	wantOn(t, "off false", parsed(t, withHoldout(`{"off": false}`)).Holdout, now, false, 0)
+	wantOn(t, "off false with a rate", parsed(t, withHoldout(`{"off": false, "rate_bp": 1000}`)).Holdout, now, true, 1000)
 	runRows(t, []row{bad("off as a string", withHoldout(`{"off": "true"}`), ReasonType, "/holdout/off")})
 }
 
@@ -84,16 +92,16 @@ func TestMS5c_RateBounds(t *testing.T) {
 // TestMS5d_WindowClosesTheDayAfter: started 2026-10-27 with a 30-day window is
 // on through 2026-11-26 (UTC) and off from 2026-11-27; window_days is 1 to 365.
 func TestMS5d_WindowClosesTheDayAfter(t *testing.T) {
-	h := parsed(t, withHoldout(`{"started": "2026-10-27", "window_days": 30}`)).Holdout
+	h := parsed(t, withHoldout(`{"started": "2026-10-27", "window_days": 30, "rate_bp": 1000}`)).Holdout
 	if !h.Started.Equal(day("2026-10-27T00:00:00Z")) || h.WindowDays != 30 {
 		t.Fatalf("window read as %s and %d days", h.Started, h.WindowDays)
 	}
-	wantOn(t, "the start day", h, day("2026-10-27T00:00:00Z"), true, DefaultHoldoutBP)
-	wantOn(t, "the closing day's first second", h, day("2026-11-26T00:00:00Z"), true, DefaultHoldoutBP)
-	wantOn(t, "the closing day's last second", h, day("2026-11-26T23:59:59Z"), true, DefaultHoldoutBP)
+	wantOn(t, "the start day", h, day("2026-10-27T00:00:00Z"), true, 1000)
+	wantOn(t, "the closing day's first second", h, day("2026-11-26T00:00:00Z"), true, 1000)
+	wantOn(t, "the closing day's last second", h, day("2026-11-26T23:59:59Z"), true, 1000)
 	wantOn(t, "the day after", h, day("2026-11-27T00:00:00Z"), false, 0)
 	wantOn(t, "a year after", h, day("2027-11-27T00:00:00Z"), false, 0)
-	wantOn(t, "before the start", h, day("2026-10-01T00:00:00Z"), true, DefaultHoldoutBP)
+	wantOn(t, "before the start", h, day("2026-10-01T00:00:00Z"), true, 1000)
 	one := parsed(t, withHoldout(`{"started": "2026-10-27", "window_days": 1, "rate_bp": 700}`)).Holdout
 	wantOn(t, "one day, its last day", one, day("2026-10-28T23:59:59Z"), true, 700)
 	wantOn(t, "one day, the day after", one, day("2026-10-29T00:00:00Z"), false, 0)

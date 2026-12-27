@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/altrace-ai/rashomon/v2/internal/arm"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/report"
@@ -176,6 +179,33 @@ func (e *lessonEnv) recordSeqs(session, useID string) (declared, executed int64)
 	return declared, executed
 }
 
+// pairSessionIn is sessionIn past the sessions the field holdout, which the
+// same switch turns on, would hold out whole: its draw is under the store's own
+// random key, so any one id is in it a tenth of the time.
+func (e *lessonEnv) pairSessionIn(held bool) string {
+	e.t.Helper()
+	st, err := store.Open(e.root)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	a, err := arm.New(st.Key())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for i := range 400 {
+		s := "s-trig-" + strconv.Itoa(i)
+		got, err := a.Assign("steer", s, 1000)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		if got != arm.Holdout && learn.HeldBack(learn.Lesson{ID: trigID, Tier: learn.TierProbation}, s) == held {
+			return s
+		}
+	}
+	e.t.Fatal("no session in the arm")
+	return ""
+}
+
 // TestROW8_LearnLabelWritesThePairsRows: after a session in which a keyed
 // lesson fired at its trigger, `rashomon learn label SESSION` appends the
 // pair's version 3 row. The row's seqs are the record's: the trigger is the
@@ -188,7 +218,9 @@ func (e *lessonEnv) recordSeqs(session, useID string) (declared, executed int64)
 func TestROW8_LearnLabelWritesThePairsRows(t *testing.T) {
 	for _, held := range []bool{false, true} {
 		e := trigEnv(t)
-		s := sessionIn(t, held)
+		t.Setenv(hook.EnvHoldout, "on") // the pair's arms are opt-in (Ruling 1A)
+		t.Setenv("CLAUDECODE", "")      // label refuses an agent session, and a run from one inherits the signal
+		s := e.pairSessionIn(held)
 		transcript := pairTranscript(t, s)
 		e.start(s)
 		e.keyedLesson(learn.ModeCorrective, trigKey)

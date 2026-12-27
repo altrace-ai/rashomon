@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/arm"
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
@@ -88,6 +90,31 @@ func sessionIn(t *testing.T, held bool) string {
 	return ""
 }
 
+// sessionIn finds a session id in the store's treatment share whose pair with
+// the lesson is in the arm wanted under RASHOMON_HOLDOUT=on.
+func (e *lessonEnv) sessionIn(held bool) string {
+	e.t.Helper()
+	st, err := store.Open(e.root)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	a, err := arm.New(st.Key())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for i := 0; i < 500; i++ {
+		s := "s-trig-" + strconv.Itoa(i)
+		if got, err := a.Assign("steer", s, 1000); err != nil || got != arm.Treatment {
+			continue
+		}
+		if learn.HeldBack(learn.Lesson{ID: trigID, Tier: learn.TierProbation}, s) == held {
+			return s
+		}
+	}
+	e.t.Fatal("no session in the arm")
+	return ""
+}
+
 func (e *lessonEnv) lessonSummary(session string) []string {
 	var out []string
 	for _, l := range e.lessonLines(session) {
@@ -103,7 +130,8 @@ func (e *lessonEnv) lessonSummary(session string) []string {
 func TestLRNT_ATriggerGivesTheNoteOnceASessionAndTheHeldArmGetsNone(t *testing.T) {
 	for _, held := range []bool{false, true} {
 		e := trigEnv(t)
-		s := sessionIn(t, held)
+		t.Setenv("RASHOMON_HOLDOUT", "on")
+		s := e.sessionIn(held)
 		e.start(s)
 		e.keyedLesson(learn.ModePreventive, trigKey)
 		if out := e.prompt(s, "prompt-1", "continue please"); out.context != "" {
@@ -129,13 +157,33 @@ func TestLRNT_ATriggerGivesTheNoteOnceASessionAndTheHeldArmGetsNone(t *testing.T
 	}
 }
 
+// TestLRNT_WithNoOptInNoSessionIsHeldBack (Ruling 1A): a session the opt-in
+// draw would hold back is given the lesson when RASHOMON_HOLDOUT is not on, and
+// its line is in no held arm. Break: give a tier a share without the opt-in.
+func TestLRNT_WithNoOptInNoSessionIsHeldBack(t *testing.T) {
+	for _, value := range []string{"", "off"} {
+		e := trigEnv(t)
+		t.Setenv("RASHOMON_HOLDOUT", "on")
+		s := e.sessionIn(true)
+		t.Setenv("RASHOMON_HOLDOUT", value)
+		e.start(s)
+		e.keyedLesson(learn.ModePreventive, trigKey)
+		out := e.post(s, benchTranscript, "toolu_1", false)
+		lines := e.lessonLines(s)
+		if !strings.Contains(out, trigText) || len(lines) != 1 || lines[0].State != "delivered" || lines[0].SuppressedBy != nil {
+			t.Errorf("RASHOMON_HOLDOUT=%q: stdout %q, lines %v; want the lesson delivered", value, out, e.lessonSummary(s))
+		}
+	}
+}
+
 // TestLRNT_ACompactionGivesTheLessonAgainInTheSameArm: after the
 // transcript's compact_boundary a lesson given before is given again at its
 // next trigger, under a key that names the compaction, in the arm it had.
 func TestLRNT_ACompactionGivesTheLessonAgainInTheSameArm(t *testing.T) {
 	for _, held := range []bool{false, true} {
 		e := trigEnv(t)
-		s := sessionIn(t, held)
+		t.Setenv("RASHOMON_HOLDOUT", "on")
+		s := e.sessionIn(held)
 		e.start(s)
 		e.keyedLesson(learn.ModePreventive, trigKey)
 		transcript := filepath.Join(t.TempDir(), "t.jsonl")

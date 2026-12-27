@@ -3,13 +3,10 @@ package learn
 import (
 	"bufio"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +16,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
 	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/spec/compile"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
@@ -94,7 +92,7 @@ func SummarizeCorrections(rows []episodeRow) []CorrectionProposal {
 		p.Key, _, _ = shown(k, "", nil)
 		p.Key.Act.Program, p.Key.Scope.Dir = hideOdd(p.Key.Act.Program), hideOdd(p.Key.Scope.Dir)
 		if p.Sessions >= CorrectionSessions && p.Days >= CorrectionDays {
-			p.DraftRule = draftRule(k, p)
+			p.DraftRule = compile.CorrectionRule(k, p.Key, p.Episodes, p.Sessions, p.Days)
 		}
 		all = append(all, ranked{p, fmt.Sprint(k)})
 	}
@@ -129,54 +127,6 @@ func correctedAct(k episode.Key) episode.Key {
 		k.Act.Class = trace.ActEdit
 	}
 	return k
-}
-
-// draftRule is the rule that forbids the act k, nil where k names no command
-// or folder, or p's masking hid a part of it: a rule on a masked word would
-// match nothing.
-func draftRule(k episode.Key, p CorrectionProposal) *spec.Rule {
-	r := &spec.Rule{
-		Why:         fmt.Sprintf("Corrected %d times in %d sessions on %d days.", p.Episodes, p.Sessions, p.Days),
-		HardControl: "Ask the person before doing this, and wait for the answer.",
-	}
-	var words []string
-	switch {
-	case p.Key != k:
-		return nil
-	case k.Act.Class == trace.ActExec && k.Act.Program != "":
-		words = append([]string{k.Act.Program}, strings.Fields(k.Act.Verb)...)
-		r.Kind, r.Command = string(spec.ForbidCommand), &spec.CommandMatch{Argv: words}
-	case k.Act.Class == trace.ActEdit && plainDir(k.Scope.Dir):
-		words = strings.Split(k.Scope.Dir, "/")
-		r.Kind, r.Paths = string(spec.ProtectPath), []string{k.Scope.Dir + "/**"}
-	default:
-		return nil
-	}
-	r.ID = draftID(words, k)
-	return r
-}
-
-// plainDir is a folder below the project root whose name a path pattern
-// reads as itself.
-func plainDir(dir string) bool {
-	return dir != "." && fs.ValidPath(dir) && !strings.ContainsAny(dir, `*?[]{}\`)
-}
-
-// draftID is an id in the spec's form: the act's words, cut to fit, and eight
-// digits of the key's digest, so that no two drafts share one.
-func draftID(words []string, k episode.Key) string {
-	sum := sha256.Sum256([]byte(fmt.Sprint(k)))
-	tail := "-" + hex.EncodeToString(sum[:4])
-	head := []byte("no")
-	for _, c := range []byte(strings.ToLower("-" + strings.Join(words, "-"))) {
-		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
-			head = append(head, c)
-		} else if head[len(head)-1] != '-' {
-			head = append(head, '-')
-		}
-	}
-	head = head[:min(len(head), spec.MaxIDBytes-len(tail))]
-	return strings.TrimRight(string(head), "-") + tail
 }
 
 // errDraft is FormatCorrections' refusal of drafts that make no spec file.

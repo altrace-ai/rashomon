@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 )
 
@@ -35,7 +37,9 @@ const (
 )
 
 // teamPack is the file, its members in the producer's order: the digest is
-// over the encoding, so the order is part of the format.
+// over the encoding, so the order is part of the format. Spec is the gates and
+// rules the pack carries (C3); a pack without one is encoded as it was before a
+// pack could hold it.
 type teamPack struct {
 	Schema    int            `json:"schema"`
 	Repo      string         `json:"repo"`
@@ -43,6 +47,7 @@ type teamPack struct {
 	ExpiresAt string         `json:"expires_at,omitempty"`
 	Digest    string         `json:"digest"`
 	Rows      []Row          `json:"rows"`
+	Spec      *spec.File     `json:"spec,omitempty"`
 	Artifacts []packArtifact `json:"artifacts"`
 }
 
@@ -71,8 +76,15 @@ func IsTeamPack(b []byte) bool {
 // It does not ask whose repository the pack is for: a caller that knows its own
 // repository's id uses ParsePackFor.
 func ParseTeamPack(b []byte, now time.Time) ([]Row, error) {
+	rows, _, err := ParseTeamPackSpec(b, now)
+	return rows, err
+}
+
+// ParseTeamPackSpec is ParseTeamPack with the pack's gates and rules, nil for a
+// pack that has none. They are held as its rows are: nothing here trusts them.
+func ParseTeamPackSpec(b []byte, now time.Time) ([]Row, *spec.File, error) {
 	p, err := parsePack(b, now)
-	return p.Rows, err
+	return p.Rows, p.Spec, err
 }
 
 // ParsePackFor is ParseTeamPack for the repository rid (baseline.RepoID): a
@@ -81,15 +93,22 @@ func ParseTeamPack(b []byte, now time.Time) ([]Row, error) {
 // remote names itself by its path, or by nothing, and cannot be compared: its
 // rows are held for a person like any other's.
 func ParsePackFor(b []byte, now time.Time, rid string) ([]Row, error) {
+	rows, _, err := ParsePackSpecFor(b, now, rid)
+	return rows, err
+}
+
+// ParsePackSpecFor is ParsePackFor with the pack's gates and rules, as
+// ParseTeamPackSpec gives them.
+func ParsePackSpecFor(b []byte, now time.Time, rid string) ([]Row, *spec.File, error) {
 	p, err := parsePack(b, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	named := rid != "" && !strings.HasPrefix(rid, "path:") && !strings.HasPrefix(rid, "/")
 	if p.Tier != "organisation" && named && !strings.EqualFold(p.Repo, rid) {
-		return nil, errors.New("team pack: it is another repository's, and its tier is not organisation")
+		return nil, nil, errors.New("team pack: it is another repository's, and its tier is not organisation")
 	}
-	return p.Rows, nil
+	return p.Rows, p.Spec, nil
 }
 
 // packRepo reports whether repo is host/owner/name, or the longer id of a
@@ -108,8 +127,13 @@ func parsePack(b []byte, now time.Time) (teamPack, error) {
 	if p.Schema != Schema {
 		return none, fmt.Errorf("team pack: schema %d, want %d", p.Schema, Schema)
 	}
+	// The digest is over the pack as it was written, so this comes before
+	// anything that could change p.
 	if err := p.sealed(b); err != nil {
 		return none, err
+	}
+	if len(p.Rows) == 0 && !filled(p.Spec) {
+		return none, errors.New("team pack: it holds no row, gate or rule")
 	}
 	if err := p.current(now); err != nil {
 		return none, err
@@ -138,6 +162,9 @@ func parsePack(b []byte, now time.Time) (teamPack, error) {
 		case i > 0 && p.Rows[i-1].ID >= r.ID:
 			return none, fmt.Errorf("team pack: row %d repeats an id or is out of order", i+1)
 		}
+	}
+	if err := checkSpec(p.Spec); err != nil {
+		return none, err
 	}
 	return p, nil
 }
@@ -173,7 +200,7 @@ func (p teamPack) sealed(b []byte) error {
 
 // current refuses a pack that names no expiry, has expired at now, expires
 // later than an approval made by now could, or names another expiry than its
-// rows do (rowsEnd): the digest is no signature, so expires_at alone would let
+// rows, gates and rules do (rowsEnd): the digest is no signature, so expires_at alone would let
 // an edited pack carry approvals that have ended.
 func (p teamPack) current(now time.Time) error {
 	if p.ExpiresAt == "" {
@@ -192,38 +219,71 @@ func (p teamPack) current(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if len(p.Rows) > 0 && !exp.Equal(end) {
-		return errors.New("team pack: expires_at is not the earliest invalid_at of its rows")
+	if (len(p.Rows) > 0 || p.Spec != nil) && !exp.Equal(end) {
+		return errors.New("team pack: expires_at is not the earliest invalid_at of its rows, gates and rules")
 	}
 	return nil
 }
 
-// rowsEnd is the earliest time a row's approval ends, zero for a pack of no
-// rows. Each row says when, and one that also says when it began ends after
-// that and within MaxPackTTL of it.
+// rowsEnd is the earliest time an approval in the pack ends, over its rows and
+// its spec's gates and rules, zero for a pack of none.
 func (p teamPack) rowsEnd() (time.Time, error) {
 	var first time.Time
+	some := false
+	see := func(what string, i int, from, until string) error {
+		end, err := approvalEnd(what, i, from, until)
+		if err == nil && (!some || end.Before(first)) {
+			first, some = end, true
+		}
+		return err
+	}
 	for i, r := range p.Rows {
-		end, err := time.Parse(time.RFC3339, r.InvalidAt)
-		if err != nil {
-			return first, fmt.Errorf("team pack: row %d: invalid_at is not an RFC 3339 time", i+1)
+		if err := see("row", i, r.ValidFrom, r.InvalidAt); err != nil {
+			return first, err
 		}
-		if r.ValidFrom != "" {
-			from, err := time.Parse(time.RFC3339, r.ValidFrom)
-			switch {
-			case err != nil:
-				return first, fmt.Errorf("team pack: row %d: valid_from is not an RFC 3339 time", i+1)
-			case !end.After(from):
-				return first, fmt.Errorf("team pack: row %d ends before it begins", i+1)
-			case end.Sub(from) > MaxPackTTL:
-				return first, fmt.Errorf("team pack: row %d is approved for more than 90 days", i+1)
-			}
+	}
+	if p.Spec == nil {
+		return first, nil
+	}
+	origin := func(what string, i int, o *spec.RuleOrigin) error {
+		if o == nil {
+			return fmt.Errorf("team pack: %s %d has no origin, which says when its approval ends", what, i+1)
 		}
-		if i == 0 || end.Before(first) {
-			first = end
+		return see(what, i, o.ValidFrom, o.InvalidAt)
+	}
+	for i, g := range p.Spec.Gates {
+		if err := origin("gate", i, g.Origin); err != nil {
+			return first, err
+		}
+	}
+	for i, r := range p.Spec.Rules {
+		if err := origin("rule", i, r.Origin); err != nil {
+			return first, err
 		}
 	}
 	return first, nil
+}
+
+// approvalEnd is when one approval ends. Each says when, and one that also says
+// when it began ends after that and within MaxPackTTL of it.
+func approvalEnd(what string, i int, validFrom, invalidAt string) (time.Time, error) {
+	end, err := time.Parse(time.RFC3339, invalidAt)
+	if err != nil {
+		return end, fmt.Errorf("team pack: %s %d: invalid_at is not an RFC 3339 time", what, i+1)
+	}
+	if validFrom == "" {
+		return end, nil
+	}
+	from, err := time.Parse(time.RFC3339, validFrom)
+	switch {
+	case err != nil:
+		return end, fmt.Errorf("team pack: %s %d: valid_from is not an RFC 3339 time", what, i+1)
+	case !end.After(from):
+		return end, fmt.Errorf("team pack: %s %d ends before it begins", what, i+1)
+	case end.Sub(from) > MaxPackTTL:
+		return end, fmt.Errorf("team pack: %s %d is approved for more than 90 days", what, i+1)
+	}
+	return end, nil
 }
 
 // secretRow reports a secret-shaped string in any text of r. A commit id, a
@@ -297,3 +357,130 @@ func plainWord(w string) bool {
 
 // lowerHex reports lower-case hex digits and nothing else.
 func lowerHex(s string) bool { return strings.Trim(s, "0123456789abcdef") == "" }
+
+// filled is whether f has a gate or a rule in it.
+func filled(f *spec.File) bool { return f != nil && len(f.Gates)+len(f.Rules) > 0 }
+
+// checkSpec refuses a pack's spec that holds anything but gates and rules, each
+// list in the order of its ids, or that a spec file could not hold (spec.Parse).
+// The secret screen comes before the errors that may quote the spec.
+func checkSpec(f *spec.File) error {
+	switch {
+	case f == nil:
+		return nil
+	case f.RashomonSpec != 1 || len(f.CICommands) != 0 || len(f.Facts) != 0 || f.Holdout != (spec.Holdout{}) || !filled(f):
+		return errors.New("team pack: its spec is not one of version 1 with gates or rules and nothing else")
+	case secretSpec(f):
+		return fmt.Errorf("team pack: its spec: %w", slot.ErrSecretShaped)
+	}
+	for i := 1; i < len(f.Gates); i++ {
+		if f.Gates[i-1].ID >= f.Gates[i].ID {
+			return fmt.Errorf("team pack: gate %d repeats an id or is out of order", i+1)
+		}
+	}
+	for i := 1; i < len(f.Rules); i++ {
+		if f.Rules[i-1].ID >= f.Rules[i].ID {
+			return fmt.Errorf("team pack: rule %d repeats an id or is out of order", i+1)
+		}
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	if _, _, err := spec.Parse(b); err != nil {
+		return fmt.Errorf("team pack: its spec: %w", err)
+	}
+	return nil
+}
+
+// secretSpec reports a secret-shaped string in any text of f's gates and rules.
+// It screens what altrace's teampack screens and passes what that passes: an id
+// a tool made or one of plain words (madeID), and a commit's id as a source_ref.
+func secretSpec(f *spec.File) bool {
+	if f == nil {
+		return false
+	}
+	var text []string
+	for _, g := range f.Gates {
+		text = slices.Concat(text, unmade(g.ID), []string{g.Kind, g.Match, g.Dir}, g.Argv, slices.Concat(g.Aliases...), g.AppliesTo,
+			g.PartialFlags, g.SuccessLine, g.FailureLine, g.EmptyRunLine, slices.Collect(maps.Keys(g.ExitCodes)),
+			slices.Collect(maps.Values(g.ExitCodes)), g.Supplies, originText(g.Origin))
+	}
+	for _, r := range f.Rules {
+		text = slices.Concat(text, unmade(r.ID, r.Gate, r.AfterGate), unmade(r.Evidence...),
+			[]string{r.Kind, r.Why, r.HardControl, r.Alternative, r.Pattern, r.Predicate, r.Source, r.Clause},
+			r.Languages, r.Paths, r.ExcludePaths, r.Modes, r.At, r.SameRunKey, r.InvalidatedBy, r.From, r.To, r.AppliesTo, r.DocumentedIn,
+			commandText(r.Command), commandText(r.Before), commandText(r.Then), commandText(r.After), originText(r.Origin))
+	}
+	return slices.ContainsFunc(text, secretshape.Secretish)
+}
+
+func commandText(c *spec.CommandMatch) []string {
+	if c == nil {
+		return nil
+	}
+	out := slices.Concat(c.Argv, c.Flags, c.RequireFlags, c.SQL)
+	for flag, values := range c.FlagValues {
+		out = append(append(out, flag), values...)
+	}
+	return out
+}
+
+// originText leaves out a source_ref that is a commit's id and nothing else, or
+// one after the number of its pull request (pr-7:<id>).
+func originText(o *spec.RuleOrigin) []string {
+	if o == nil {
+		return nil
+	}
+	ref, commit := o.SourceRef, o.SourceRef
+	if pr, after, ok := strings.Cut(ref, ":"); ok {
+		if n, ok := strings.CutPrefix(pr, "pr-"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+			commit = after
+		}
+	}
+	if len(commit) >= 7 && len(commit) <= 64 && lowerHex(commit) {
+		ref = ""
+	}
+	return []string{o.SourceKind, ref, o.ValidFrom, o.InvalidAt}
+}
+
+// unmade is ids without those madeID passes.
+func unmade(ids ...string) []string { return slices.DeleteFunc(slices.Clone(ids), madeID) }
+
+// madeID is whether a spec's id is made of plain words, or is one a tool ended
+// in too few digits of a digest to be a key. It is altrace's madeID
+// (teampack/spec.go): the two must pass the same ids, or a pack that one writes
+// is one the other refuses. A key's own prefix inside an id is a key's.
+func madeID(id string) bool {
+	for _, p := range [...]string{"-sk-", "-glpat-", "-xox"} {
+		if strings.Contains(id, p) {
+			return false
+		}
+	}
+	if h, ok := strings.CutPrefix(id, "diagnose-"); ok && len(h) == 12 && lowerHex(h) {
+		return true
+	}
+	slug := strings.TrimPrefix(id, "altrace-")
+	if i := len(slug) - 9; i >= 2 && slug[i] == '-' && lowerHex(slug[i+1:]) && plainWords(slug[:i], 1) {
+		return true
+	}
+	return plainWords(id, 2)
+}
+
+// plainWords is whether s is at least least plain words joined by - and _, with
+// neither doubled or at an end, and does not start as a key does.
+func plainWords(s string, least int) bool {
+	for _, p := range [...]string{"sk-", "rk-", "glpat-", "xox", "key-", "pmak-", "dop_", "shp", "atatt", "xapp-", "akia", "asia", "abia", "acca", "npm_", "hvs", "dapi"} {
+		if strings.HasPrefix(s, p) {
+			return false
+		}
+	}
+	if strings.Trim(s, "-_") != s || strings.Contains(s, "--") || strings.Contains(s, "__") {
+		return false
+	}
+	words := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == '_' })
+	return len(words) >= least && !slices.ContainsFunc(words, func(w string) bool { return !plainWord(w) })
+}
+
+// SHIM-DELETE-AT-LANE6: cross-lane forwarding shim for internal/gad/join/graph.go:220.
+func Rules(_ []Row) ([]spec.Rule, []struct{ RowID, Reason string }) { return nil, nil }

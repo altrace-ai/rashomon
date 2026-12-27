@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
@@ -76,17 +77,17 @@ func cbEdit(unit string, file graph.ID, digest string, syms, imports []graph.ID,
 type cbCase struct {
 	name  string
 	kind  ConflictKind
-	rules []Rule
+	rules []spec.Rule
 	edit  func(c cbfx) graph.OverlayGroup
 	want  int
 }
 
 func conflictBaseCases() []cbCase {
-	bound := []Rule{boundaryRule("b1", graphU, hookU)}
-	protect := []Rule{{ID: "p1", Kind: "protect_path", AppliesTo: []graph.ID{graph.FileID("keep/p.lx")}}}
+	bound := []spec.Rule{boundaryRule("b1", graphU, hookU)}
+	protect := []spec.Rule{{ID: "p1", Kind: "protect_path", AppliesTo: strs(graph.FileID("keep/p.lx"))}}
 	hookio := fxUnit("internal/hookio")
 	every := append(append(slices.Clone(bound), protect...),
-		Rule{ID: "d1", Kind: "decision", Predicate: "paths_untouched", AppliesTo: []graph.ID{fxUnit("docs")}})
+		spec.Rule{ID: "d1", Kind: "decision", Predicate: "paths_untouched", AppliesTo: strs(fxUnit("docs"))})
 	return []cbCase{
 		{"a new crossing import", ConflictBoundaryCross, bound, func(c cbfx) graph.OverlayGroup {
 			return cbEdit("internal/graph/engine", c.fileE, cbDigest(c.fileE, "new"), []graph.ID{c.e0, c.e1}, []graph.ID{hookio})
@@ -114,11 +115,15 @@ func conflictBaseCases() []cbCase {
 			return cbEdit("keep", c.fileP, cbDigest(c.fileP, "base"), []graph.ID{c.p0}, nil)
 		}, 0},
 		{"a new file under a protected pattern", ConflictProtectedPath,
-			[]Rule{{ID: "p2", Kind: "protect_path", Paths: []string{"keep/n.lx"}}}, func(c cbfx) graph.OverlayGroup {
+			[]spec.Rule{{ID: "p2", Kind: "protect_path", Paths: []string{"keep/n.lx"}}}, func(c cbfx) graph.OverlayGroup {
 				return cbEdit("keep", graph.FileID("keep/n.lx"), "sha256:n", []graph.ID{fxSym("keep", "func", "N0")}, nil)
 			}, 1},
+		{"a new file the pattern's rule leaves out", "",
+			[]spec.Rule{{ID: "p3", Kind: "protect_path", Paths: []string{"keep/**"}, ExcludePaths: []string{"keep/n.lx"}}}, func(c cbfx) graph.OverlayGroup {
+				return cbEdit("keep", graph.FileID("keep/n.lx"), "sha256:n", []graph.ID{fxSym("keep", "func", "N0")}, nil)
+			}, 0},
 		{"a decided file edited", ConflictDecisionContradicted,
-			[]Rule{{ID: "d2", Kind: "decision", Predicate: "paths_untouched", AppliesTo: []graph.ID{graph.FileID("docs/d.lx")}}},
+			[]spec.Rule{{ID: "d2", Kind: "decision", Predicate: "paths_untouched", AppliesTo: strs(graph.FileID("docs/d.lx"))}},
 			func(c cbfx) graph.OverlayGroup {
 				return cbEdit("docs", c.fileD, cbDigest(c.fileD, "new"), []graph.ID{c.d0}, nil)
 			}, 1},
@@ -209,6 +214,34 @@ func TestConflictBase_SliceEqualsFullLoad(t *testing.T) {
 	}
 }
 
+// TestConflictBase_InScope: an edit is checked when a path rule names its file
+// or its unit, or a pattern takes the file in and none takes it out, and not
+// for a symbol_present decision, which raises nothing at an edit. The digests
+// of a base follow the same patterns.
+func TestConflictBase_InScope(t *testing.T) {
+	keep, unit, sym := graph.FileID("keep/p.lx"), fxUnit("keep"), fxSym("keep", "func", "P0")
+	for name, c := range map[string]struct {
+		rule    spec.Rule
+		want    bool
+		digests int
+	}{
+		"its file":           {spec.Rule{Kind: "protect_path", AppliesTo: strs(keep)}, true, 1},
+		"its unit":           {spec.Rule{Kind: "decision", Predicate: "paths_untouched", AppliesTo: strs(unit)}, true, 1},
+		"a pattern":          {spec.Rule{Kind: "protect_path", Paths: []string{"keep/**"}}, true, 1},
+		"a pattern left out": {spec.Rule{Kind: "protect_path", Paths: []string{"keep/**"}, ExcludePaths: []string{"keep/p.lx"}}, false, 0},
+		"another pattern":    {spec.Rule{Kind: "protect_path", Paths: []string{"other/**"}}, false, 0},
+		"symbol_present":     {spec.Rule{Kind: "decision", Predicate: "symbol_present", AppliesTo: strs(sym, unit)}, false, 0},
+	} {
+		if got := (ConflictBase{}).InScope([]spec.Rule{c.rule}, keep, unit); got != c.want {
+			t.Errorf("%s: in scope %v, want %v", name, got, c.want)
+		}
+		fx := newConflictBaseFx(t)
+		if got := ConflictBaseOf(fx.f.s, fxC1, []spec.Rule{c.rule}).Digests; len(got) != c.digests {
+			t.Errorf("%s: the base keeps the digests %v, want %d", name, got, c.digests)
+		}
+	}
+}
+
 // TestConflictBase_EveryLiveKindHasACase: a kind that joins the live set
 // (verify.ConflictRowKinds, none withheld) fails here until
 // conflictBaseCases holds a case of it.
@@ -239,7 +272,7 @@ var (
 // provenance: the witness. Break: append rec unbared in ConflictBaseOf.
 func TestConflictBase_KeepsEachRecordBare(t *testing.T) {
 	c := newConflictBaseFx(t)
-	cb := roundTrip(t, ConflictBaseOf(c.f.s, fxC1, []Rule{boundaryRule("b1", graphU, hookU)}))
+	cb := roundTrip(t, ConflictBaseOf(c.f.s, fxC1, []spec.Rule{boundaryRule("b1", graphU, hookU)}))
 	var nodes, edges int
 	for _, rec := range cb.Records {
 		if n := rec.Node; n != nil {

@@ -73,8 +73,8 @@ m("DIAG-1 a masked run pays the gate", P,
   "!c.failed && !r.masked {", "!c.failed && (true || !r.masked) {", "TestRoute_AMaskedCheckIsAGate")
 m("DIAG-1 the widest rule is kept whatever it stops", P,
   "pv.FalseBlocks < c.Preview.FalseBlocks {", "false && pv.FalseBlocks < c.Preview.FalseBlocks {", "TestRoute_ARefusedCommandIsABoundary")
-m("DIAG-1 a gate that stops a clean session is drafted", W,
-  "\t\tif c.Preview == nil || c.Preview.FalseBlocks > 0 {\n", "\t\tif c.Preview == nil || false && c.Preview.FalseBlocks > 0 {\n", PREVIEW)
+m("DIAG-1 a gate that stops a clean session is drafted", "internal/spec/compile/compile.go",
+  "\tif score.FalseBlocks != 0 {\n", "\tif false && score.FalseBlocks != 0 {\n", PREVIEW)
 
 # Nothing is written, and nothing leaves.
 m("DIAG-1 a store without a key is opened", "internal/diagnose/project.go",

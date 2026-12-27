@@ -9,6 +9,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/graphtest"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // onlyKind is the conflicts of kind k, in their order.
@@ -65,8 +66,17 @@ func newBoundaryFx() bfx {
 
 func (b bfx) files() []graph.ID { return []graph.ID{b.fileG, b.fileE, b.fileX, b.fileH} }
 
-func boundaryRule(id, from, to string) Rule {
-	return Rule{ID: id, Kind: "boundary", From: []string{from}, To: []string{to}}
+// strs is ids as a spec rule's applies_to holds them.
+func strs(ids ...graph.ID) []string {
+	var out []string
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return out
+}
+
+func boundaryRule(id, from, to string) spec.Rule {
+	return spec.Rule{ID: id, Kind: "boundary", From: []string{from}, To: []string{to}}
 }
 
 var (
@@ -83,7 +93,7 @@ var (
 // MayCall and Imports cross, ResolvesTo does not; a file's own edge crosses
 // from the unit that contains the file.
 func TestConflicts_BoundaryCrossOnNewEdgeOnly(t *testing.T) {
-	rules := []Rule{boundaryRule("b1", graphU, hookU)}
+	rules := []spec.Rule{boundaryRule("b1", graphU, hookU)}
 
 	b := newBoundaryFx()
 	if got := Conflicts(b.f.s, Diff{Rev: fxC1}, rules); len(got) != 0 {
@@ -172,7 +182,7 @@ func TestConflicts_BoundaryPrefixNeverRegexp(t *testing.T) {
 		{"graphx is its own unit", string(fxUnit("internal/graphx")), hookU, []graph.ID{b.x0}},
 	} {
 		var subjects []graph.ID
-		for _, c := range Conflicts(b.f.s, d, []Rule{boundaryRule("p", tc.from, tc.to)}) {
+		for _, c := range Conflicts(b.f.s, d, []spec.Rule{boundaryRule("p", tc.from, tc.to)}) {
 			subjects = append(subjects, c.Subject)
 		}
 		if !slices.Equal(subjects, tc.want) {
@@ -191,9 +201,9 @@ func TestConflicts_DecisionPathsUntouched(t *testing.T) {
 	fb := f.file("b", "b/two.lx", fxC1)
 	fc := f.file("c", "c/three.lx", fxC1)
 	ov := fxOv(1)
-	rule := Rule{ID: "d1", Kind: "decision", Predicate: "paths_untouched", AppliesTo: []graph.ID{fa, fxUnit("b")}}
+	rule := spec.Rule{ID: "d1", Kind: "decision", Predicate: "paths_untouched", AppliesTo: strs(fa, fxUnit("b"))}
 
-	got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fb, fa}), []Rule{rule}), ConflictDecisionContradicted)
+	got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fb, fa}), []spec.Rule{rule}), ConflictDecisionContradicted)
 	want := []Conflict{
 		{Kind: ConflictDecisionContradicted, Rev: ov, Unit: fxUnit("a"), RuleID: "d1", Subject: fa, Evidence: []graph.ID{fa}},
 		{Kind: ConflictDecisionContradicted, Rev: ov, Unit: fxUnit("b"), RuleID: "d1", Subject: fxUnit("b"), Evidence: []graph.ID{fxUnit("b")}},
@@ -201,11 +211,11 @@ func TestConflicts_DecisionPathsUntouched(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("a file and a unit the rule names: %s\nwant %s", cstr(got), cstr(want))
 	}
-	if got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fc}), []Rule{rule}), ConflictDecisionContradicted); len(got) != 0 {
+	if got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fc}), []spec.Rule{rule}), ConflictDecisionContradicted); len(got) != 0 {
 		t.Errorf("a diff in another unit: %s, want none", cstr(got))
 	}
 	rule.Predicate = "no_such_predicate"
-	if got := Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fa}), []Rule{rule}); len(got) != 0 {
+	if got := Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fa}), []spec.Rule{rule}); len(got) != 0 {
 		t.Errorf("an unknown predicate: %s, want none", cstr(got))
 	}
 }
@@ -240,8 +250,8 @@ func symbolPresentFx(cur graph.Rev) (*graph.Store, Diff, graph.ID, graph.ID) {
 	return f.s, DiffOf(f.s, fxC1, cur, []graph.ID{fa}), s1, l
 }
 
-func symbolPresentRule(applies ...graph.ID) []Rule {
-	return []Rule{{ID: "d2", Kind: "decision", Predicate: "symbol_present", AppliesTo: applies}}
+func symbolPresentRule(applies ...graph.ID) []spec.Rule {
+	return []spec.Rule{{ID: "d2", Kind: "decision", Predicate: "symbol_present", AppliesTo: strs(applies...)}}
 }
 
 // TestConflicts_DecisionSymbolPresent: a symbol_present decision fires for
@@ -297,7 +307,7 @@ func TestConflicts_ProtectedPath(t *testing.T) {
 	fb := f.file("b", "b/two.lx", fxC1)
 	fc := f.file("c", "c/three.lx", fxC1)
 	ov := fxOv(1)
-	rules := []Rule{{ID: "p1", Kind: "protect_path", AppliesTo: []graph.ID{fc, fa}}}
+	rules := []spec.Rule{{ID: "p1", Kind: "protect_path", AppliesTo: strs(fc, fa)}}
 
 	got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fa, fb}), rules), ConflictProtectedPath)
 	want := []Conflict{{Kind: ConflictProtectedPath, Rev: ov, Unit: fxUnit("a"), RuleID: "p1", Subject: fa, Evidence: []graph.ID{fa}}}
@@ -307,7 +317,7 @@ func TestConflicts_ProtectedPath(t *testing.T) {
 	if got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fb}), rules), ConflictProtectedPath); len(got) != 0 {
 		t.Errorf("no protected file in the diff: %s, want none", cstr(got))
 	}
-	units := []Rule{{ID: "p2", Kind: "protect_path", AppliesTo: []graph.ID{fxUnit("a")}}}
+	units := []spec.Rule{{ID: "p2", Kind: "protect_path", AppliesTo: strs(fxUnit("a"))}}
 	if got := onlyKind(Conflicts(f.s, DiffOf(f.s, fxC1, ov, []graph.ID{fa}), units), ConflictProtectedPath); len(got) != 0 {
 		t.Errorf("a unit id as a path: %s, want none", cstr(got))
 	}
@@ -390,12 +400,12 @@ func TestConflicts_Deterministic(t *testing.T) {
 	b.f.edge(b.e1, graph.Calls, b.h1, ov, nil)
 	b.f.edge(b.e0, graph.Calls, b.h1, ov, nil)
 	d := DiffOf(b.f.s, fxC1, ov, []graph.ID{b.fileE})
-	rules := []Rule{
-		{ID: "p1", Kind: "protect_path", AppliesTo: []graph.ID{b.fileE}},
+	rules := []spec.Rule{
+		{ID: "p1", Kind: "protect_path", AppliesTo: strs(b.fileE)},
 		boundaryRule("b1", graphU, hookU),
-		{ID: "d1", Kind: "decision", Predicate: "paths_untouched", AppliesTo: []graph.ID{b.fileE}},
-		{ID: "x1", Kind: "no_such_kind", AppliesTo: []graph.ID{b.fileE}},
-		{ID: "p0", Kind: "protect_path", AppliesTo: []graph.ID{b.fileE}},
+		{ID: "d1", Kind: "decision", Predicate: "paths_untouched", AppliesTo: strs(b.fileE)},
+		{ID: "x1", Kind: "no_such_kind", AppliesTo: strs(b.fileE)},
+		{ID: "p0", Kind: "protect_path", AppliesTo: strs(b.fileE)},
 	}
 
 	got := Conflicts(b.f.s, d, rules)

@@ -24,9 +24,11 @@ const specUsage = `  rashomon spec trust [PATH]     show this project's reposito
                                one at PATH), its digest and what it declares
                                on the terminal; it counts as trusted once the
                                digest's first 8 characters are typed back
-                               there, until the file is edited
+                               there, until the file is edited; --local in
+                               place of PATH is the local spec, which learn
+                               import puts a team pack's rules in
   rashomon spec untrust [PATH]   take that trust back
-
+` + specDraftUsage + `
 `
 
 // specTerminal opens the terminal the spec is shown and the answer typed on;
@@ -48,13 +50,20 @@ func errNoStoreForTrust() error {
 
 // cmdSpec is `rashomon spec trust|untrust [PATH]` (card SPEC-TRUST1, PRD
 // PF-SP2), the verb spec.Trusted's comment and the consent screen name. Its
-// bindings live under the store root, where discovery reads them.
+// bindings live under the store root, where discovery reads them. compile and
+// backtest, which bind nothing, are in learn_spec.go.
 func cmdSpec(args []string, stdout io.Writer) error {
+	if len(args) > 0 && args[0] == "compile" {
+		return cmdSpecCompile(args[1:], stdout)
+	}
+	if len(args) > 0 && args[0] == "backtest" {
+		return cmdSpecBacktest(args[1:], stdout)
+	}
 	if len(args) > 0 && args[0] != "trust" && args[0] != "untrust" {
 		return fmt.Errorf("unknown argument %q", args[0])
 	}
 	if len(args) == 0 || len(args) > 2 {
-		return errors.New("spec takes trust or untrust, and at most one PATH")
+		return errors.New("spec takes trust or untrust, and at most one PATH, or compile or backtest")
 	}
 	path, err := specPath(args[1:])
 	if err != nil {
@@ -71,7 +80,7 @@ func cmdSpec(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	st, err := openStoreForRead()
+	root, err := specTrustRoot(path)
 	if errors.Is(err, store.ErrNoStore) && args[0] == "untrust" {
 		_, err = fmt.Fprintf(stdout, "%s was not trusted\n", shown(path))
 		return err
@@ -82,18 +91,15 @@ func cmdSpec(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	b, err := readSpecSaying(st.Root(), stdout)
+	b, err := readSpecSaying(root, stdout)
 	if err != nil {
 		return err
 	}
 	if args[0] == "trust" {
-		return trustSpec(b, st.Root(), path, stdout)
+		return trustSpec(b, root, path, stdout)
 	}
 	was := false
-	if err := changeSpecTrust(st.Root(), func(b *spec.Bindings) bool {
-		was = b.Unbind(hook.SpecProject(path), path)
-		return was
-	}); err != nil {
+	if err := changeSpecTrust(root, func(b *spec.Bindings) bool { was = unbindSpec(b, path); return was }); err != nil {
 		return err
 	}
 	if !was {
@@ -102,6 +108,21 @@ func cmdSpec(args []string, stdout io.Writer) error {
 	}
 	_, err = fmt.Fprintf(stdout, "untrusted %s: what it declares flags to you only\n", shown(path))
 	return err
+}
+
+// specTrustRoot is the store root the binding of the spec at path is kept
+// under, store.ErrNoStore where no store is there yet. A local spec is under
+// that root itself, put there by `rashomon learn import` before any session was
+// recorded, so its trust waits for no store.
+func specTrustRoot(path string) (string, error) {
+	st, err := openStoreForRead()
+	if errors.Is(err, store.ErrNoStore) && spec.IsLocalPath(path) {
+		return store.DefaultRoot()
+	}
+	if err != nil {
+		return "", err
+	}
+	return st.Root(), nil
 }
 
 // readSpecSaying is the bindings under storeRoot as the person's verbs read
@@ -139,9 +160,13 @@ func changeSpecTrust(storeRoot string, change func(*spec.Bindings) bool) error {
 // specPath is the repository spec the verb names: PATH, which must be
 // <dir>/.claude/rashomon/spec.json, the one name discovery reads, with dir
 // resolved as discovery resolves a cwd; with none, the nearest that exists of
-// the candidates discovery walks from the working directory.
+// the candidates discovery walks from the working directory. --local, or the
+// path of a local spec, names that one (localSpecArg).
 func specPath(args []string) (string, error) {
 	if len(args) == 1 {
+		if local, err := localSpecArg(args[0]); err != nil || local != "" {
+			return local, err
+		}
 		p, err := filepath.Abs(args[0])
 		if err != nil {
 			return "", err
@@ -174,6 +199,16 @@ func specPath(args []string) (string, error) {
 	return "", errors.New("no repository spec applies here; name its path")
 }
 
+// refuseSpecAgent refuses command in an agent session, or just after one named
+// rashomon: spec trust, which lets a spec's rules reach the agent, and spec
+// compile, which writes the rules such a trust is asked for.
+func refuseSpecAgent(why, command string) error {
+	if s := selfguard.AgentSignal(os.Getenv); s != "" {
+		return selfguard.Refusal(s, why, command, "written")
+	}
+	return refuseRecent(why, command, "written")
+}
+
 // trustSpec shows the spec at path, its digest and what it declares on the
 // terminal, never stdout or stdin, and binds it only when the digest's first
 // 8 characters are typed back there (PRD PF-SP2; design spec 5.3): an agent's
@@ -182,10 +217,7 @@ func specPath(args []string) (string, error) {
 // spec's path and project among it (their directory names are the
 // repository's), so its bytes never reach the terminal raw.
 func trustSpec(b *spec.Bindings, root, path string, stdout io.Writer) error {
-	if s := selfguard.AgentSignal(os.Getenv); s != "" {
-		return selfguard.Refusal(s, "a trusted spec's rules become notes to your agent", "spec trust "+shellWord(path), "written")
-	}
-	if err := refuseRecent("a trusted spec's rules become notes to your agent", "spec trust "+shellWord(path), "written"); err != nil {
+	if err := refuseSpecAgent("a trusted spec's rules become notes to your agent", "spec trust "+shellWord(path)); err != nil {
 		return err
 	}
 	data, err := spec.OSFS{}.ReadFile(path)
@@ -204,7 +236,7 @@ func trustSpec(b *spec.Bindings, root, path string, stdout io.Writer) error {
 		return errors.New("there is no terminal to ask on, so nothing was trusted; a person trusts a spec at a terminal")
 	}
 	defer closeTTY()
-	project, typed := hook.SpecProject(path), strings.TrimPrefix(digest, spec.DigestPrefix)[:8]
+	project, typed := trustProject(root, path), strings.TrimPrefix(digest, spec.DigestPrefix)[:8]
 	fmt.Fprintf(out, "%q in %q\n  digest %s  %s\n", path, project, digest, trustState(b, project, path, digest))
 	for _, g := range f.Gates {
 		fmt.Fprintf(out, "    gate  %q  %q\n", g.ID, g.Argv)

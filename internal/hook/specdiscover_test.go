@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/arm"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 )
@@ -252,6 +253,109 @@ func TestMS5h_HeldOutReadsTheSpec(t *testing.T) {
 	}
 	if !drawn(`{"rashomon_spec": 1, "holdout": {"rate_bp": 2000}}`, at2000) {
 		t.Errorf("rate_bp 2000: %s is treated; want it held out", at2000)
+	}
+}
+
+// TestC3_LocalSpecLocations: the local spec's directory is named by the
+// repository's origin, and by the checkout where there is no origin or where
+// only the checkout's directory is there; with no store root or no key there
+// is none.
+func TestC3_LocalSpecLocations(t *testing.T) {
+	s := newSpecTree(t)
+	s.mkdir(".git")
+	root := t.TempDir()
+	name := func(key string) string { return strings.TrimSuffix(baseline.FileName(key), baseline.FileExt) }
+	want := func(step, project string) {
+		t.Helper()
+		path := spec.LocalPath(root, project)
+		if got := LocalSpecLocations(root, s.base); !slices.Equal(got, []string{path}) {
+			t.Errorf("%s: %v, want %s", step, got, path)
+		}
+		if got := LocalSpecPath(root, s.mkdir("a", "b")); got != path {
+			t.Errorf("%s: LocalSpecPath = %s, want %s", step, got, path)
+		}
+	}
+	want("no origin", name(s.base))
+	config := "[remote \"origin\"]\n\turl = https://github.com/x/y.git\n"
+	if err := os.WriteFile(filepath.Join(s.base, ".git", "config"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rid, ephemeral := baseline.RepoIDOfKey(s.base)
+	if rid == "" || ephemeral {
+		t.Fatalf("premise: the origin gives no id: %q, %v", rid, ephemeral)
+	}
+	want("an origin", name(rid))
+	for _, step := range []struct{ name, dir string }{{"only the checkout's there", name(s.base)}, {"both there", name(rid)}} {
+		if err := os.MkdirAll(filepath.Join(root, spec.DirRules, step.dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want(step.name, step.dir)
+	}
+	if LocalSpecLocations("", s.base) != nil || LocalSpecLocations(root, "") != nil || LocalSpecPath("", s.base) != "" || LocalSpecPath(root, "") != "" {
+		t.Error("a missing root or project names a local spec")
+	}
+}
+
+// TestC3_DiscoverReadsTheLocalSpec: discovery reads the project's local spec
+// beside the repository's, from any directory of the project, trusted by a
+// binding that names its directory or the project's key, untrusted by none, by
+// another digest or once edited, and not at all with no store root.
+func TestC3_DiscoverReadsTheLocalSpec(t *testing.T) {
+	s := newSpecTree(t)
+	s.mkdir(".git")
+	repo, cwd := s.put(s.base, specOneGate), s.mkdir("a")
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, spec.DirRules), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local := LocalSpecPath(root, s.base)
+	if sp := DiscoverSpec(cwd, "", "", NoRun(root)); sp == nil || len(sp.Sources) != 1 {
+		t.Fatalf("premise: before the local spec: %+v", sp)
+	}
+	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte(specOtherGate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := func(doc string) string {
+		_, d, err := spec.Parse([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if SpecProject(local) != filepath.Base(filepath.Dir(local)) || SpecProject(repo) != s.base {
+		t.Errorf("projects %q and %q", SpecProject(local), SpecProject(repo))
+	}
+	for name, c := range map[string]struct {
+		project, digest string
+		want            spec.Trust
+	}{
+		"bound by its directory":     {SpecProject(local), digest(specOtherGate), spec.Trusted},
+		"bound by the project's key": {s.base, digest(specOtherGate), spec.Trusted},
+		"bound for another project":  {"/elsewhere", digest(specOtherGate), spec.Untrusted},
+		"edited since":               {SpecProject(local), digest(specOneGate), spec.Untrusted},
+	} {
+		if err := WriteSpecBindings(root, &spec.Bindings{Bindings: []spec.Binding{{ProjectRoot: c.project, SpecPath: local, SpecDigest: c.digest, BoundAtMS: 1}}}); err != nil {
+			t.Fatal(err)
+		}
+		sp := DiscoverSpec(cwd, "", "", NoRun(root))
+		if sp == nil || len(sp.Sources) != 2 || sp.Sources[0].Path != repo || sp.Sources[1].Path != local {
+			t.Fatalf("%s: %+v, want the repository's and then the local spec", name, sp)
+		}
+		if sp.Sources[1].Trust != c.want || sp.Sources[0].Trust != spec.Untrusted {
+			t.Errorf("%s: trust %s and %s, want %s for the local one alone", name, sp.Sources[0].Trust, sp.Sources[1].Trust, c.want)
+		}
+	}
+	if sp := DiscoverSpec(cwd, "", "", NoRun("")); sp == nil || len(sp.Sources) != 1 {
+		t.Errorf("with no store root: %+v, want the repository's alone", sp)
+	}
+	if err := os.Remove(repo); err != nil {
+		t.Fatal(err)
+	}
+	if specFileAt(cwd, s.base, "", "") || !specFileIn(cwd, s.base, "", "", root) {
+		t.Error("the local spec alone is not where a spec file is looked for")
 	}
 }
 

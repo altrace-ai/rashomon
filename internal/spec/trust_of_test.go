@@ -2,6 +2,16 @@ package spec
 
 import "testing"
 
+// TestC3_RuleTrust: a rule may act when its trust is one of the three words a
+// person, an administrator or the tool stands behind, and on no other word.
+func TestC3_RuleTrust(t *testing.T) {
+	for trust, want := range map[Trust]bool{Trusted: true, Managed: true, Builtin: true, Untrusted: false, "": false, "TRUSTED": false} {
+		if got := RuleTrust(trust); got != want {
+			t.Errorf("RuleTrust(%q) = %v, want %v", trust, got, want)
+		}
+	}
+}
+
 // TestSTD1d_OfIsTheBindingOfAProjectAndPath (card SPEC-TRUST-DROP1): Of is
 // the binding of the project and the path whatever digest it names, so the
 // trust screen and the Stop can tell a spec edited since it was trusted

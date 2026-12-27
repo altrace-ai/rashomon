@@ -25,16 +25,17 @@ import (
 // graph.ConflictBaseFileName, through writeUnitBrief: the unit briefs'
 // consent gate, writer, purge rule and disclosure row. Two lines: a head
 // (version, commit, repository, the rules' digest) a prompt reads alone to
-// see the file is current, then the rules as engine.RulesFor resolved them,
+// see the file is current, then the rules as engine.SpecRulesFor resolved them,
 // kept as storedRules keeps them, and engine.ConflictBaseOf's slice, whose
 // records are bare. It holds no word of the prompt (D160), and of a spec
 // rule or a file only what the unit-brief row's Holds names.
 
 // conflictBaseVersion is the base file's format: 2 since the base keeps its
-// records bare and its rules as storedRules keeps them. Both readers refuse
-// a base of another version, so the post checks nothing against a version
-// 1 base and the next prompt writes it again.
-const conflictBaseVersion = 2
+// records bare and its rules as storedRules keeps them, and 3 since a rule in
+// it is a spec.Rule, with the paths it leaves out. Both readers refuse a base
+// of another version, so the post checks nothing against an older base and the
+// next prompt writes it again.
+const conflictBaseVersion = 3
 
 // maxConflictBaseBytes caps the base file (D2): a base over it is not
 // written, any older one is removed, and the post reads none.
@@ -54,7 +55,7 @@ type conflictBaseHead struct {
 
 // conflictBaseBody is the base's second line.
 type conflictBaseBody struct {
-	Rules   []engine.Rule       `json:"rules"`
+	Rules   []spec.Rule         `json:"rules"`
 	Records []graph.Record      `json:"records"`
 	Digests map[graph.ID]string `json:"digests"`
 }
@@ -71,10 +72,9 @@ func conflictBasePath(storeRoot, sessionID, root string) string {
 }
 
 // writeConflictBase stores the conflict base for the index at root, loaded
-// as s at rev, under the rules the spec specOf reads and the knowledge rows
-// rows give (the trusted rows under .rashomon/knowledge, hook.KnowHold.Rows,
-// read once by graphBriefWith), while the store keeps the session's content: record
-// scope v5 and the session-content marker. A base
+// as s at rev, under the rules of the spec specOf reads, while the store keeps
+// the session's content: record scope v5 and the session-content marker. The
+// knowledge rows give no rule (C3), so they are not read. A base
 // whose head is the file's own (same commit, repository and rules) is not
 // rebuilt, so a session pays the slice once per commit and rule set. With
 // no rule, or a base over the cap, no base is left. A failed write is left:
@@ -84,7 +84,7 @@ func writeConflictBase(storeRoot, sessionID, root, repo string, s *graph.Store, 
 	if storeRoot == "" || specOf == nil || !v5 || !store.SessionContentMarker(storeRoot) {
 		return
 	}
-	rules := storedRules(engine.RulesFor(specOf(), rows, s, repo, rev))
+	rules := storedRules(engine.SpecRulesFor(specOf(), s, repo, rev))
 	path := conflictBasePath(storeRoot, sessionID, root)
 	if len(rules) == 0 {
 		_ = os.Remove(path)
@@ -110,20 +110,21 @@ func writeConflictBase(storeRoot, sessionID, root, repo string, s *graph.Store, 
 	_ = writeUnitBrief(path, data)
 }
 
-// storedRules is rules as the base keeps them: with no Source, which no
-// reader of the base reads, and with a Predicate only on a decision rule
-// whose predicate is one of spec.RulePredicates, the only rule a detector
-// reads one of (engine's pathRule and decisionConflicts). A spec rule's
-// source and predicate are its author's plain text, which the base never
-// keeps. The rules given are not changed.
-func storedRules(rules []engine.Rule) []engine.Rule {
-	out := make([]engine.Rule, len(rules))
+// storedRules is rules as the base keeps them: the fields a reader of the base
+// reads and no other, with a Predicate only on a decision rule whose predicate
+// is one of spec.RulePredicates, the only rule a detector reads one of
+// (engine's pathRule and decisionConflicts). The rest of a spec rule (its why,
+// hard control, clause, source and any other predicate) is its author's plain
+// text, which the base never keeps. The rules given are not changed.
+func storedRules(rules []spec.Rule) []spec.Rule {
+	out := make([]spec.Rule, len(rules))
 	for i, r := range rules {
-		r.Source = ""
+		pred := r.Predicate
 		if spec.RuleKind(r.Kind) != spec.Decision || !slices.Contains(spec.RulePredicates, r.Predicate) {
-			r.Predicate = ""
+			pred = ""
 		}
-		out[i] = r
+		out[i] = spec.Rule{ID: r.ID, Kind: r.Kind, Paths: r.Paths, ExcludePaths: r.ExcludePaths,
+			From: r.From, To: r.To, Predicate: pred, AppliesTo: r.AppliesTo}
 	}
 	return out
 }
@@ -131,7 +132,7 @@ func storedRules(rules []engine.Rule) []engine.Rule {
 // encodeConflictBase is the base file's bytes: the head line, then the
 // body line of rules and their slice cb. writeConflictBase stores them
 // under the cap; the K7 measure sizes them over this repository's index.
-func encodeConflictBase(head conflictBaseHead, rules []engine.Rule, cb engine.ConflictBase) ([]byte, error) {
+func encodeConflictBase(head conflictBaseHead, rules []spec.Rule, cb engine.ConflictBase) ([]byte, error) {
 	hb, err := json.Marshal(head)
 	if err != nil {
 		return nil, err

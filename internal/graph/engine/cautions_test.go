@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // TestPlan_BoundaryCautionWhenPlanNamesBothSides: a caution per boundary
@@ -15,25 +16,25 @@ func TestPlan_BoundaryCautionWhenPlanNamesBothSides(t *testing.T) {
 	x, y := fxUnit("internal/graph/engine"), fxUnit("internal/hookio")
 	rule := boundaryRule("b1", graphU, hookU)
 
-	got := BoundaryCautions([]graph.ID{y, x}, []Rule{rule})
+	got := BoundaryCautions([]graph.ID{y, x}, []spec.Rule{rule})
 	want := []Caution{{RuleID: "b1", From: x, To: y}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("both sides named: %+v, want %+v", got, want)
 	}
-	if got := BoundaryCautions([]graph.ID{x}, []Rule{rule}); len(got) != 0 {
+	if got := BoundaryCautions([]graph.ID{x}, []spec.Rule{rule}); len(got) != 0 {
 		t.Errorf("only the From side: %+v, want none", got)
 	}
-	if got := BoundaryCautions([]graph.ID{y}, []Rule{rule}); len(got) != 0 {
+	if got := BoundaryCautions([]graph.ID{y}, []spec.Rule{rule}); len(got) != 0 {
 		t.Errorf("only the To side: %+v, want none", got)
 	}
 	rev := boundaryRule("b2", hookU, graphU)
-	got = BoundaryCautions([]graph.ID{x, y}, []Rule{rev})
+	got = BoundaryCautions([]graph.ID{x, y}, []spec.Rule{rev})
 	want = []Caution{{RuleID: "b2", From: y, To: x}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("a rule From hookio To graph: %+v, want %+v", got, want)
 	}
-	other := Rule{ID: "d1", Kind: "decision", From: []string{graphU}, To: []string{hookU}}
-	if got := BoundaryCautions([]graph.ID{x, y}, []Rule{other}); len(got) != 0 {
+	other := spec.Rule{ID: "d1", Kind: "decision", From: []string{graphU}, To: []string{hookU}}
+	if got := BoundaryCautions([]graph.ID{x, y}, []spec.Rule{other}); len(got) != 0 {
 		t.Errorf("a decision rule: %+v, want none", got)
 	}
 }

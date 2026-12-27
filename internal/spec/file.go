@@ -62,6 +62,8 @@ type Gate struct {
 	EmptyRunLine []string          `json:"empty_run_line,omitempty"`
 	ExitCodes    map[string]string `json:"exit_codes,omitempty"`
 	Supplies     []string          `json:"supplies,omitempty"`
+	// Origin is where the gate came from (C3); nil for a hand-written gate.
+	Origin *RuleOrigin `json:"origin,omitempty"`
 }
 
 // Rule is one rule of the nine kinds in RuleKinds: the five of archive
@@ -113,6 +115,24 @@ type Rule struct {
 	// DocumentedIn are the files of instructions that state the rule to the
 	// agent, relative to the project root (PF-HD9); it changes no verdict.
 	DocumentedIn []string `json:"documented_in,omitempty"`
+
+	// Origin is where the rule came from (C3): the candidate kind it was
+	// promoted from and its validity window. nil for a hand-written rule,
+	// which is author-declared.
+	Origin *RuleOrigin `json:"origin,omitempty"`
+}
+
+// RuleOrigin is the provenance of a promoted rule or gate (C3, #19 §2.1.1).
+// SourceKind is one of OriginKinds; SourceRef names the candidate it was
+// promoted from (a lesson id, an episode digest, a pack digest), never text
+// from a session. ValidFrom and InvalidAt are RFC 3339 UTC instants, either
+// empty; a team pack's are at most MaxPackTTL apart. The altrace mirror,
+// rashomonschema.RuleOrigin, has these fields, tags and order byte for byte.
+type RuleOrigin struct {
+	SourceKind string `json:"source_kind"`
+	SourceRef  string `json:"source_ref,omitempty"`
+	ValidFrom  string `json:"valid_from,omitempty"`
+	InvalidAt  string `json:"invalid_at,omitempty"`
 }
 
 // CommandMatch is a command at command position: its argv plus the flag and

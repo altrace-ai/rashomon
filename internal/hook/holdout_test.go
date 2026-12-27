@@ -60,14 +60,15 @@ func TestMS5f_EnvOffSkipsTheDraw(t *testing.T) {
 	}{{"off", false}, {"OFF", true}, {"0", true}} {
 		env := stEnv(steer.DisclosureVersion)
 		env.HoldoutOff = HoldoutOff(tc.value)
-		if got := drawnWithSpec(t, st, env, `{"rashomon_spec": 1, "holdout": {}}`, true, held); got != tc.want {
+		if got := drawnWithSpec(t, st, env, `{"rashomon_spec": 1, "holdout": {"rate_bp": 1000}}`, true, held); got != tc.want {
 			t.Errorf("%s=%q: Holdout is %v for %s (arm holdout); want %v", EnvHoldout, tc.value, got, held, tc.want)
 		}
 	}
 }
 
 // TestVG1f_TheSpecsHoldoutObjectTurnsItOn: a trusted spec's holdout object
-// turns the draw on at its share with nothing in the environment; an
+// turns the draw on at the share it states with nothing in the environment,
+// and one that states none turns nothing on (Ruling 1A); an
 // untrusted spec's is not read, so a repository cannot opt its user into a
 // session whose notes reach neither side, and the share stays as the
 // environment says; a spec without one leaves it as the environment says:
@@ -84,7 +85,9 @@ func TestVG1f_TheSpecsHoldoutObjectTurnsItOn(t *testing.T) {
 		trusted bool
 		want    bool
 	}{
-		{"a trusted empty holdout object", stEnv(steer.DisclosureVersion), `{"rashomon_spec": 1, "holdout": {}}`, true, true},
+		{"a trusted empty holdout object", stEnv(steer.DisclosureVersion), `{"rashomon_spec": 1, "holdout": {}}`, true, false},
+		{"a trusted object at 1000", stEnv(steer.DisclosureVersion), `{"rashomon_spec": 1, "holdout": {"rate_bp": 1000}}`, true, true},
+		{"an untrusted object at 1000", stEnv(steer.DisclosureVersion), `{"rashomon_spec": 1, "holdout": {"rate_bp": 1000}}`, false, false},
 		{"an untrusted empty holdout object", stEnv(steer.DisclosureVersion), `{"rashomon_spec": 1, "holdout": {}}`, false, false},
 		{"an untrusted object at 2000", stEnv(steer.DisclosureVersion), `{"rashomon_spec": 1, "holdout": {"rate_bp": 2000}}`, false, false},
 		{"an untrusted object off, env on", on, `{"rashomon_spec": 1, "holdout": {"off": true}}`, false, true},

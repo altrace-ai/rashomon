@@ -20,14 +20,12 @@ var RulePredicates = []string{PredicatePathsUntouched, PredicateSymbolPresent}
 // Parse accepts whose rule, written in a spec file, changes no verdict,
 // ledger row or finding at any record scope. The prompt reader names such
 // a rule only when its Paths cover the prompt's file, as for any path rule.
-// A decision compiled from an approved knowledge row is outside the list:
-// it is not a spec file's rule, and the conflict and plan checks read it,
-// as docs/autosteer/PLAN.md's Known limit states. Each card that enforces a
-// kind for a spec file deletes it here in the same commit, and the
-// milestone's close reads this list, so an accepted-but-inert kind is
+// Decision is off the list (C3): the conflict and plan checks read a decision
+// rule. Each card that enforces a kind for a spec file deletes it here, and
+// the milestone's close reads this list, so an accepted-but-inert kind is
 // never silent (cmd/rashomon TestRuleKinds_EnforcedChangeAFinding holds
 // the list to its rows, both ways).
-var UnenforcedRuleKinds = []RuleKind{Decision, Reuse}
+var UnenforcedRuleKinds = []RuleKind{Reuse}
 
 // ruleKindNames is RuleKinds as the strings Parse checks a rule's kind
 // against. It converts on every call, not into a package variable, so

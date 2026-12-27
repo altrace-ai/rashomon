@@ -5,7 +5,7 @@
 P = "internal/spec/parse.go"
 S = "internal/spec/spec.go"
 TREE = "internal/spec/tree.go"
-A = "TestMS5a_NoHoldoutObjectIsOnAtDefaultRate"
+A = "TestMS5a_NoStatedRateIsOff"
 B = "TestMS5b_OffIsOff"
 C = "TestMS5c_RateBounds"
 D = "TestMS5d_WindowClosesTheDayAfter"
@@ -29,8 +29,9 @@ m("VER-5.6 the window comparison is inverted", S, "!now.Before(h.Started.AddDate
 m("VER-5.6 the window closes on its last day", S, "h.Started.AddDate(0, 0, h.WindowDays+1)", "h.Started.AddDate(0, 0, h.WindowDays)", D)
 m("VER-5.6 started without window_days is accepted", P, "\tcase started && !window:\n", "\tcase false:\n", E)
 m("VER-5.6 window_days without started is accepted", P, "\tcase window && !started:\n", "\tcase false:\n", E)
-m("VER-5.6 a holdout without a rate reads no default", P, "\tif h.RateBP == 0 {\n\t\th.RateBP = DefaultHoldoutBP\n\t}\n", "", A)
-m("VER-5.6 On reads no default rate", S, "\tif h.RateBP == 0 {\n\t\treturn true, DefaultHoldoutBP\n\t}\n", "", A)
+m("VER-5.6 a holdout nobody asked for is on at 1000", S, "\tDefaultHoldoutBP     = 0\n", "\tDefaultHoldoutBP     = 1000\n", A)
+m("VER-5.6 On is on with no stated rate", S, "\tif h.RateBP == 0 {\n\t\treturn DefaultHoldoutBP > 0, DefaultHoldoutBP\n\t}\n", "", A)
+m("VER-5.6 off reads as no object", P, "\tif h.Off && h.RateBP == 0 {\n", "\tif false && h.Off && h.RateBP == 0 {\n", B)
 m("VER-5.6 holdout is left out of the digest", TREE,
   "\t\tfor i, j := range sortedKeys(n.keys) {\n\t\t\tif i > 0 {\n",
   "\t\tfor i, j := range sortedKeys(n.keys) {\n\t\t\tif n.keys[j] == \"holdout\" {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tif i > 0 {\n", G)

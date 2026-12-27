@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
@@ -42,12 +43,22 @@ func rowOf(t *testing.T, l *Ledger, id string) Lesson {
 	return l.file.Lessons[i]
 }
 
-// TestHD6_PackLessonDeliversWithPackKind (PF-HD6): an approved lesson of a team
-// pack is delivered under the kind pack, through active.json, at a prompt and
+// TestC3_ATeamPackIsNoLessonsFile (C3): the learner imports no team pack, so
+// one adds no lesson and is an error.
+func TestC3_ATeamPackIsNoLessonsFile(t *testing.T) {
+	l := open(t, t.TempDir(), t0)
+	pack := `{"schema":1,"repo":"github.com/x/y","expires_at":"2030-01-01T00:00:00Z","digest":"sha256:00","rows":[{"id":"a","clause":"Do it."}],"artifacts":[]}`
+	if added, skipped, err := l.Import(strings.NewReader(pack), t0, ""); err == nil || added != 0 || skipped != 0 || len(l.Lessons()) != 0 {
+		t.Errorf("a team pack: %d added, %d skipped, %v; want it refused", added, skipped, err)
+	}
+}
+
+// TestHD6_PackLessonDeliversWithPackKind (PF-HD6): an approved lesson that a
+// pack brought is delivered under the kind pack, through active.json, at a prompt and
 // at a trigger; one of a lessons file is local, whatever source it names.
 func TestHD6_PackLessonDeliversWithPackKind(t *testing.T) {
 	for name, c := range map[string]struct{ file, want string }{
-		"a team pack":    {packFile(in(day), packRow("log-handlers", "Logger", "Use the logger in handlers.", "approved")), SourcePack},
+		"a pack's row":   {`{"lessons":[{"id":"log-handlers","text":"Use the logger in handlers.","source":"pack"}]}`, SourcePack},
 		"a lessons file": {`{"lessons":[{"id":"npm-ci","text":"npm ci before npm test","source":"elsewhere"}]}`, SourceLocal},
 	} {
 		root := t.TempDir()
