@@ -2,34 +2,42 @@ package recap
 
 import (
 	"fmt"
-	"path/filepath"
 	"testing"
+	"time"
 )
 
-// TestRubricTEST8_TrackedSessionsAtNAndNPlusOne: recap.json remembers at most
-// maxTrackedSessions sessions in each of its maps: 64 are all kept, and at
-// 65 the map is cut back to 64.
-func TestRubricTEST8_TrackedSessionsAtNAndNPlusOne(t *testing.T) {
-	if maxTrackedSessions != 64 {
-		t.Fatalf("maxTrackedSessions = %d, want 64", maxTrackedSessions)
+// TestRubricTEST8_TheStateFileAtItsCapAndOneByteOver: recap.json of exactly
+// maxStateBytes reads, for a write and for status, and one byte more is an
+// error to both.
+func TestRubricTEST8_TheStateFileAtItsCapAndOneByteOver(t *testing.T) {
+	root := t.TempDir()
+	for _, over := range []int{0, 1} {
+		stateOfSize(t, statePath(root), maxStateBytes+over)
+		if _, err := readState(statePath(root)); (err != nil) != (over > 0) {
+			t.Errorf("readState %d over the cap: %v", over, err)
+		}
+		if _, _, _, err := Status(root); (err != nil) != (over > 0) {
+			t.Errorf("Status %d over the cap: %v", over, err)
+		}
 	}
-	for _, n := range []int{maxTrackedSessions, maxTrackedSessions + 1} {
-		s := state{Spoken: map[string]string{}, Checked: map[string]string{}}
-		for i := 0; i < n; i++ {
-			id := fmt.Sprintf("sess-%03d", i)
-			s.Spoken[id], s.Checked[id] = "turn", "turn"
+}
+
+// TestRubricTEST8_SessionsPastTheOldCapAreAllKept: recap.json kept 64
+// sessions. 64 and 65 claims are now each all kept, one to a run, since no
+// file holds more than one session.
+func TestRubricTEST8_SessionsPastTheOldCapAreAllKept(t *testing.T) {
+	for _, n := range []int{64, 65} {
+		root := t.TempDir()
+		markInstalled(t, root)
+		for i := range n {
+			if _, err := Claim(root, fmt.Sprintf("sess-%03d", i), "turn", time.Now(), true); err != nil {
+				t.Fatal(err)
+			}
 		}
-		path := filepath.Join(t.TempDir(), StateFileName)
-		if err := writeState(path, s, ""); err != nil {
-			t.Fatal(err)
-		}
-		got, err := readState(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := min(n, maxTrackedSessions)
-		if len(got.Spoken) != want || len(got.Checked) != want {
-			t.Errorf("%d sessions written: %d spoken and %d checked kept, want %d", n, len(got.Spoken), len(got.Checked), want)
+		for i := range n {
+			if s := turnOf(t, root, fmt.Sprintf("sess-%03d", i)); s.Spoken != "turn" || s.Checked != "turn" {
+				t.Errorf("%d sessions: sess-%03d holds %+v, want its claim", n, i, s)
+			}
 		}
 	}
 }

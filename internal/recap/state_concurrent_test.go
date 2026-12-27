@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,11 +23,7 @@ func TestRubricCONC2_ConcurrentWritersNeverCorruptTheState(t *testing.T) {
 	markInstalled(t, root)
 	path := statePath(root)
 
-	big, small := newState(), newState()
-	for i := 0; i < maxTrackedSessions; i++ {
-		big.Spoken[fmt.Sprintf("session-%03d-%s", i, strings.Repeat("x", 40))] = "prompt"
-	}
-	small.Spoken["s"] = "p"
+	big, small := state{LastEvaluatedAtUnixMS: 1 << 62}, state{LastEvaluatedAtUnixMS: 1, Healthy: true}
 
 	const rounds = 300
 	var wg sync.WaitGroup
@@ -108,7 +103,7 @@ func TestRubricCONC2_AKilledWritesTempFileIsClearedByTheNext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := writeState(path, newState(), ""); err != nil {
+	if err := writeState(path, state{}, ""); err != nil {
 		t.Fatal(err)
 	}
 

@@ -86,7 +86,7 @@ m("STOPCONT-1 the payload's permission mode is dropped", "cmd/rashomon/intake.go
   "\t\t\t\tfm.PermissionMode = string(v)\n", "\t\t\t\tfm.PermissionMode = \"\"\n", "TestPF1j_ReaderCutsThePromptAt16KiB")
 
 # The mark.
-m("STOPCONT-1 the Stop that ends a continued turn is held as a replay", R, " && s.Continued[sessionID] != promptID {", " {",
+m("STOPCONT-1 the Stop that ends a continued turn is held as a replay", R, " && t.Continued != promptID {", " {",
   "TestStopContinue_TheSecondStopOfAContinuedTurnMaySpeak")
-m("STOPCONT-1 the mark outlives the Stop that used it", R, "\t\tdelete(s.Continued, sessionID)\n", "\t\t_ = 0\n",
+m("STOPCONT-1 the mark outlives the Stop that used it", R, "\t\tt.Continued = \"\"\n", "\t\t_ = 0\n",
   "TestStopContinue_TheSecondStopOfAContinuedTurnMaySpeak")

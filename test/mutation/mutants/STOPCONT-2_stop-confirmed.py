@@ -1,6 +1,6 @@
 # STOPCONT-2 (S17): the Stop that ends a turn a Stop continued says which
 # check has passed since, and says it on no other turn. The seq the first Stop
-# stood at is recap.json's, the line internal/recap's, and the reading
+# stood at is the session's fold.json's, the line internal/recap's, and the reading
 # cmd/rashomon's; each row drops one condition.
 L = "internal/recap/confirmed.go"
 E = "internal/recap/endline.go"
@@ -23,8 +23,8 @@ m("STOPCONT-2 a long name passes the margin", L, "if columns(s) > lineColumns {"
 m("STOPCONT-2 the end line drops the confirmation", E, " + p.StateOwed + p.Confirmed)", " + p.StateOwed)", LINE)
 
 # The seq.
-m("STOPCONT-2 another prompt's mark answers", L, "err != nil || s.Continued[sessionID] != promptID", "err != nil", SEQ)
-m("STOPCONT-2 the seq outlives its mark", R, "\t\tdelete(s.ContinuedAt, sessionID)\n", "",
+m("STOPCONT-2 another prompt's mark answers", L, "err != nil || t.Continued != promptID", "err != nil", SEQ)
+m("STOPCONT-2 the seq outlives its mark", R, "\t\tt.ContinuedAt = 0\n", "",
   "TestStopContinue_TheSecondStopOfAContinuedTurnMaySpeak")
 m("STOPCONT-2 the continue keeps no seq", R, "DoneMarks{Continued: true, At: at}", "DoneMarks{Continued: true}", SEQ)
 

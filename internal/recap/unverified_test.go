@@ -3,8 +3,12 @@ package recap
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/altrace-ai/rashomon/v2/internal/fold"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestDONE1g_TakeUnverifiedIsOncePerFlaggedStop: a Stop that raised the done flag
@@ -61,40 +65,51 @@ func TestDONE1h_TakeUnverifiedWithoutAStoreOrAFileAnswersFalseAndWritesNothing(t
 	}
 	markInstalled(t, root)
 	if TakeUnverified(root, "s1") {
-		t.Error("no recap.json: taken")
+		t.Error("no fold.json: taken")
 	}
-	if _, err := os.Stat(statePath(root)); err == nil {
-		t.Error("a take with nothing flagged wrote recap.json")
+	path := store.FoldPathAt(root, "s1")
+	if _, err := os.Stat(filepath.Dir(path)); err == nil {
+		t.Error("a take with nothing flagged made the session a run")
 	}
-	if err := os.WriteFile(statePath(root), []byte("{not json"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if TakeUnverified(root, "s1") {
-		t.Error("an unreadable recap.json: taken")
+		t.Error("an unreadable fold.json: taken")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "{not json" {
+		t.Errorf("the take wrote over a file it could not read: %q, %v", b, err)
 	}
 }
 
-// TestDONE1i_UnverifiedIsCappedWithTheOtherMaps: the flagged and taken maps hold
-// at most the tracked sessions, as the other maps do.
-func TestDONE1i_UnverifiedIsCappedWithTheOtherMaps(t *testing.T) {
+// TestDONE1i_EverySessionsFlagIsItsOwn: a flagged Stop, the take of it and its
+// evidence stay with their session however many flag after it: no later one
+// drops the first's, so its note is given once and not again.
+func TestDONE1i_EverySessionsFlagIsItsOwn(t *testing.T) {
 	root := t.TempDir()
 	markInstalled(t, root)
-	for i := 0; i < maxTrackedSessions+10; i++ {
-		if _, err := ClaimTurn(root, fmt.Sprintf("s%03d", i), "p", time.Now(), true, "", Owed{}, true); err != nil {
+	const sessions = 80
+	id := func(i int) string { return fmt.Sprintf("s%03d", i) }
+	for i := range sessions {
+		if _, err := ClaimTurn(root, id(i), "p", time.Now(), true, "", Owed{}, true); err != nil {
 			t.Fatal(err)
 		}
-		TakeUnverified(root, fmt.Sprintf("s%03d", i))
 	}
-	s, err := readState(statePath(root))
-	if err != nil {
-		t.Fatal(err)
+	for i := range sessions {
+		if !TakeUnverified(root, id(i)) {
+			t.Fatalf("%s's flagged Stop was dropped", id(i))
+		}
 	}
-	if len(s.DoneEvidence) == 0 {
-		t.Fatal("premise: no done evidence kept")
-	}
-	if len(s.Unverified) > maxTrackedSessions || len(s.Noted) > maxTrackedSessions || len(s.DoneEvidence) > maxTrackedSessions {
-		t.Errorf("unverified %d, noted %d, done evidence %d sessions, want at most %d",
-			len(s.Unverified), len(s.Noted), len(s.DoneEvidence), maxTrackedSessions)
+	for i := range sessions {
+		if s := turnOf(t, root, id(i)); s.Unverified != "p" || s.Noted != "p" || s.DoneEvidence.Flagged != "p" {
+			t.Errorf("%s holds %+v, want its flag, its take and its evidence", id(i), s)
+		}
+		if TakeUnverified(root, id(i)) {
+			t.Errorf("%s's flagged Stop was taken twice", id(i))
+		}
 	}
 }
 
@@ -102,13 +117,13 @@ func TestDONE1i_UnverifiedIsCappedWithTheOtherMaps(t *testing.T) {
 // take's own condition, from the prompt's one read, so a prompt with no flag
 // to take pays no second read (#279): false before any flag, for another
 // session, once taken and for a replayed Stop; true for each flagged turn
-// until it is taken. A file written before the flag existed (no unverified or
-// noted key) reads as none flagged, and a Stop and a take still write into it.
+// until it is taken. A fold.json with no turn section reads as none flagged,
+// and a Stop and a take still write into it.
 func TestDONE1j_TurnSeesTheFlagTheTakeWouldTake(t *testing.T) {
 	root := t.TempDir()
 	markInstalled(t, root)
 	now := time.Now()
-	if err := os.WriteFile(statePath(root), []byte(`{"spoken":{},"checked":{"s1":"p0"},"shown":{}}`), 0o600); err != nil {
+	if err := store.WriteFoldAt(root, "s1", &fold.File{}); err != nil {
 		t.Fatal(err)
 	}
 	flagged := func(session string) bool {
@@ -123,7 +138,7 @@ func TestDONE1j_TurnSeesTheFlagTheTakeWouldTake(t *testing.T) {
 		}
 	}
 	if flagged("s1") {
-		t.Error("a file from before the flag: flagged")
+		t.Error("a file with no turn section: flagged")
 	}
 	claim("s1", "p1", true)
 	if flagged("s2") {

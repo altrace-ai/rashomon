@@ -14,11 +14,11 @@ func ContinuedAt(root, sessionID, promptID string) int64 {
 	if sessionID == "" || promptID == "" || !storeExists(root) {
 		return 0
 	}
-	s, err := readState(statePath(root))
-	if err != nil || s.Continued[sessionID] != promptID {
+	_, t, err := readTurnState(root, sessionID)
+	if err != nil || t.Continued != promptID {
 		return 0
 	}
-	return s.ContinuedAt[sessionID]
+	return t.ContinuedAt
 }
 
 // confirmedLine is the line that a turn continued once has since had its

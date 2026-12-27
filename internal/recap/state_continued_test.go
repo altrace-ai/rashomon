@@ -1,6 +1,7 @@
 package recap
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -56,8 +57,8 @@ func TestStopContinue_TheSecondStopOfAContinuedTurnMaySpeak(t *testing.T) {
 					t.Errorf("Stop %d after: speak = %v, want %v", i+1, got[i], c.want[i])
 				}
 			}
-			if s, err := readState(statePath(root)); err != nil || len(s.Continued) != 0 || len(s.ContinuedAt) != 0 {
-				t.Errorf("continued = %v at %v (err %v); want the mark used", s.Continued, s.ContinuedAt, err)
+			if s := turnOf(t, root, "s1"); s.Continued != "" || s.ContinuedAt != 0 {
+				t.Errorf("continued = %q at %d; want the mark used", s.Continued, s.ContinuedAt)
 			}
 		})
 	}
@@ -85,8 +86,8 @@ func TestStopContinue_WithNoStoreNothingIsWritten(t *testing.T) {
 	if err := ClaimContinue(root, "s1", "p1", time.Now(), 7, Owed{}, true); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := readState(statePath(root)); err != nil || s.LastEvaluatedAtUnixMS != 0 {
-		t.Errorf("state %+v (err %v) with no store", s, err)
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("the root holds %v (err %v) with no store", entries, err)
 	}
 }
 

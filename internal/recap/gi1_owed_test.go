@@ -7,15 +7,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestGI1s_TheTurnEndKeepsWhatItOwesTheNextPrompt: what a turn end owes its
-// session's next prompt (card GATE-INFER1, W5) is kept per session in
-// recap.json, read with the catch-up's own read (Turn), and replaced or
+// session's next prompt (card GATE-INFER1, W5) is kept in the session's
+// fold.json, read with the catch-up's own read (Turn), and replaced or
 // cleared by the session's next turn end, whatever the prompt; another
-// session's stays, and the cap keeps the session just claimed. Controls: no
-// session id reads none, and the checked prompt is not pending. Break: drop
-// the map from the write, key it by prompt, or leave it out of the cap.
+// session's stays, however many claim after it. Controls: no session id reads
+// none, and the checked prompt is not pending. Break: drop what is owed from
+// the claim, or keep the last one's.
 func TestGI1s_TheTurnEndKeepsWhatItOwesTheNextPrompt(t *testing.T) {
 	root := t.TempDir()
 	markInstalled(t, root)
@@ -49,27 +51,22 @@ func TestGI1s_TheTurnEndKeepsWhatItOwesTheNextPrompt(t *testing.T) {
 		t.Errorf("no session id: %v, %+v, want nothing", pending, got)
 	}
 
-	for i := range maxTrackedSessions + 6 {
-		if _, err := ClaimShown(root, fmt.Sprintf("x%02d", i), "p1", now, true, "", mk); err != nil {
+	pk := Owed{Seq: 9, Packages: []string{"internal/a", "internal/b"}}
+	for i := range 70 {
+		if _, err := ClaimShown(root, fmt.Sprintf("x%02d", i), "p1", now, true, "", pk); err != nil {
 			t.Fatal(err)
 		}
 	}
-	last := fmt.Sprintf("x%02d", maxTrackedSessions+5)
-	if _, got, _ := Turn(root, last, "p2"); !reflect.DeepEqual(got, mk) {
-		t.Errorf("the session just claimed: %+v, want %+v kept by the cap", got, mk)
+	for _, id := range []string{"x00", "x69"} {
+		if _, got, _ := Turn(root, id, "p2"); !reflect.DeepEqual(got, pk) {
+			t.Errorf("%s, of 70 sessions claimed: %+v, want %+v kept", id, got, pk)
+		}
 	}
-	s, err := readState(statePath(root))
+	b, err := os.ReadFile(store.FoldPathAt(root, "s2"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Owed) > maxTrackedSessions {
-		t.Errorf("%d owed sessions, want at most %d", len(s.Owed), maxTrackedSessions)
-	}
-	b, err := os.ReadFile(statePath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), `"owed":{`) {
-		t.Errorf("recap.json %s holds no owed map", b)
+	if !strings.Contains(string(b), `"owed":{"seq":3,"stale":true,"gate":"make test","from":"Makefile"}`) {
+		t.Errorf("s2's fold.json %s does not hold what it is owed", b)
 	}
 }

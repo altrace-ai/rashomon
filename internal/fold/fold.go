@@ -36,8 +36,10 @@ const (
 // without bound would be the O(session) read it exists to replace.
 const MaxBytes = 256 << 10
 
-// Version is the fold's own schema version, carried as "v".
-const Version = 1
+// Version is the fold's own schema version, carried as "v". 2 added the steer
+// cursor, the frontier and recap's turn section; a file of another version is
+// refused whole (store.ReadFoldAt, Validate).
+const Version = 2
 
 // File is runs/<dir>/fold.json, 0600. The JSON keys are the lower-case field
 // names, as the spec states them.
@@ -65,6 +67,8 @@ type File struct {
 	// records.ndjson; Seq is unused (a gap carries no seq of its own) and
 	// stays zero.
 	Gaps Cursor `json:"gaps"`
+	// Steer is how far the run's steer record has been folded.
+	Steer Cursor `json:"steer"`
 	// Prompts are the last 64 prompt marks, oldest first.
 	Prompts []Mark `json:"prompts"`
 	// Digest is what the digest command needs without a full read.
@@ -73,6 +77,58 @@ type File struct {
 	// Raw, because its shape is VERIFY's contract and this package reads none
 	// of it.
 	Verify json.RawMessage `json:"verify"`
+	// Frontier is the session graph's section, raw for the same reason.
+	Frontier json.RawMessage `json:"frontier,omitempty"`
+	// Turn is recap's bookkeeping for the session. It stands whether or not
+	// the cursors above are still valid, since nothing in it is an offset
+	// into a record file.
+	Turn *TurnState `json:"turn,omitempty"`
+}
+
+// TurnOwed is what a turn end leaves the session's next prompt (recap.Owed):
+// a record seq, a runner's name, a file name and package directories.
+type TurnOwed struct {
+	Seq      int64    `json:"seq"`
+	Stale    bool     `json:"stale,omitempty"`
+	Gate     string   `json:"gate"`
+	From     string   `json:"from"`
+	Packages []string `json:"packages,omitempty"`
+}
+
+// TurnDone is the session's done-flag digests: the last flagged Stop's, the
+// one the person's line last printed, and the one whose note last reached the
+// agent. "" for none.
+type TurnDone struct {
+	Flagged   string `json:"flagged,omitempty"`
+	Shown     string `json:"shown,omitempty"`
+	Delivered string `json:"delivered,omitempty"`
+}
+
+// TurnState is one session's recap state, ids and digests with no content.
+type TurnState struct {
+	// Spoken is the last prompt id a line was printed for, never merely
+	// evaluated: a turn that found nothing is still free to speak once if
+	// its Stop fires again with a finding (H-91).
+	Spoken string `json:"spoken,omitempty"`
+	// Checked is the last prompt id a recap ran for, printed or not: what
+	// tells the next prompt a turn Stop evaluated from one it never reached.
+	Checked string `json:"checked,omitempty"`
+	// Shown is the fingerprint of the impact counts last printed (REPORT1a).
+	Shown string `json:"shown,omitempty"`
+	// Unverified is the prompt id of the last Stop whose done flag fired, and
+	// Noted the one of those the prompt path has taken.
+	Unverified string `json:"unverified,omitempty"`
+	Noted      string `json:"noted,omitempty"`
+	// Owed is what the last turn end owes the next prompt.
+	Owed TurnOwed `json:"owed,omitempty"`
+	// DoneEvidence makes the done note and flag once per evidence.
+	DoneEvidence TurnDone `json:"done_evidence,omitempty"`
+	// Continued is the prompt id of a turn a Stop continued, and ContinuedAt
+	// the record seq that Stop stood at.
+	Continued   string `json:"continued,omitempty"`
+	ContinuedAt int64  `json:"continued_at,omitempty"`
+	// QueuedOffset is how far the transcript was read for a queued prompt.
+	QueuedOffset int64 `json:"queued_offset,omitempty"`
 }
 
 // Cursor is a position in one record file: the byte offset folded to, the
