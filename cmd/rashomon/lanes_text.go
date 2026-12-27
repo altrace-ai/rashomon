@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,6 +123,7 @@ func lanesText(doc lanesDoc, recorded bool, now time.Time) string {
 		b.lane(l, now)
 	}
 	b.overlaps(doc, now)
+	b.dependents(doc)
 	return b.String()
 }
 
@@ -198,6 +200,75 @@ func (b *lanesBuilder) overlaps(doc lanesDoc, now time.Time) {
 	for _, why := range doc.OverlapsNotKnown {
 		b.wrapped("  not known: ", why)
 	}
+}
+
+// dependents is the depth-1 uses between the sessions' files. With fewer than
+// two sessions that wrote a file no index was asked, so nothing is said of it.
+func (b *lanesBuilder) dependents(doc lanesDoc) {
+	wrote := 0
+	for _, l := range doc.Lanes {
+		if len(l.Files) > 0 {
+			wrote++
+		}
+	}
+	if len(doc.Lanes) < 2 || wrote < 2 && doc.DependentsComplete {
+		return
+	}
+	n := len(doc.Dependents)
+	switch {
+	case n == 0 && !doc.DependentsComplete:
+		b.WriteString("\ndependents (depth 1): not known\n")
+	case n == 0:
+		b.WriteString("\ndependents (depth 1): none as far as the index reads\n")
+	case !doc.DependentsComplete:
+		fmt.Fprintf(b, "\ndependents (depth 1): %d, and there may be more\n", n)
+	default:
+		fmt.Fprintf(b, "\ndependents (depth 1): %d\n", n)
+	}
+	for _, d := range doc.Dependents[:min(n, lanesRows)] {
+		b.named("  ", d.UsedBy, " ("+shortSession(d.UsedBySession)+")")
+		b.named("    uses what ", d.Path, " ("+shortSession(d.Session)+") declares")
+	}
+	if more := n - lanesRows; more > 0 {
+		fmt.Fprintf(b, "  and %d more (--json lists all)\n", more)
+	}
+	// What the overlaps above already say is not said again.
+	for _, why := range doc.DependentsNotKnown {
+		if !slices.Contains(doc.OverlapsNotKnown, why) {
+			b.wrapped("  not known: ", why)
+		}
+	}
+}
+
+// checkText is `lanes check`'s answer and its status, 0 for disjoint.
+func checkText(same []string, uses []lanes.Dependency, unread []string) (string, verbStatus) {
+	var b lanesBuilder
+	status := statusCollide
+	switch {
+	case len(same) > 0:
+		b.WriteString("same file\n")
+	case len(uses) > 0:
+		b.WriteString("dependent (depth 1)\n")
+	case len(unread) > 0:
+		status = statusNotKnown
+		b.WriteString("not known\n")
+	default:
+		return "disjoint (as far as the index reads)\n", 0
+	}
+	for _, p := range same[:min(len(same), lanesRows)] {
+		b.named("  ", p, "")
+	}
+	for _, d := range uses[:min(len(uses), lanesRows)] {
+		b.named("  ", d.UsedBy, "")
+		b.named("    uses what ", d.Declares, " declares")
+	}
+	if more := max(len(same)-lanesRows, 0) + max(len(uses)-lanesRows, 0); more > 0 {
+		fmt.Fprintf(&b, "  and %d more\n", more)
+	}
+	for _, why := range unread {
+		b.wrapped("  dependents not known: ", why)
+	}
+	return b.String(), status
 }
 
 // printLanesJSON is printJSON with every rune a terminal may act on written
