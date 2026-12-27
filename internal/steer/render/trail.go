@@ -37,11 +37,13 @@ type NearCopyRecordBinding struct {
 }
 
 // FailedAgainBinding is a script's third or later failure with no pass
-// between: the calls it failed at, and, where one holds, the shortened copy.
+// between: the calls it failed at, and, where each holds, the edit made
+// twice between them and the shortened copy.
 type FailedAgainBinding struct {
 	Script slot.Path      `slot:"script"`
 	Times  slot.Count     `slot:"times"`
 	Calls  slot.Calls     `slot:"calls"`
+	Again  slot.SameEdit  `slot:"again"`
 	Near   slot.Shortened `slot:"near"`
 }
 
@@ -50,6 +52,7 @@ type FailedAgainProgramBinding struct {
 	Program slot.Program   `slot:"program"`
 	Times   slot.Count     `slot:"times"`
 	Calls   slot.Calls     `slot:"calls"`
+	Again   slot.SameEdit  `slot:"again"`
 	Near    slot.Shortened `slot:"near"`
 }
 
@@ -57,6 +60,7 @@ type FailedAgainProgramBinding struct {
 type FailedAgainUnnamedBinding struct {
 	Times slot.Count     `slot:"times"`
 	Calls slot.Calls     `slot:"calls"`
+	Again slot.SameEdit  `slot:"again"`
 	Near  slot.Shortened `slot:"near"`
 }
 
@@ -102,7 +106,7 @@ type CIPullBinding struct {
 const (
 	nearCopyOf  = " the first {kept} characters of a {whole}-character line printed at call {seq}"
 	failedAgain = " has failed {times} times with no passing run between them, at calls {calls}; " +
-		"files were edited before each re-run.{near}"
+		"a file was written before each re-run.{again}{near}"
 	ciLoop  = "rashomon record: {check} read as failing at call {first}, and again at call {again} after {push}; no read between them shows it passing."
 	ciAgain = "rashomon record: {check} has read as failing {times} times, at calls {calls}, with a push before each new run " +
 		"and no passing read between them."

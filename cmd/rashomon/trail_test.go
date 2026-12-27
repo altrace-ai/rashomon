@@ -232,7 +232,7 @@ func TestFailFix_TheLocalIncident(t *testing.T) {
 			s.bash("git commit -qam shorten", 0, "")
 			_, third := s.bash(prCheck, 1, ffOut)
 			says(t, "the third failure", third, "'scripts/check_api_compat.py' has failed 3 times with no passing run between them, at calls ",
-				" and ", "; files were edited before each re-run.", " since is the first 38 characters")
+				" and ", "; a file was written before each re-run.", " since is the first 38 characters")
 			line := s.stop()
 			says(t, "the turn's line", line, "rashomon: still failing: 'scripts/check_api_compat.py' (call ", ", exit 1).")
 			keptNone(t, s.root, "legacy_discount_tier", "application/json", "breaking change is not")
@@ -537,7 +537,7 @@ func TestFailFix_LaterRounds(t *testing.T) {
 		s := newTrailSession(t, store.RecordScopeV5)
 		s.agent = agent
 		var told []string
-		for i := range 5 {
+		for i := range 9 {
 			s.add(prApproved, fmt.Sprintf("entry %d", i))
 			_, n := s.bash(prCheck, 1, ffOut)
 			told = append(told, n)
@@ -546,9 +546,48 @@ func TestFailFix_LaterRounds(t *testing.T) {
 			nothingOf(t, "a subagent", strings.Join(told, " "), "has failed", " since is ")
 			continue
 		}
-		says(t, "the third", told[2], "has failed 3 times")
-		nothingOf(t, "the fourth", told[3], "has failed")
-		says(t, "the fifth", told[4], "has failed 5 times with no passing run between them, at calls ")
+		// Each edit was a new one and no line was copied short: the count
+		// alone is told at the ninth failure and at none before it.
+		nothingOf(t, "the third to the eighth", strings.Join(told[:8], " "), "has failed")
+		says(t, "the ninth", told[8], "has failed 9 times with no passing run between them, at calls ", "; a file was written before each re-run.")
+		nothingOf(t, "the ninth", told[8], " repeats the edit", " since is ")
+	}
+}
+
+// TestFailFix_AnEditMadeTwice: the fifth failure is told where an edit made
+// between the runs is an earlier one of them again, with the two calls, and
+// not where each edit of the same file wrote new text. The third is told in
+// neither.
+func TestFailFix_AnEditMadeTwice(t *testing.T) {
+	for _, twice := range []bool{true, false} {
+		s := newTrailSession(t, store.RecordScopeV5)
+		var told []string
+		for i := range 5 {
+			switch {
+			case !twice:
+				s.add(prApproved, fmt.Sprintf("entry %d", i))
+			case i%2 == 0:
+				s.edit("tools.py", "x = 1", "x = 2")
+			default:
+				s.edit("tools.py", "x = 2", "x = 1")
+			}
+			_, n := s.bash(prCheck, 1, ffOut)
+			told = append(told, n)
+		}
+		nothingOf(t, "the third", told[2], "has failed")
+		if !twice {
+			nothingOf(t, "five new edits", told[4], "has failed", " repeats the edit")
+			continue
+		}
+		// The newest edit is the third one again; the first came before the
+		// first failure and is none of the edits between the runs.
+		var at [5]int
+		var edit, of int
+		_, text, _ := strings.Cut(told[4], " has failed 5 times with no passing run between them, at calls ")
+		if n, _ := fmt.Sscanf(text, "%d, %d, %d, %d and %d; a file was written before each re-run. The edit at call %d repeats the edit at call %d.",
+			&at[0], &at[1], &at[2], &at[3], &at[4], &edit, &of); n != 7 || of < at[1] || of > at[2] || edit < at[3] || edit > at[4] {
+			t.Errorf("the fifth failure was told %q", told[4])
+		}
 	}
 }
 
@@ -589,7 +628,13 @@ func TestFailFix_WhatRestartsTheCount(t *testing.T) {
 		for i, step := range steps {
 			switch step {
 			case 'e':
-				s.add(prApproved, fmt.Sprintf("entry %d", i))
+				// The first edit copies a printed line short, which is what
+				// the third failure is told for.
+				line := fmt.Sprintf("entry %d", i)
+				if i == 1 {
+					line = ffShort
+				}
+				s.add(prApproved, line)
 			case 'p':
 				s.bash(prCheck, 0, "ok")
 			case 'P':

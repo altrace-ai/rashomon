@@ -8,8 +8,9 @@ import (
 )
 
 // The slots of the notes about a check that keeps failing: a CI check's name,
-// the calls it failed at, the push between two of its runs, and a line added
-// to a file that is a shortened copy of one it printed.
+// the calls it failed at, the push between two of its runs, an edit made
+// twice between its runs, and a line added to a file that is a shortened copy
+// of one it printed.
 
 // CheckName is a CI check as a note names it: by its name as `gh pr checks`
 // prints it, a matrix's commas with it, or, for the empty value, as a check
@@ -121,6 +122,33 @@ func (p PushAt) Text() string {
 }
 
 func (p PushAt) bind() (Value, error) { return checked(p, p.Validate()) }
+
+// SameEdit is the sentence that the edit at Call is the edit at Of again: the
+// same file and the same text, both landed. The zero value is no sentence,
+// and renders nothing.
+type SameEdit struct{ Call, Of Count }
+
+// Empty reports the zero value.
+func (e SameEdit) Empty() bool { return e == SameEdit{} }
+
+func (e SameEdit) Validate() error {
+	if e.Empty() {
+		return nil
+	}
+	if e.Of <= 0 || e.Of >= e.Call {
+		return errors.New("slot: an edit repeats an earlier call's")
+	}
+	return e.Call.Validate()
+}
+
+func (e SameEdit) Text() string {
+	if e.Empty() {
+		return ""
+	}
+	return " The edit at call " + e.Call.Text() + " repeats the edit at call " + e.Of.Text() + "."
+}
+
+func (e SameEdit) bind() (Value, error) { return checked(e, e.Validate()) }
 
 // Shortened is the sentence that a line the calls added to a file is part,
 // and not the whole, of a line a check printed: the file's path and the two

@@ -417,9 +417,21 @@ m("CHK-2 a code file's line is told beside the loop", T,
   "if !EntryFile(f.Name) || slot.Path(f.Name).Validate() != nil {", "if slot.Path(f.Name).Validate() != nil {", "TestFailFix_WhatTheLoopFollows")
 m("CHK-2 a line added before the first failure is told", T,
   "failed, since = append(failed, c), min(since, i)", "failed, since = append(failed, c), min(0, i)", "TestFailFix_WhatTheLoopFollows")
+m("CHK-2 an edit of the same file is the same edit", T,
+  "e.File == c.File && slices.Equal(e.Edits, c.Edits) {", "e.File == c.File {", "TestFailFix_AnEditMadeTwice")
+m("CHK-2 an edit before the first failure is one made between the runs", T,
+  "for j := i - 1; landed(c) && j > since; j-- {", "for j := i - 1; landed(c) && j >= 0; j-- {", "TestFailFix_AnEditMadeTwice")
 
 m("CHK-2 the third failure is only the loop again", F,
-  "if !repeated(len(chain)) {", "if true || !repeated(len(chain)) {", "TestFailFix_TheLocalIncident")
+  "if !told(len(chain), !near.Empty(), !again.Empty()) {", "if true {", "TestFailFix_TheLocalIncident")
+m("CHK-2 a third failure is told by its count", F,
+  "n == 5 && (near || again) || n == 3 && near", "n == 5 && (near || again) || n == 3", "TestFailFix_LaterRounds")
+m("CHK-2 a fifth failure is told by its count", F,
+  "n == 5 && (near || again) || n == 3 && near", "n == 5 || n == 3 && near", "TestFailFix_AnEditMadeTwice")
+m("CHK-2 an edit made twice does not tell the fifth failure", F,
+  "n == 5 && (near || again) || n == 3 && near", "n == 5 && near || n == 3 && near", "TestFailFix_AnEditMadeTwice")
+m("CHK-2 the ninth failure is not told by its count", F,
+  "return n == 9 || n == 5", "return n == 5", "TestFailFix_LaterRounds")
 m("CHK-2 a re-run with no edit counts", F,
   "edits == 0 {\n\t\t\tbreak", "edits < 0 {\n\t\t\tbreak", "TestFailFix_WhatRestartsTheCount")
 m("CHK-2 a pass does not restart the count", F,
@@ -482,5 +494,7 @@ m("CHK-2 a check's name of any length", SC,
   "{0,80}$", "{0,200}$", "TestFailFix_CheckName")
 m("CHK-2 a name the slot refuses is shown", SC,
   "if c := CheckName(name); c.Validate() == nil {", "if c := CheckName(name); true {", "TestFailFix_CallsAndShortened")
+m("CHK-2 an edit is said to repeat itself", SC,
+  "if e.Of <= 0 || e.Of >= e.Call {", "if e.Of <= 0 {", "TestFailFix_CallsAndShortened")
 m("CHK-2 a steer line holds a CI check's name", "internal/steer/slots.go",
   "\t\t\tif v.Shown() {", "\t\t\tif false {", "TestSlotsOf_EverySlotTypeHasARow")

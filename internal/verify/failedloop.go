@@ -149,14 +149,24 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTr
 	// arguments ends the count (Trail.PassedSince).
 	chain := failureChain(run, runs, first, last)
 	chain = chain[len(chain)-t.unpassed(idsOf(chain)):]
-	if !repeated(len(chain)) {
+	near, again := t.near(idsOf(chain), name), t.sameEdit(idsOf(chain))
+	if !told(len(chain), !near.Empty(), !again.Empty()) {
 		return loopFinding(runs[first], runs[last], paths, edits, pt, script, t.near(idsOf(chain[max(len(chain)-2, 0):]), name))
 	}
-	return againFinding(chain, pt, script, t.near(idsOf(chain), name))
+	return againFinding(chain, pt, script, near, again)
 }
 
-// repeated reports the failure counts a check is told again at.
+// repeated reports the counts a CI check's red runs are told again at.
 func repeated(n int) bool { return n == 3 || n == 5 || n == 9 }
+
+// told reports a count of failures a local check is told again at. The ninth
+// is told by its count. Before it a count says little of a check whose output
+// changes from run to run, so the third is told where a file holds a
+// shortened copy of a line the check printed (near), and the fifth there or
+// where an edit between the runs repeats an earlier one (again).
+func told(n int, near, again bool) bool {
+	return n == 9 || n == 5 && (near || again) || n == 3 && near
+}
 
 // failureChain is the failed runs of one check that end at runs[last], oldest
 // first: runs[first] and runs[last], which the loop already holds, and each
@@ -192,7 +202,7 @@ func idsOf(runs []checkRun) []string {
 
 // againFinding is the note for a chain of failures at a count it is told at.
 // Its kind passes the note window (steer.PassesWindow).
-func againFinding(chain []checkRun, pt Point, script string, near slot.Shortened) []steer.Finding {
+func againFinding(chain []checkRun, pt Point, script string, near slot.Shortened, again slot.SameEdit) []steer.Finding {
 	last := chain[len(chain)-1]
 	var program slot.Program
 	if p := last.d.Shape.Program; p != nil {
@@ -204,14 +214,14 @@ func againFinding(chain []checkRun, pt Point, script string, near slot.Shortened
 	for i, c := range chain {
 		calls[i], evidence[i] = int(c.d.Seq), c.d.Seq
 	}
-	record := []any{render.FailedAgainProgramBinding{Program: program, Times: times, Calls: calls},
-		render.FailedAgainUnnamedBinding{Times: times, Calls: calls}}
+	record := []any{render.FailedAgainProgramBinding{Program: program, Times: times, Calls: calls, Again: again},
+		render.FailedAgainUnnamedBinding{Times: times, Calls: calls, Again: again}}
 	var forms []any
 	if script != "" {
-		forms = append(forms, render.FailedAgainBinding{Script: slot.Path(script), Times: times, Calls: calls, Near: near})
+		forms = append(forms, render.FailedAgainBinding{Script: slot.Path(script), Times: times, Calls: calls, Again: again, Near: near})
 	}
-	forms = append(forms, render.FailedAgainProgramBinding{Program: program, Times: times, Calls: calls, Near: near},
-		render.FailedAgainUnnamedBinding{Times: times, Calls: calls, Near: near})
+	forms = append(forms, render.FailedAgainProgramBinding{Program: program, Times: times, Calls: calls, Again: again, Near: near},
+		render.FailedAgainUnnamedBinding{Times: times, Calls: calls, Again: again, Near: near})
 	f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFailedAgain,
 		Key: loopKey(last) + ":" + times.Text(), MaxLevel: steer.LevelNudge, StopForm: steer.StopFormNone,
 		Evidence: evidence, AfterSeq: pt.Seq,

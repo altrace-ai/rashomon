@@ -43,6 +43,7 @@ func TestFailFix_CallsAndShortened(t *testing.T) {
 		"a push at call 22":       PushAt{Call: 22},
 		"a push in the same call": PushAt{Call: 22, Same: true},
 		"":                        Shortened{},
+		" The edit at call 31 repeats the edit at call 24.":                                              SameEdit{Call: 31, Of: 24},
 		" A line added to 'api/a.txt' since is the first 4 characters of a 9-character line it printed.": NewShortened("api/a.txt", 4, 9, true, false),
 		" A line added to 'api/a.txt' since is 4 of the 9 characters of a line it printed.":              NewShortened("api/a.txt", 4, 9, false, false),
 		" A line written to 'api/a.txt' since is 4 of the 9 characters of a line it printed.":            NewShortened("api/a.txt", 4, 9, false, true),
@@ -53,7 +54,10 @@ func TestFailFix_CallsAndShortened(t *testing.T) {
 			t.Errorf("%#v renders %q (%v), want %q", v, v.Text(), err, want)
 		}
 	}
-	for _, v := range []Value{Calls{}, make(Calls, maxCalls+1), Calls{-1},
+	if got := (SameEdit{}).Text(); got != "" || (SameEdit{}).Validate() != nil {
+		t.Errorf("no repeated edit renders %q", got)
+	}
+	for _, v := range []Value{Calls{}, make(Calls, maxCalls+1), Calls{-1}, SameEdit{Call: 24, Of: 24}, SameEdit{Call: 24},
 		NewShortened("api/a.txt", 9, 9, true, false), NewShortened("api/a.txt", 0, 9, true, false), NewShortened("/abs", 4, 9, true, false)} {
 		if v.Validate() == nil {
 			t.Errorf("%#v passed", v)
