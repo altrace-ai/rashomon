@@ -14,11 +14,21 @@ import (
 
 // The caps (tech 4.2.5, NOTE-BUDGET): 3 notes in any window of
 // windowSeqs record seqs of one (session_id, prompt_id), subagents included,
-// and 5 user flags printed per prompt, the rest on the turn-end line.
+// and 5 user flags printed per prompt, the rest on the turn-end line. Two
+// kinds of note stand outside the window: the briefing, which no budget
+// counts, and a near-copy note, which fills none and has its own cap of
+// maxNearCopies a prompt.
 const (
 	maxNotes = 3
 	maxFlags = 5
 )
+
+// maxNearCopies is the near-copy notes one prompt gives.
+const maxNearCopies = 2
+
+// NearCopiesPerPrompt is the near-copy cap, for the reader NotesPerWindow is
+// for.
+const NearCopiesPerPrompt = maxNearCopies
 
 // NotesPerWindow is the note cap of one window, for a reader that checks a
 // steer log against the router that wrote it.
@@ -522,7 +532,8 @@ func pairOff(plans []plan, note, flag int) (int, int) {
 // (counts.spent): a note that would make it hold maxNotes, counting its
 // pattern's reserve (pattern.Reserve), is budget_window; one whose pattern
 // is already in the window must leave one more note free, or it is
-// budget_repeat. The window's reason wins where both bite. A flag delivers only in a call where no
+// budget_repeat. The window's reason wins where both bite. A near-copy note
+// past the prompt's maxNearCopies is budget_prompt. A flag delivers only in a call where no
 // note did, one per call under the prompt's cap, and every other flag is
 // a candidate for the turn-end line. It returns the indexes that print, -1
 // for none.
@@ -551,6 +562,8 @@ func charge(plans []plan, have counts) (note, flag int) {
 			p.state, p.by, p.decide = LineStateSuperseded, reason(SuppressedByBudgetBatch), false
 		case handoffBoundary(p.f):
 			p.state, p.decide, note = LineStateDelivered, false, i
+		case p.f.Kind == KindNearCopy && have.near >= maxNearCopies:
+			p.suppress(SuppressedByBudgetPrompt)
 		case n+reserve >= maxNotes:
 			p.suppress(SuppressedByBudgetWindow)
 		case repeat && n+reserve+1 >= maxNotes:

@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"github.com/altrace-ai/rashomon/internal/checktrail"
 	"github.com/altrace-ai/rashomon/internal/steer"
 	"github.com/altrace-ai/rashomon/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/internal/steer/render"
@@ -12,7 +13,8 @@ import (
 // failed again with no pass between. It needs no spec and no known runner: a
 // project's own script (`python3 scripts/check_api_compat.py`) is on no
 // runner list, and its second failure is the first moment the record can say
-// that the edit did not clear it.
+// that the edit did not clear it. A note says where a line added to a file since is
+// only a part of a line the check printed (LoopTrail).
 
 // failedLoopKey opens a loop's steer key, the check's digest after it, so a
 // check is told once per prompt.
@@ -98,12 +100,19 @@ func bashRuns(run *store.Run, at int64) []checkRun {
 	return out
 }
 
+// LoopTrail reads the transcript's tail for a loop that closed: its calls, the
+// call being judged among them, and the name in the project of a path a call
+// spells. It is asked only once the record shows the loop.
+type LoopTrail func() (calls []checktrail.Call, name func(path string) string)
+
 // FailedLoop is the loop the call whose tool_use_id is toolUseID closed, nil
 // for none: it failed, the last run of the same check before it failed too,
 // and files were edited between the two. script is the check's file in the
 // project, which the hook reads from the call's own input, "" where it names
-// none; the steer line never holds it.
-func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Finding {
+// none; the steer line never holds it. trail is nil for a subagent's call and
+// where a note could reach no one, and the loop's own note is then the only
+// one made.
+func FailedLoop(run *store.Run, pt Point, toolUseID, script string, trail LoopTrail) []steer.Finding {
 	if run == nil {
 		return nil
 	}
@@ -128,7 +137,12 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 	if edits == 0 {
 		return nil
 	}
-	return loopFinding(runs[first], runs[last], paths, edits, pt, script)
+	var near slot.Shortened
+	if trail != nil {
+		calls, name := trail()
+		near = NewTrail(run, calls).near([]string{runs[first].d.ToolUseID, runs[last].d.ToolUseID}, name)
+	}
+	return loopFinding(runs[first], runs[last], paths, edits, pt, script, near)
 }
 
 // editsBetween is the files the calls declared strictly between two seqs
@@ -169,7 +183,7 @@ func editsBetween(run *store.Run, lo, hi int64) (paths []slot.Path, edits int) {
 }
 
 // loopFinding is the note for a loop from first to last.
-func loopFinding(first, last checkRun, paths []slot.Path, edits int, pt Point, script string) []steer.Finding {
+func loopFinding(first, last checkRun, paths []slot.Path, edits int, pt Point, script string, near slot.Shortened) []steer.Finding {
 	var program slot.Program
 	if p := last.d.Shape.Program; p != nil {
 		program = slot.Program(*p)
@@ -178,12 +192,14 @@ func loopFinding(first, last checkRun, paths []slot.Path, edits int, pt Point, s
 	var forms []any
 	list := slot.NewPathList(paths, edits-len(paths))
 	if script != "" {
-		forms = append(forms, render.FailedLoopBinding{Script: slot.Path(script), First: from, Paths: list, Last: to},
-			render.FailedLoopCountBinding{Script: slot.Path(script), First: from, Edits: n, Last: to})
+		forms = append(forms, render.FailedLoopBinding{Script: slot.Path(script), First: from, Paths: list, Last: to, Near: near},
+			render.FailedLoopCountBinding{Script: slot.Path(script), First: from, Edits: n, Last: to, Near: near})
 	}
 	record := []any{render.FailedLoopProgramCountBinding{Program: program, First: from, Edits: n, Last: to},
 		render.FailedLoopUnnamedBinding{First: from, Edits: n, Last: to}}
-	forms = append(forms, render.FailedLoopProgramBinding{Program: program, First: from, Paths: list, Last: to})
+	forms = append(forms, render.FailedLoopProgramBinding{Program: program, First: from, Paths: list, Last: to, Near: near},
+		render.FailedLoopProgramCountBinding{Program: program, First: from, Edits: n, Last: to, Near: near},
+		render.FailedLoopUnnamedBinding{First: from, Edits: n, Last: to, Near: near})
 	key := last.runner()
 	if key == "" {
 		key = last.digest()

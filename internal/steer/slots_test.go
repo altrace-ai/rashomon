@@ -122,6 +122,9 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		// The caller note's names. Its record form binds the two counts
 		// alone (BlastCallersRecordBinding), so no steer line holds them.
 		"IdentList": slot.NewIdentList([]slot.Ident{"purge.run"}, 2),
+		// A file's path beside a printed line's lengths. A record form holds
+		// the empty sentence, which writes no key.
+		"Shortened": slot.NewShortened("api/approved.txt", 46, 103, true, false),
 	}
 	for _, name := range slotTypes(t) {
 		v, sampled := samples[name]
