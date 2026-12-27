@@ -85,17 +85,18 @@ const (
 )
 
 // The declared-fact classes about a check's printed lines and its later
-// failures. Each holds a '.', which no spec rule id does, so no rule's own
-// kind can be one of them.
+// failures. A spec rule's id could spell any of them, and no rule's id is a
+// finding's kind: a rule's note is KindFactRule, with the id in its key.
 const (
 	// KindNearCopy is a line an edit wrote that is a shortened copy of a
 	// line a failing check printed. It fills no window (budget.go): it never
-	// takes the place of a note given at a failure or a handoff.
+	// takes the place of a note given at a failure or a handoff, and a
+	// prompt gives maxNearCopies of them at most.
 	KindNearCopy Kind = "near.copy"
 	// KindCILoop is a CI check read as failing again after a push.
 	KindCILoop Kind = "ci.loop"
 	// KindFailedAgain is a check's third, fifth or ninth failure with no
-	// pass between, delivered whatever the window holds (repeatedFailure).
+	// pass between, delivered whatever the window holds (PassesWindow).
 	KindFailedAgain Kind = "failed.again"
 )
 

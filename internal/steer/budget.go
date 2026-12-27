@@ -60,7 +60,10 @@ type findingKey struct{ pattern, kind, key string }
 // budget runs as the steer arm's would.
 type counts struct {
 	notes, flags int
-	keys         map[findingKey]bool
+	// near is the near-copy notes among them, which fill no window
+	// (KindNearCopy).
+	near int
+	keys map[findingKey]bool
 	// window holds the prompt's notes with the largest after_seq, largest
 	// first, kept of them; the briefing is not among them (tech 4.2.5).
 	window [maxNotes]recent
@@ -294,8 +297,9 @@ func (s *budgetScan) line(b []byte) {
 		k := findingKey{s.text(b, s.out[bkPattern]), s.text(b, s.out[bkKind]), s.text(b, s.out[bkKey])}
 		if k.pattern != string(pattern.ContinuityBriefing) {
 			s.c.notes++
-			// A near-copy note fills no window (KindNearCopy).
-			if k.kind != string(KindNearCopy) {
+			if k.kind == string(KindNearCopy) {
+				s.c.near++
+			} else {
 				s.c.keep(seqOf(b, s.out[bkAfterSeq]), k.pattern)
 			}
 		}

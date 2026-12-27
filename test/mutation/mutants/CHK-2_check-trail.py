@@ -290,13 +290,15 @@ m("CHK-2 no CI note before a push or a pull request", "cmd/rashomon/pretool_pr.g
   "found = append(found, ciBoundary(st, p, run, b, pt)...)", "_ = ciBoundary", "TestFailFix_TheIncidentInCI")
 
 m("CHK-2 a third failure is starved by the window", "internal/steer/decide.go",
-  "return f.Pattern == pattern.DeclaredFact && f.Kind == KindFailedAgain", "return false && f.Pattern == pattern.DeclaredFact", "TestFailFix_TheLocalIncident")
+  " || p == pattern.DeclaredFact && kind == KindFailedAgain", "", "TestFailFix_TheLocalIncident")
 m("CHK-2 a near copy takes a failure's place", "internal/steer/budget.go",
-  "if k.kind != string(KindNearCopy) {", "if true || k.kind != string(KindNearCopy) {", "TestFailFix_TheLocalIncident")
-m("CHK-2 measure counts a near copy", "internal/measure/record.go",
-  " && l.Kind != string(steer.KindNearCopy)", "", "TestFailFix_MeasureReadsTheWindow")
-m("CHK-2 measure refuses a third failure", "internal/measure/record.go",
-  "if l.Kind == string(steer.KindFailedAgain) {", "if false && l.Kind == string(steer.KindFailedAgain) {", "TestFailFix_MeasureReadsTheWindow")
+  "\t\t\tif k.kind == string(KindNearCopy) {", "\t\t\tif false {", "TestFailFix_TheLocalIncident")
+m("CHK-2 measure counts a near copy in the window", "internal/measure/record.go",
+  "if l.Kind == string(steer.KindNearCopy) {", "if false {", "TestFailFix_MeasureReadsTheWindow")
+m("CHK-2 measure takes any number of near copies", "internal/measure/record.go",
+  "near[prompt] > steer.NearCopiesPerPrompt {", "false {", "TestFailFix_MeasureReadsTheWindow")
+m("CHK-2 measure refuses a note the window never withholds", "internal/measure/record.go",
+  "if steer.PassesWindow(pattern.ID(l.Pattern), steer.Kind(l.Kind)) {", "if false {", "TestFailFix_MeasureReadsTheWindow")
 
 m("CHK-2 a red gate is named twice", SF,
   "if c.Gate == \"\" || verified {", "if true || verified {", "TestFailFix_OpenLines")
