@@ -202,6 +202,42 @@ func TestBRRANK1_ABriefRanksByTheRepositorysWeights(t *testing.T) {
 	}
 }
 
+// TestRank12_ARefusedFitLeavesTheWeightsAsTheyWere: rows of one label are
+// refused with the reason, and neither the repository's weights nor a named
+// file is touched; with no weights yet, none are made.
+func TestRank12_ARefusedFitLeavesTheWeightsAsTheyWere(t *testing.T) {
+	noStore(t)
+	file := filepath.Join(t.TempDir(), "rows.ndjson")
+	writeFileAt(t, file, `{"id":"a","authority":"earned","evidence":0.9}`+"\n"+`{"id":"b","authority":"inferred"}`+"\n")
+	cwd := briefDir(t, filepath.Join(t.TempDir(), "repo"))
+	refused := func(args ...string) {
+		t.Helper()
+		code, out, errOut := learnRun(t, args...)
+		if code == 0 || strings.Contains(out, "fitted") || !strings.Contains(errOut, "every row is labelled 0") {
+			t.Errorf("%v: exit %d, out %q, stderr %q", args, code, out, errOut)
+		}
+	}
+	refused("brief-fit", file)
+	if _, err := os.Lstat(filepath.Join(cwd, ".rashomon")); err == nil {
+		t.Error("a refused fit made the .rashomon folder")
+	}
+	const old = `{"v":1,"w":[1,2,3,4,5]}`
+	rank := filepath.Join(cwd, filepath.FromSlash(learn.FileRank))
+	named := filepath.Join(t.TempDir(), "w.json")
+	if err := os.Mkdir(filepath.Dir(rank), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileAt(t, rank, old)
+	writeFileAt(t, named, old)
+	refused("brief-fit", file)
+	refused("brief-fit", file, "--weights", named)
+	for _, path := range []string{rank, named} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != old {
+			t.Errorf("%s holds %q after a refused fit: %v", path, b, err)
+		}
+	}
+}
+
 // TestRank12_WeightsFlagNamesTheFile:--weights OUT sends the fit's numbers
 // to the file the person names and leaves the repository as it was;
 // --weights IN ranks by that file, and one that is not there is an error.
