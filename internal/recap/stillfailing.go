@@ -96,7 +96,7 @@ func openName(c OpenCheck) string {
 	case c.Deleted > 0:
 		return name + did + " at call " + seq + " and was deleted at call " + strconv.FormatInt(c.Deleted, 10)
 	case c.Since:
-		return name + did + " before the last edit (call " + seq + ") and has not run since"
+		return name + did + " at call " + seq + ", before the last edit, and has not run since"
 	case c.Unsettled:
 		return name + did + " at call " + seq + " and has not run since"
 	}

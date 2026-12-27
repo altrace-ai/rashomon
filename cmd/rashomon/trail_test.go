@@ -643,7 +643,7 @@ func TestFailFix_AnEditMadeTwice(t *testing.T) {
 func TestFailFix_TheTurnsLine(t *testing.T) {
 	const script, name = "scripts/check_api_compat.py", `'scripts/check_api_compat\.py' exited 1 `
 	still := regexp.MustCompile(`still failing: 'scripts/check_api_compat\.py' \(call \d+, exit 1\)\.\n`)
-	since := regexp.MustCompile(name + `before the last edit \(call \d+\) and has not run since\.\n`)
+	since := regexp.MustCompile(name + `at call \d+, before the last edit, and has not run since\.\n`)
 	unsettled := regexp.MustCompile(name + `at call \d+ and has not run since\.\n`)
 	deleted := regexp.MustCompile(name + `at call \d+ and was deleted at call \d+\.\n`)
 	opens := regexp.MustCompile(`^\S+ rashomon: \d recorded failures?\.`)
@@ -795,8 +795,8 @@ func TestFailFix_NoLineOpensOnAPassOverAnOpenCheck(t *testing.T) {
 	s.add(prApproved, "an entry")
 	s.bash("python3 -m unittest", 0, "OK")
 	line := s.stop()
-	says(t, "the next turn", line, "rashomon: 'scripts/check_api_compat.py' exited 1 before the last edit (call ",
-		") and has not run since.\n            verified - python3 -m unittest passed after the last edit.")
+	says(t, "the next turn", line, "rashomon: 'scripts/check_api_compat.py' exited 1 at call ",
+		", before the last edit, and has not run since.\n            verified - python3 -m unittest passed after the last edit.")
 	if strings.Count(line, "rashomon: ") != 1 {
 		t.Errorf("the next turn's line leads twice: %q", line)
 	}
@@ -1052,7 +1052,7 @@ func TestFailFix_APassWithOtherArguments(t *testing.T) {
 		s.bash(c.line, c.exit, "other words")
 		note := s.add(prApproved, ffShort)
 		s.bash("python3 -m unittest", 0, "OK")
-		if line := s.stop(); (note != "") != c.open || strings.Contains(line, "'scripts/check_api_compat.py' exited 1 before the last edit") != c.open {
+		if line := s.stop(); (note != "") != c.open || strings.Contains(line, ", before the last edit, and has not run since.") != c.open {
 			t.Errorf("after %q, exit %d: the edit was told %q and the line is %q", c.line, c.exit, note, line)
 		}
 	}

@@ -52,10 +52,10 @@ func TestFailFix_OpenLines(t *testing.T) {
 // later call removed is said to have been deleted there.
 func TestFailFix_OpenLinesAfterAnEdit(t *testing.T) {
 	for want, c := range map[string]OpenCheck{
-		"'scripts/a.py' exited 1 before the last edit (call 3) and has not run since.":                     {Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1, Since: true},
-		"a 'bash' check exited 2 before the last edit (call 4) and has not run since.":                     {Program: "bash", Seq: 4, Exit: 2, Since: true},
-		"a check exited 1 before the last edit (call 6) and has not run since.":                            {Program: "bad\x1b[2Jname", Seq: 6, Exit: 1, Since: true},
-		"gate 'go test' failed before the last edit (call 5) and has not run since.":                       {Gate: "go test", Seq: 5, Since: true},
+		"'scripts/a.py' exited 1 at call 3, before the last edit, and has not run since.":                  {Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1, Since: true},
+		"a 'bash' check exited 2 at call 4, before the last edit, and has not run since.":                  {Program: "bash", Seq: 4, Exit: 2, Since: true},
+		"a check exited 1 at call 6, before the last edit, and has not run since.":                         {Program: "bad\x1b[2Jname", Seq: 6, Exit: 1, Since: true},
+		"gate 'go test' failed at call 5, before the last edit, and has not run since.":                    {Gate: "go test", Seq: 5, Since: true},
 		"CI check 'api-compat' read as failing before the last push (call 9) and has not been read since.": {CI: "api-compat", Seq: 9, Since: true},
 		"'scripts/a.py' exited 1 at call 3 and has not run since.":                                         {Script: "scripts/a.py", Program: "python3", Seq: 3, Exit: 1, Unsettled: true},
 		"gate 'go test' failed at call 5 and has not run since.":                                           {Gate: "go test", Seq: 5, Unsettled: true},

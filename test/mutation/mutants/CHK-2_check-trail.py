@@ -526,6 +526,8 @@ m("CHK-2 a removed script is named by no line", "cmd/rashomon/pretool_pr.go",
   "s.Digest == digest && (s.HookLaunch() || !slices.Contains(gone, file)) {", "s.Digest == digest && !slices.Contains(gone, file) {", "TestFailFix_TheTurnsLine")
 m("CHK-2 a file removed from any folder is tried as a check", "cmd/rashomon/pretool_pr.go",
   "if slices.Contains(dirs, path.Dir(file)) && len(out)", "if len(out)", "TestFailFix_ARemovedFileElsewhereIsNoCheck")
+m("CHK-2 a failed run's call number reads as the last edit's", SF,
+  "return name + did + \" at call \" + seq + \", before the last edit, and has not run since\"", "return name + did + \" before the last edit (call \" + seq + \") and has not run since\"", "TestFailFix_OpenLinesAfterAnEdit")
 m("CHK-2 a deleted check reads as edited", SF,
   "\tcase c.Deleted > 0:\n", "\tcase false:\n", "TestFailFix_OpenLinesAfterAnEdit")
 m("CHK-2 a file removed is a file written before a re-run", F,
