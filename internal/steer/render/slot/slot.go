@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
@@ -39,6 +40,32 @@ type Value interface {
 
 // ErrNilSlot is returned by Bind for a nil Value.
 var ErrNilSlot = errors.New("slot: nil value")
+
+// ErrSecretShaped is the error of a value refused by the secret deny list
+// or the entropy test (STR-13), delegated to internal/secretshape (C4).
+var ErrSecretShaped = errors.New("slot: secret-shaped value")
+
+const entropyMinRun = secretshape.EntropyMinRun
+
+func denied(slot, s string) error {
+	if secretshape.Denied(s) {
+		return fmt.Errorf("%w: %s matches the secret deny list", ErrSecretShaped, slot)
+	}
+	return nil
+}
+
+func screened(slot, s string) error {
+	if err := denied(slot, s); err != nil {
+		return err
+	}
+	if highEntropy(s) {
+		return fmt.Errorf("%w: %s fails the entropy test", ErrSecretShaped, slot)
+	}
+	return nil
+}
+
+func highEntropy(s string) bool          { return secretshape.HighEntropy(s) }
+func symbolHighEntropy(name string) bool { return secretshape.SymbolHighEntropy(name) }
 
 // Bind checks v and returns it as a rendered message holds it: v itself for
 // every type but PathList, whose secret-shaped paths are left out rather
@@ -225,7 +252,7 @@ func (l LessonID) bind() (Value, error) { return checked(l, l.Validate()) }
 // quote, which is what exempts it from the whole-string banned-word rule.
 type Approved string
 
-var approvedRE = &lazyRegexp{pattern: `^[A-Za-z0-9 ,.;:()_/+='-]{1,160}$`}
+var approvedRE = &lazyRegexp{pattern: `^[A-Za-z0-9 ,.;:!()_/+='-]{1,160}$`}
 
 // urlSchemeRE finds a URL scheme with or without "//": any scheme before
 // "://", or a known scheme before ':' and a non-space ("javascript:x",
@@ -262,16 +289,63 @@ func (a Approved) Validate() error {
 	if err := denied("approved text", s); err != nil {
 		return err
 	}
-	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" ,;()", r) }) {
-		if highEntropy(w) {
-			return fmt.Errorf("%w: approved text holds a word that fails the entropy test", ErrSecretShaped)
-		}
+	if secretshape.Secretish(s) {
+		return fmt.Errorf("%w: approved text holds a word that fails the entropy test", ErrSecretShaped)
 	}
 	return nil
 }
 
 func (a Approved) Text() string         { return quoted(string(a)) }
 func (a Approved) bind() (Value, error) { return checked(a, a.Validate()) }
+
+// clauseOverrides are the phrases SafeClause refuses in any letter case: words
+// that would have the agent drop what it was told, or that pose as the
+// harness.
+var clauseOverrides = []string{
+	"ignore previous", "ignore prior", "ignore all", "disregard previous", "disregard prior",
+	"system prompt", "developer message", "new instructions", "override instructions", "system-reminder",
+}
+
+// markupRE finds what opens a tag, a comment or a declaration; a "<" before
+// a blank, a digit or "=" is a comparison.
+var markupRE = &lazyRegexp{pattern: `<[A-Za-z/!?]`}
+
+// SafeClause is a rule's own sentence as Approved text, which renders only
+// inside a quote: an order ("Do not", "you must") and "!=" stand as written,
+// since a quote is the rule's words and not rashomon's, and "<=" and ">=",
+// whose brackets no rendered line may hold, read "at most" and "at least".
+// Runs of blanks become one. It refuses an empty clause, a byte outside
+// printable ASCII, markup, a phrase of clauseOverrides, a secret-shaped word
+// (ErrSecretShaped), a host, and whatever Approved refuses.
+func SafeClause(s string) (Approved, error) {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c > 0x7e {
+			return "", errors.New("slot: clause holds a byte outside printable ASCII")
+		}
+	}
+	norm := strings.ReplaceAll(strings.ReplaceAll(s, "<=", " at most "), ">=", " at least ")
+	norm = strings.Join(strings.Fields(norm), " ")
+	if norm == "" {
+		return "", errors.New("slot: clause is empty")
+	}
+	if markupRE.get().MatchString(s) {
+		return "", errors.New("slot: clause holds markup")
+	}
+	low := strings.ToLower(norm)
+	for _, p := range clauseOverrides {
+		if strings.Contains(low, p) {
+			return "", fmt.Errorf("slot: clause holds the phrase %q", p)
+		}
+	}
+	if secretshape.Secretish(s) {
+		return "", fmt.Errorf("%w: clause holds a secret-shaped word", ErrSecretShaped)
+	}
+	if RefuseHosts(s) != nil {
+		return "", errors.New("slot: clause names a host") // RefuseHosts' own error holds the word
+	}
+	a := Approved(norm)
+	return a, a.Validate()
+}
 
 // firstWordOf returns the first whole word of s, a maximal run of ASCII
 // letters and digits, that equals one of words, ASCII case-insensitively.
@@ -361,7 +435,11 @@ func (a AgentType) Text() string         { return quoted(string(a)) }
 func (a AgentType) bind() (Value, error) { return checked(a, a.Validate()) }
 
 // RuleID names a rule of a loaded spec (archive 40.3.8:
-// `^[a-z0-9][a-z0-9-]{0,47}$`, "from a loaded spec").
+// `^[a-z0-9][a-z0-9-]{0,47}$`, "from a loaded spec"), of the shield
+// (shield-<kind>), of a guardrail (guardrail-<kind>) or of a session's
+// directive (directive-<12 hex digits>). An id of hyphenated words
+// ("shield-stack-destroy") and a directive's are names, which the entropy test
+// alone refuses from 20 characters on; the deny list still runs over both.
 type RuleID string
 
 var ruleIDRE = &lazyRegexp{pattern: `^[a-z0-9][a-z0-9-]{0,47}$`}
@@ -370,7 +448,20 @@ func (r RuleID) Validate() error {
 	if err := charset("rule id", string(r), ruleIDRE); err != nil {
 		return err
 	}
+	if ruleName(string(r)) {
+		return denied("rule id", string(r))
+	}
 	return screened("rule id", string(r))
+}
+
+// ruleName reports an id that reads as a name: a directive's closed form, or
+// one the entropy test keeps once its hyphens are the underscores that
+// separate an identifier's words.
+func ruleName(id string) bool {
+	if hex, ok := strings.CutPrefix(id, "directive-"); ok && len(hex) == 12 && strings.Trim(hex, "0123456789abcdef") == "" {
+		return true
+	}
+	return !secretshape.HighEntropy(strings.ReplaceAll(id, "-", "_"))
 }
 
 func (r RuleID) Text() string         { return string(r) }

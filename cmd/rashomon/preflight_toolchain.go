@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
@@ -24,15 +27,58 @@ func toolchainStandsFirst(projKey, cwd string) bool {
 	return root != "" && lang.ToolchainPreflightNote(toolchain.Open(root)) != ""
 }
 
-// withToolchainNote is found with the prompt's toolchain note added, where it
-// has one (preflightToolchainFinding) and the repository graph has no brief
-// for the prompt (graphNote). Beside a brief the note would take the brief's
-// place as the prompt's one note, as a listed gate would, so it waits for a
-// prompt with none: it is given once a session, and nothing is read of the
-// toolchain while it waits.
-func withToolchainNote(found []steer.Finding, graphNote bool, st *store.Store, projKey, cwd string, lines [][]byte, afterSeq int64) []steer.Finding {
-	if graphNote {
+func toolchainAlreadyGiven(lines [][]byte) bool {
+	given := false
+	hook.Given(lines, pattern.TaskPreflight, preflightToolchainKey, true, func(string) { given = true })
+	if given {
+		return true
+	}
+	hook.Given(lines, pattern.DeclaredFact, preflightToolchainKey, true, func(string) { given = true })
+	if given {
+		return true
+	}
+	for _, l := range lines {
+		if bytes.Contains(l, []byte("-rider/v1\"")) || bytes.Contains(l, []byte("task-preflight-toolchain/v1\"")) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolchainClause(projKey, cwd string, lines [][]byte) (slot.Approved, bool) {
+	if (projKey == "" && cwd == "") || toolchainAlreadyGiven(lines) {
+		return "", false
+	}
+	root := projKey
+	if root == "" {
+		root = baseline.Key(cwd)
+	}
+	if root == "" {
+		return "", false
+	}
+	note := lang.ToolchainPreflightNote(toolchain.Open(root))
+	if note == "" {
+		return "", false
+	}
+	return render.SanitizeClause(note)
+}
+
+// withToolchainNote attaches the once-per-session runtime constraint rider to
+// an existing TaskPreflight finding (Priority 72, including the graph brief) via
+// render.AttachToolchainRider, or appends a standalone TaskPreflight finding via
+// preflightToolchainFinding when no TaskPreflight finding carries it.
+func withToolchainNote(found []steer.Finding, _ bool, st *store.Store, projKey, cwd string, lines [][]byte, afterSeq int64) []steer.Finding {
+	san, ok := toolchainClause(projKey, cwd, lines)
+	if !ok {
 		return found
+	}
+	for i := range found {
+		if found[i].Pattern == pattern.TaskPreflight {
+			if m, ok := render.AttachToolchainRider(found[i].Message, san); ok {
+				found[i].Message, found[i].Record = m, m
+				return found
+			}
+		}
 	}
 	if tf, ok := preflightToolchainFinding(st, projKey, cwd, lines, afterSeq); ok {
 		found = append(found, tf)
@@ -40,37 +86,18 @@ func withToolchainNote(found []steer.Finding, graphNote bool, st *store.Store, p
 	return found
 }
 
-// preflightToolchainFinding emits a compact once-per-session runtime constraint
-// note ONLY when a project has pin disagreements, legacy/strict floors, or
-// legacy v1 lockfile dialects. Modern projects return false with zero output.
-// Uses prefix "preflight:" so it never consumes the 3 mid-turn redirects.
-func preflightToolchainFinding(st *store.Store, projKey, cwd string, lines [][]byte, afterSeq int64) (steer.Finding, bool) {
-	if (projKey == "" && cwd == "") || alreadyGiven(lines, preflightToolchainKey) {
-		return steer.Finding{}, false
-	}
-	root := projKey
-	if root == "" {
-		root = baseline.Key(cwd)
-	}
-	if root == "" {
-		return steer.Finding{}, false
-	}
-	note := lang.ToolchainPreflightNote(toolchain.Open(root))
-	if note == "" {
-		return steer.Finding{}, false
-	}
-	const rule = "toolchain-preflight"
-	san, ok := render.SanitizeClause(note)
+func preflightToolchainFinding(_ *store.Store, projKey, cwd string, lines [][]byte, afterSeq int64) (steer.Finding, bool) {
+	san, ok := toolchainClause(projKey, cwd, lines)
 	if !ok {
 		return steer.Finding{}, false
 	}
-	msg, err := render.New(pattern.DeclaredFact, render.GuardrailBinding{Rule: slot.RuleID(rule), Clause: san})
+	msg, err := render.NewToolchainPreflight(san)
 	if err != nil {
 		return steer.Finding{}, false
 	}
-	prio, _ := pattern.Priority(pattern.DeclaredFact)
+	prio, _ := pattern.Priority(pattern.TaskPreflight)
 	return steer.Finding{
-		Pattern: pattern.DeclaredFact, Kind: steer.Kind(rule), Key: preflightToolchainKey,
+		Pattern: pattern.TaskPreflight, Kind: steer.Kind("toolchain-preflight"), Key: preflightToolchainKey,
 		Priority: prio, MaxLevel: steer.LevelNudge, StopForm: steer.StopFormNone,
 		Message: msg, Record: msg, AfterSeq: afterSeq,
 	}, true

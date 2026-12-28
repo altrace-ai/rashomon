@@ -630,30 +630,6 @@ const (
 // preflightHead is the later prompts' task-preflight header line.
 const preflightHead = "rashomon record: preflight for this request from the repository; the request text is not kept.\n"
 
-// lessonRide is the line a lesson takes at the end of a preflight note: the
-// words of its own learned-fact row, its text in quotes.
-const lessonRide = "\nlesson {lesson}, approved for this project: {text}"
-
-// templatesRide is the two task-preflight rows that carry a lesson as their
-// last line (LEARN-RIDE1): the later prompts' note, with its unknowns line
-// and without it. The first prompt's six lines are the cap, so it has none.
-func templatesRide() map[templateKey]template {
-	return map[templateKey]template{
-		{pattern.TaskPreflight, reflect.TypeOf(TaskPreflightLessonBinding{})}: {
-			id:     "task-preflight-lesson/v3",
-			format: preflightHead + preflightKnown + lessonRide,
-			aside:  preflightEvidence + preflightUnknown,
-			sparse: true,
-		},
-		{pattern.TaskPreflight, reflect.TypeOf(TaskPreflightLessonKnownBinding{})}: {
-			id:     "task-preflight-lesson-known/v3",
-			format: preflightHead + preflightKnown + lessonRide,
-			aside:  preflightEvidence,
-			sparse: true,
-		},
-	}
-}
-
 // owedPackages is the sentence the owed packages take in a claim-vs-record
 // note at the next prompt: the Stop's platform line, to the model.
 const owedPackages = " Go packages the last reply changed with no passing go test since: {packages}."

@@ -82,8 +82,9 @@ func TestPF1r_PreflightRowsRenderUnderTheBriefingCheck(t *testing.T) {
 // without it, and four with the symbols line (PW1b-ON-230 step 3): later,
 // later without unknowns, later with a lesson, and the first prompt's; then
 // the three graph rows: the prompt's graph brief and the unit brief's plain
-// and record rows. The first prompt's six lines are the cap, so it carries
-// no lesson.
+// and record rows; then the four that carry the toolchain constraint (C4):
+// alone, on the later note, on the first prompt's and on the graph brief. The
+// first prompt's note carries no lesson.
 func TestPF1r_PreflightRowsAreStatementsOfFact(t *testing.T) {
 	n := 0
 	for k, tmpl := range templates() {
@@ -95,16 +96,18 @@ func TestPF1r_PreflightRowsAreStatementsOfFact(t *testing.T) {
 			t.Errorf("%s: %v", tmpl.id, err)
 		}
 		// The graph rows' lines are all the model's, so they have no aside
-		// (GRAPH-SLOT1): the prompt's graph brief and the unit brief's two
-		// rows (W-M2.3 hook half); every preflight note has one.
-		graphRow := tmpl.id == "task-preflight-graph/v1" || tmpl.id == "task-preflight-unitbrief/v1" ||
-			tmpl.id == "task-preflight-unitbrief-record/v1"
-		if err := CheckTemplate(tmpl.aside); tmpl.aside == "" && !graphRow || err != nil {
+		// (GRAPH-SLOT1): the prompt's graph brief, with the toolchain line and
+		// without it, and the unit brief's two rows (W-M2.3 hook half); nor has
+		// the toolchain line alone. Every other preflight note has one.
+		noAside := tmpl.id == "task-preflight-graph/v1" || tmpl.id == "task-preflight-unitbrief/v1" ||
+			tmpl.id == "task-preflight-unitbrief-record/v1" || tmpl.id == "task-preflight-graph-rider/v1" ||
+			tmpl.id == "task-preflight-toolchain/v1"
+		if err := CheckTemplate(tmpl.aside); tmpl.aside == "" && !noAside || err != nil {
 			t.Errorf("%s: aside %q: %v", tmpl.id, tmpl.aside, err)
 		}
 	}
-	if n != 11 {
-		t.Errorf("task-preflight has %d rows, want 11", n)
+	if n != 15 {
+		t.Errorf("task-preflight has %d rows, want 15", n)
 	}
 	long := make([]slot.Path, 3)
 	for i := range long {

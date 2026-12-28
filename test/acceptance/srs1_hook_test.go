@@ -72,7 +72,7 @@ func TestSRS1f_AHitIsKeptWhateverRouteDecides(t *testing.T) {
 			if strings.Contains(out, "additionalContext") || c.printsNothing && out != "" {
 				t.Errorf("post printed %q, want no note to the agent (and, under the off arm, nothing)", out)
 			}
-			if hits := e.recordsOfType("spec_event"); len(hits) != 1 || hits[0]["reason"] != "rule_hit" || hits[0]["rule_id"] != "spec:no-force" {
+			if hits := e.recordsOfType("spec_event"); len(hits) != 1 || hits[0]["reason"] != "rule_hit" || hits[0]["rule_id"] != "no-force" {
 				t.Fatalf("spec_event records %v, want the one no-force hit", hits)
 			}
 			e.dghStop(dir)

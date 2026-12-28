@@ -421,7 +421,7 @@
           "symbol": "codeRules"
         },
         {
-          "file": "internal/verify/rules_code.go",
+          "file": "internal/verify/rules_landed.go",
           "symbol": "codeSeenAt"
         },
         {

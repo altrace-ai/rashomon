@@ -54,6 +54,30 @@ func (c ContinueCause) Finding(at int64, self slot.Self) (steer.Finding, error) 
 func (c ContinueCause) card() (id pattern.ID, kind steer.Kind, key string, binding func(slot.Self) any) {
 	gate := slot.Gate(c.Gate)
 	switch {
+	case c.Details != "":
+		return pattern.DeclaredFact, "open", continueKey + ":open", func(s slot.Self) any {
+			return render.ContinueOpenBinding{Details: c.Details, Self: s}
+		}
+	case c.Kind == ContinueTests && gate != "":
+		return pattern.DeclaredFact, steer.Kind(c.Kind), continueKey + ":tests", func(s slot.Self) any {
+			return render.ContinueTestsBinding{Gate: gate, Self: s}
+		}
+	case c.Kind == ContinueTests:
+		return pattern.DeclaredFact, steer.Kind(c.Kind), continueKey + ":tests", func(s slot.Self) any {
+			return render.ContinueTestsUnnamedBinding{Self: s}
+		}
+	case c.Kind == ContinueConflict && c.Clause != "":
+		return pattern.DeclaredFact, steer.Kind(c.Kind), continueKey + ":conflict:" + string(c.RuleID), func(s slot.Self) any {
+			return render.ContinueConflictBinding{Rule: c.RuleID, Clause: c.Clause, Self: s}
+		}
+	case c.Kind == ContinueConflict:
+		return pattern.DeclaredFact, steer.Kind(c.Kind), continueKey + ":conflict:" + string(c.RuleID), func(s slot.Self) any {
+			return render.ContinueConflictRuleBinding{Rule: c.RuleID, Self: s}
+		}
+	case c.Kind == ContinueGuardrail:
+		return pattern.DeclaredFact, steer.Kind(c.Kind), continueKey + ":" + string(c.RuleID), func(s slot.Self) any {
+			return render.ContinueGuardrailBinding{Rule: c.RuleID, Self: s}
+		}
 	case c.Kind == ContinueUntested:
 		return pattern.ClaimVsRecord, steer.Kind(c.State), continueKey, func(s slot.Self) any {
 			return render.ContinueUntestedBinding{Gate: gate, Self: s}

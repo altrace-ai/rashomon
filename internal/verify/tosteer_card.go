@@ -57,11 +57,13 @@ var (
 //     holds the call continues once (StopContinue).
 //   - ordering-rule: nudge after the call; ask on PreToolUse of the Bash
 //     call (40.4.10; STR-68); at Stop as platform-rule.
+//   - declared-fact: at Stop alone, what the session still owes
+//     (owedChecks), as platform-rule. Its notes at a call are not VERIFY's.
 //   - integrity and subagent-claim: user flags at release (2.2.9's table);
 //     integrity at either post event, whatever the call's outcome (D135;
 //     card P5B).
 //
-// A loose claim, a rule neither trusted nor managed, a rule whose input
+// A loose claim, a rule neither trusted, managed nor builtin (steers), a rule whose input
 // another hook rewrote, and a finding VERIFY marks UserOnly are user flags
 // whatever the card allows (2.2.5 step 8; 2.2.9; 40.4.6 "flag when another
 // hook rewrote the input"; 40.4.10 "capped at flag"). ok is false for an
@@ -72,7 +74,7 @@ func ceilingFor(f Finding, kind steer.Kind, at Point) (steer.Level, steer.StopFo
 		return 0, "", false
 	}
 	loose := f.Claim != nil && !f.Claim.Strict
-	capped := f.Rule != nil && ((f.Rule.Trust != spec.Trusted && f.Rule.Trust != spec.Managed) || f.Rule.Rewritten)
+	capped := f.Rule != nil && (!steers(f.Rule.Trust) || f.Rule.Rewritten)
 	if f.UserOnly || loose || capped {
 		c = flag
 	}
@@ -104,7 +106,7 @@ func cardCeiling(id pattern.ID, kind steer.Kind, event string, task bool) (ceili
 		return nudge, true
 	case id == pattern.MaskedStatus && event == post:
 		return nudge, true
-	case (id == pattern.PlatformRule || id == pattern.OrderingRule) && event == string(steer.EventStop):
+	case (id == pattern.PlatformRule || id == pattern.OrderingRule || id == pattern.DeclaredFact) && event == string(steer.EventStop):
 		return ceiling{steer.LevelStop, steer.StopFormStopContinue}, true
 	case id == pattern.PlatformRule && event == post:
 		return nudge, true

@@ -20,7 +20,8 @@ import (
 //     translated, never copied: integrity checks by 2.2.6's order
 //     (test_removed is test-deleted, ...); forbid_code is edit (pragma when
 //     the added match is a suppression comment), forbid_command is command,
-//     protect_path is integrity/frozen-path (tech 58); a claim's verdict is
+//     protect_path is integrity/frozen-path (tech 58), or edit where the
+//     rule reaches the agent (protectRaise); a claim's verdict is
 //     its kind (masked_inconclusive is masked, 2.2.11), a done claim over
 //     stale or absent is done-unverified, and unrecovered failures are
 //     silent-failure unless the verdict is masked, which stays masked
@@ -336,6 +337,8 @@ func kindFor(f Finding, at Point) (steer.Kind, string) {
 		case f.Rule.Kind == spec.ForbidCode && f.Rule.Pragma:
 			return "pragma", ""
 		case f.Rule.Kind == spec.ForbidCode:
+			return "edit", ""
+		case f.Rule.Kind == spec.ProtectPath && !f.Rule.Pragma:
 			return "edit", ""
 		case f.Rule.Kind == spec.ForbidCommand && !f.Rule.Pragma:
 			return "command", ""

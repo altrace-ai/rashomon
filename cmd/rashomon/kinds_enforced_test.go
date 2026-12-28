@@ -261,7 +261,7 @@ const (
 	kindInertBoundary = `{"id": "k0", "kind": "boundary", "from": ["unit:go:internal/graph"], "to": ["unit:go:keep"], "why": "w", "hard_control": "h"}`
 
 	kindProtectedRow = `"kind":"protected_path"`
-	kindFrozenPath   = `"kind":"frozen-path"`
+	kindFrozenPath   = `"pattern":"platform-rule"`
 )
 
 var (

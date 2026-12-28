@@ -223,6 +223,10 @@ func angleAt(w string, i int) int {
 	return end + 1
 }
 
+func isLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
 // tagName reports whether name, in any case, is an HTML element's or that of
 // a wrapper Claude Code puts text of its own in.
 func tagName(name string) bool {

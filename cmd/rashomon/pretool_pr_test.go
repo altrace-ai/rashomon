@@ -266,6 +266,85 @@ func TestPRGate_BoundaryCall(t *testing.T) {
 	}
 }
 
+// TestPreTool_ATrustedProtectPathRefusesASubagent: a trusted protect_path rule
+// refuses an edit of its file with the shield off, a subagent's as the main
+// agent's, and leaves a rule_hit at no landed seq. An edit elsewhere is let
+// through, and so is every one where nobody trusted the spec. Break: gate a
+// spec's rule on the shield's switch, or withhold the answer from a subagent.
+func TestPreTool_ATrustedProtectPathRefusesASubagent(t *testing.T) {
+	const migration = "db/migrations/001_init.sql"
+	text := `{"rashomon_spec": 1, "rules": [{"id": "keep-migrations", "kind": "protect_path", "paths": ["` + migration +
+		`"], "why": "a shipped migration has run", "alternative": "add a new migration", "hard_control": "h"}]}`
+	for _, trusted := range []bool{true, false} {
+		s := prSession(t, store.RecordScopeV4)
+		putFiles(t, s.project, map[string]string{migration: "CREATE TABLE a (id INT);\n"})
+		cfBindSpecText(t, s.root, s.project, text)
+		if !trusted {
+			if err := hook.WriteSpecBindings(s.root, &spec.Bindings{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		edit := func(rel string) map[string]any {
+			return map[string]any{"file_path": filepath.Join(s.project, filepath.FromSlash(rel)), "old_string": "a", "new_string": "b"}
+		}
+		if raw := s.firesAs("agent-sub-2", "toolu_0", "Edit", edit("handlers.py")); strings.Contains(raw, `"deny"`) {
+			t.Errorf("trusted %t: an edit of another file was refused: %q", trusted, raw)
+		}
+		for i, agent := range []string{"agent-sub-2", ""} {
+			raw := s.firesAs(agent, "toolu_"+string(rune('a'+i)), "Edit", edit(migration))
+			if !trusted {
+				if strings.Contains(raw, `"deny"`) {
+					t.Errorf("a spec nobody trusted refused agent %q: %q", agent, raw)
+				}
+				continue
+			}
+			if d, reason := shieldDecision(t, raw); d != "deny" || !strings.Contains(reason, "keep-migrations") || !strings.Contains(reason, "add a new migration") {
+				t.Errorf("agent %q was answered %q, want a deny", agent, raw)
+			}
+			hits := s.run().SpecEvents
+			if len(hits) != i+1 {
+				t.Fatalf("agent %q: %d rows, want %d", agent, len(hits), i+1)
+			}
+			if h := hits[i]; h.Reason != store.SpecEventRuleHit || h.Event != "PreToolUse" || h.RuleID != "keep-migrations" || h.SourceDigest == "" || h.LandedSeq != 0 {
+				t.Errorf("agent %q left %+v", agent, h)
+			}
+		}
+		if n := len(s.run().SpecEvents); !trusted && n != 0 {
+			t.Errorf("a spec nobody trusted left %d rows", n)
+		}
+	}
+
+	// Moving a protected file away (mv src /tmp/dst or mv -t /tmp src) is
+	// refused at PreToolUse under modes: ["delete"] (#114.3).
+	s := prSession(t, store.RecordScopeV4)
+	putFiles(t, s.project, map[string]string{migration: "CREATE TABLE a (id INT);\n"})
+	delOnly := `{"rashomon_spec": 1, "rules": [{"id": "keep-migrations", "kind": "protect_path", "paths": ["` + migration +
+		`"], "modes": ["delete"], "why": "a shipped migration has run", "hard_control": "h"}]}`
+	cfBindSpecText(t, s.root, s.project, delOnly)
+	for i, line := range []string{
+		"mv " + migration + " /tmp/moved.sql",
+		"mv -f " + migration + " /tmp/moved.sql",
+		"mv -t /tmp " + migration,
+	} {
+		raw := s.firesAs("agent-sub-2", "toolu_mv"+string(rune('a'+i)), "Bash", map[string]any{"command": line})
+		if d, reason := shieldDecision(t, raw); d != "deny" || !strings.Contains(reason, "keep-migrations") {
+			t.Errorf("%q was answered %q, want a deny naming keep-migrations", line, raw)
+		}
+	}
+
+	// An indirect Bash mutation (unnamed Python script) to a protected path at
+	// v5 raises mid-turn platform-rule at PostToolUse (#114.2).
+	sv5 := prSession(t, store.RecordScopeV5)
+	putFiles(t, sv5.project, map[string]string{migration: "CREATE TABLE a (id INT);\n"})
+	cfBindSpecText(t, sv5.root, sv5.project, text)
+	postOut := sv5.lands("toolu_ind1", "", "Bash", map[string]any{"command": "python3 -c \"p='db/'+'migrations/001_init.sql'; open(p,'w').write('x')\""}, func() {
+		putFiles(t, sv5.project, map[string]string{migration: "CREATE TABLE a (id BIGINT);\n"})
+	})
+	if !strings.Contains(postOut, "keep-migrations") || !strings.Contains(postOut, "additionalContext") {
+		t.Errorf("indirect Bash mutation on protected path printed %q, want mid-turn platform-rule naming keep-migrations", postOut)
+	}
+}
+
 // TestFactRule_OnceAndOnlyWhenTrusted: a trusted declared_fact rule gives its
 // clause at the first write to its file and at no later one; the same rule in
 // a spec nobody trusted gives the agent nothing, and the person no clause.

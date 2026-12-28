@@ -248,7 +248,8 @@ type RuleFact struct {
 	// Gate is the evidence gate an order rule names (P-07 proposal: 2.2.7
 	// `order`; archive 40.4.10 `{evidence}`).
 	Gate *SlotID
-	// Added is how many matches the edit added (P-07 proposal: archive
+	// Added is how many matches the file holds as the call left it, whole
+	// (C4 1.2), which was how many the edit added (P-07 proposal: archive
 	// 40.4.6 "added {k} match(es)"; 20.2.10 "added 1 match").
 	Added int
 	// Pragma is true when the forbid_code violation is an added suppression

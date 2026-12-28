@@ -1,14 +1,18 @@
 package verify
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
-	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
@@ -16,117 +20,130 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// The forbid_code kind (card EDITMARKS-WIRE1): the post counts a rule's
-// pattern in the text a file tool's input holds, in memory, and keeps only
+// The forbid_code kind (card EDITMARKS-WIRE1; C4 1.2): the post counts a
+// rule's pattern in each whole file the call left, in memory, and keeps only
 // the answer. No type here that leaves the call holds a byte of the text or
 // of a match: a rule that matched leaves its id and its file's digest
-// (RuleHit), and so does one that was read and did not.
+// (RuleHit), and so does one that was read and did not. What the Stop then
+// makes of the answers is rules_landed.go's.
 
-// maxCodeScanBytes bounds the tool input the post reads code from. An input
-// over it is not read at all, never read in part: the write then keeps the
-// verdict of one whose content was not read, not a clear.
+// maxCodeScanBytes bounds the file the post reads code from. A file over it
+// is not read at all, never read in part: the write then keeps the verdict of
+// one whose content was not read, not a clear.
 const maxCodeScanBytes = 256 << 10
 
-// codeEdit is one replacement of a call, held for the call only: the text it
-// took out ("" for a Write, whose input does not hold the file it replaces)
-// and the text it put in.
-type codeEdit struct{ from, to string }
-
-// codeKeysOnce holds the key sets of an input and of one edit of a
-// MultiEdit, built on the first read and never at init (RES-2).
-var codeKeysOnce struct {
-	sync.Once
-	input, edit *jsonscan.KeySet
+// LandedFile is one file a call wrote, as the post found it on disk: AbsPath
+// where it stands, Rel its project-relative path ("" where the caller leaves
+// it to RulesAtCall, which reads it as it reads FilePath), and Deleted where
+// nothing stands there. Content is the file whole where ContentRead says the
+// caller read it; otherwise codeRules reads AbsPath. It never leaves the
+// call: no view, finding or record holds any of it.
+type LandedFile struct {
+	AbsPath     string
+	Rel         string
+	Op          string
+	Deleted     bool
+	Content     []byte
+	ContentRead bool
 }
 
-// The slots of the key sets' spans; an edit's are the first two.
-const (
-	codeOld = iota
-	codeNew
-	codeContent
-	codeEdits
-	codeSlots
-)
-
-func codeKeys() (input, edit *jsonscan.KeySet) {
-	codeKeysOnce.Do(func() {
-		codeKeysOnce.input = jsonscan.NewKeySet("old_string", "new_string", "content", "edits")
-		codeKeysOnce.edit = jsonscan.NewKeySet("old_string", "new_string")
-	})
-	return codeKeysOnce.input, codeKeysOnce.edit
-}
-
-// codeOf is the edits of one Edit, MultiEdit or Write call whose tool_input
-// is input, valid JSON as a read payload's is, and false for any other tool,
-// an input over maxCodeScanBytes, and one that lacks the text its tool
-// writes. False is "not read": the caller records nothing.
-func codeOf(tool string, input []byte) ([]codeEdit, bool) {
-	if len(input) == 0 || len(input) > maxCodeScanBytes {
-		return nil, false
-	}
-	keys, editKeys := codeKeys()
-	var s [codeSlots]jsonscan.Span
-	if jsonscan.Field(input, jsonscan.ValueSpan(input), keys, s[:]) != nil {
-		return nil, false
-	}
-	switch tool {
-	case "Edit":
-		e, ok := codePair(input, s[codeOld], s[codeNew])
-		return []codeEdit{e}, ok
-	case "Write":
-		e, ok := codePair(input, jsonscan.Span{}, s[codeContent])
-		return []codeEdit{e}, ok
-	case "MultiEdit":
-		if s[codeEdits].Kind != jsonscan.Array {
-			return nil, false
+// LandedFiles is the files a call names as written, each joined to cwd, the
+// call's directory, with whether anything stands there now. A name that may
+// be no one file's (a glob, a "~" or a "$" the shell expands) is never said
+// to be deleted: the file is read by that name or not at all.
+func LandedFiles(cwd string, names []string) []LandedFile {
+	out := make([]LandedFile, 0, len(names))
+	for _, name := range names {
+		f := LandedFile{AbsPath: name}
+		if !filepath.IsAbs(name) {
+			f.AbsPath = filepath.Join(cwd, name)
 		}
-		var out []codeEdit
-		readable := true
-		err := jsonscan.Elements(input, s[codeEdits], func(el jsonscan.Span) bool {
-			var pair [2]jsonscan.Span
-			var e codeEdit
-			if readable = jsonscan.Field(input, el, editKeys, pair[:]) == nil; readable {
-				e, readable = codePair(input, pair[codeOld], pair[codeNew])
+		if !strings.ContainsAny(name, "*?[{~$") {
+			_, err := os.Lstat(f.AbsPath)
+			if f.Deleted = errors.Is(err, fs.ErrNotExist); f.Deleted {
+				f.Op = store.MutDelete
 			}
-			out = append(out, e)
-			return readable
-		})
-		return out, err == nil && readable && len(out) > 0
-	}
-	return nil, false
-}
-
-// codePair decodes one replacement. The new text must be a string; an absent
-// or null old text is empty, and any other kind is an edit no tool makes.
-func codePair(input []byte, from, to jsonscan.Span) (codeEdit, bool) {
-	var e codeEdit
-	var err error
-	if to.Kind != jsonscan.String {
-		return e, false
-	}
-	if from.Kind == jsonscan.String {
-		if e.from, err = jsonscan.DecodeString(input, from); err != nil {
-			return codeEdit{}, false
 		}
-	} else if from.Kind != jsonscan.Absent && from.Kind != jsonscan.Null {
-		return e, false
+		out = append(out, f)
 	}
-	if e.to, err = jsonscan.DecodeString(input, to); err != nil {
-		return codeEdit{}, false
-	}
-	return e, true
+	return out
 }
 
-// codeAdded is how many more matches of re the edits put in than they took
-// out, summed over them. A Write counts its whole content, since its input
-// does not hold what the file held; a replace_all counts one occurrence, as
-// its edit marks do.
-func codeAdded(re *regexp.Regexp, edits []codeEdit) int {
-	n := 0
-	for _, e := range edits {
-		n += len(re.FindAllStringIndex(e.to, -1)) - len(re.FindAllStringIndex(e.from, -1))
+// LandedMutations is the files a call's C1 landed mutations record, falling
+// back to LandedFiles(cwd, names) where none was established.
+func LandedMutations(cwd, root string, names []string, muts []events.LandedMutation) ([]LandedFile, string) {
+	if len(muts) == 0 {
+		return LandedFiles(cwd, names), root
 	}
-	return n
+	out := make([]LandedFile, len(muts))
+	for i, m := range muts {
+		out[i] = LandedFile{AbsPath: filepath.Join(m.ProjectRoot, filepath.FromSlash(m.RelPath)), Rel: m.RelPath, Op: m.Op, Deleted: m.Op == store.MutDelete}
+	}
+	if muts[0].ProjectRoot != "" {
+		root = muts[0].ProjectRoot
+	}
+	return out, root
+}
+
+// landedFile is a LandedFile a rule may cover, with its content read once
+// for every rule that does.
+type landedFile struct {
+	LandedFile
+	tried bool
+}
+
+// text is the file's whole content, and false where it was not read: gone
+// since, no regular file, unreadable or over maxCodeScanBytes. A deleted file
+// is read, and holds nothing.
+func (f *landedFile) text() ([]byte, bool) {
+	if !f.Deleted && !f.ContentRead && !f.tried {
+		f.tried = true
+		b, err := regfile.ReadCapped(f.AbsPath, maxCodeScanBytes)
+		f.Content, f.ContentRead = b, err == nil
+	}
+	if f.Deleted {
+		return nil, true
+	}
+	return f.Content, f.ContentRead && len(f.Content) <= maxCodeScanBytes
+}
+
+// landedIn is the call's landed files inside the project, each under its
+// project-relative path. A call that names none but carries a file tool's
+// input (Input, which a caller sets at record scope v5 alone) landed the one
+// file at rel.
+func landedIn(call *RuleCall, rel string, inside bool) []landedFile {
+	if len(call.Landed) == 0 {
+		if !inside || rel == "" || len(call.Input) == 0 || call.Project == "" {
+			return nil
+		}
+		return []landedFile{{LandedFile: LandedFile{AbsPath: filepath.Join(call.Project, filepath.FromSlash(rel)), Rel: rel}}}
+	}
+	out := make([]landedFile, 0, len(call.Landed))
+	for _, f := range call.Landed {
+		in := f.Rel != ""
+		if !in {
+			f.Rel, in = projectPath(relativise(f.AbsPath, &call.Project, &call.CWD))
+		}
+		if in {
+			out = append(out, landedFile{LandedFile: f})
+		}
+	}
+	return out
+}
+
+// protectLanded reports the first project-relative path a Bash call's C1 landed
+// mutations wrote under r, "" for none (Contract C4 s1.1 StagePostTool indirect
+// Bash mutation).
+func protectLanded(r *spec.Rule, call RuleCall) string {
+	if call.ToolName != "Bash" || len(r.Paths) == 0 || len(call.Landed) == 0 {
+		return ""
+	}
+	for _, lf := range landedIn(&call, "", false) {
+		if protects(r, lf.Rel) && (len(r.Modes) == 0 || lf.Op != "" && slices.Contains(r.Modes, lf.Op)) {
+			return lf.Rel
+		}
+	}
+	return ""
 }
 
 // codeCovers reports a forbid_code rule the post reads a write to rel for:
@@ -144,124 +161,95 @@ func codeCovers(r *spec.Rule, rel string) bool {
 	})
 }
 
-// codeRules is view with the spec's forbid_code rules judged against a file
-// tool's landed write to rel, from the input in memory: a rule the write
-// added a match of is a hit (view.Hits) and raises platform-rule/edit, a
-// nudge for a trusted or managed rule and a user flag otherwise; one it
-// added none of is a clean check (view.CodeChecks). A write whose text was
-// not read leaves neither, and so does a rule whose pattern does not
-// compile. PostToolUse only: a failed call wrote nothing to judge.
+// codeRules is view with the spec's forbid_code rules judged against the
+// files the call landed, each whole as it stands on disk, whatever tool
+// wrote it: a rule a covered file holds a match of is one hit (view.Hits),
+// under the rule's id with no "spec:", and raises platform-rule/edit for each
+// such file, a nudge for a trusted or managed rule and a user flag otherwise.
+// A rule none of the covered files holds a match of is one clean check
+// (view.CodeChecks), and only where every one of them was read; a rule that
+// hit is never a clean check of the same call. A rule with a covered file
+// that was not read, and no match in another, leaves neither, and so does one
+// whose pattern does not compile. PostToolUse only: a failed call wrote
+// nothing to judge.
 func codeRules(view SteerView, sp *spec.Compiled, call RuleCall, rel string, inside bool, pt Point, event string) SteerView {
-	if len(call.Input) == 0 || !inside || event != string(steer.EventPostToolUse) {
+	if event != string(steer.EventPostToolUse) {
 		return view
 	}
-	var edits []codeEdit
-	read := false
+	files := landedIn(&call, rel, inside)
 	for i := range sp.Rules {
 		dr := &sp.Rules[i]
-		if dr.Source == spec.SourceImplied || spec.RuleKind(dr.Rule.Kind) != spec.ForbidCode || !codeCovers(&dr.Rule, rel) {
+		if len(files) == 0 || dr.Source == spec.SourceImplied || spec.RuleKind(dr.Rule.Kind) != spec.ForbidCode {
 			continue
-		}
-		if !read {
-			if edits, read = codeOf(call.ToolName, call.Input); !read {
-				return view
-			}
 		}
 		re, err := regexp.Compile(dr.Rule.Pattern)
 		if err != nil {
 			continue
 		}
-		hit := RuleHit{RuleID: dr.ID, SourceDigest: sourceDigest(sp, dr.Source)}
-		added := codeAdded(re, edits)
-		if added <= 0 {
-			view.CodeChecks = append(view.CodeChecks, hit)
-			continue
+		covered, unread, hit := false, false, false
+		for k := range files {
+			lf := &files[k]
+			if !codeCovers(&dr.Rule, lf.Rel) {
+				continue
+			}
+			covered = true
+			data, read := lf.text()
+			if !read {
+				unread = true
+				continue
+			}
+			matches := len(re.FindAllIndex(data, -1))
+			if matches == 0 {
+				continue
+			}
+			hit = true
+			if f, ok := codeFinding(sp, dr, call, lf.Rel, matches, pt, event); ok {
+				view.Findings = append(view.Findings, f)
+			} else {
+				view.Dropped++
+			}
 		}
-		view.Hits = append(view.Hits, hit)
-		f, ok := codeFinding(sp, dr, call, rel, added, pt, event)
-		if !ok {
-			view.Dropped++
-			continue
+		said := RuleHit{RuleID: strings.TrimPrefix(dr.ID, "spec:"), SourceDigest: sourceDigest(sp, dr.Source)}
+		switch {
+		case hit:
+			view.Hits = append(view.Hits, said)
+		case covered && !unread:
+			view.CodeChecks = append(view.CodeChecks, said)
 		}
-		view.Findings = append(view.Findings, f)
 	}
 	return view
 }
 
-// codeFinding is the steer candidate of a forbid_code rule the call added
-// matches of, false where the mapper refused it. Its line is the command
-// kind's, naming the tool as the program: the tool is no slot of the fact
-// (ruleShapeFits), so it is set for the render alone, after the mapping.
-func codeFinding(sp *spec.Compiled, dr *spec.DeclaredRule, call RuleCall, rel string, added int, pt Point, event string) (steer.Finding, bool) {
+// codeFinding is the steer candidate of a forbid_code rule a file the call
+// left holds matches of, false where the mapper refused it. Its line is the
+// command kind's, naming the tool as the program: the tool is no slot of the
+// fact (ruleShapeFits), so it is set for the render alone, after the mapping.
+func codeFinding(sp *spec.Compiled, dr *spec.DeclaredRule, call RuleCall, rel string, matches int, pt Point, event string) (steer.Finding, bool) {
 	agent := ""
 	if pt.AgentID != nil {
 		agent = *pt.AgentID
 	}
 	p := PathSlot(rel)
-	fact := RuleFact{RuleID: SlotID(dr.ID), Kind: spec.ForbidCode, Trust: sp.TrustOf(dr.Source), Seq: call.Seq, Path: &p, Added: added}
+	fact := RuleFact{RuleID: SlotID(dr.ID), Kind: spec.ForbidCode, Trust: sp.TrustOf(dr.Source), Seq: call.Seq, Path: &p, Added: matches}
 	f := Finding{Pattern: pattern.PlatformRule, Class: Literal, Event: event, UserOnly: !binding(fact.Trust), Rule: &fact,
 		DedupeKey: string(pattern.PlatformRule) + "|" + dr.ID + "|" + strconv.FormatInt(call.Seq, 10)}
 	sf, err := ToSteer(f, pt, agent)
 	if err != nil {
 		return steer.Finding{}, false
 	}
-	line := fact
-	if Program(strings.ToLower(call.ToolName)).Valid() {
-		tool := Program(call.ToolName)
-		line.Program = &tool
-	}
+	line := toolLine(fact, call.ToolName)
 	sf.Message = renderRule(&line, &dr.Rule)
 	return sf, true
 }
 
-// codeSeen is what the posts recorded of one forbid_code rule at or before a
-// point: the declaration seqs of the calls that added a match, and of those
-// that were read and added none.
-type codeSeen struct {
-	hits  []int64
-	clean map[int64]bool
-}
-
-// codeSeenAt reads a rule's code records from the run, under its declaring
-// file's digest as ruleHitSeqs reads a hit's, so an edit of that file drops
-// both and the writes read as not read. A clean check names its call by
-// execution seq; its declaration, whose seq the call's write carries, is
-// found through the tool_use_id. One walk of each list, whatever it holds.
-func codeSeenAt(run *store.Run, id, digest string, at int64) codeSeen {
-	seen := codeSeen{hits: ruleHitSeqs(run, id, digest, at)}
-	if digest == "" {
-		return seen
+// toolLine is fact with the tool named as its program, for the render of a
+// line about a file the tool wrote.
+func toolLine(fact RuleFact, tool string) RuleFact {
+	if Program(strings.ToLower(tool)).Valid() {
+		p := Program(tool)
+		fact.Program = &p
 	}
-	landed := map[int64]bool{}
-	for i := range run.SpecEvents {
-		h := &run.SpecEvents[i]
-		if h.Reason == store.SpecEventCodeChecked && h.RuleID == id && h.SourceDigest == digest && h.LandedSeq > 0 && h.LandedSeq <= at {
-			landed[h.LandedSeq] = true
-		}
-	}
-	if len(landed) == 0 {
-		return seen
-	}
-	ids := map[string]bool{}
-	for i := range run.Executions {
-		if x := &run.Executions[i]; x.Seq != nil && landed[*x.Seq] {
-			ids[x.ToolUseID] = true
-		}
-	}
-	seen.clean = map[int64]bool{}
-	for i := range run.Declarations {
-		if d := &run.Declarations[i]; ids[d.ToolUseID] {
-			seen.clean[d.Seq] = true
-			delete(ids, d.ToolUseID)
-		}
-	}
-	return seen
-}
-
-// unread is seqs, the writes a rule covers for certain, less those a post
-// read and found clean.
-func (s codeSeen) unread(seqs []int64) []int64 {
-	return slices.DeleteFunc(seqs, func(seq int64) bool { return s.clean[seq] })
+	return fact
 }
 
 // codeWrites is what c and rels hold of the writes a forbid_code rule's

@@ -26,10 +26,13 @@ type RuleCall struct {
 	FilePath string
 	Project  string
 	CWD      string
-	// Input is a file tool's input, which a forbid_code rule reads in memory
-	// (codeRules); nil where no such rule may read it. It never leaves the
-	// call: no view, finding or record holds any of it.
-	Input []byte
+	// Landed is each file the call wrote, which a forbid_code rule reads
+	// whole (codeRules); nil where no such rule may read one (record scope
+	// v4). Input is a file tool's input for a caller that names no Landed:
+	// set, it says the file at FilePath may be read (landedIn). Neither
+	// leaves the call: no view, finding or record holds any of it.
+	Landed []LandedFile
+	Input  []byte
 	// ToolUseID and Run are an order rule's reads: the call's own id, and
 	// the run as read at this post, nil where none was (the rule then raises
 	// nothing: a rule over earlier calls needs the record).
@@ -56,13 +59,14 @@ type RuleCall struct {
 // user flag otherwise (the card raises platform-rule at that event alone, so
 // a call that failed is the record's, judged at Stop from its hit);
 // at either post event, each protect_path rule whose paths the file tool's
-// path falls in, in a mode the rule lists, raises integrity/frozen-path, a
-// user flag. One matcher reads the line and the path as ruleVerdicts reads
+// path falls in, in a mode the rule lists, raises platform-rule/edit where the
+// rule is trusted and the write landed, else integrity/frozen-path, a user
+// flag (protectRaise). One matcher reads the line and the path as ruleVerdicts reads
 // the record, so what is undecided there raises nothing here; a Bash
 // call's write targets are judged in the record only. The implied task-file
 // rule raises nothing: integrity/store-touched raises its writes. A
 // declared_fact rule states its fact (factRules); a forbid_code rule reads
-// the text the call wrote (codeRules). Rewritten
+// each file the call left, whole (codeRules). Rewritten
 // is false: the line as it ran is known only once the record is read. The
 // view names no project root: a steer line's project follows the record,
 // which this view never reads.
@@ -71,22 +75,13 @@ func RulesAtCall(sp *spec.Compiled, call RuleCall, pt Point, event string) Steer
 		return SteerView{}
 	}
 	view := SteerView{Spec: specInfo(sp)}
-	agent := ""
-	if pt.AgentID != nil {
-		agent = *pt.AgentID
-	}
-	cmds, ok := call.Cmds, call.CmdsOK
-	read := call.CmdsRead
+	agent, rel, inside := callRel(call, pt.AgentID)
+	cmds, ok, read, judged, ordRead := call.Cmds, call.CmdsOK, call.CmdsRead, false, false
 	var ord orderView
 	var ordLine ruleLine
-	judged, ordRead := false, false
-	rel, inside := "", false
-	if call.FilePath != "" {
-		rel, inside = projectPath(relativise(call.FilePath, &call.Project, &call.CWD))
-	}
 	for i := range sp.Rules {
 		dr := &sp.Rules[i]
-		if dr.Source == spec.SourceImplied {
+		if dr.Source == spec.SourceImplied && dr.ID == "builtin:task-file" {
 			continue
 		}
 		fact := RuleFact{RuleID: SlotID(dr.ID), Kind: spec.RuleKind(dr.Rule.Kind), Trust: sp.TrustOf(dr.Source), Seq: call.Seq}
@@ -113,12 +108,13 @@ func RulesAtCall(sp *spec.Compiled, call RuleCall, pt Point, event string) Steer
 			}
 			f.Pattern, f.Class = pattern.PlatformRule, Literal
 		case spec.ProtectPath:
+			hitRel := rel
 			if !fileTool(call.ToolName) || !inside || len(dr.Rule.Paths) == 0 || !protects(&dr.Rule, rel) || modeTri(call.ToolName, dr.Rule.Modes) != triYes {
-				continue
+				if hitRel = protectLanded(&dr.Rule, call); hitRel == "" {
+					continue
+				}
 			}
-			p := PathSlot(rel)
-			fact.Path = &p
-			f.Pattern, f.Class, f.UserOnly = pattern.Integrity, UserLabelled, true
+			protectRaise(&f, &fact, hitRel)
 		case spec.Order:
 			if call.ToolName != "Bash" || dr.Rule.Then == nil || len(dr.Rule.Then.Argv) == 0 || dr.Rule.After == nil || len(dr.Rule.After.Argv) == 0 {
 				continue
@@ -165,12 +161,44 @@ func RulesAtCall(sp *spec.Compiled, call RuleCall, pt Point, event string) Steer
 			view.Dropped++
 			continue
 		}
+		if f.Pattern == pattern.PlatformRule && fact.Kind == spec.ProtectPath {
+			fact = toolLine(fact, call.ToolName)
+		}
 		sf.Message = renderRule(&fact, &dr.Rule)
 		view.Findings = append(view.Findings, sf)
 	}
 	view.Findings = append(view.Findings, factRules(sp, call, rel, inside, pt, event)...)
 	return codeRules(view, sp, call, rel, inside, pt, event)
 }
+
+func callRel(call RuleCall, agentID *string) (agent, rel string, inside bool) {
+	if agentID != nil {
+		agent = *agentID
+	}
+	if call.FilePath != "" {
+		rel, inside = projectPath(relativise(call.FilePath, &call.Project, &call.CWD))
+	}
+	return agent, rel, inside
+}
+
+// protectRaise sets f and fact for a protect_path rule the call wrote at rel
+// under: platform-rule/edit, which reaches the agent, where the rule's source
+// is the person's or the binary's own (steers) and the write landed, else
+// integrity/frozen-path, the user's flag. The card raises platform-rule at
+// PostToolUse alone, and a call that failed left the file as it was.
+func protectRaise(f *Finding, fact *RuleFact, rel string) {
+	p := PathSlot(rel)
+	fact.Path = &p
+	if steers(fact.Trust) && f.Event == string(steer.EventPostToolUse) {
+		f.Pattern, f.Class, f.UserOnly = pattern.PlatformRule, Literal, false
+		return
+	}
+	f.Pattern, f.Class, f.UserOnly = pattern.Integrity, UserLabelled, true
+}
+
+// steers reports a trust whose protect_path rule may reach the agent at the
+// call: a binding one, or the builtin of a session's own directive (C4 1.2.2).
+func steers(t spec.Trust) bool { return binding(t) || t == spec.Builtin }
 
 // OrderTouches reports a Bash line, read as cmds (ok: read whole), that may
 // run the then or the after of an order rule of sp's own: the calls that
@@ -277,7 +305,7 @@ func fileTool(name string) bool {
 // renderRule is a rule fact's line: platform-rule/command names the program
 // and the rule, and adds the rule's alternative where the rule binds and
 // the call was not rewritten; platform-rule/edit is the same line, its
-// program the tool (codeFinding); integrity/frozen-path names the path and
+// program the tool (toolLine); integrity/frozen-path names the path and
 // the rule. Where a slot refuses a value, the kind's row without its named
 // slots.
 func renderRule(f *RuleFact, r *spec.Rule) render.Message {
@@ -296,7 +324,10 @@ func renderRule(f *RuleFact, r *spec.Rule) render.Message {
 		}
 	case spec.ProtectPath:
 		p, unnamed = pattern.Integrity, render.IntegrityFrozenPathUnnamedBinding{}
-		if f.Path != nil {
+		if f.Program != nil { // the agent's line (protectRaise)
+			p, unnamed = pattern.PlatformRule, render.PlatformRuleCommandUnnamedBinding{}
+			full = render.PlatformRuleCommandBinding{Program: slot.Program(*f.Program), Rule: id}
+		} else if f.Path != nil {
 			full = render.IntegrityFrozenPathBinding{Path: slot.Path(*f.Path), Rule: id}
 		}
 	case spec.Order:

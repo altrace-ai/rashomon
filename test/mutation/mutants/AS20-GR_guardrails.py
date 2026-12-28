@@ -1,15 +1,15 @@
-# AS20-GR: Guardrails per-turn cap, entropy-safe names, fence redirect, and domain pack.
+# AS20-GR: Guardrail obligations, clauses said whole, and domain pack.
 
-m("AS20-GR guardrailGivenForTurn skips prompt_id check",
-  "cmd/rashomon/guardrails_post.go",
-  "\t\tif pid != promptID {\n\t\t\tcontinue\n\t\t}",
-  "\t\tif false && pid != promptID {\n\t\t\tcontinue\n\t\t}",
+m("AS20-GR a likeness is held at the Stop as a fact is",
+  "cmd/rashomon/guardrails_text.go",
+  "\t\treturn true\n\t}\n\treturn false\n}\n\n// railRank",
+  "\t\treturn true\n\t}\n\treturn true\n}\n\n// railRank",
   "TestAuditFixRegressions")
 
-m("AS20-GR clauseSafeNames alters hex40 digest",
+m("AS20-GR joinClauses says a clause it had to cut",
   "cmd/rashomon/guardrails_text.go",
-  "\t\tif looksSecretLike(w) {\n\t\t\tcontinue\n\t\t}",
-  "\t\tif false && looksSecretLike(w) {\n\t\t\tcontinue\n\t\t}",
+  "\t\treturn whole, ok && string(got) == whole",
+  "\t\treturn string(got), ok",
   "TestAuditFixRegressions")
 
 m("AS20-GR mobile destructive migration rule silenced",

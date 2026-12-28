@@ -1,14 +1,20 @@
 package main
 
 import (
+	"path"
 	"slices"
 	"strings"
+	"unicode"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
@@ -27,8 +33,227 @@ const conflictKeyPrefix = "conflict:"
 // declared, by a spec or a knowledge row.
 const conflictTier = "DECLARED"
 
-// conflictJoin is the post's conflict check (W-M2.4 hook seam, card m2-seam1
-// D3 to D6), nil for no finding. The checks run cheapest first: the overlay
+// conflictJoin is the post's conflict check: what the edit's overlay holds
+// against the session's conflict base (overlayConflicts), and what a landed
+// write of any tool, a command's among them, took out of a file that a trusted
+// declared_fact rule says to keep (factChecks). The second leaves its record
+// alone: the wire guardrail tells the agent of the same line, and a call
+// carries one note.
+func conflictJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
+	facts := factChecks(st, p, env)
+	out := overlayConflicts(st, p, env, &facts)
+	for _, f := range facts {
+		_ = st.AppendRecord(f.session, store.NewConflictCheck(f.session, f.seq, f.commit, f.file, append(f.rows, f.carried...), env.Now.UnixMilli()))
+	}
+	return out
+}
+
+// factCheck is one file's conflict_check for the declared facts that cover it:
+// rows is the full set of what it still lacks, and carried the rows the file's
+// last check left standing for something else, since a check of a file at a
+// commit replaces the last.
+type factCheck struct {
+	session, commit, file string
+	seq                   int64
+	rows, carried         []store.ConflictCheckRow
+}
+
+// factChecks is the check of each file the call landed that a trusted
+// declared_fact rule covers. A name of the rule's clause that the last commit
+// has in the file and the file has no more is a contradicted decision; one put
+// back is an empty check at the commit the conflict was seen at, which is what
+// resolves it. The checks run cheapest first: a project with no commit or no
+// such rule reads nothing more, and the record is read only for a file a rule
+// covers.
+func factChecks(st *store.Store, p *hook.Post, env hook.SteerEnv) []factCheck {
+	call, ok := p.Call()
+	if !ok || call.Failed || call.Interrupted {
+		return nil
+	}
+	root := baseline.Key(call.Cwd)
+	if root == "" {
+		return nil
+	}
+	r := newRail(st, p, env, call, root)
+	defer r.close()
+	var files []string
+	switch call.Tool {
+	case "Edit", "MultiEdit", "Write":
+		name := shape.DeclaredPath(call.Tool, call.Input)
+		if name == nil {
+			return nil
+		}
+		rel, ok := projectRel(root, call.Cwd, *name)
+		if !ok || !lang.WireConcerns(rel) || r.headCommit() == "" {
+			return nil
+		}
+		files = []string{rel}
+	case "Bash":
+		if r.headCommit() == "" {
+			return nil
+		}
+	default:
+		return nil
+	}
+	projectDir, managedDir := specDirs()
+	facts := factRules(hook.DiscoverSpecIn(call.Cwd, root, projectDir, managedDir, st.Root(), hook.TrustedRoot{}), false)
+	if len(facts) == 0 {
+		return nil
+	}
+	if call.Tool == "Bash" {
+		targets, complete := shape.WrittenPaths(call.Tool, call.Input)
+		files = r.wrote(p.LandedMutations(), targets, complete)
+	}
+	files = slices.DeleteFunc(files, func(rel string) bool {
+		return !slices.ContainsFunc(facts, func(f *spec.DeclaredRule) bool { return f.Rule.Covers(rel) })
+	})
+	if len(files) == 0 {
+		return nil
+	}
+	run, err := st.ReadRunConsistent(call.Session, hook.SteerReadBudget)
+	if err != nil {
+		return nil
+	}
+	// The edit's texts, which may be long, are decoded for a covered file alone.
+	var before []byte
+	known := false
+	if ch, ok := pretoolEditChange(root, call.Cwd, call.Tool, call.Input); ok && call.Tool != "Bash" {
+		cur, _, _ := r.current(ch.Rel)
+		before, known = undone(cur, ch)
+	}
+	facts = factRules(hook.DiscoverSpecAt(call.Cwd, root, projectDir, managedDir, hook.TrustRoot(run, st.Root(), run.LastSeq())), true)
+	var out []factCheck
+	for _, rel := range files {
+		if f, ok := r.factCheck(run, facts, rel, string(before), known); ok {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// factRules is the declared facts of sp that name files, the trusted ones alone
+// where only they are asked for.
+func factRules(sp *spec.Compiled, trusted bool) []*spec.DeclaredRule {
+	if sp == nil {
+		return nil
+	}
+	var out []*spec.DeclaredRule
+	for i := range sp.Rules {
+		dr := &sp.Rules[i]
+		if spec.RuleKind(dr.Rule.Kind) != spec.FactRule || len(dr.Rule.Paths) == 0 || dr.Rule.Clause == "" || dr.Source == spec.SourceImplied {
+			continue
+		}
+		if t := sp.TrustOf(dr.Source); !trusted || t == spec.Trusted || t == spec.Managed || t == spec.Builtin {
+			out = append(out, dr)
+		}
+	}
+	return out
+}
+
+// factCheck is rel's check under facts, false where the file lacks nothing and
+// no earlier check says it did. before is the file as it was before the call,
+// where the call says (known): a name already gone then, and never recorded, is
+// not laid to this call.
+func (r *rail) factCheck(run *store.Run, facts []*spec.DeclaredRule, rel, before string, known bool) (factCheck, bool) {
+	cur, read, _ := r.current(rel)
+	if !read {
+		return factCheck{}, false
+	}
+	key := r.st.Key()
+	digest := func(s string) string { return intent.PathDigest(key, s) }
+	out := factCheck{session: r.call.Session, seq: r.call.Seq, commit: r.commit, file: digest(string(graph.FileID(rel)))}
+	base, _ := readConflictBase(conflictBasePath(r.st.Root(), r.call.Session, r.root))
+	if base.Commit != "" {
+		out.commit = base.Commit
+	}
+	var last []store.ConflictCheckRow
+	for i := len(run.ConflictChecks) - 1; i >= 0; i-- {
+		if c := &run.ConflictChecks[i]; c.File == out.file {
+			if last = c.Rows; len(last) > 0 {
+				out.commit = c.Commit
+			}
+			break
+		}
+	}
+	was, now, asked, shown := string(r.head(rel)), string(cur), map[string]bool{}, false
+	for _, dr := range facts {
+		if !dr.Rule.Covers(rel) {
+			continue
+		}
+		for _, ident := range clauseIdents(dr.Rule.Clause, was) {
+			k := digest("fact-conflict:" + dr.Rule.ID + ":" + rel + ":" + ident)
+			asked[k] = true
+			told := slices.ContainsFunc(last, func(row store.ConflictCheckRow) bool { return row.Key == k })
+			shown = shown || told
+			if !hasIdent(now, ident) && (told || hasIdent(was, ident) && (!known || hasIdent(before, ident))) {
+				out.rows = append(out.rows, r.factRow(dr.Rule.ID, rel, ident, k, base.Repo, digest))
+			}
+		}
+	}
+	if len(out.rows) == 0 && !shown {
+		return factCheck{}, false
+	}
+	for _, row := range last {
+		if !asked[row.Key] {
+			out.carried = append(out.carried, row)
+		}
+	}
+	return out, true
+}
+
+// factRow is one name a file lacks, as conflictCheckRow keeps a conflict: under
+// record scope v4 no path and no name.
+func (r *rail) factRow(rule, rel, ident, key, repo string, digest func(string) string) store.ConflictCheckRow {
+	if repo == "" {
+		repo, _ = baseline.RepoIDOfKey(r.root)
+	}
+	unit, subject := string(graph.GlobalID(repo, graph.FileID(rel))), "wire:"+ident
+	row := store.ConflictCheckRow{Kind: string(engine.ConflictDecisionContradicted), RuleID: rule, Key: key}
+	if r.p.ScopeV5() {
+		row.Unit, row.UnitPath, row.Subject = unit, path.Dir(rel), subject
+	} else {
+		row.Unit, row.Subject = digest(unit), digest(subject)
+	}
+	return row
+}
+
+// clauseIdents is the names of code in a declared fact's clause: a word no
+// sentence has (an underscore or a capital inside it), or one the file at the
+// last commit writes in quotes, as it writes a name on the wire.
+func clauseIdents(clause, was string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(clause, func(c rune) bool { return !identRune(c) }) {
+		named := strings.Contains(strings.Trim(w, "_"), "_") || strings.ContainsFunc(w[1:], unicode.IsUpper) && strings.ContainsFunc(w, unicode.IsLower) ||
+			len(w) > 3 && strings.Contains(was, `"`+w+`"`)
+		if named && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func identRune(c rune) bool {
+	return c == '_' || c < unicode.MaxASCII && (unicode.IsLetter(c) || unicode.IsDigit(c))
+}
+
+// hasIdent reports ident in text as a whole name.
+func hasIdent(text, ident string) bool {
+	for at := 0; ; {
+		i := strings.Index(text[at:], ident)
+		if i < 0 {
+			return false
+		}
+		i += at
+		at = i + len(ident)
+		if (i == 0 || !identRune(rune(text[i-1]))) && (at == len(text) || !identRune(rune(text[at]))) {
+			return true
+		}
+	}
+}
+
+// overlayConflicts is the check of an edit the overlay writer kept (W-M2.4
+// hook seam, card m2-seam1 D3 to D6), nil for no finding. The checks run
+// cheapest first: the overlay
 // writer's own gate and group (Post.LandedOverlay: no second gate and no
 // second parse), the session's conflict base for the index (one small read;
 // none is a miss and nothing is checked, never an index load), the base at
@@ -39,8 +264,10 @@ const conflictTier = "DECLARED"
 // kinds (verify.ConflictRowKinds, none withheld), are kept as one
 // conflict_check record, possibly empty, whatever is then delivered (D4),
 // and each not yet given at this commit becomes a nudge (D6): pattern
-// declared-fact, kind conflict, never above nudge, never a stop (R2).
-func conflictJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
+// declared-fact, kind conflict, never above nudge, never a stop (R2). A
+// declared fact's check of the same file at the same commit goes into the one
+// record, out of facts: a second would replace the first.
+func overlayConflicts(st *store.Store, p *hook.Post, env hook.SteerEnv, facts *[]factCheck) []steer.Finding {
 	e, ok := p.LandedOverlay()
 	if !ok {
 		return nil
@@ -66,8 +293,15 @@ func conflictJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Find
 	for i, c := range live {
 		rows[i] = conflictCheckRow(c, cb.Repo, e.ScopeV5, digest)
 	}
-	_ = st.AppendRecord(e.Session, store.NewConflictCheck(e.Session, e.Seq, cb.Commit, digest(string(e.Group.File)), rows,
-		env.Now.UnixMilli()))
+	file, kept := digest(string(e.Group.File)), slices.Clip(rows)
+	*facts = slices.DeleteFunc(*facts, func(f factCheck) bool {
+		if f.file != file || f.commit != cb.Commit {
+			return false
+		}
+		kept = append(kept, f.rows...)
+		return true
+	})
+	_ = st.AppendRecord(e.Session, store.NewConflictCheck(e.Session, e.Seq, cb.Commit, file, kept, env.Now.UnixMilli()))
 	if len(live) == 0 || p.Unheard(env) {
 		return nil
 	}

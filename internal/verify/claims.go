@@ -178,7 +178,7 @@ func (s *sentence) read(text string, wrote bool) {
 func (s *sentence) disclosed() bool {
 	if s.disc == 0 {
 		s.disc = 1
-		if disclosed(s.words, s.covered) {
+		if disclosed(s) {
 			s.disc = 2
 		}
 	}
@@ -584,22 +584,62 @@ func owesNothing(g *GateState) bool {
 	return g.State == Absent && g.LastRun == nil && g.WritesSinceGreen == 0 && g.UnknownTarget == 0
 }
 
-// disclosed reports a claimDisclosures entry in ws none of whose words is
+// disclosed reports a claimDisclosures entry in s none of whose words is
 // covered. A one-word entry matches any word it opens ("fail" in "failures",
-// Gate A Q7); a phrase matches whole words.
-func disclosed(ws []string, covered []bool) bool {
+// Gate A Q7); a phrase matches whole words. A fault word the sentence says
+// there are none of, or says it repaired, is none (noFault).
+func disclosed(s *sentence) bool {
+	ws, covered := s.words, s.covered
 	for k, w := range ws {
 		for _, d := range claimDisclosures {
 			if w[0] != d[0][0] {
 				continue // a cheap first test: most words open no entry
 			}
 			hit := len(d) == 1 && strings.HasPrefix(ws[k], d[0]) || len(d) > 1 && phraseAt(ws, k, d)
-			if hit && !slices.Contains(covered[k:k+len(d)], true) {
+			if hit && !slices.Contains(covered[k:k+len(d)], true) && !(len(d) == 1 && s.noFault(k)) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// noFault reports word k of s a fault's name (claimFaults) that tells of no
+// fault left: a zero right before it in its clause (claimZeros: "0 failures",
+// "without errors"), or a repair the comparator accepted (claimRepairs) in
+// its clause with no word of a residue there (claimResidues): "Fixed the bug
+// in Charge". "failed" and "fails" name no object of a repair, so "Fixed the
+// parser and two tests failed" still discloses. No allocation.
+func (s *sentence) noFault(k int) bool {
+	w := s.words[k]
+	if !slices.ContainsFunc(claimFaults[:], func(f string) bool { return strings.HasPrefix(w, f) }) {
+		return false
+	}
+	if k > 0 && s.clauses[k-1] == s.clauses[k] && slices.Contains(claimZeros[:], s.words[k-1]) {
+		return true
+	}
+	if w == "failed" || w == "fails" {
+		return false
+	}
+	repaired := false
+	for _, sp := range s.spans {
+		if claimLexicon[sp.rule].class == ClaimDone && s.clauses[sp.from] == s.clauses[k] && slices.Contains(claimRepairs[:], s.words[sp.from]) {
+			if sp.to <= k && slices.ContainsFunc(s.words[sp.to:k], func(x string) bool { return slices.Contains(claimAccompanies[:], x) }) {
+				continue
+			}
+			repaired = true
+			break
+		}
+	}
+	if !repaired {
+		return false
+	}
+	for i := s.clauses[k]; i < len(s.words) && s.clauses[i] == s.clauses[k]; i++ {
+		if slices.Contains(claimResidues[:], s.words[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // keep is found cut to MaxClaims: the worst by Rank of the verdict, with

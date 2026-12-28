@@ -14,9 +14,9 @@ m("STR-13 Model skips the secret screen", "internal/steer/render/slot/slot.go",
   "\treturn screened(\"model\", string(m))\n", "\treturn nil\n", "TestSTR13i_")
 m("STR-13 Mechanism skips the entropy test", "internal/steer/render/slot/slot.go",
   "\treturn screened(\"mechanism\", s)\n", "\treturn denied(\"mechanism\", s)\n", "TestSTR13i_")
-m("STR-13 the identifier screen skips the deny list", "internal/steer/render/slot/secret.go",
+m("STR-13 the identifier screen skips the deny list", "internal/steer/render/slot/slot.go",
   "\tif err := denied(slot, s); err != nil {\n\t\treturn err\n\t}\n\tif highEntropy(s) {\n",
   "\tif highEntropy(s) {\n", "TestSTR13i_")
-m("STR-13 the identifier screen skips the entropy test", "internal/steer/render/slot/secret.go",
+m("STR-13 the identifier screen skips the entropy test", "internal/steer/render/slot/slot.go",
   "\tif highEntropy(s) {\n\t\treturn fmt.Errorf(\"%w: %s fails the entropy test\", ErrSecretShaped, slot)\n",
   "\tif false {\n\t\treturn fmt.Errorf(\"%w: %s fails the entropy test\", ErrSecretShaped, slot)\n", "TestSTR13i_")

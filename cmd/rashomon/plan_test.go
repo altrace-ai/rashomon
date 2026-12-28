@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
@@ -70,6 +68,17 @@ func hookioBoundary(from, to string) spec.Rule {
 		From: []string{"unit:go:" + from}, To: []string{"unit:go:" + to}}
 }
 
+// TestPlanTrust_ReadsAnIDInEitherForm: a rule's trust is its source's whether
+// the rule is named as the spec writes it or with the prefix Discover adds.
+func TestPlanTrust_ReadsAnIDInEitherForm(t *testing.T) {
+	sp := spec1(spec.Untrusted, hookioBoundary("a", "b"))
+	for id, want := range map[string]spec.Trust{"b1": spec.Untrusted, "spec:b1": spec.Untrusted, "know:b1": spec.Trusted} {
+		if got := planTrust(sp, id); got != string(want) {
+			t.Errorf("planTrust(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 // TestPlan_NamesUnitsFromThePlanText: the plan's paths and symbols become
 // the diff: a path the index has and a path it lacks (on disk, claimed by
 // the Go resolver) are both Files, and each one's unit and the named
@@ -127,21 +136,14 @@ func TestPlan_NoIndexYieldsNothing(t *testing.T) {
 // as the hook's plan check reads it: an untrusted row compiles no rule.
 func TestPlan_ConflictLineAtNudge(t *testing.T) {
 	p := newPlanFx(t)
-	row := knowledge.Row{Schema: 1, ID: "D1", Kind: knowledge.KindDecision, Title: "leave hookio", Clause: "hookio stays as is",
-		Status: knowledge.StatusApproved, Tier: knowledge.TierDeclared,
-		AppliesTo:  []string{string(graph.GlobalID(p.rid, "file:internal/hookio/h.go"))},
-		Predicates: []knowledge.Predicate{{Kind: spec.PredicatePathsUntouched}}}
-	if _, err := knowledge.WriteFile(p.root, "d", []knowledge.Row{row}); err != nil {
-		t.Fatal(err)
-	}
-	indexRows(t, p.root, []knowledge.Row{row})
-	trust := func() *hook.KnowBindings { return indexedBindings(t, p.root) }
 	sp := spec1(spec.Managed,
 		spec.Rule{ID: "p1", Kind: string(spec.ProtectPath), Why: "w", HardControl: "h", Paths: []string{"internal/graph/fresh.go"}},
+		spec.Rule{ID: "d1", Kind: string(spec.Decision), Predicate: spec.PredicatePathsUntouched, Source: "D1", Why: "w", HardControl: "h",
+			AppliesTo: []string{string(graph.GlobalID(p.rid, "file:internal/hookio/h.go"))}},
 		hookioBoundary("internal/graph", "internal/hookio"))
 	plan := []byte("change internal/hookio/h.go and add internal/graph/fresh.go and call FooBar")
 
-	lines, ok := planLines(plan, p.root, sp, trust)
+	lines, ok := planLines(plan, p.root, sp, nil)
 	if !ok || len(lines) != 2 {
 		t.Fatalf("lines = %q ok=%v, want two", lines, ok)
 	}
@@ -154,7 +156,7 @@ func TestPlan_ConflictLineAtNudge(t *testing.T) {
 
 	// No path rule: the caution alone.
 	bnd := spec1(spec.Managed, hookioBoundary("internal/graph", "internal/hookio"))
-	lines, ok = planLines([]byte("call FooBar and HookIt together"), p.root, bnd, trust)
+	lines, ok = planLines([]byte("call FooBar and HookIt together"), p.root, bnd, nil)
 	if !ok || len(lines) != 1 {
 		t.Fatalf("caution: lines = %q ok=%v, want one", lines, ok)
 	}

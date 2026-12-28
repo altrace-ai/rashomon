@@ -92,7 +92,7 @@ func ruleVerdicts(sp *spec.Compiled, run *store.Run, picked map[string]*store.Ex
 			if rels == nil {
 				rels = projectRels(c.writes)
 			}
-			r = codeOver(&dr.Rule, c, rels, picked, at, codeSeenAt(run, dr.ID, sourceDigest(sp, dr.Source), at))
+			r = codeOver(&dr.Rule, c, rels, picked, at, codeSeenAt(run, &dr.Rule, c, rels, picked, dr.ID, sourceDigest(sp, dr.Source), at))
 		case spec.Order:
 			if !read {
 				lines = ruleLines(run, picked, at)
@@ -119,8 +119,9 @@ func ruleVerdicts(sp *spec.Compiled, run *store.Run, picked map[string]*store.Ex
 	return out
 }
 
-// ruleHitSeqs is the seqs a forbid_command or forbid_code rule's hits cite (card
-// SPEC-RULES-STOP1): each spec_event rule_hit of the rule's id whose call
+// ruleHitSeqs is the seqs a forbid_command rule's hits cite (card
+// SPEC-RULES-STOP1; a forbid_code rule's, which a later write can settle, are
+// codeSeenAt's): each spec_event rule_hit of the rule's id whose call
 // landed at or before at, recorded while the rule's declaring file had
 // digest, the content digest it has at this point and the value its trust
 // binding holds, so an edit of that file drops its earlier hits to the lines'
@@ -134,7 +135,7 @@ func ruleHitSeqs(run *store.Run, id, digest string, at int64) []int64 {
 	var out []int64
 	for i := range run.SpecEvents {
 		h := &run.SpecEvents[i]
-		if h.Reason == store.SpecEventRuleHit && h.RuleID == id && h.SourceDigest == digest && h.LandedSeq > 0 && h.LandedSeq <= at {
+		if h.Reason == store.SpecEventRuleHit && sameRuleID(h.RuleID, id) && h.SourceDigest == digest && h.LandedSeq > 0 && h.LandedSeq <= at {
 			out = append(out, hitSeq(run, h.LandedSeq))
 		}
 	}

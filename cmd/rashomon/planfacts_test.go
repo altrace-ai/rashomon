@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
-	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
@@ -79,21 +77,14 @@ func TestPlanFacts_PlannedAndExistingUnderOnePattern(t *testing.T) {
 // it (planPort): an untrusted row compiles no rule.
 func TestPlanFacts_DecisionRowStaysUntouched(t *testing.T) {
 	p := newPlanFx(t)
-	row := knowledge.Row{Schema: 1, ID: "D1", Kind: knowledge.KindDecision, Title: "leave hookio", Clause: "hookio stays as is",
-		Status: knowledge.StatusApproved, Tier: knowledge.TierDeclared,
-		AppliesTo:  []string{string(graph.GlobalID(p.rid, "file:internal/hookio/h.go"))},
-		Predicates: []knowledge.Predicate{{Kind: spec.PredicatePathsUntouched}}}
-	if _, err := knowledge.WriteFile(p.root, "d", []knowledge.Row{row}); err != nil {
-		t.Fatal(err)
-	}
-	indexRows(t, p.root, []knowledge.Row{row})
-	trust := func() *hook.KnowBindings { return indexedBindings(t, p.root) }
+	sp := spec1(spec.Managed, spec.Rule{ID: "d1", Kind: string(spec.Decision), Predicate: spec.PredicatePathsUntouched, Source: "D1",
+		Why: "w", HardControl: "h", AppliesTo: []string{string(graph.GlobalID(p.rid, "file:internal/hookio/h.go"))}})
 	plan := []byte("change internal/hookio/h.go")
-	facts, ok := planFacts(plan, p.root, spec1(spec.Managed), trust)
+	facts, ok := planFacts(plan, p.root, sp, nil)
 	if !ok || len(facts) != 1 || facts[0].Kind != PlanKindUntouched || facts[0].RuleID == "" || facts[0].Path != "internal/hookio/h.go" || facts[0].Planned {
 		t.Fatalf("facts = %+v ok=%v, want one paths_untouched fact on h.go", facts, ok)
 	}
-	lines, _ := planLines(plan, p.root, spec1(spec.Managed), trust)
+	lines, _ := planLines(plan, p.root, sp, nil)
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "the plan names internal/hookio/h.go; decision ") || !strings.HasSuffix(lines[0], " says it stays untouched") ||
 		!strings.Contains(lines[0], "(D1)") {
 		t.Errorf("lines = %q, want the stays-untouched line from row D1", lines)

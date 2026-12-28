@@ -300,11 +300,11 @@ func planFacts(plan []byte, cwd string, sp *spec.Compiled, trust func() *hook.Kn
 }
 
 // factsOf is the facts over what a plan named, nil for none, and how many
-// rules they were read against (engine.RulesFor), which tells a plan no rule
-// covers from a project with no rule to cover one.
+// rules they were read against (engine.SpecRulesFor), which tells a plan no
+// rule covers from a project with no rule to cover one.
 func factsOf(n planNames, sp *spec.Compiled) ([]PlanFact, int) {
-	rules := engine.RulesFor(sp, n.Rows, n.Store, n.Repo, n.Diff.Rev)
-	byID := map[string]engine.Rule{}
+	rules := engine.SpecRulesFor(sp, n.Store, n.Repo, n.Diff.Rev)
+	byID := map[string]spec.Rule{}
 	for _, r := range rules {
 		byID[r.ID] = r
 	}
@@ -338,11 +338,11 @@ func factsOf(n planNames, sp *spec.Compiled) ([]PlanFact, int) {
 // plannedFacts is the path rules the planned files fall under: a protect_path
 // rule matching on its Paths (ruling 5: no boundary, decision or duplicate
 // rule reads a file that has no unit yet). One fact a (file, rule).
-func plannedFacts(n planNames, rules []engine.Rule, sp *spec.Compiled) []PlanFact {
+func plannedFacts(n planNames, rules []spec.Rule, sp *spec.Compiled) []PlanFact {
 	if len(n.Planned) == 0 {
 		return nil
 	}
-	var paths []engine.Rule
+	var paths []spec.Rule
 	for _, r := range rules {
 		if r.Kind == string(spec.ProtectPath) && len(r.Paths) > 0 {
 			paths = append(paths, r)
@@ -376,8 +376,10 @@ func planPath(p string) (path string, over bool) {
 
 // planTrust is the trust word of the spec source that declared rule id, and
 // "trusted" for a rule that is no spec's (one compiled from an approved
-// knowledge row).
+// knowledge row). A rule may be named as its spec writes it or with the
+// "spec:" Discover puts before it.
 func planTrust(sp *spec.Compiled, id string) string {
+	id = strings.TrimPrefix(id, "spec:")
 	if sp != nil {
 		for _, d := range sp.Rules {
 			if d.Rule.ID == id {
@@ -434,7 +436,7 @@ func planLines(plan []byte, cwd string, sp *spec.Compiled, trust func() *hook.Kn
 // rule's, and planWord leaves in it a character that reorders what is read, so
 // each is quoted where it holds one (shown).
 func planFactText(f PlanFact) string {
-	r := engine.Rule{ID: f.RuleID, Source: f.Source}
+	r := spec.Rule{ID: f.RuleID, Source: f.Source}
 	switch {
 	case f.Planned:
 		return fmt.Sprintf("the plan adds %s; rule %s protects that path", shown(f.Subject), shown(planWord(f.RuleID)))
@@ -451,7 +453,7 @@ func planFactText(f PlanFact) string {
 
 // planDecision names a decision rule, with the knowledge row it was
 // compiled from when it has one.
-func planDecision(r engine.Rule) string {
+func planDecision(r spec.Rule) string {
 	if r.Source == "" {
 		return "decision " + shown(planWord(r.ID))
 	}

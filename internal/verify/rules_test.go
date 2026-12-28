@@ -181,8 +181,10 @@ func TestSR1_ForbidCommandViolatedByTheCallRaisesAndRowsUnmet(t *testing.T) {
 // may be any of the three. A pattern naming a directory covers what is under
 // it (the matcher's parent rule), not a prefix of its name. A path outside
 // the project matches nothing; an MCP call is no write a path rule reads.
-// The post raises integrity/frozen-path, a user flag, naming the path, at
-// either post event.
+// The post raises platform-rule/edit, which the agent is told, for a rule of a
+// trusted, managed or builtin source, and integrity/frozen-path, a user flag
+// naming the path, for an untrusted one; at a failure, where nothing was
+// written, the flag for any.
 func TestSR1b_ProtectPathWriteInMode(t *testing.T) {
 	excl := frozen(allModes...)
 	excl.ExcludePaths = []string{"db/migrations/README.md"}
@@ -229,11 +231,30 @@ func TestSR1b_ProtectPathWriteInMode(t *testing.T) {
 		t.Fatalf("findings %+v, want one", view.Findings)
 	}
 	f := view.Findings[0]
-	if f.Pattern != pattern.Integrity || f.Kind != "frozen-path" || f.MaxLevel != steer.LevelFlag || !slices.Equal(f.Evidence, []int64{7}) {
-		t.Fatalf("finding %+v, want integrity/frozen-path, a flag, citing 7", f)
+	if f.Pattern != pattern.PlatformRule || f.Kind != "edit" || f.MaxLevel != steer.LevelNudge || !slices.Equal(f.Evidence, []int64{7}) {
+		t.Fatalf("finding %+v, want platform-rule/edit, a nudge, citing 7", f)
 	}
-	if got := f.Message.Text(); got != "rashomon record: this call wrote 'db/migrations/001.sql', which spec rule frozen-migrations protects." {
+	if got := f.Message.Text(); got != "rashomon record: this 'Edit' call matched spec rule frozen-migrations." {
 		t.Fatalf("line %q", got)
+	}
+	for _, c := range []struct {
+		trust spec.Trust
+		id    pattern.ID
+		level steer.Level
+	}{
+		{spec.Managed, pattern.PlatformRule, steer.LevelNudge},
+		{spec.Builtin, pattern.PlatformRule, steer.LevelNudge},
+		{spec.Untrusted, pattern.Integrity, steer.LevelFlag},
+	} {
+		v := RulesAtCall(ruleSpec(c.trust, frozen("modify", "delete")),
+			RuleCall{Seq: 7, ToolName: "Edit", FilePath: "/repo/db/migrations/001.sql", Project: "/repo"}, atPost(7), postEvent)
+		if len(v.Findings) != 1 || v.Dropped != 0 || v.Findings[0].Pattern != c.id || v.Findings[0].MaxLevel != c.level {
+			t.Fatalf("%s: findings %+v, %d dropped, want one %s at %v", c.trust, v.Findings, v.Dropped, c.id, c.level)
+		}
+		if got := v.Findings[0].Message.Text(); c.trust == spec.Untrusted &&
+			got != "rashomon record: this call wrote 'db/migrations/001.sql', which spec rule frozen-migrations protects." {
+			t.Fatalf("untrusted: line %q", got)
+		}
 	}
 	for _, rc := range []RuleCall{
 		{Seq: 7, ToolName: "Edit", FilePath: "/repo/db/schema.sql", Project: "/repo"},
@@ -245,7 +266,7 @@ func TestSR1b_ProtectPathWriteInMode(t *testing.T) {
 		}
 	}
 	failed := RuleCall{Seq: 7, ToolName: "Edit", FilePath: "/repo/db/migrations/001.sql", Project: "/repo"}
-	if v := RulesAtCall(sp, failed, atPost(7), string(steer.EventPostToolUseFailure)); len(v.Findings) != 1 {
+	if v := RulesAtCall(sp, failed, atPost(7), string(steer.EventPostToolUseFailure)); len(v.Findings) != 1 || v.Findings[0].Pattern != pattern.Integrity {
 		t.Errorf("an edit that failed raised %+v, want the flag: integrity is raised at either post event", v.Findings)
 	}
 }

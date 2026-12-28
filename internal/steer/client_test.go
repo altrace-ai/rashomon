@@ -103,9 +103,16 @@ func assertPrinted(t *testing.T, event string, o Output, b []byte) {
 	if o.StopContinue != "" && hso["additionalContext"] != o.StopContinue {
 		t.Errorf("%s: additionalContext = %v, want the continue %q", event, hso["additionalContext"], o.StopContinue)
 	}
-	if o.Decision != nil && (hso["permissionDecision"] != "deny" || hso["permissionDecisionReason"] != o.Decision.Reason) {
-		t.Errorf("%s: permissionDecision %v, reason %v; want deny, %q", event, hso["permissionDecision"],
-			hso["permissionDecisionReason"], o.Decision.Reason)
+	if o.Decision == nil {
+		return
+	}
+	want := "deny"
+	if o.Decision.Ask {
+		want = "ask"
+	}
+	if hso["permissionDecision"] != want || hso["permissionDecisionReason"] != o.Decision.Reason {
+		t.Errorf("%s: permissionDecision %v, reason %v; want %s, %q", event, hso["permissionDecision"],
+			hso["permissionDecisionReason"], want, o.Decision.Reason)
 	}
 }
 
@@ -114,8 +121,8 @@ func assertPrinted(t *testing.T, event string, o Output, b []byte) {
 // the floor a live probe set for the event, compared by component, and is
 // not excluded, with the mirror verified and on the main agent (tech spec
 // :2019, G3); everywhere else, a malformed version included, it is refused
-// whole with ErrUnverifiedChannel, and the exempt row and a systemMessage
-// alone are never gated.
+// whole with ErrUnverifiedChannel, and the exempt row, a systemMessage
+// alone and a PreToolUse deny (Ruling 2B) are never gated; an ask is.
 func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T) {
 	with := func(f func(*Client)) Client {
 		c := verifiedClient
@@ -125,6 +132,11 @@ func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T)
 	version := func(v string) Client { return with(func(c *Client) { c.Version = v }) }
 	ctx := Output{SystemMessage: `※ rashomon told the agent: "run the gate"`, AdditionalContext: "run the gate"}
 	decision := Output{Decision: &PreDecision{Reason: "denied: frozen path"}}
+	told := Output{SystemMessage: "rashomon refused this call", Decision: decision.Decision}
+	ask := Output{SystemMessage: "rashomon asks", Decision: &PreDecision{Ask: true, Reason: "needs a person"}}
+	both := Output{AdditionalContext: "run the gate", Decision: decision.Decision}
+	subagent := with(func(c *Client) { c.Subagent = true })
+	headless := with(func(c *Client) { c.MirrorInBand = false })
 	cont := Output{SystemMessage: `※ rashomon told the agent: "run the gate"`, StopContinue: "run the gate"}
 	for _, tc := range []struct {
 		name  string
@@ -164,8 +176,24 @@ func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T)
 		{"a Stop's continue where the table lists the version", EventStop, verifiedClient, tableVerifying("2.1.280"), cont, nil},
 		{"a Stop's continue below the table's floor", EventStop, version("2.1.279"), tableVerifying("2.1.280"), cont, ErrUnverifiedChannel},
 		{"a systemMessage alone is never gated", EventPostToolUse, Client{}, nil, Output{SystemMessage: "just a note"}, nil},
-		{"a PreToolUse decision under the zero Client", EventPreToolUse, Client{}, nil, decision, ErrUnverifiedChannel},
-		{"a PreToolUse decision on the floor", EventPreToolUse, verifiedClient, nil, decision, nil},
+		{"a PreToolUse deny under the zero Client", EventPreToolUse, Client{}, nil, decision, nil},
+		{"a PreToolUse deny on the floor", EventPreToolUse, verifiedClient, nil, decision, nil},
+		{"a PreToolUse deny on a subagent's call", EventPreToolUse, subagent, nil, decision, nil},
+		{"a PreToolUse deny under claude -p", EventPreToolUse, headless, nil, decision, nil},
+		{"a PreToolUse deny below the floor", EventPreToolUse, version("2.1.279"), nil, decision, nil},
+		{"a PreToolUse deny where the table has no row", EventPreToolUse, verifiedClient, map[channelKey]channelBasis{}, decision, nil},
+		{"a PreToolUse deny with a systemMessage on a subagent's call", EventPreToolUse, subagent, nil, told, nil},
+		{"a PreToolUse deny with a systemMessage under claude -p", EventPreToolUse, headless, nil, told, nil},
+		{"a PreToolUse deny carries no note past the gate", EventPreToolUse, subagent, nil, both, ErrUnverifiedChannel},
+		{"a deny on PostToolUse", EventPostToolUse, verifiedClient, nil, decision, ErrDecisionWrongEvent},
+		{"a deny that is not UTF-8", EventPreToolUse, subagent, nil, Output{Decision: &PreDecision{Reason: "\xff"}}, ErrInvalidUTF8},
+		{"a PreToolUse ask on the floor", EventPreToolUse, verifiedClient, nil, ask, nil},
+		{"a PreToolUse ask under the zero Client", EventPreToolUse, Client{}, nil, ask, ErrUnverifiedChannel},
+		{"a PreToolUse ask on a subagent's call", EventPreToolUse, subagent, nil, ask, ErrUnverifiedChannel},
+		{"a PreToolUse ask under claude -p", EventPreToolUse, headless, nil, ask, ErrUnverifiedChannel},
+		{"a PreToolUse ask below the floor", EventPreToolUse, version("2.1.279"), nil, ask, ErrUnverifiedChannel},
+		{"a PreToolUse note on a subagent's call", EventPreToolUse, subagent, nil, ctx, ErrUnverifiedChannel},
+		{"a PreToolUse note under claude -p", EventPreToolUse, headless, nil, ctx, ErrUnverifiedChannel},
 		{"a PreToolUse note on the floor", EventPreToolUse, verifiedClient, nil, ctx, nil},
 		{"a PreToolUse note below the floor", EventPreToolUse, version("2.1.279"), nil, ctx, ErrUnverifiedChannel},
 		{"a PreToolUse note under the zero Client", EventPreToolUse, Client{}, nil, ctx, ErrUnverifiedChannel},
@@ -202,7 +230,8 @@ func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T)
 // on the rows probedFloors gives a floor (SessionStart's by the source the
 // call carries), for a version at or above it,
 // with the mirror verified and no subagent, and the predicate and the
-// marshal never disagree.
+// marshal never disagree. A deny is the exception (Ruling 2B): it prints for
+// every client.
 func TestTRU12_UnknownClientVersionShipsInShadow(t *testing.T) {
 	for _, ev := range AllEvents() {
 		if got, want := ContextAllowed(string(ev), Client{}), ev == EventUserPromptSubmit; got != want {
@@ -234,7 +263,8 @@ func TestTRU12_UnknownClientVersionShipsInShadow(t *testing.T) {
 		{Version: "2.1.316", Source: VersionSourceEnv, MirrorInBand: true, Subagent: true, StartSource: "compact"},
 	}
 	ctx := Output{AdditionalContext: "ctx"}
-	decision := Output{Decision: &PreDecision{Reason: "r"}}
+	deny := Output{Decision: &PreDecision{Reason: "r"}}
+	ask := Output{Decision: &PreDecision{Ask: true, Reason: "r"}}
 	for _, ev := range AllEvents() {
 		row := wantStdout[ev]
 		e := string(ev)
@@ -243,15 +273,16 @@ func TestTRU12_UnknownClientVersionShipsInShadow(t *testing.T) {
 			if got := ContextAllowed(e, c); got != (row.context && open) {
 				t.Errorf("ContextAllowed(%s, %+v) = %v, want %v", e, c, got, row.context && open)
 			}
-			for _, o := range []Output{ctx, decision} {
+			for _, o := range []Output{ctx, deny, ask} {
 				if o.Decision != nil && !row.decision || o.AdditionalContext != "" && !row.context {
 					continue
 				}
+				prints := open || o == deny
 				b, err := o.MarshalFor(e, c)
 				switch {
-				case open && err != nil:
+				case prints && err != nil:
 					t.Errorf("%s %+v %+v: %v, want it printed", e, c, o, err)
-				case !open && (!errors.Is(err, ErrUnverifiedChannel) || b != nil):
+				case !prints && (!errors.Is(err, ErrUnverifiedChannel) || b != nil):
 					t.Errorf("%s %+v %+v = (%s, %v), want ErrUnverifiedChannel", e, c, o, b, err)
 				}
 			}
@@ -261,7 +292,7 @@ func TestTRU12_UnknownClientVersionShipsInShadow(t *testing.T) {
 
 // TestST4b_MarshalIsMarshalForWithTheZeroClient: Marshal is the gate under
 // the zero Client, byte for byte and error for error, so no caller of
-// Marshal reaches a gated row.
+// Marshal reaches a gated row; a deny, which no row gates, prints from both.
 func TestST4b_MarshalIsMarshalForWithTheZeroClient(t *testing.T) {
 	outputs := []Output{
 		{},

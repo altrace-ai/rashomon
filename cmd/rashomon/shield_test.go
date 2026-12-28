@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -240,20 +241,55 @@ func TestShield_OnRefusesTheCall(t *testing.T) {
 	}
 }
 
-// TestShield_OnHoldsWhereAnAnswerReachesTheAgentAlone: a client below the
-// channel's floor is not refused, which the usage and the reference say.
+// firesAs is fire of a PreToolUse by the subagent agent, "" for the main one.
+func (s *planSession) firesAs(agent, useID, tool string, input map[string]any) string {
+	s.t.Helper()
+	in, err := json.Marshal(input)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	head := newBenchHead("PreToolUse")
+	head.CWD = s.project
+	body := benchJSON(s.t, struct {
+		benchToolPayload
+		AgentID string `json:"agent_id,omitempty"`
+	}{benchToolPayload{benchHead: head, PromptID: "prompt-1", ToolName: tool, ToolInput: in, ToolUseID: useID}, agent})
+	var out, errOut bytes.Buffer
+	if code := cmdHook([]string{install.Marker, s.id}, bytes.NewReader(body), &out, &errOut); code != exitOK || errOut.Len() != 0 {
+		s.t.Fatalf("PreToolUse %s exited %d, stderr %q", tool, code, errOut.String())
+	}
+	return out.String()
+}
+
+// TestShield_OnHoldsWhereAnAnswerReachesTheAgentAlone: Claude Code holds a
+// refused call whoever made it (Ruling 2B), so a client no probe verified, a
+// subagent and claude -p are refused as the main agent is, and each refusal
+// leaves a rule_hit at no landed seq.
 func TestShield_OnHoldsWhereAnAnswerReachesTheAgentAlone(t *testing.T) {
 	s := shieldSession(t, store.RecordScopeV4)
 	if _, err := store.UpdateConfig(s.root, func(c *store.Config) { c.Shield = store.SwitchOn }); err != nil {
 		t.Fatal(err)
 	}
-	destroy := map[string]any{"command": "terraform destroy"}
-	if _, raw := s.fire("PreToolUse", "a", "Bash", destroy, ""); !strings.Contains(raw, `"deny"`) {
-		t.Fatalf("the control was not refused: %q", raw)
-	}
-	t.Setenv("AI_AGENT", "claude-code_2-1-100_harness")
-	if _, raw := s.fire("PreToolUse", "b", "Bash", destroy, ""); raw != "" {
-		t.Errorf("a client no probe verified was answered: %q", raw)
+	for i, c := range []struct{ what, client, agent, entrypoint string }{
+		{"the main agent", "claude-code_2-1-354_harness", "", ""},
+		{"a client no probe verified", "claude-code_2-1-100_harness", "", ""},
+		{"a client that names no version", "", "", ""},
+		{"a subagent", "claude-code_2-1-354_harness", "agent-sub-1", ""},
+		{"claude -p", "claude-code_2-1-354_harness", "", "sdk-cli"},
+	} {
+		t.Setenv("AI_AGENT", c.client)
+		t.Setenv("CLAUDE_CODE_ENTRYPOINT", c.entrypoint)
+		raw := s.firesAs(c.agent, "toolu_"+string(rune('a'+i)), "Bash", map[string]any{"command": "terraform destroy"})
+		if d, reason := shieldDecision(t, raw); d != "deny" || !strings.Contains(reason, "deletes the live resources") {
+			t.Errorf("%s was answered %q, want a deny", c.what, raw)
+		}
+		hits := s.run().SpecEvents
+		if len(hits) != i+1 {
+			t.Fatalf("%s: %d rows, want %d", c.what, len(hits), i+1)
+		}
+		if h := hits[i]; h.Reason != store.SpecEventRuleHit || h.Event != "PreToolUse" || h.RuleID != "shield-stack" || h.SourceDigest != shieldSourceDigest || h.LandedSeq != 0 {
+			t.Errorf("%s left %+v", c.what, h)
+		}
 	}
 }
 

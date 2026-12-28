@@ -43,24 +43,35 @@ func templatesGuardrails() map[templateKey]template {
 	}
 }
 
+// maxClauseBytes is where SanitizeClause cuts a clause, inside Approved's 160.
+const maxClauseBytes = 155
+
 // SanitizeClause converts a short factual guardrail note into a validated
-// slot.Approved value without URLs, quotes, angle brackets, control bytes, or
-// Approved's banned words.
+// slot.Approved value without URLs, hosts, quotes, angle brackets, control
+// bytes, or Approved's banned words. A comparison is written in words, "<="
+// as "at most" and "<" as "under", and "!" stands, so "!=" and "!ok" keep
+// their sense. A clause over maxClauseBytes ends at its last whole word.
 func SanitizeClause(s string) (slot.Approved, bool) {
 	var b strings.Builder
 	b.Grow(min(len(s)+16, 160))
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		case strings.HasPrefix(s[i:], "<="):
+			b.WriteString(" at most ")
+			i++
+		case strings.HasPrefix(s[i:], ">="):
+			b.WriteString(" at least ")
+			i++
 		case c == '<':
-			b.WriteString("under ")
+			b.WriteString(" under ")
 		case c == '>':
-			b.WriteString("above ")
+			b.WriteString(" above ")
 		case c == '`' || c == '"' || c == '\'' || c == '\n' || c == '\r' || c == '\t':
 			b.WriteByte(' ')
 		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9',
 			c == ' ', c == ',', c == '.', c == ';', c == ':', c == '(', c == ')',
-			c == '_', c == '/', c == '+', c == '=', c == '-':
+			c == '_', c == '/', c == '+', c == '=', c == '-', c == '!':
 			b.WriteByte(c)
 		default:
 			b.WriteByte(' ')
@@ -68,7 +79,7 @@ func SanitizeClause(s string) (slot.Approved, bool) {
 	}
 	words := strings.Fields(b.String())
 	for i, w := range words {
-		switch strings.ToLower(strings.Trim(w, ".,;:()/-_+=")) {
+		switch strings.ToLower(strings.Trim(w, ".,;:!()/-_+=")) {
 		case "system":
 			words[i] = replaceWord(w, "host")
 		case "ignore":
@@ -80,14 +91,18 @@ func SanitizeClause(s string) (slot.Approved, bool) {
 		}
 	}
 	out := strings.Join(words, " ")
-	if len(out) > 155 {
-		out = strings.TrimSpace(out[:155])
+	if len(out) > maxClauseBytes {
+		cut := strings.LastIndexByte(out[:maxClauseBytes+1], ' ')
+		if cut < 0 {
+			cut = maxClauseBytes // one word, longer than a clause
+		}
+		out = out[:cut]
 	}
 	if out == "" {
 		return "", false
 	}
 	a := slot.Approved(out)
-	if a.Validate() != nil {
+	if a.Validate() != nil || slot.RefuseHosts(out) != nil {
 		return "", false
 	}
 	return a, true
