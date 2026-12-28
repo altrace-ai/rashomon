@@ -56,7 +56,7 @@ m("LK a tool is classed read in shape's switch", "internal/shape/verb.go",
   "\tswitch name {\n\tcase \"LSP\":\n\t\treturn VerbRead\n\tcase \"Write\", \"Edit\", \"MultiEdit\", \"NotebookEdit\":",
   "TestIsLookup_TheReportNamesExactlyTheToolsItCounts")
 m("LK the report names fewer tools than it sets aside", "internal/report/account.go",
-  "var lookupToolNames = orList(shape.ReadTools())", "var lookupToolNames = orList(shape.ReadTools()[:3])",
+  'const LookupNames = "Read, Glob, Grep or NotebookRead"', 'const LookupNames = "Read, Glob or Grep"',
   "TestIsLookup_TheReportNamesExactlyTheToolsItCounts")
 # The line's number is the turn's failed calls less the lookups; it says how
 # many it set aside so the two add up to the turn's count (the report counts

@@ -35,52 +35,56 @@ const (
 // stayed.
 const pathRest = "(?:\\\\[ \\t]|[^\\s\"'`)\\]>,;|])*"
 
+// lazyRegexp is a pattern compiled by its first use, from expr or, where the
+// pattern is computed, from build. A pointer to one is laid out in the binary;
+// a package-level sync.OnceValue is made at every start (RES-2).
+type lazyRegexp struct {
+	expr  string
+	build func() string
+	once  sync.Once
+	re    *regexp.Regexp
+}
+
+func (l *lazyRegexp) get() *regexp.Regexp {
+	l.once.Do(func() {
+		if l.build != nil {
+			l.expr = l.build()
+		}
+		l.re = regexp.MustCompile(l.expr)
+	})
+	return l.re
+}
+
 var (
 	// anyPath is an absolute path: after a character no relative path ends
 	// with, a slash or a tilde and a name. "//" is a URL's and starts none.
-	anyPath = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(^|[\\s\"'`=(,\\[<{|;&>@:!])(~?/[^/\\s\"'`)\\]>,;|]" + pathRest + ")")
-	})
+	anyPath = &lazyRegexp{expr: "(^|[\\s\"'`=(,\\[<{|;&>@:!])(~?/[^/\\s\"'`)\\]>,;|]" + pathRest + ")"}
 	// homePath is a path under a home folder, wherever in a word it starts:
 	// "-I/Users/alice/x", "file:///home/alice/x".
-	homePath = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?i)(file://)?/(users|home|root|private/var|var/folders)/" + pathRest)
-	})
+	homePath = &lazyRegexp{expr: "(?i)(file://)?/(users|home|root|private/var|var/folders)/" + pathRest}
 	// dashedHome is one with its slashes made dashes, as agents name folders.
-	dashedHome = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?i)-(users|home)-[^\\s\"'`/)\\]>,;|]+")
-	})
-	drivePath = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("\\b[A-Za-z]:\\\\[^\\s\"'`)\\]>,;|]+")
-	})
-	climbing = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(^|[\\s\"'`=(,\\[<{|;&>@:])((?:\\./)?\\.\\./" + pathRest + ")")
-	})
-	address = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+`)
-	})
+	dashedHome = &lazyRegexp{expr: "(?i)-(users|home)-[^\\s\"'`/)\\]>,;|]+"}
+	drivePath  = &lazyRegexp{expr: "\\b[A-Za-z]:\\\\[^\\s\"'`)\\]>,;|]+"}
+	climbing   = &lazyRegexp{expr: "(^|[\\s\"'`=(,\\[<{|;&>@:])((?:\\./)?\\.\\./" + pathRest + ")"}
+	address    = &lazyRegexp{expr: `[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+`}
 	// link is an address with a scheme (https://git.acme.example/team/repo) or
 	// one written as a remote is, user@host:path: its host and its path name
 	// an owner and a repository as a folder does.
-	link = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'`)\\]>,;|]+|[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+:[^\\s\"'`)\\]>,;|]+")
-	})
+	link = &lazyRegexp{expr: "(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'`)\\]>,;|]+|[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)+:[^\\s\"'`)\\]>,;|]+"}
 	// quotedPath is a path inside quotes, to the quote that closes it: the
 	// blanks in it are its own ("/opt/acme tools/bin"), one alternative for
 	// each quote since the two ends must be the same one.
-	quotedPath = sync.OnceValue(func() *regexp.Regexp {
+	quotedPath = &lazyRegexp{build: func() string {
 		var forms []string
 		for _, q := range []string{"\"", "'", "`"} {
 			forms = append(forms, q+"(?:~?/[^/\\s"+q+"]|(?:\\./)?\\.\\./|[A-Za-z]:\\\\)[^\\n"+q+"]*"+q)
 		}
-		return regexp.MustCompile(strings.Join(forms, "|"))
-	})
+		return strings.Join(forms, "|")
+	}}
 	// gluedPath is an absolute path written against a flag's name with no sign
 	// between (-I/opt/acme/include, -L/usr/local/acme/lib), which anyPath
 	// passes over: a letter stands before its slash.
-	gluedPath = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile("((?:^|[\\s\"'`=(,\\[<{|;&>:!])--?[A-Za-z][A-Za-z0-9_+.-]*?)(~?/[A-Za-z0-9._~]" + pathRest + ")")
-	})
+	gluedPath = &lazyRegexp{expr: "((?:^|[\\s\"'`=(,\\[<{|;&>:!])--?[A-Za-z][A-Za-z0-9_+.-]*?)(~?/[A-Za-z0-9._~]" + pathRest + ")"}
 )
 
 // text is s with what may not leave taken out.
@@ -91,21 +95,21 @@ func (r scrubber) text(s string) string {
 	if r.all {
 		// A link goes first and whole: a root found inside one would leave
 		// its host standing.
-		s = link().ReplaceAllStringFunc(s, func(m string) string {
+		s = link.get().ReplaceAllStringFunc(s, func(m string) string {
 			if len(m) >= len(fileScheme) && strings.EqualFold(m[:len(fileScheme)], fileScheme) {
 				return gonePath
 			}
 			return goneLink
 		})
 		s = r.under(s)
-		s = quotedPath().ReplaceAllStringFunc(s, func(m string) string { return m[:1] + gonePath + m[len(m)-1:] })
-		s = homePath().ReplaceAllString(s, gonePath)
-		s = dashedHome().ReplaceAllString(s, gonePath)
-		s = drivePath().ReplaceAllString(s, gonePath)
-		s = gluedPath().ReplaceAllString(s, "${1}"+gonePath)
-		s = climbing().ReplaceAllString(s, "${1}"+gonePath)
-		s = anyPath().ReplaceAllString(s, "${1}"+gonePath)
-		s = address().ReplaceAllString(s, goneEmail)
+		s = quotedPath.get().ReplaceAllStringFunc(s, func(m string) string { return m[:1] + gonePath + m[len(m)-1:] })
+		s = homePath.get().ReplaceAllString(s, gonePath)
+		s = dashedHome.get().ReplaceAllString(s, gonePath)
+		s = drivePath.get().ReplaceAllString(s, gonePath)
+		s = gluedPath.get().ReplaceAllString(s, "${1}"+gonePath)
+		s = climbing.get().ReplaceAllString(s, "${1}"+gonePath)
+		s = anyPath.get().ReplaceAllString(s, "${1}"+gonePath)
+		s = address.get().ReplaceAllString(s, goneEmail)
 	}
 	s, _ = secretshape.Redact(s)
 	return s

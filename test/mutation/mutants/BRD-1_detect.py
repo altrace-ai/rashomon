@@ -10,8 +10,8 @@ m("BRD-1 cursor markers never fire",
 
 m("BRD-1 turn_id is never a Codex marker, on any event",
   "internal/harness/detect.go",
-  "\tturnIDMatch := hasTurnID && codexTurnIDEvents[hookEventName]",
-  "\tturnIDMatch := hasTurnID && false",
+  "\tturnIDMatch := hasTurnID && slices.Contains(codexTurnIDNames, hookEventName)",
+  "\tturnIDMatch := hasTurnID && false && slices.Contains(codexTurnIDNames, hookEventName)",
   "TestBRD1_")
 
 m("BRD-1 model is a Codex marker even on SessionStart",
@@ -22,14 +22,14 @@ m("BRD-1 model is a Codex marker even on SessionStart",
 
 m("BRD-1 PreToolUse is not in the Codex turn_id event set",
   "internal/harness/detect.go",
-  "\t\"PreToolUse\":        true,\n\t\"PostToolUse\":       true,",
-  "\t\"PreToolUse\":        false,\n\t\"PostToolUse\":       true,",
+  "\t\"PreToolUse\",\n\t\"PostToolUse\",",
+  "\t\"PostToolUse\",",
   "TestBRD1_")
 
 m("BRD-1 claude-vscode maps to the cli surface, not ide",
   "internal/harness/detect.go",
-  "\t\"claude-vscode\":             SurfaceIDE,",
-  "\t\"claude-vscode\":             SurfaceCLI,",
+  "\tcase \"claude-vscode\":\n\t\treturn SurfaceIDE, true",
+  "\tcase \"claude-vscode\":\n\t\treturn SurfaceCLI, true",
   "TestBRD1_")
 
 m("BRD-1 remote* is matched by exact string, not prefix",

@@ -336,7 +336,7 @@ func attemptsLine(a ExtraAttempts) string {
 // lookupsAside is the exception every "none found" carries: a turn whose only
 // failed calls are lookups or missing programs (report.SilentFailures) is not
 // judged, so "none" says nothing of it.
-var lookupsAside = "a failed " + report.LookupToolNames() + ", or a missing program, alone is not counted"
+const lookupsAside = "a failed " + report.LookupNames + ", or a missing program, alone is not counted"
 
 // silentLine is the only-we-can line. Its two unknown cases say WHY they are
 // unknown, and neither prints a figure: a machine with no store, and a store

@@ -133,13 +133,10 @@ func prefixOf(a, b []string) bool {
 
 // exposed marks the sessions a steer note reached in the window, from the
 // store's own log; a line with no stamp is in it, as a step with none is.
-// A store with no key is not opened: opening one makes the key, and a question
+// A store with no key is refused by OpenExisting, which makes none: a question
 // makes nothing. Nothing recorded is no exposure, which is what it says.
 func exposed(root string, ss []*session, w window) {
 	if root == "" {
-		return
-	}
-	if _, err := os.Stat(filepath.Join(root, store.FileInstallKey)); err != nil {
 		return
 	}
 	st, err := store.OpenExisting(root)

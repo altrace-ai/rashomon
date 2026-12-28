@@ -347,14 +347,22 @@ func knownWord(w string) bool {
 // runnerWords are the words of every runner row (shape.RunnerNames),
 // sorted, built on first use: the programs, verbs and flags of every
 // language's test, lint, typecheck, scan and build commands.
-var runnerWords = sync.OnceValue(func() []string {
-	var out []string
-	for _, row := range shape.RunnerNames() {
-		out = append(out, strings.Fields(row)...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-})
+func runnerWords() []string {
+	runnerWordsOnce.Do(func() {
+		var out []string
+		for _, row := range shape.RunnerNames() {
+			out = append(out, strings.Fields(row)...)
+		}
+		slices.Sort(out)
+		runnerWordsOnce.v = slices.Compact(out)
+	})
+	return runnerWordsOnce.v
+}
+
+var runnerWordsOnce struct {
+	sync.Once
+	v []string
+}
 
 func runnerWord(w string) bool {
 	_, ok := slices.BinarySearch(runnerWords(), w)

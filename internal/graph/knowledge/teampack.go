@@ -131,7 +131,7 @@ func parsePack(b []byte, now time.Time) (teamPack, error) {
 			return none, fmt.Errorf("team pack: row %d: %w", i+1, slot.ErrSecretShaped)
 		case r.ID == "" || r.Schema != Schema:
 			return none, fmt.Errorf("team pack: row %d has no id or another schema", i+1)
-		case prefixes[r.Kind] == "":
+		case kindPrefix(r.Kind) == "":
 			return none, fmt.Errorf("team pack: row %d is of no kind this build knows", i+1)
 		case r.Status != StatusApproved:
 			return none, fmt.Errorf("team pack: row %d is not approved", i+1)

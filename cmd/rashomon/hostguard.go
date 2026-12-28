@@ -246,7 +246,7 @@ func recordHarnessBestEffort(sessionID string, id harness.Identity, standDown bo
 //
 // A key is omitted rather than written as null or empty: hs.HookEventName
 // and hs.TranscriptPath empty are indistinguishable from absent to Detect
-// (an empty event name matches no codexTurnIDEvents entry and no "" !=
+// (an empty event name matches no codexTurnIDNames entry and no "" !=
 // "SessionStart" comparison changes; an empty transcript path fails
 // underProjects exactly as a missing one does), so there is no value worth
 // spending a key on. The four presence-only fields are written as the JSON

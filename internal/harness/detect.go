@@ -2,6 +2,7 @@ package harness
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -49,7 +50,7 @@ import (
 //     no Claude Code signal: no allowlisted entrypoint, no transcript_path
 //     under Env.ConfigDir/projects/, none in the projects/<dir>/<uuid>.jsonl
 //     layout, and no Env.ProjectDir. turn_id, which Codex documents on every
-//     event in codexTurnIDEvents, and the Cursor markers keep the rule
+//     event in codexTurnIDNames, and the Cursor markers keep the rule
 //     above. model's evidence key is recorded when step 3 or Codex is the
 //     answer, and not when step 4 is: a presumed identity names only the
 //     signals it was presumed on.
@@ -110,7 +111,7 @@ func Detect(p *hookio.Payload, env Env) Identity {
 	}
 
 	// Step 2: Codex, with the Claude Code exception.
-	turnIDMatch := hasTurnID && codexTurnIDEvents[hookEventName]
+	turnIDMatch := hasTurnID && slices.Contains(codexTurnIDNames, hookEventName)
 	modelMatch := hasModel && hookEventName != "SessionStart"
 	if turnIDMatch {
 		evidence = append(evidence, EvTurnIDOnToolEvent)
@@ -158,46 +159,40 @@ func Detect(p *hookio.Payload, env Env) Identity {
 	return finish(Unknown, SurfaceUnknown, versionPtr, evidence)
 }
 
-// codexTurnIDEvents are the events Codex documents turn_id on for a tool or
+// codexTurnIDNames are the events Codex documents turn_id on for a tool or
 // turn call (Archive 60.2.3, [CDX:481-485]). MessageDisplay is excluded on
 // purpose: Claude Code documents turn_id there too [CC:1477], and rashomon
 // does not subscribe to it as a marker source.
-var codexTurnIDEvents = map[string]bool{
-	"PreToolUse":        true,
-	"PostToolUse":       true,
-	"PermissionRequest": true,
-	"Stop":              true,
-	"SubagentStop":      true,
-	"UserPromptSubmit":  true,
-	"PreCompact":        true,
-	"PostCompact":       true,
-	"Interrupt":         true,
+var codexTurnIDNames = []string{
+	"PreToolUse",
+	"PostToolUse",
+	"PermissionRequest",
+	"Stop",
+	"SubagentStop",
+	"UserPromptSubmit",
+	"PreCompact",
+	"PostCompact",
+	"Interrupt",
 }
 
-// entrypointSurfaces maps the 2.1.280 CLAUDE_CODE_ENTRYPOINT allowlist to a
-// Surface. remote* is a prefix, handled in entrypointSurface, not here.
-var entrypointSurfaces = map[string]Surface{
-	"cli":                       SurfaceCLI,
-	"claude-vscode":             SurfaceIDE,
-	"claude-desktop":            SurfaceDesktop,
-	"local-agent":               SurfaceDesktop,
-	"sdk-ts":                    SurfaceSDK,
-	"sdk-py":                    SurfaceSDK,
-	"sdk-cli":                   SurfaceSDK,
-	"claude-code-github-action": SurfaceCloud,
-}
-
-// entrypointSurface reports the Surface for an allowlisted entrypoint and
+// entrypointSurface reports the Surface for an entrypoint of the 2.1.280
+// CLAUDE_CODE_ENTRYPOINT allowlist, or one that opens with remote, and
 // whether it is allowlisted at all. An empty entrypoint is never allowlisted.
 func entrypointSurface(entrypoint string) (Surface, bool) {
-	if entrypoint == "" {
-		return SurfaceUnknown, false
-	}
 	if strings.HasPrefix(entrypoint, "remote") {
 		return SurfaceCloud, true
 	}
-	if s, ok := entrypointSurfaces[entrypoint]; ok {
-		return s, true
+	switch entrypoint {
+	case "cli":
+		return SurfaceCLI, true
+	case "claude-vscode":
+		return SurfaceIDE, true
+	case "claude-desktop", "local-agent":
+		return SurfaceDesktop, true
+	case "sdk-ts", "sdk-py", "sdk-cli":
+		return SurfaceSDK, true
+	case "claude-code-github-action":
+		return SurfaceCloud, true
 	}
 	return SurfaceUnknown, false
 }
