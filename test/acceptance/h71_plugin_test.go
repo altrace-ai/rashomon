@@ -371,7 +371,7 @@ func TestH75_StatusNamesADisabledOrAbsentPlugin(t *testing.T) {
 }
 
 // TestH76_SkillsResolveThePluginBinaryFirst is H-76: the plugin's own copies
-// of the five skills point straight at ${CLAUDE_PLUGIN_ROOT}/bin/rashomon,
+// of the eight skills point straight at ${CLAUDE_PLUGIN_ROOT}/bin/rashomon,
 // with no PATH lookup and no search across the three locations the
 // standalone skills under skills/ still carry.
 //
@@ -379,7 +379,7 @@ func TestH75_StatusNamesADisabledOrAbsentPlugin(t *testing.T) {
 // with an old ~/go/bin/rashomon runs the wrong binary from the plugin's own
 // command.
 func TestH76_SkillsResolveThePluginBinaryFirst(t *testing.T) {
-	names := []string{"report", "status", "stop", "forget", "watch"}
+	names := []string{"report", "status", "stop", "forget", "watch", "xray", "diagnose", "learn"}
 	dir := filepath.Join(moduleRoot, "plugin", "skills")
 	entries, err := os.ReadDir(dir)
 	if err != nil {

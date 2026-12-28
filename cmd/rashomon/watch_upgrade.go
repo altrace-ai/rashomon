@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 
 	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/settings"
 )
@@ -24,7 +27,7 @@ const upgradeAlone = "watch " + flagUpgradePlugin + " takes no other arguments"
 // cmdUpgradePlugin is `rashomon watch --upgrade-plugin` (contract C6 section
 // 2.2 item 4): this binary takes the place of the installed plugin's recorder
 // for this platform, bin/rashomon-<os>-<arch> under the plugin's directory,
-// and the plugin's two launchers (bin/rashomon and bin/pgraph), its hooks.json
+// a pgraph binary beside this one (siblingPgraph) that of its pgraph, and the plugin's two launchers (bin/rashomon and bin/pgraph), its hooks.json
 // and its manifest's version and description are brought to this build's
 // (install.UpgradePlugin, which holds every write inside that directory). It
 // is a person's command: an agent session is refused before anything is read,
@@ -66,14 +69,41 @@ func upgradePlugin(rest []string, exe func() (string, error), stdout io.Writer) 
 		return err
 	}
 	res, err := install.UpgradePlugin(install.PluginUpgradeSpec{
-		Locations:   loc,
-		Executable:  program,
-		Version:     buildVersion(),
-		Description: disclose.PluginDescription,
+		Locations:        loc,
+		Executable:       program,
+		PgraphExecutable: siblingPgraph(program),
+		Version:          buildVersion(),
+		Description:      disclose.PluginDescription,
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "rashomon: upgraded plugin %s (%s) and synced launcher %s\n", res.Key, res.Recorder, res.Launcher)
+	if res.Pgraph != "" {
+		fmt.Fprintf(stdout, "rashomon: upgraded its pgraph (%s)\n", res.Pgraph)
+	}
 	return nil
+}
+
+// siblingPgraph is the pgraph binary in program's own directory, where
+// install.sh and Homebrew put it, or "" where there is none to install: no
+// regular file that reads there, or a script, which is what a plugin's
+// bin/pgraph is. That launcher written over the binary it launches would
+// start itself for ever.
+func siblingPgraph(program string) string {
+	name := install.PluginPgraphName
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(filepath.Dir(program), name)
+	f, err := regfile.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	var head [2]byte
+	if _, err := io.ReadFull(f, head[:]); err != nil || string(head[:]) == "#!" {
+		return ""
+	}
+	return path
 }

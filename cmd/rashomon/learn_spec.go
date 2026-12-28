@@ -34,10 +34,14 @@ import (
 const specDraftUsage = `  rashomon spec compile --id ID --kind KIND [--path GLOB]...
            [--exclude-path GLOB]... [--language LANG]... [--pattern RE]
            [--clause TEXT] [--why TEXT] [--hard-control TEXT]
-           [--origin KIND] --out FILE
-                               write a spec file of one rule to FILE; KIND is
-                               forbid_code, protect_path or declared_fact;
-                               it applies to nothing until it is trusted
+           [--origin KIND] [--local | --out FILE] [--trust]
+                               put one rule into this project's repository
+                               spec, in the place of the one of its ID; KIND
+                               is forbid_code, protect_path or declared_fact;
+                               --local puts it in your own local spec and
+                               --out writes a spec of that rule alone to FILE;
+                               it applies to nothing until it is trusted, which
+                               --trust then asks as spec trust does
   rashomon spec backtest [--json] [PATH]
                                replay this project's transcript copies
                                (rashomon bodies on) with the spec at PATH and
@@ -49,40 +53,57 @@ const specDraftUsage = `  rashomon spec compile --id ID --kind KIND [--path GLOB
 // defaultHardControl is a compiled rule's hard_control when none is given.
 const defaultHardControl = "Stop and fix the violation before proceeding."
 
+// specCompileExample ends the refusal of a compile that names no rule: the two
+// one-line ways to a rule.
+const specCompileExample = `, as in
+  rashomon learn corrections --apply
+  rashomon spec compile --id no-gen-edits --kind protect_path --path 'gen/**' --trust`
+
 // specDraft is what `rashomon spec compile` was asked for.
 type specDraft struct {
-	rule        spec.Rule
-	origin, out string
+	rule         spec.Rule
+	origin, out  string
+	local, trust bool
 }
 
-// parseSpecDraft reads the verb's flags. Each takes the argument after it; the
-// ones that name a list may be given again, and any other only once.
+// parseSpecDraft reads the verb's flags. --local and --trust stand alone, and
+// each other takes the argument after it; the ones that name a list may be
+// given again, and any other only once.
 func parseSpecDraft(args []string) (specDraft, error) {
 	var d specDraft
 	one := map[string]*string{"--id": &d.rule.ID, "--kind": &d.rule.Kind, "--pattern": &d.rule.Pattern, "--clause": &d.rule.Clause,
 		"--why": &d.rule.Why, "--hard-control": &d.rule.HardControl, "--origin": &d.origin, "--out": &d.out}
 	list := map[string]*[]string{"--path": &d.rule.Paths, "--exclude-path": &d.rule.ExcludePaths, "--language": &d.rule.Languages}
-	for i := 0; i < len(args); i += 2 {
+	alone := map[string]*bool{"--local": &d.local, "--trust": &d.trust}
+	for i := 0; i < len(args); i++ {
 		name := args[i]
+		if on := alone[name]; on != nil {
+			*on = true
+			continue
+		}
 		if one[name] == nil && list[name] == nil {
 			return d, fmt.Errorf("unknown argument %q", name)
 		}
-		if i+1 == len(args) || args[i+1] == "" {
+		if i++; i == len(args) || args[i] == "" {
 			return d, fmt.Errorf("%s needs a value", name)
 		}
 		if to := list[name]; to != nil {
-			*to = append(*to, args[i+1])
+			*to = append(*to, args[i])
 			continue
 		}
 		if *one[name] != "" {
 			return d, fmt.Errorf("%s is given twice", name)
 		}
-		*one[name] = args[i+1]
+		*one[name] = args[i]
 	}
-	for _, need := range []string{"--id", "--kind", "--out"} {
-		if *one[need] == "" {
-			return d, fmt.Errorf("spec compile needs %s", need)
-		}
+	if d.rule.ID == "" {
+		return d, errors.New("spec compile needs --id" + specCompileExample)
+	}
+	if d.rule.Kind == "" {
+		return d, errors.New("spec compile needs --kind")
+	}
+	if d.local && d.out != "" {
+		return d, errors.New("spec compile takes one of --local and --out")
 	}
 	return d, d.stated()
 }
@@ -117,9 +138,12 @@ func plainClause(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// cmdSpecCompile is `rashomon spec compile`: one rule, stated in flags, as a
-// spec file at --out. It promotes nothing: an origin given is recorded on the
+// cmdSpecCompile is `rashomon spec compile`: one rule, stated in flags, put
+// into the project's spec (specTargetHere), or alone in a spec file at --out,
+// over what is there. It promotes nothing: an origin given is recorded on the
 // rule, and `rashomon spec backtest` is what holds a mined one to its failure.
+// --trust asks, once the file is written, what `rashomon spec trust` asks; an
+// --out that verb would not take is refused before anything is written.
 func cmdSpecCompile(args []string, stdout io.Writer) error {
 	if err := refuseSpecAgent("a spec's rules become notes to your agent once trusted", "spec compile"); err != nil {
 		return err
@@ -142,15 +166,42 @@ func cmdSpecCompile(args []string, stdout io.Writer) error {
 	if len(f.Rules) == 0 {
 		return errors.New("a path of the rule is shaped like a secret, so nothing was written")
 	}
-	out, err := filepath.Abs(d.out)
+	out, err := writeSpecDraft(d, f)
 	if err != nil {
 		return err
 	}
-	if err := writeSpecFile(out, f); err != nil {
+	if _, err := fmt.Fprintf(stdout, "wrote the %s rule %s to %s; rashomon spec backtest %s replays it\n", r.Kind, r.ID, shown(out), shellWord(out)); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "wrote the %s rule %s to %s; rashomon spec backtest %s replays it\n", r.Kind, r.ID, shown(out), shellWord(out))
-	return err
+	switch {
+	case d.trust:
+		return trustSpecAt(out, stdout)
+	case d.out == "":
+		return sayTrustNext(out, stdout)
+	}
+	return nil
+}
+
+// writeSpecDraft writes f, the one rule d states, where d says, and is that
+// path.
+func writeSpecDraft(d specDraft, f spec.File) (string, error) {
+	if d.out == "" {
+		path, err := specTargetHere(d.local)
+		if err != nil {
+			return "", err
+		}
+		return path, upsertSpecFile(path, f)
+	}
+	if d.trust {
+		if _, err := specPath([]string{d.out}); err != nil {
+			return "", fmt.Errorf("%w; nothing was written", err)
+		}
+	}
+	path, err := filepath.Abs(d.out)
+	if err != nil {
+		return "", err
+	}
+	return path, writeSpecFile(path, f)
 }
 
 // writeSpecFile writes f at path, making the directories above it. What
@@ -476,12 +527,9 @@ func sayPackSpec(path string, pack *spec.File, stdout io.Writer) error {
 }
 
 // mergeLocalSpec puts pack's gates and rules into the local spec of cwd's
-// project and is its path. Each says a team pack is where it came from, and
-// replaces the one of its id that is there; what else the file holds stays. A
-// pack that would have stopped a clean session recorded here is refused (Q1).
-// The file is read and written under the store's lock, so two imports each
-// keep what the other added. A trust of the file as it was does not cover it
-// as it is.
+// project (upsertSpecFile) and is its path. Each says a team pack is where it
+// came from. A pack that would have stopped a clean session recorded here is
+// refused (Q1). A trust of the file as it was does not cover it as it is.
 func mergeLocalSpec(cwd string, pack *spec.File) (string, error) {
 	root, err := store.DefaultRoot()
 	if err != nil {
@@ -503,23 +551,7 @@ func mergeLocalSpec(cwd string, pack *spec.File) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the pack's rules would have stopped %d of the %d clean sessions recorded here, so nothing was imported", score.FalseBlocks, score.CleanSessions)
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return "", err
-	}
-	release, err := store.LockSettings(root)
-	if err != nil {
-		return "", err
-	}
-	defer release()
-	f := &spec.File{RashomonSpec: 1}
-	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-		if f, err = readSpecFile(path); err != nil {
-			return "", fmt.Errorf("the local spec that is there does not read, so nothing was imported: %w", err)
-		}
-	}
-	f.Gates = mergedByID(f.Gates, in.Gates, func(g spec.Gate) string { return g.ID })
-	f.Rules = mergedByID(f.Rules, in.Rules, func(r spec.Rule) string { return r.ID })
-	return path, writeSpecFile(path, *f)
+	return path, upsertSpecFile(path, in)
 }
 
 // fromPack is a copy of f whose every gate and rule names a team pack as its

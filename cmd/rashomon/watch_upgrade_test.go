@@ -159,6 +159,61 @@ func TestUpgradePlugin_ReplacesThisPlatformsRecorderAndSaysSo(t *testing.T) {
 	upgradeWroteNoSettings(t, home)
 }
 
+// TestUpgradePlugin_ReplacesSiblingPgraphBinaryWhenPresent: a pgraph binary
+// beside the program takes the place of the plugin's for this platform, with
+// the recorder, and is said. Where there is none, or what is there is a script,
+// a directory or empty, the recorder is replaced and the plugin's pgraph stays.
+// Break: install the script, and the plugin's launcher starts itself for ever.
+func TestUpgradePlugin_ReplacesSiblingPgraphBinaryWhenPresent(t *testing.T) {
+	const fresh = "\x7fELF this build's pgraph"
+	name := install.PluginPgraphName
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	for label, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"a binary":    {map[string]string{name: fresh}, fresh},
+		"none":        {nil, "pgraph"},
+		"a script":    {map[string]string{name: install.PluginPgraphLauncher}, "pgraph"},
+		"an empty":    {map[string]string{name: ""}, "pgraph"},
+		"a directory": {map[string]string{name + "/inside": fresh}, "pgraph"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			_, plugin := upgradeHome(t)
+			exe := upgradeProgram(t)
+			program, err := exe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			putFiles(t, filepath.Dir(program), c.files)
+			var out bytes.Buffer
+			if err := upgradePlugin(nil, exe, &out); err != nil {
+				t.Fatal(err)
+			}
+			binary := filepath.Join(plugin, "bin", "pgraph-"+platform)
+			for rel, want := range map[string]string{
+				"bin/rashomon-" + platform:        "this build's recorder",
+				"bin/pgraph-" + platform:          c.want,
+				"bin/" + install.PluginPgraphName: install.PluginPgraphLauncher,
+			} {
+				if got, _ := upgradeHolds(t, plugin, rel); got != want {
+					t.Errorf("%s holds %q, want %q", rel, got, want)
+				}
+			}
+			replaced := c.want == fresh
+			if said := strings.Contains(out.String(), "rashomon: upgraded its pgraph ("+binary+")\n"); said != replaced {
+				t.Errorf("printed %q; want pgraph named: %v", out.String(), replaced)
+			}
+			if info, err := os.Stat(binary); replaced && (err != nil || info.Mode().Perm()&0o100 == 0) {
+				t.Errorf("%s is not executable (%v)", binary, err)
+			}
+		})
+	}
+}
+
 // TestUpgradePlugin_TakesTheFlagAlone: with any other argument the flag is
 // refused by name before anything is read or written, whichever comes first,
 // and through main as through cmdWatchAgents: it is no watch, so a --yes or an

@@ -20,11 +20,12 @@ import (
 // bin/rashomon that every recorder hook entry runs, one recorder per platform
 // beside it (bin/rashomon-<goos>-<goarch>), pgraph's launcher and binaries in
 // the same shape (bin/pgraph, bin/pgraph-<goos>-<goarch>), hooks/hooks.json
-// and the manifest. A newer build replaces its own platform's recorder there
-// and no other binary of bin/: each launcher stays the shell script (a
-// recorder written over one would run on one platform and break the copy for
-// every other), another platform's recorder and pgraph's binaries stay as
-// they are. Both launchers are written, there before or not: the hooks.json
+// and the manifest. A newer build replaces its own platform's recorder there,
+// and its platform's pgraph binary where it is given one, and no other binary
+// of bin/: each launcher stays the shell script (a recorder written over one
+// would run on one platform and break the copy for every other), and another
+// platform's recorder and pgraph binary stay as they are. Both launchers are
+// written, there before or not: the hooks.json
 // an upgrade writes names bin/pgraph at session start and on Stop, and a copy
 // from before pgraph shipped has no such file for those two entries to run.
 // Every write goes through a root opened on the plugin's own directory, by a
@@ -57,6 +58,9 @@ type PluginUpgradeSpec struct {
 	Locations settings.Locations
 	// Executable is the recorder to install: this build's own binary.
 	Executable string
+	// PgraphExecutable is the pgraph binary to install beside the recorder,
+	// for the same platform; "" leaves the plugin's as it is.
+	PgraphExecutable string
 	// Version is this build's version; "" or "dev" leaves the manifest's.
 	Version string
 	// Description is the plugin's description; "" leaves the manifest's.
@@ -76,18 +80,21 @@ type PluginUpgradeResult struct {
 	Launcher string
 	// Recorder is the replaced recorder's path, beside the launcher.
 	Recorder string
+	// Pgraph is the replaced pgraph binary's path, "" when none was given.
+	Pgraph string
 }
 
 // UpgradePlugin replaces the installed rashomon plugin's recorder for one
-// platform with spec.Executable and brings the two launchers (bin/rashomon and
+// platform with spec.Executable, and its pgraph binary with
+// spec.PgraphExecutable where one is named, and brings the two launchers (bin/rashomon and
 // bin/pgraph, each executable), hooks.json and the manifest's version and
 // description to this build's. It refuses, having written nothing, where no
 // rashomon plugin is installed, where the directory installed_plugins.json
 // names is not a directory of its own (a link is not followed) or its
 // manifest names another plugin, where bin, hooks or .claude-plugin under it
 // is anything but a real directory, and where the manifest there is not a
-// JSON object. The recorder is read whole before the first write, so the
-// running binary may be the very file replaced. It writes the recorder first,
+// JSON object. Both binaries are read whole before the first write, so the
+// running binary may be the very file replaced. It writes the binaries first,
 // both launchers before the hooks.json that names them, and the manifest
 // last: a write that fails part way leaves no entry naming a launcher that is
 // not there, and a manifest that still names the version whose files are
@@ -112,12 +119,15 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 		return nil, err
 	}
 	defer root.Close() //nolint:errcheck // a directory handle: nothing buffered to lose
-	recorder, err := os.ReadFile(spec.Executable)
+	recorder, err := readProgram(spec.Executable, "recorder")
 	if err != nil {
-		return nil, fmt.Errorf("plugin upgrade: reading the recorder to install: %w", err)
+		return nil, err
 	}
-	if len(recorder) == 0 {
-		return nil, fmt.Errorf("plugin upgrade: %s is empty, so it is no recorder to install", spec.Executable)
+	var pgraph []byte
+	if spec.PgraphExecutable != "" {
+		if pgraph, err = readProgram(spec.PgraphExecutable, "pgraph binary"); err != nil {
+			return nil, err
+		}
 	}
 	manifest, err := syncedManifest(root, spec.Version, spec.Description)
 	if err != nil {
@@ -128,28 +138,47 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 			return nil, fmt.Errorf("plugin upgrade: %s: %w", filepath.Join(p.Root, dir), err)
 		}
 	}
-	name := PluginName + "-" + goos + "-" + goarch
-	for _, f := range []struct {
+	res := &PluginUpgradeResult{
+		Key:      p.Key,
+		Root:     p.Root,
+		Launcher: filepath.Join(p.Root, pluginBinDir, PluginName),
+		Recorder: filepath.Join(p.Root, pluginBinDir, PluginName+"-"+goos+"-"+goarch),
+	}
+	type file struct {
 		dir, name string
 		perm      fs.FileMode
 		data      []byte
-	}{
-		{pluginBinDir, name, 0o755, recorder},
-		{pluginBinDir, PluginName, 0o755, []byte(PluginLauncher)},
-		{pluginBinDir, PluginPgraphName, 0o755, []byte(PluginPgraphLauncher)},
-		{pluginHooksDir, pluginHooksFile, 0o644, []byte(PluginHooksJSON)},
-		{pluginManifestDir, pluginManifestFile, 0o644, manifest},
-	} {
+	}
+	files := []file{{pluginBinDir, filepath.Base(res.Recorder), 0o755, recorder}}
+	if spec.PgraphExecutable != "" {
+		res.Pgraph = filepath.Join(p.Root, pluginBinDir, PluginPgraphName+"-"+goos+"-"+goarch)
+		files = append(files, file{pluginBinDir, filepath.Base(res.Pgraph), 0o755, pgraph})
+	}
+	files = append(files,
+		file{pluginBinDir, PluginName, 0o755, []byte(PluginLauncher)},
+		file{pluginBinDir, PluginPgraphName, 0o755, []byte(PluginPgraphLauncher)},
+		file{pluginHooksDir, pluginHooksFile, 0o644, []byte(PluginHooksJSON)},
+		file{pluginManifestDir, pluginManifestFile, 0o644, manifest},
+	)
+	for _, f := range files {
 		if err := replaceUnder(root, f.dir, f.name, f.perm, f.data); err != nil {
 			return nil, err
 		}
 	}
-	return &PluginUpgradeResult{
-		Key:      p.Key,
-		Root:     p.Root,
-		Launcher: filepath.Join(p.Root, pluginBinDir, PluginName),
-		Recorder: filepath.Join(p.Root, pluginBinDir, name),
-	}, nil
+	return res, nil
+}
+
+// readProgram is the bytes of the binary at path, which an upgrade installs
+// as the plugin's what; an empty file is refused.
+func readProgram(path, what string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("plugin upgrade: reading the %s to install: %w", what, err)
+	}
+	if len(b) == 0 {
+		return nil, fmt.Errorf("plugin upgrade: %s is empty, so it is no %s to install", path, what)
+	}
+	return b, nil
 }
 
 // upgradePlatform is the platform a recorder is named for: goos and goarch,

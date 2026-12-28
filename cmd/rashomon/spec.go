@@ -201,7 +201,8 @@ func specPath(args []string) (string, error) {
 
 // refuseSpecAgent refuses command in an agent session, or just after one named
 // rashomon: spec trust, which lets a spec's rules reach the agent, and spec
-// compile, which writes the rules such a trust is asked for.
+// compile and learn corrections --apply, which write the rules such a trust is
+// asked for.
 func refuseSpecAgent(why, command string) error {
 	if s := selfguard.AgentSignal(os.Getenv); s != "" {
 		return selfguard.Refusal(s, why, command, "written")

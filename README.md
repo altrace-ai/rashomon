@@ -35,7 +35,7 @@ Then, in a terminal and not inside a Claude Code session:
 
 The script puts `rashomon` in `~/.local/bin`; if your shell does not find it, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file. This installs the latest release, v2.0.0: `rashomon version` prints `2.0.0`.
 
-The plugin needs no `watch`, which refuses beside an enabled plugin. Enabling it is your yes to what it records, so read [What it records, and what it never stores](#what-it-records-and-what-it-never-stores) first. It puts no `rashomon` on your `PATH`; it gives you `/rashomon:watch`, `/rashomon:report`, `/rashomon:status`, `/rashomon:stop` and `/rashomon:forget`, and serves Claude four read-only tools.
+The plugin needs no `watch`, which refuses beside an enabled plugin. Enabling it is your yes to what it records, so read [What it records, and what it never stores](#what-it-records-and-what-it-never-stores) first. It puts no `rashomon` on your `PATH`; it gives you `/rashomon:watch`, `/rashomon:report`, `/rashomon:status`, `/rashomon:xray`, `/rashomon:diagnose`, `/rashomon:learn`, `/rashomon:stop` and `/rashomon:forget`, and serves Claude four read-only tools.
 
 ## Set up your agents
 

@@ -172,7 +172,8 @@ func TestLRN23_TheVerbPrintsAndRefuses(t *testing.T) {
 	if code, out, _ := learnRun(t, "corrections", "--json"); code != 0 || out != "[]\n" {
 		t.Errorf("--json: exit %d, stdout %q", code, out)
 	}
-	for _, args := range [][]string{{"corrections", "--apply"}, {"corrections", "--draft", "--json"}} {
+	for _, args := range [][]string{{"corrections", "--force"}, {"corrections", "--draft", "--json"},
+		{"corrections", "--apply", "--draft"}, {"corrections", "--apply", "--json"}, {"corrections", "--local"}} {
 		if code, out, _ := learnRun(t, args...); code == 0 || out != "" {
 			t.Errorf("learn %q: exit %d, stdout %q; want it refused", args, code, out)
 		}
