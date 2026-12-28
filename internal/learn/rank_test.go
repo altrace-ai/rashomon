@@ -19,8 +19,8 @@ func rankRow(id string, hops int, age, ev float64, auth string, useful float64, 
 
 func TestRank12_ScoreIsTheDotProductOfWeightsAndFeatures(t *testing.T) {
 	r := rankRow("a", 1, 30, 0.5, "earned", 2, 0)
-	w := RankWeights{1, 2, 3, 4, 5}
-	want := 0.5*1 + 0.5*2 + 0.5*3 + 0.7*4 + 1*5
+	w := RankWeights{W: [RankFeatures]float64{1, 2, 3, 4, 5}, B: 6}
+	want := 6 + 0.5*1 + 0.5*2 + 0.5*3 + 0.7*4 + 1*5
 	if got := w.Score(r); math.Abs(got-want) > 1e-12 {
 		t.Errorf("score = %v, want %v", got, want)
 	}
@@ -104,9 +104,9 @@ func TestRank12_FitRecoversAPlantedWeightVectorDeterministically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, x := range w {
-		if i != 2 && math.Abs(x) >= w[2] {
-			t.Errorf("weight %d = %v not below evidence %v", i, x, w[2])
+	for i, x := range w.W {
+		if i != 2 && math.Abs(x) >= w.W[2] {
+			t.Errorf("weight %d = %v not below evidence %v", i, x, w.W[2])
 		}
 	}
 	if _, err := FitRank(nil, RankRidge); err == nil {
@@ -118,7 +118,7 @@ func TestRank12_FitRecoversAPlantedWeightVectorDeterministically(t *testing.T) {
 }
 
 // TestRank12_WeightsRoundTripThroughTheRepositoryAndMissingMeansDefault: the
-// fit's five numbers are the repository's, in .rashomon/rank.json under its
+// fit's five weights and intercept are the repository's, in .rashomon/rank.json under its
 // root. A repository without the file ranks by the default and says no file
 // gave it; a file that does not read is an error, never the default.
 func TestRank12_WeightsRoundTripThroughTheRepositoryAndMissingMeansDefault(t *testing.T) {
@@ -130,13 +130,13 @@ func TestRank12_WeightsRoundTripThroughTheRepositoryAndMissingMeansDefault(t *te
 	if _, err := os.Lstat(filepath.Join(root, ".rashomon")); err == nil {
 		t.Fatal("a read made the .rashomon folder")
 	}
-	w := RankWeights{0.5, -0.25, 1, 0, 2}
+	w := RankWeights{W: [RankFeatures]float64{0.5, -0.25, 1, 0, 2}, B: -0.125}
 	path, err := WriteRankWeights(root, w)
 	want := filepath.Join(root, ".rashomon", "rank.json")
 	if err != nil || path != want {
 		t.Fatalf("write: path %q, want %q: %v", path, want, err)
 	}
-	if b, err := os.ReadFile(want); err != nil || string(b) != `{"v":1,"w":[0.5,-0.25,1,0,2]}`+"\n" {
+	if b, err := os.ReadFile(want); err != nil || string(b) != `{"v":2,"w":[0.5,-0.25,1,0,2],"b":-0.125}`+"\n" {
 		t.Fatalf("the file holds %q: %v", b, err)
 	}
 	if got, kept, err = LoadRankWeights(root); err != nil || !kept || got != w {
@@ -159,7 +159,7 @@ func TestRank12_WeightsRoundTripThroughTheRepositoryAndMissingMeansDefault(t *te
 	if _, _, err := LoadRankWeights(root); !errors.Is(err, regfile.ErrOverCap) {
 		t.Errorf("a weights file over the read cap: %v", err)
 	}
-	if _, err := WriteRankWeights(root, RankWeights{0, 0, 0, 0, 1e9}); err == nil {
+	if _, err := WriteRankWeights(root, RankWeights{W: [RankFeatures]float64{4: 1e9}}); err == nil {
 		t.Error("weights the reader refuses were written")
 	}
 	if _, _, err := LoadRankWeights(filepath.Join(root, "none")); err == nil {
@@ -216,7 +216,7 @@ func TestRank12_WeightsAtAPathThePersonNames(t *testing.T) {
 	if _, err := ReadRankWeights(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a file that is not there: %v", err)
 	}
-	w := RankWeights{1, 2, 3, 4, 5}
+	w := RankWeights{W: [RankFeatures]float64{1, 2, 3, 4, 5}, B: 6}
 	if err := WriteRankWeightsTo(path, w); err != nil {
 		t.Fatal(err)
 	}

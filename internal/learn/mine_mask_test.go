@@ -169,7 +169,7 @@ func TestMine_ALessonTextMasksWhatAnyEpisodeTyped(t *testing.T) {
 	if strings.Contains(ls[0].Text, typed) {
 		t.Errorf("the text prints what the second session typed:\n%s", ls[0].Text)
 	}
-	if !strings.Contains(ls[0].Text, `failed with "Error bad name <*> given"`) {
+	if !strings.Contains(ls[0].Text, `failed with Error bad name ... given and`) {
 		t.Errorf("the text does not hold the template with the typed word masked:\n%s", ls[0].Text)
 	}
 	rows, err := readEpisodeRows(filepath.Join(root, DirLearn, project, FileEpisodes))

@@ -96,6 +96,16 @@ type Episode struct {
 	// Template is the masked line the fingerprint was taken of. It is made
 	// of the output's own words and is never part of the key.
 	Template string
+	// OldFP is the fingerprint version 2 gave this failure, having seen the
+	// passing outputs of Options.Baseline (FingerprintV2). OldFPs are those a
+	// key of that version may name it by for a reader that does not know what
+	// the build that made the key had seen (DigestsFor). Neither is part of
+	// the key.
+	OldFP  string   `json:"-"`
+	OldFPs []string `json:"-"`
+	// Common is set where passing runs of the same act print Template too
+	// (Options.Baseline). Such a key makes no lesson (learn.Replay).
+	Common bool
 	// Words are the failing command's words, split as the parser splits
 	// them (segments, then fields), empty for an act with no command. They
 	// are held in memory only, for the replay to mask in the template what
@@ -136,8 +146,8 @@ type Options struct {
 	// Root is the directory paths are made relative to; "" takes the first
 	// working directory the steps record.
 	Root string
-	// Baseline holds the templates of passing outputs, which a fingerprint
-	// never picks (see Fingerprint). Nil is the first-run rule; one to add
+	// Baseline holds the templates of passing outputs, which marks an
+	// episode Common and is no part of its key. Nil marks none; one to add
 	// to is made with make or Baseline{}.
 	Baseline Baseline
 	// Pushback, when set, says whether a line the person typed turns the

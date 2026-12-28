@@ -195,6 +195,44 @@ func TestHD12_ShareWritesWhatItShowed(t *testing.T) {
 	}
 }
 
+// TestLearnWording_ShareSaysAModelWroteTheWords: the prompt before a share says a model
+// wrote the lesson's words, under them, and the file written says so too; for
+// any other lesson neither says a thing.
+func TestLearnWording_ShareSaysAModelWroteTheWords(t *testing.T) {
+	bodiesHere(t)
+	l, err := openLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added, _, err := l.Import(strings.NewReader(`{"lessons":[{"id":"npm-ci","text":"npm ci before npm test"},`+
+		`{"id":"by-model","text":"Widgets fail when stale.","text_source":"model"}]}`), time.Now(), ""); err != nil || added != 2 {
+		t.Fatalf("import: %d added, %v", added, err)
+	}
+	if err := l.Save(); err != nil {
+		t.Fatal(err)
+	}
+	const line = "    a model wrote these words\n"
+	for id, want := range map[string]bool{"npm-ci": false, "by-model": true} {
+		atTerminal(t, &person{}, nil)
+		if code, _, errOut := learnRun(t, "approve", id); code != 0 {
+			t.Fatalf("approve %s: exit %d, stderr %q", id, code, errOut)
+		}
+		file := filepath.Join(t.TempDir(), id+".json")
+		p := &person{}
+		atTerminal(t, p, nil)
+		if code, _, errOut := learnRun(t, "share", id, "--out", file); code != 0 {
+			t.Fatalf("share %s: exit %d, stderr %q", id, code, errOut)
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(p.shown.String(), line) != want || strings.Contains(string(b), `"text_source": "model"`) != want || !want && strings.Contains(string(b), "text_source") {
+			t.Errorf("%s: asked\n%s\nwrote\n%s", id, p.shown.String(), b)
+		}
+	}
+}
+
 // TestHD6_APromptGivesAPackLessonAsPack: the prompt path's finding has the
 // lesson's own kind.
 func TestHD6_APromptGivesAPackLessonAsPack(t *testing.T) {

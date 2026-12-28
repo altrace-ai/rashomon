@@ -33,8 +33,12 @@ func TestW94_AnErrorsHeadCostsItsStringAlone(t *testing.T) {
 	const head = `{"session_id":"s","tool_name":"Bash"`
 	without := allocs(head + `}`)
 	for _, n := range []int{100, 2000, errorHeadBytes + 1} {
-		if with := allocs(head + `,"error":"` + strings.Repeat("e", n) + `"}`); with != without+1 {
-			t.Errorf("a %d byte message costs %v allocations, want 1", n, with-without)
+		want := 1.0
+		if n > errorHeadBytes {
+			want = 2 // the string, and the buffer its far end is read through
+		}
+		if with := allocs(head + `,"error":"` + strings.Repeat("e", n) + `"}`); with != without+want {
+			t.Errorf("a %d byte message costs %v allocations, want %v", n, with-without, want)
 		}
 	}
 }

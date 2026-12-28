@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,7 +38,16 @@ type episodeRow struct {
 	// Delta is what resolved the episode, typed (ClassifyEpisode): absent on a
 	// row kept before it was, and no part of ID.
 	Delta *episode.Delta `json:"delta,omitempty"`
+	// OldFP is the one fingerprint rule olderFPV gave the failure, by which a
+	// lesson of that rule is known (heldOlder): that of the line it chose, which
+	// may not be Key.FP's (episode.FingerprintV2). Template cannot give it back:
+	// what the command typed is masked in it. No part of ID.
+	OldFP string `json:"old_fp,omitempty"`
 }
+
+// olderFPV is the one earlier fingerprint rule this build can tell a failure
+// by (episode.DigestFor).
+const olderFPV = 2
 
 // newEpisodeRow is the row kept for e. The template is kept with what e's
 // command typed masked in it (hideCommand): the command's words are in memory
@@ -48,7 +58,16 @@ type episodeRow struct {
 // mask. The resolution is no part of the id either: the episode is the same
 // one before its fix and after (supersedes).
 func newEpisodeRow(session string, e episode.Episode) episodeRow {
-	r := episodeRow{Session: session, Key: e.Key, Template: hideCommand(e.Template, e.Words)}
+	r := episodeRow{Session: session, Key: e.Key}
+	if r.OldFP = e.OldFP; e.Key.FP != "" && r.OldFP == "" {
+		r.OldFP, _ = episode.DigestFor(olderFPV, e.Template) // an episode no detector made
+	}
+	// A line passing runs print too is not kept, and a row with a fingerprint
+	// and no line says so to every later run, which may not have read the
+	// passing run (episode).
+	if !e.Common {
+		r.Template = hideCommand(e.Template, e.Words)
+	}
 	if !e.At.IsZero() {
 		r.AtUnix = e.At.Unix()
 	}
@@ -104,7 +123,7 @@ func nthID(id string, n int) string {
 }
 
 func (r episodeRow) episode() episode.Episode {
-	e := episode.Episode{Key: r.Key, Session: r.Session, Template: r.Template}
+	e := episode.Episode{Key: r.Key, Session: r.Session, Template: r.Template, Common: r.Key.FP != "" && r.Template == ""}
 	if r.AtUnix != 0 {
 		e.At = time.Unix(r.AtUnix, 0).UTC()
 	}
@@ -123,6 +142,11 @@ func rowCandidates(rows []episodeRow, shared map[episode.Key]string) []Proposal 
 	byID := map[string]*ReplaySession{}
 	var order []string
 	for _, r := range rows {
+		// A row an earlier fingerprint rule keyed is read by no candidate: its
+		// transcript is read again (marksSchema) and gives this rule's row.
+		if r.Key.FPV != 0 && r.Key.FPV != episode.FingerprintVersion {
+			continue
+		}
 		s := byID[r.Session]
 		if s == nil {
 			s = &ReplaySession{ID: r.Session}
@@ -143,6 +167,70 @@ func rowCandidates(rows []episodeRow, shared map[episode.Key]string) []Proposal 
 	return Replay(sessions).Candidates
 }
 
+// olderNames is, for each key the rows hold, the fingerprints the earlier rule
+// gave its failures, one a row.
+func olderNames(rows []episodeRow) map[episode.Key][]string {
+	names := map[episode.Key][]string{}
+	for _, r := range rows {
+		if r.OldFP != "" && !slices.Contains(names[r.Key], r.OldFP) {
+			names[r.Key] = append(names[r.Key], r.OldFP)
+		}
+	}
+	return names
+}
+
+// heldOlder is the lesson of an earlier fingerprint rule that already names
+// k's mistake, where l has one, and the key it holds: k but for the
+// fingerprint, which is one of oldFPs, the older rule's of the same failures.
+// Where neither has a fingerprint no rule made either, and the version alone
+// differs.
+func (l *Ledger) heldOlder(k episode.Key, oldFPs []string) (id string, was episode.Key, held bool) {
+	for _, ls := range l.file.Lessons {
+		if ls.Key == nil || ls.Key.FPV == k.FPV {
+			continue
+		}
+		was = k
+		was.FPV = ls.Key.FPV
+		if k.FP != "" {
+			if was.FPV != olderFPV || !slices.Contains(oldFPs, ls.Key.FP) {
+				continue
+			}
+			was.FP = ls.Key.FP
+		}
+		if *ls.Key == was {
+			return ls.ID, was, true
+		}
+	}
+	return "", episode.Key{}, false
+}
+
+// refresh gives the lesson under id c's text where the one it has cannot be
+// approved, and says whether it did: a build before 2.0 quoted the line and
+// kept its masks, which Message refuses, and mining again only found the lesson
+// there. It has to be this miner's own, still proposed: words a model wrote,
+// and any a person approved, stay. k is the key the lesson has to hold, since an
+// id can be another key's (minedID). A text Message refuses replaces nothing.
+func (l *Ledger) refresh(id string, k episode.Key, c Proposal, tainted bool) bool {
+	i := l.index(id)
+	if i < 0 {
+		return false
+	}
+	ls := l.file.Lessons[i]
+	if ls.Key == nil || *ls.Key != k || ls.Tier != TierProposed || ls.ByModel() {
+		return false
+	}
+	if _, err := Message(ls); err == nil {
+		return false
+	}
+	ls.Text, ls.Tainted, ls.TaintScrubbed = c.Text, tainted, false
+	if _, err := Message(ls); err != nil {
+		return false
+	}
+	held := &l.file.Lessons[i]
+	held.Text, held.Tainted, held.TaintScrubbed = ls.Text, ls.Tainted, ls.TaintScrubbed
+	return true
+}
+
 // resolved is whether the row holds what resolved its episode: the words the
 // passing run changed, or the resolution's type.
 func (r episodeRow) resolved() bool {
@@ -157,9 +245,12 @@ func (r episodeRow) resolved() bool {
 // The id alone does not make it the same episode: an id is a field of a line
 // in a file, and a line that carries another row's id with another session,
 // time, key or template would otherwise take that row's place and put its own
-// resolution on it. What the id is a digest of has to be the same too.
+// resolution on it. What the id is a digest of has to be the same too. The
+// template may also be gone from either: a run that saw a passing run print
+// the line keeps none (episode.Episode.Common), and one that did not keeps it.
 func (r episodeRow) supersedes(old episodeRow) bool {
-	same := r.ID == old.ID && r.Session == old.Session && r.AtUnix == old.AtUnix && r.Key == old.Key && r.Template == old.Template
+	line := r.Template == old.Template || r.Template == "" || old.Template == ""
+	same := r.ID == old.ID && r.Session == old.Session && r.AtUnix == old.AtUnix && r.Key == old.Key && line
 	return same && r.resolved() && !old.resolved()
 }
 
@@ -228,6 +319,9 @@ func (m *miner) keep(fresh []episodeRow) (fit bool, err error) {
 		if dup && !late {
 			m.res.Known++
 			continue
+		}
+		if late && m.rows[at].Template == "" {
+			r.Template = "" // a line once seen from a passing run stays marked
 		}
 		b, err := json.Marshal(r)
 		if err != nil {

@@ -145,23 +145,65 @@ func actInScope(k Key, a *act) bool { return a != nil && a.sig == k.Act && inSco
 
 func editInScope(k Key, a *act) bool { return a != nil && a.edits() && inScope(a.paths, k.Scope) }
 
+// OldRule is whether k names a failure by the fingerprint of another rule than
+// this build's. It still fires and recurs where this build knows that rule
+// (NamesEpisode); DeadRule is the rest.
+func (k Key) OldRule() bool { return k.FP != "" && k.FPV != FingerprintVersion }
+
+// DeadRule is whether k names a failure by a rule this build does not know: no
+// failure read now can be told to be it, so nothing fires on it and no
+// recurrence of it can be seen.
+func (k Key) DeadRule() bool {
+	_, known := DigestFor(k.FPV, "")
+	return k.FP != "" && !known
+}
+
+// Names is whether an episode of key e, whose masked line is template, is the
+// mistake k names: the same key but for the fingerprint, and the same
+// fingerprint, or, where the two are of different rules, k's own rule's digest
+// of the line. Two keys with no fingerprint are of no rule.
+func (k Key) Names(e Key, template string) bool {
+	if k.unprinted() != e.unprinted() {
+		return false
+	}
+	if k.FPV == e.FPV || k.FP == "" || e.FP == "" {
+		return k.FP == e.FP
+	}
+	d, known := DigestFor(k.FPV, template)
+	return known && template != "" && d == k.FP
+}
+
+// unprinted is k without its fingerprint.
+func (k Key) unprinted() Key {
+	k.FP, k.FPV = "", 0
+	return k
+}
+
+// NamesEpisode is whether e is the mistake k names (Names), or, for a key of
+// version 2, whether that rule could have named e so: it chose its line among
+// those no passing run had printed, so its key may be of another line of the
+// same failure than e's. Where e holds those lines they alone decide, as they
+// do at the hook (FailureMatch): e's own line may be one that opens every
+// failure (isLowSignalV2).
+func (k Key) NamesEpisode(e Episode) bool {
+	if k.FPV == historyVersion && k.FP != "" && len(e.OldFPs) > 0 {
+		return k.unprinted() == e.Key.unprinted() && slices.Contains(e.OldFPs, k.FP)
+	}
+	return k.Names(e.Key, e.Template)
+}
+
 // FailureMatch is whether s is the answer to a failed act (not a refusal,
 // which is a correction's) of the kind k names, in k's scope, and, when k
-// carries a fingerprint of the failure, with that fingerprint under the
-// current rule (a key of another FPV never matches). It is the corrective
-// mode's trigger (section 4.4): the first failure matching the key. The
-// fingerprint is taken with no baseline, the first-run rule, which is all a
-// single call at a hook has.
+// carries a fingerprint of the failure, with that fingerprint under the rule
+// k is of (DigestsFor; a key of a rule this build does not know never
+// matches). It is the corrective mode's trigger (section 4.4): the first
+// failure matching the key.
 func FailureMatch(k Key, s StepView) bool {
 	a := s.resulted()
 	if a == nil || !a.failed() || !actInScope(k, a) {
 		return false
 	}
-	if k.FP == "" {
-		return true
-	}
-	fp, _ := Fingerprint(a.sig, a.result, nil)
-	return k.FPV == FingerprintVersion && fp == k.FP
+	return k.FP == "" || slices.Contains(DigestsFor(k.FPV, a.result), k.FP)
 }
 
 // Kinds registered by other packages (a kind that reads a richer source
@@ -235,13 +277,13 @@ func Kinds() []Kind {
 }
 
 // Recurred is whether the kind's detector, run over steps, emits an episode
-// whose key is k and which begins after the step trigger, and the step that
-// shows it (its first evidence). It is the recurrence of every kind in
-// section 4.4: the key holds the same V and FPV, so a key from another
-// version never recurs.
+// that is the mistake k names (NamesEpisode) and which begins after the step trigger,
+// and the step that shows it (its first evidence). It is the recurrence of
+// every kind in section 4.4: a key of another V, or of a fingerprint rule this
+// build does not know, never recurs.
 func Recurred(k Key, steps []trace.Step, trigger int, o Options) (int, bool) {
 	for _, e := range Detect(steps, o) {
-		if e.Key != k || e.From <= trigger {
+		if e.From <= trigger || !k.NamesEpisode(e) {
 			continue
 		}
 		if len(e.Evidence) > 0 {

@@ -100,6 +100,8 @@ type group struct {
 	sigs  map[string]int
 	first map[string]*episode.Resolution
 	tmpl  string
+	// common is set where any episode's line is one passing runs print too.
+	common bool
 	// barred holds, per signature, the first delta that is not learnable.
 	barred map[string]*episode.Delta
 }
@@ -164,6 +166,7 @@ func Replay(sessions []ReplaySession) ReplayReport {
 			}
 			g.n++
 			g.sessions[i] = struct{}{}
+			g.common = g.common || e.Common
 			at := e.At
 			if at.IsZero() {
 				at = s.Start
@@ -218,7 +221,9 @@ func Replay(sessions []ReplaySession) ReplayReport {
 		ev := Evidence{Episodes: g.n, Sessions: n, Days: len(g.days), Consistency: float64(best) / float64(g.n)}
 		// The counts are asked first: contradictions compares every pair of the
 		// key's resolutions, and most keys fall to a count.
-		if !Candidate(ev) {
+		// A line passing runs print too is no sign of this failure, however
+		// often its key was met.
+		if g.common || !Candidate(ev) {
 			continue
 		}
 		if ev.Contradictions = contradictions(g.first); ev.Contradictions > 0 {
@@ -308,39 +313,63 @@ func EpisodeText(k episode.Key, template string, words []string, res *episode.Re
 // statement is the statement of fact itself: the kind of act, where, what
 // went wrong, and what the run that passed had added. It is made of the key,
 // the fingerprint's template and the resolution alone, with no advice and no
-// address to the reader.
+// address to the reader. It is text a lesson may hold (plainText), so a mined
+// lesson can be approved as it is, and no longer than one (stating.text).
 func statement(k episode.Key, template string, res *episode.Resolution) string {
+	added := ""
+	if res != nil {
+		added = strings.Join(res.Added, " ")
+	}
+	st := stated(k, template, added, plainText)
+	text := st.text()
+	asRead := func(s string) string { return s }
+	raw := stated(k, template, added, asRead).whole()
+	if keepsSecret(raw, text) {
+		return raw
+	}
+	// A character made a blank can also give a word the look of a secret's name
+	// ("token]:" is "token :"): what the failure printed is then left out.
+	if secretshape.Secretish(text) && !secretshape.Secretish(raw) {
+		st.detail, st.fix = "", ""
+		return st.text()
+	}
+	return text
+}
+
+// stated is the statement in its parts, each as clean gives it.
+func stated(k episode.Key, template, added string, clean func(string) string) stating {
 	act := classWord(k.Act.Class)
 	if k.Act.Program != "" {
-		act = strings.TrimSpace(k.Act.Program + " " + k.Act.Verb)
+		act = strings.TrimSpace(clean(k.Act.Program + " " + k.Act.Verb))
 	}
 	if act == "" {
 		act = "an act"
 	}
-	where := "the whole repository"
-	if k.Scope.Dir != "" || k.Scope.Ext != "" {
-		where = strings.TrimSpace(k.Scope.Dir + " " + k.Scope.Ext)
+	where := strings.TrimSpace(clean(k.Scope.Dir + " " + k.Scope.Ext))
+	if where == "" {
+		where = "the whole repository"
 	}
 	var what string
+	var st stating
 	switch k.Kind {
 	case episode.ActFailure:
-		what = fmt.Sprintf("failed with %q and the same kind of act was run again", template)
+		what, st.detail, st.tail = "failed", clean(template), " and the same kind of act was run again"
 	case episode.CheckRegression:
-		what = fmt.Sprintf("passed, then failed with %q after files in scope were edited", template)
+		what, st.detail, st.tail = "passed, then failed", clean(template), " after files in scope were edited"
 	case episode.Correction:
-		what = "was corrected (" + k.Detail + ")"
+		what = "was corrected (" + clean(k.Detail) + ")"
 	case episode.SelfRevert:
 		what = "had an edit put back by a later edit"
 	case episode.RetryLoop:
-		what = fmt.Sprintf("was retried unchanged after failing with %q", template)
+		what, st.detail = "was retried unchanged after failing", clean(template)
 	default:
 		what = "went wrong"
 	}
-	text := fmt.Sprintf("%s in %s %s", act, where, what)
-	if res != nil && len(res.Added) > 0 {
-		text += fmt.Sprintf("; the run that passed added %q", strings.Join(res.Added, " "))
+	st.head = act + " in " + where + " " + what
+	if added = clean(added); added != "" {
+		st.fix = "; the run that passed added " + added
 	}
-	return text
+	return st
 }
 
 // Write prints the report. A candidate's text is screened by secretshape, as
@@ -434,9 +463,9 @@ func hashOf(r LabelRow) string {
 
 // screened is text with anything secretshape finds in it redacted, cut at
 // its quotes first: Redact widens a match to the whitespace-delimited token
-// it sits in, which in a statement runs over the closing quote of the
-// template or of the added words, and the quote went with it. No quote
-// occurs inside either (replaymask.go), so each piece is a whole part.
+// it sits in, which in a text that quotes one runs over the closing quote,
+// and the quote went with it. A statement quotes nothing (plainText), and a
+// text kept by an earlier build may.
 func screened(s string) string {
 	parts := strings.Split(s, `"`)
 	for i, p := range parts {

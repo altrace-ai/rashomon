@@ -14,12 +14,12 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
-// Where the ranker's five numbers are kept. They are the repository's, not
+// Where the ranker's five weights and their intercept are kept. They are the repository's, not
 // this machine's: FileRank under the repository's root, as the graph's
 // configuration and the lexicon are, or a file at a path the person names.
 // Nothing is written under the store, so the store's inventory has no row
 // for them, purge has nothing of theirs to remove, and no consent screen
-// names them. A weights file holds a version and five numbers in range and
+// names them. A weights file holds a version and six numbers in range and
 // no text, so there is no word in it to check for the shape of a secret.
 
 // LoadRankWeights is the weights of the repository at root, and whether a
@@ -97,7 +97,7 @@ func WriteRankWeightsTo(path string, w RankWeights) error {
 // bytes. Weights ParseRankWeights would refuse are refused here, so no file
 // is written that the next read turns away.
 func replaceRank(r *os.Root, name string, w RankWeights) error {
-	b, err := json.Marshal(rankFile{V: 1, W: w[:]})
+	b, err := json.Marshal(rankFileOut{V: rankVersion, W: w.W[:], B: w.B})
 	if err != nil {
 		return fmt.Errorf("learn: the weights do not write: %w", err)
 	}

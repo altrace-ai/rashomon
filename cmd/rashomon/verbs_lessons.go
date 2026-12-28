@@ -25,14 +25,19 @@ type lessonsView struct {
 // lessonRow is one lesson with its tally's counts. ApprovedUnixMS is when a
 // person last approved it at a terminal, 0 for never: a row past proposed
 // at 0 is an approval a build before the stamp made, and is not sent
-// (LEARN-DX1 F2).
+// (LEARN-DX1 F2). TextSource is learn.Lesson's: "model" where a model wrote
+// the text, absent otherwise.
 type lessonRow struct {
 	ID             string     `json:"id"`
 	Tier           learn.Tier `json:"tier"`
 	Text           string     `json:"text"`
+	TextSource     string     `json:"text_source,omitempty"`
 	SinceUnixMS    int64      `json:"since_unix_ms"`
 	ApprovedUnixMS int64      `json:"approved_unix_ms"`
 	learn.Tally
+	// oldKey is the text listing's line under a lesson whose failure key this
+	// build cannot tell (oldKeyLine); --json leaves it out.
+	oldKey string
 }
 
 // cmdLessons is `rashomon lessons [--json]`: this project's lessons under the
@@ -67,8 +72,8 @@ func cmdLessons(args []string, stdout io.Writer) error {
 	for _, tier := range []learn.Tier{learn.TierProven, learn.TierProbation, learn.TierProposed, learn.TierDemoted} {
 		for _, ls := range l.Lessons() {
 			if ls.Tier == tier {
-				view.Lessons = append(view.Lessons, lessonRow{ID: ls.ID, Tier: ls.Tier, Text: ls.Text,
-					SinceUnixMS: ls.SinceUnixMS, ApprovedUnixMS: ls.ApprovedUnixMS, Tally: l.Tally(ls.ID)})
+				view.Lessons = append(view.Lessons, lessonRow{ID: ls.ID, Tier: ls.Tier, Text: ls.Text, TextSource: ls.TextSource,
+					SinceUnixMS: ls.SinceUnixMS, ApprovedUnixMS: ls.ApprovedUnixMS, Tally: l.Tally(ls.ID), oldKey: oldKeyLine(ls)})
 			}
 		}
 	}
@@ -96,7 +101,9 @@ func (v lessonsView) text(quarantined time.Time) string {
 			if ls.Tier == tier {
 				fmt.Fprintf(&rows, "  %s since %s, %d fires: %s\n", ls.ID,
 					time.UnixMilli(ls.SinceUnixMS).UTC().Format(time.DateOnly), ls.Fires, ls.Text)
+				rows.WriteString(modelLine(learn.Lesson{TextSource: ls.TextSource}))
 				rows.WriteString(notSentLine(learn.Lesson{ID: ls.ID, Tier: ls.Tier, Text: ls.Text, ApprovedUnixMS: ls.ApprovedUnixMS}))
+				rows.WriteString(ls.oldKey)
 			}
 		}
 		if rows.Len() == 0 {

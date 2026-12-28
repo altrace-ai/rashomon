@@ -135,7 +135,7 @@ func cmdLearnShare(args []string, stdout io.Writer) error {
 		return err
 	}
 	ask := fmt.Sprintf("to write its bundle (sha256 %s) to %s", sum, safeText(out))
-	if err := typedAtTerminal(learn.Lesson{ID: bundle.LessonID, Text: bundle.Text}, ask, "written", "shares"); err != nil {
+	if err := typedAtTerminal(learn.Lesson{ID: bundle.LessonID, Text: bundle.Text, TextSource: bundle.TextSource}, ask, "written", "shares"); err != nil {
 		return err
 	}
 	return writeShareFile(out, b)

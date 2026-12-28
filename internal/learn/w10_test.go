@@ -199,20 +199,11 @@ func TestW10_AShortWriteLeavesNoPartOfARow(t *testing.T) {
 // later response does not read, Applied is empty: nothing it named was saved.
 func TestW10_IngestNamesOnlyWhatWasSaved(t *testing.T) {
 	setup := func() (*Ledger, string, string) {
-		root := t.TempDir()
-		l := open(t, root, t0)
-		importText(t, l, twoLessons)
-		dir := filepath.Join(l.dir, DirResponses)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
+		l := twoAsked(t, false)
+		for _, id := range []string{"one", "two"} {
+			answer(t, l, id, askedDigest(t, l, id), "Widgets fail until the cache is cleared.")
 		}
-		for _, id := range []string{"go-test-cwd", "npm-ci"} {
-			body := fmt.Sprintf(`{"lesson":%q,"text":"Widgets fail until the cache is cleared."}`, id)
-			if err := os.WriteFile(filepath.Join(dir, id+".json"), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return l, root, dir
+		return l, l.root, filepath.Join(l.dir, DirResponses)
 	}
 	l, _, _ := setup()
 	if res, err := Ingest(l); err != nil || len(res.Applied) != 2 {
@@ -220,7 +211,7 @@ func TestW10_IngestNamesOnlyWhatWasSaved(t *testing.T) {
 	}
 	l, root, _ := setup()
 	other := open(t, root, t1)
-	if err := other.Approve("npm-ci", t1); err != nil {
+	if err := other.Approve("two", t1); err != nil {
 		t.Fatal(err)
 	}
 	if err := other.Save(); err != nil {
@@ -233,7 +224,7 @@ func TestW10_IngestNamesOnlyWhatWasSaved(t *testing.T) {
 		return // root reads what the mode forbids, and Windows has no such mode
 	}
 	l, _, dir := setup()
-	if err := os.Chmod(filepath.Join(dir, "npm-ci.json"), 0); err != nil {
+	if err := os.Chmod(filepath.Join(dir, "two.json"), 0); err != nil {
 		t.Fatal(err)
 	}
 	if res, err := Ingest(l); err == nil || len(res.Applied) != 0 {

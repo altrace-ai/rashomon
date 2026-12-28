@@ -265,9 +265,8 @@ func TestW8A4_ADrivePathIsAbsolute(t *testing.T) {
 // the digest is pinned, so a change to the rule shows here and needs a new
 // FingerprintVersion.
 func TestFingerprint_StableAcrossWhatVaries(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "tool"}
 	fp := func(out string) string {
-		f, _ := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: out}, nil)
+		f, _ := Fingerprint(&trace.ResultStep{Failed: true, Output: out})
 		return f
 	}
 	a := fp("ERROR at /src/a/b.py:12: cannot open 'config.yaml' (id deadbeefcafe)")
@@ -276,35 +275,261 @@ func TestFingerprint_StableAcrossWhatVaries(t *testing.T) {
 	if a != b || a == c || a == "" {
 		t.Errorf("fingerprints %q %q %q", a, b, c)
 	}
-	if a != "ef6dac778ea7c5fa" {
+	if a != "cc940b76a3c82825" {
 		t.Errorf("pinned digest moved: %q; bump FingerprintVersion if the rule changed", a)
 	}
 }
 
-// TestFingerprint_BaselineAndTies: a line a passing run also prints is never
-// picked; among the rest the most fixed words wins, ties to the later line;
-// a named tool error is keyed by its name; an output with no candidate line
-// has no fingerprint.
-func TestFingerprint_BaselineAndTies(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "tool"}
+// TestFingerprint_MaskInvarianceForDualSaltV2V3 (one-fp1): what varies between
+// two occurrences of a failure (paths, line numbers, quoted text, hex digests,
+// and the tags a transcript wraps a refused call's text in) leaves one masked
+// line, whose digest under the rule of version 2 and of version 3 is pinned: a
+// lesson keyed by a build before the salt moved is told by the first. A change
+// to the mask moves both, and strands every lesson of either.
+func TestFingerprint_MaskInvarianceForDualSaltV2V3(t *testing.T) {
+	for _, c := range []struct {
+		name, a, b, tmpl, v2, v3 string
+	}{
+		{"paths", "ERROR at /src/a/b.py:12: cannot open 'config.yaml' (id deadbeefcafe)", "ERROR at /lib/zz.py:340: cannot open 'other.yml' (id facefeedbead)",
+			"ERROR at <*> cannot open <*> id <*>", "ef6dac778ea7c5fa", "cc940b76a3c82825"},
+		{"line numbers", "TypeError on line 42 of the handler", "TypeError on line 7 of the handler",
+			"TypeError on line <*> of the handler", "5efac4ac3482acc3", "b4032e409674c803"},
+		{"quotes", "Error: Cannot find module 'left-pad'", "Error: Cannot find module \"right-pad\"",
+			"Error Cannot find module <*>", "6eb927e3f9caf23d", "82733896fce9a235"},
+		{"hex digests", "object deadbeefcafe is missing from the store", "object 0123abcd4567ef is missing from the store",
+			"object <*> is missing from the store", "c22794267e8de532", "9d87e1903d255d46"},
+		{"tool_use_error tags", "<tool_use_error>File does not exist here.</tool_use_error>", "File does not exist here.",
+			"File does not exist here", "d0883f6dad3a8ab0", "f795c9d70a0254e9"},
+	} {
+		for _, out := range []string{c.a, c.b} {
+			fp, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: out})
+			v2, ok2 := DigestFor(2, tmpl)
+			v3, ok3 := DigestFor(3, tmpl)
+			if tmpl != c.tmpl || !ok2 || v2 != c.v2 || !ok3 || v3 != c.v3 || fp != v3 {
+				t.Errorf("%s: %q: template %q, version 2 %q, version 3 %q, fingerprint %q; want %q, %q, %q", c.name, out, tmpl, v2, v3, fp, c.tmpl, c.v2, c.v3)
+			}
+		}
+	}
+	for _, v := range []int{0, 1, FingerprintVersion + 1} {
+		if d, ok := DigestFor(v, "any line at all"); ok || d != "" {
+			t.Errorf("DigestFor(%d) = %q, %v; this build does not know that rule", v, d, ok)
+		}
+	}
+}
+
+// TestFingerprint_TheTagsOfARefusedCall: only the tags that wrap the whole
+// text go; an output that quotes them inside is read as it was printed.
+func TestFingerprint_TheTagsOfARefusedCall(t *testing.T) {
+	for out, want := range map[string]string{
+		"<tool_use_error>first bad thing</tool_use_error>":     "first bad thing",
+		"\n<tool_use_error>first bad thing</tool_use_error>\n": "first bad thing",
+		"<tool_use_error>cut short by the cap":                 "cut short by the cap",
+		"saw <tool_use_error>x</tool_use_error> in the log":    "saw <tool_use_error>x</tool_use_error> in the log",
+		"plain bad thing": "plain bad thing",
+	} {
+		if got := stripToolUseError(out); got != want {
+			t.Errorf("stripToolUseError(%q) = %q, want %q", out, got, want)
+		}
+	}
+}
+
+// TestNames_AKeyOfAnotherRuleIsToldByItsOwnDigest (one-fp1): a key of version
+// 2 names an episode whose line has its digest, one of a rule this build does
+// not know names none, and one with no fingerprint names only its like.
+func TestNames_AKeyOfAnotherRuleIsToldByItsOwnDigest(t *testing.T) {
+	const line = "no such widget in the registry"
+	now := Key{V: KeyVersion, Kind: ActFailure, Act: ActSig{Class: trace.ActExec, Program: "tool"}, FPV: FingerprintVersion}
+	now.FP, _ = DigestFor(FingerprintVersion, line)
+	two, dead, bare, scoped := now, now, now, now
+	two.FPV, dead.FPV = 2, 1
+	two.FP, _ = DigestFor(2, line)
+	bare.FP, bare.FPV = "", 0
+	scoped.Scope.Dir = "tests"
+	for name, c := range map[string]struct {
+		k          Key
+		template   string
+		names      bool
+		old, noFit bool
+	}{
+		"this rule":          {now, "", true, false, false},
+		"version 2":          {two, line, true, true, false},
+		"version 2, no line": {two, "", false, true, false},
+		"another line":       {two, "another bad line", false, true, false},
+		"version 1":          {dead, line, false, true, true},
+		"no fingerprint":     {bare, line, false, false, false},
+		"another scope":      {scoped, line, false, false, false},
+	} {
+		if got := c.k.Names(now, c.template); got != c.names || c.k.OldRule() != c.old || c.k.DeadRule() != c.noFit {
+			t.Errorf("%s: names %v old %v dead %v, want %v %v %v", name, got, c.k.OldRule(), c.k.DeadRule(), c.names, c.old, c.noFit)
+		}
+	}
+	if !bare.Names(bare, "") {
+		t.Error("a key with no fingerprint does not name its like")
+	}
+}
+
+// TestOneFP_VersionTwoMatchesBehindAPassingBannerLine (one-fp1): version 2
+// could key a failure on any of its lines, so its key is the failure's by each,
+// at the hook and in a session read later. This rule's key is by its one line,
+// one of a version this build does not know by none, and a failure without the
+// line is another. Break: digest the line Fingerprint picks alone.
+func TestOneFP_VersionTwoMatchesBehindAPassingBannerLine(t *testing.T) {
+	const banner, cause = "running all the checks in suite", "assertion failed expected balance"
+	s, other := newSession("/w"), newSession("/w")
+	s.exec("tool run widgets", banner+"\n"+cause, false)
+	s.exec("tool run widgets", "all widgets ran", true)
+	other.exec("tool run widgets", banner+"\nanother bad thing", false)
+	other.exec("tool run widgets", "all widgets ran", true)
+	now := only(t, Detect(s.steps, Options{}), ActFailure)[0].Key
+	fires := func(k Key, steps []trace.Step) bool {
+		return slices.ContainsFunc(Views(steps, "/w"), func(v StepView) bool { return FailureMatch(k, v) })
+	}
+	for _, c := range []struct {
+		fpv   int
+		line  string
+		named bool
+	}{{2, banner, true}, {2, cause, true}, {2, "no such line", false}, {3, banner, true}, {3, cause, false}, {1, cause, false}} {
+		k := now
+		k.FPV = c.fpv
+		if k.FP, _ = DigestFor(c.fpv, c.line); k.FP == "" {
+			k.FP = "0011223344556677"
+		}
+		if _, again := Recurred(k, s.steps, -1, Options{}); fires(k, s.steps) != c.named || again != c.named {
+			t.Errorf("version %d of %q: fires %v, recurs %v, want %v", c.fpv, c.line, fires(k, s.steps), again, c.named)
+		}
+		if _, again := Recurred(k, other.steps, -1, Options{}); c.line == cause && (fires(k, other.steps) || again) {
+			t.Errorf("version %d of %q: another failure is taken for it", c.fpv, c.line)
+		}
+	}
+	r := &trace.ResultStep{Failed: true, Output: "a tie one\nFAIL\n" + banner + "\na tie two\na tie one"}
+	if got, want := Templates(r), []string{banner, "a tie one", "a tie two"}; !slices.Equal(got, want) {
+		t.Errorf("templates %q, want %q", got, want)
+	}
+}
+
+// TestOneFP_VersionTwoExitCodeDoesNotMatchRealErrorLines (one-fp1, #191): a
+// version 2 key of a line that opens every failure names a failure with no
+// other line to tell it by, at the hook and in a session read later, and none
+// that has one, though it be the line this rule picks. Break: digest every line.
+func TestOneFP_VersionTwoExitCodeDoesNotMatchRealErrorLines(t *testing.T) {
+	const exit, trail = "Exit code <*>", "Traceback most recent call last"
+	for _, c := range []struct {
+		out, line string
+		named     bool
+	}{
+		{"Exit code 1", exit, true},
+		{"Exit code 2\n\n42", exit, true},
+		{"Exit code 1\nFAIL: timeout talking to db", exit, false},
+		{"Exit code 1\nFAIL: timeout talking to db", "FAIL timeout talking to db", true},
+		{"Traceback (most recent call last):\nKeyError: 'x'", trail, true},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: 'x'", exit, true},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: no such account", trail, false},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: no such account", exit, false},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: no such account", "KeyError no such account", true},
+	} {
+		s := newSession("/w")
+		s.exec("tool run widgets", c.out, false)
+		s.exec("tool run widgets", "all widgets ran", true)
+		k := only(t, Detect(s.steps, Options{}), ActFailure)[0].Key
+		k.FPV = 2
+		k.FP, _ = DigestFor(2, c.line)
+		fires := slices.ContainsFunc(Views(s.steps, "/w"), func(v StepView) bool { return FailureMatch(k, v) })
+		if _, again := Recurred(k, s.steps, -1, Options{}); fires != c.named || again != c.named {
+			t.Errorf("a key of %q on %q: fires %v, recurs %v, want %v", c.line, c.out, fires, again, c.named)
+		}
+	}
+}
+
+// TestFingerprintV2_PicksOneLineAgainstTheHistory (one-fp1, #191): the line
+// version 2 keyed a failure on is the best one passing runs had not printed,
+// the best of all where they had printed each, and a named tool error's name.
+// The miner's episode holds that one.
+func TestFingerprintV2_PicksOneLineAgainstTheHistory(t *testing.T) {
+	const banner, cause = "running all the checks in suite", "assertion failed expected balance"
+	set := func(ts ...string) map[string]struct{} {
+		m := map[string]struct{}{}
+		for _, s := range ts {
+			m[s] = struct{}{}
+		}
+		return m
+	}
+	out := "Exit code 1\n" + banner + "\n" + cause
+	for name, c := range map[string]struct {
+		r      trace.ResultStep
+		common map[string]struct{}
+		want   string
+	}{
+		"no history":        {trace.ResultStep{Output: out}, nil, banner},
+		"a banner":          {trace.ResultStep{Output: out}, set(banner), cause},
+		"all but the first": {trace.ResultStep{Output: out}, set(banner, cause), "Exit code <*>"},
+		"every line":        {trace.ResultStep{Output: out}, set(banner, cause, "Exit code <*>"), banner},
+		"a tie":             {trace.ResultStep{Output: "first bad thing\nsecond bad thing"}, nil, "second bad thing"},
+		"no candidate":      {trace.ResultStep{Output: "FAIL\n42"}, nil, ""},
+		"a tool error":      {trace.ResultStep{Error: trace.ErrorStaleWrite, Output: out}, set("tool error stale-write"), "tool error stale-write"},
+	} {
+		want := ""
+		if c.want != "" {
+			want, _ = DigestFor(2, c.want)
+		}
+		if fp, line := FingerprintV2(&c.r, c.common); line != c.want || fp != want {
+			t.Errorf("%s: %q (%s), want %q (%s)", name, line, fp, c.want, want)
+		}
+	}
+	s := newSession("/w")
+	s.exec("tool run widgets", out, false)
+	s.exec("tool run widgets", "all widgets ran", true)
 	b := Baseline{}
-	b.AddPassing(sig, "running all the checks now\nall checks passed")
-	_, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "running all the checks now\nfirst bad thing\nsecond bad thing"}, b)
-	if tmpl != "second bad thing" {
+	b.AddPassing(only(t, Detect(s.steps, Options{}), ActFailure)[0].Key.Act, banner)
+	want, _ := DigestFor(2, cause)
+	if e := only(t, Detect(s.steps, Options{Baseline: b}), ActFailure)[0]; e.OldFP != want {
+		t.Errorf("the episode's version 2 fingerprint is %q, want %q", e.OldFP, want)
+	}
+}
+
+// TestFingerprint_Ties: the most fixed words wins, ties to the later line; a
+// named tool error is keyed by its name; an output with no candidate line has
+// no fingerprint.
+func TestFingerprint_Ties(t *testing.T) {
+	_, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: "running all the checks now\nfirst bad thing\nsecond bad thing"})
+	if tmpl != "running all the checks now" {
 		t.Errorf("template %q", tmpl)
 	}
-	_, tmpl = Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "running all the checks now\nfirst bad thing"}, nil)
-	if tmpl != "running all the checks now" {
-		t.Errorf("first-run template %q", tmpl)
+	if _, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: "first bad thing\nsecond bad thing"}); tmpl != "second bad thing" {
+		t.Errorf("a tie: template %q", tmpl)
 	}
-	if fp, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Error: trace.ErrorStaleWrite, Output: "anything"}, b); fp == "" || tmpl != "tool error stale-write" {
+	if fp, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Error: trace.ErrorStaleWrite, Output: "anything"}); fp == "" || tmpl != "tool error stale-write" {
 		t.Errorf("tool error %q %q", fp, tmpl)
 	}
-	if _, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "FAIL\nbad thing\n42"}, nil); tmpl != "bad thing" {
+	if _, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: "FAIL\nbad thing\n42"}); tmpl != "bad thing" {
 		t.Errorf("a two-word line is a candidate: template %q", tmpl)
 	}
-	if fp, _ := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: "FAIL\n42\n"}, nil); fp != "" {
+	if fp, _ := Fingerprint(&trace.ResultStep{Failed: true, Output: "FAIL\n42\n"}); fp != "" {
 		t.Errorf("fingerprint of no candidate %q", fp)
+	}
+}
+
+// TestDetect_ALinePassingRunsPrintKeysAlikeAndIsMarked (one-fp1): what a
+// reader saw pass before changes no key, so two readers with different
+// history agree; it marks the episode Common, which makes no lesson.
+// Break: drop the mark, or key on the baseline.
+func TestDetect_ALinePassingRunsPrintKeysAlikeAndIsMarked(t *testing.T) {
+	s := newSession("/w")
+	s.exec("tool run widgets", "running all the checks now\nfirst bad thing", false)
+	s.exec("tool run widgets", "all widgets ran", true)
+	plain := only(t, Detect(s.steps, Options{}), ActFailure)[0]
+	sig := plain.Key.Act
+	seen := Baseline{}
+	seen.AddPassing(sig, "running all the checks now")
+	other := Baseline{}
+	other.AddPassing(sig, "some other banner line")
+	for name, c := range map[string]struct {
+		b      Baseline
+		common bool
+	}{"seen passing": {seen, true}, "another line seen": {other, false}} {
+		e := only(t, Detect(s.steps, Options{Baseline: c.b}), ActFailure)[0]
+		if e.Key != plain.Key || e.Common != c.common {
+			t.Errorf("%s: key %+v common %v, want key %+v common %v", name, e.Key, e.Common, plain.Key, c.common)
+		}
 	}
 }
 
@@ -314,9 +539,8 @@ func TestFingerprint_BaselineAndTies(t *testing.T) {
 // longer line ranks no higher, so an error's sentence after a traceback's
 // echoed source line is picked.
 func TestFingerprint_AsTheTerminalShowsIt(t *testing.T) {
-	sig := ActSig{Class: trace.ActExec, Program: "tool"}
 	fp := func(out string) (string, string) {
-		return Fingerprint(sig, &trace.ResultStep{Failed: true, Output: out}, nil)
+		return Fingerprint(&trace.ResultStep{Failed: true, Output: out})
 	}
 	plain, tmpl := fp("Error: Cannot find module 'left-pad'")
 	if tmpl != "Error Cannot find module <*>" {
@@ -399,16 +623,15 @@ tests/test_app.py .                                                      [100%]
 // (/w/app.py)" keeps six by mask's rule. pytest 9.0.3 prints the Hint line
 // only for a collection error that is an import error, so a collection
 // error of another kind has none. A passing run never prints it, so a
-// baseline does not exclude it.
+// baseline does not mark it.
 func TestFingerprint_APytestCollectionError(t *testing.T) {
 	sig := ActSig{Class: trace.ActExec, Program: "pytest"}
 	b := Baseline{}
 	b.AddPassing(sig, pytestPass)
 	const hint = "Hint make sure your test <*> have valid Python names"
-	for name, base := range map[string]Baseline{"no baseline": nil, "the passing run's baseline": b} {
-		if _, tmpl := Fingerprint(sig, &trace.ResultStep{Failed: true, Output: pytestCollectionError}, base); tmpl != hint {
-			t.Errorf("%s: template %q, want %q", name, tmpl, hint)
-		}
+	_, tmpl := Fingerprint(&trace.ResultStep{Failed: true, Output: pytestCollectionError})
+	if _, common := b[sig][tmpl]; tmpl != hint || common {
+		t.Errorf("template %q (printed by a passing run: %v), want %q", tmpl, common, hint)
 	}
 }
 

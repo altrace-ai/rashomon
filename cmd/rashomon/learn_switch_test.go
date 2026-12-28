@@ -268,6 +268,7 @@ func TestHD10_APushbackAfterTheLessonIsItsRecurrence(t *testing.T) {
 	if n := len(e.lessonLines(s)); n != 1 {
 		t.Fatalf("premise: %d lesson lines, want the one the first call's trigger wrote", n)
 	}
+	t.Setenv("CLAUDECODE", "") // label refuses an agent session, and a run from one inherits the signal
 	t.Chdir(e.cwd)
 	out := e.label(s)
 	if rows := e.pairLabels(); len(rows) != 1 || rows[0].Label != steer.LabelRefuted {

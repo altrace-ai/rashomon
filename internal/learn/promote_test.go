@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,13 +129,10 @@ func TestHD12_MinedAndRewordedTextStaysTainted(t *testing.T) {
 	}
 	reword := func(text string) {
 		t.Helper()
-		dir := filepath.Join(l.dir, DirResponses)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
+		if res, err := Propose(l, id); err != nil || len(res.Written) != 1 {
+			t.Fatalf("propose: %+v, %v, want one request", res, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, id+".json"), fmt.Appendf(nil, `{"lesson":%q,"text":%q}`, id, text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		answer(t, l, id, askedDigest(t, l, id), text)
 		if res, err := Ingest(l); err != nil || len(res.Applied) != 1 {
 			t.Fatalf("ingest: %+v, %v, want one applied", res, err)
 		}
@@ -260,6 +256,25 @@ func TestHD12_ShownBytesEqualWrittenBytes(t *testing.T) {
 	row.Delta = &episode.Delta{Kind: episode.DeltaFlag, Name: "--ci", Op: episode.OpAdd}
 	if _, _, _, err := BuildShareBundle(l, "npm-ci", t1); err != nil {
 		t.Errorf("a delta that may be packed: %v", err)
+	}
+}
+
+// TestShare_ABundleSaysAModelWroteItsWords: a bundle of a lesson a model worded
+// carries that, one of any other lesson has no such field
+// (TestHD12_ShownBytesEqualWrittenBytes pins its bytes), and a claim the row
+// makes that a model did not is not passed on.
+func TestShare_ABundleSaysAModelWroteItsWords(t *testing.T) {
+	l := approvedLedger(t, t.TempDir(), twoLessons)
+	for source, want := range map[string]bool{"model": true, "": false, "human": false} {
+		l.file.Lessons[l.index("npm-ci")].TextSource = source
+		bundle, b, _, err := BuildShareBundle(l, "npm-ci", t1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(b), "\n  \"text\": \"npm ci before npm test\",\n  \"text_source\": \"model\",\n"); got != want ||
+			strings.Contains(string(b), "text_source") != want || (bundle.TextSource == "model") != want {
+			t.Errorf("text source %q: bundle %+v\n%s", source, bundle, b)
+		}
 	}
 }
 

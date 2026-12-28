@@ -56,7 +56,7 @@ func noStore(t *testing.T) string {
 }
 
 // TestRank12_BriefFitWritesTheRepositorysWeightsAndEvalReadsThem: brief-fit
-// writes its five numbers to .rashomon/rank.json of the repository, with no
+// writes its weights and intercept to .rashomon/rank.json of the repository, with no
 // store and nothing kept under one; brief-eval says which weights it ranked
 // by, ranks the rows by them and prints recall at 3 and 6 and the precision
 // of the lines kept. Before a fit it ranks by the default and says so; a
@@ -79,7 +79,7 @@ func TestRank12_BriefFitWritesTheRepositorysWeightsAndEvalReadsThem(t *testing.T
 	if code != 0 || !strings.Contains(out, "fitted 12 rows; wrote the weights to "+rank+"\n") {
 		t.Fatalf("fit: exit %d, out %q, stderr %q", code, out, errOut)
 	}
-	for _, want := range []string{"closeness ", "authority ", "five numbers and no text", "the prompt brief orders its related lines by it from now on", "yours to read over and commit"} {
+	for _, want := range []string{"closeness ", "authority ", " intercept ", "six numbers and no text", "the prompt brief orders its related lines by it from now on", "yours to read over and commit"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("fit's output lacks %q:\n%s", want, out)
 		}
@@ -195,6 +195,11 @@ func TestBRRANK1_ABriefRanksByTheRepositorysWeights(t *testing.T) {
 	if got := best(); got != 0 {
 		t.Errorf("under weights of zero the prompt's best score is %v, want 0", got)
 	}
+	writeFileAt(t, rank, `{"v":2,"w":[0,0,0,0,0],"b":0.75}`)
+	has(t, typed(), "rank weights: .rashomon/rank.json orders the related lines\n")
+	if got := best(); got != 0.75 {
+		t.Errorf("under an intercept alone the prompt's best score is %v, want the intercept, 0.75", got)
+	}
 	writeFileAt(t, rank, "{")
 	has(t, typed(), "rank weights: not used, .rashomon/rank.json does not read: ", "\nbrief:\n")
 	if best() <= 0 {
@@ -202,7 +207,43 @@ func TestBRRANK1_ABriefRanksByTheRepositorysWeights(t *testing.T) {
 	}
 }
 
-// TestRank12_WeightsFlagNamesTheFile:--weights OUT sends the fit's numbers
+// TestRank12_ARefusedFitLeavesTheWeightsAsTheyWere: rows of one label are
+// refused with the reason, and neither the repository's weights nor a named
+// file is touched; with no weights yet, none are made.
+func TestRank12_ARefusedFitLeavesTheWeightsAsTheyWere(t *testing.T) {
+	noStore(t)
+	file := filepath.Join(t.TempDir(), "rows.ndjson")
+	writeFileAt(t, file, `{"id":"a","authority":"earned","evidence":0.9}`+"\n"+`{"id":"b","authority":"inferred"}`+"\n")
+	cwd := briefDir(t, filepath.Join(t.TempDir(), "repo"))
+	refused := func(args ...string) {
+		t.Helper()
+		code, out, errOut := learnRun(t, args...)
+		if code == 0 || strings.Contains(out, "fitted") || !strings.Contains(errOut, "every row is labelled 0") {
+			t.Errorf("%v: exit %d, out %q, stderr %q", args, code, out, errOut)
+		}
+	}
+	refused("brief-fit", file)
+	if _, err := os.Lstat(filepath.Join(cwd, ".rashomon")); err == nil {
+		t.Error("a refused fit made the .rashomon folder")
+	}
+	const old = `{"v":1,"w":[1,2,3,4,5]}`
+	rank := filepath.Join(cwd, filepath.FromSlash(learn.FileRank))
+	named := filepath.Join(t.TempDir(), "w.json")
+	if err := os.Mkdir(filepath.Dir(rank), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFileAt(t, rank, old)
+	writeFileAt(t, named, old)
+	refused("brief-fit", file)
+	refused("brief-fit", file, "--weights", named)
+	for _, path := range []string{rank, named} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != old {
+			t.Errorf("%s holds %q after a refused fit: %v", path, b, err)
+		}
+	}
+}
+
+// TestRank12_WeightsFlagNamesTheFile: --weights OUT sends the fit's numbers
 // to the file the person names and leaves the repository as it was;
 // --weights IN ranks by that file, and one that is not there is an error.
 // A verb refuses what it does not know.

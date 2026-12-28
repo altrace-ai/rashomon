@@ -82,7 +82,7 @@ type Options struct {
 	// candidate is ranked by (rankFeatures), .rashomon/rank.json as the
 	// caller read it; nil ranks by the shipped sum. They order the related
 	// lines and settle no role.
-	RankWeights *[5]float64
+	RankWeights *RankWeights
 }
 
 func (o Options) band() bandFunc {

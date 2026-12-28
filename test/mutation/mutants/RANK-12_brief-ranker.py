@@ -1,5 +1,5 @@
 # RANK-12: the brief's ranker (LEARNING.md section 12.2, pull request 415)
-# and where its five numbers are kept. The ranker is a linear score over
+# and where its weights and intercept are kept. The ranker is a linear score over
 # five features of a candidate line, fitted offline by ridge least squares
 # and judged by recall at k. `rashomon learn brief-fit FILE` writes the
 # weights to .rashomon/rank.json under the repository's root (the folder of
@@ -30,7 +30,7 @@ FLAG = "TestRank12_WeightsFlagNamesTheFile"
 
 # The score and the order.
 m("RANK-12 a score reads one feature for all five", R,
-  "\t\ts += w[i] * f[i]\n", "\t\ts += w[i] * f[0]\n", SCORE)
+  "\t\ts += w.W[i] * f[i]\n", "\t\ts += w.W[i] * f[0]\n", SCORE)
 m("RANK-12 the lowest score ranks first", R,
   "\t\t\treturn si > sj\n", "\t\t\treturn si < sj\n", ORDER)
 m("RANK-12 a tie is left in the order it came", R,
@@ -55,11 +55,11 @@ m("RANK-12 a row of an unknown authority is taken", R,
 m("RANK-12 a refused row's line is not named", R,
   "\"learn: rows line %d: %w\"", "\"learn: rows row %d: %w\"", ROWS)
 m("RANK-12 a weights file of another version is read", R,
-  "\tif f.V != 1 || len(f.W) != RankFeatures {\n",
-  "\tif false && f.V != 1 || len(f.W) != RankFeatures {\n", REPO)
+  "f.V == rankVersion && f.B != nil) && len(f.W) == RankFeatures\n",
+  "f.V == rankVersion || true) && len(f.W) == RankFeatures\n", REPO)
 m("RANK-12 a weight out of range is read", R,
-  "\t\tif math.IsNaN(x) || math.Abs(x) > rankWeightMax {\n",
-  "\t\tif math.IsNaN(x) || false && math.Abs(x) > rankWeightMax {\n", REPO)
+  "\t\tif outOfRange(x) {\n",
+  "\t\tif false && outOfRange(x) {\n", REPO)
 
 # The fit.
 m("RANK-12 the fit adds no ridge", F,
