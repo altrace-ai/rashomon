@@ -171,12 +171,33 @@ type File struct {
 	Rows   []Row  `json:"rows"`
 }
 
-// prefixes key a node id by kind.
-var prefixes = map[string]string{KindDecision: "dec", KindLesson: "les", KindIncident: "inc", KindConvention: "conv", KindException: "exc", KindFlow: "flow", KindObjective: "obj", KindRequirement: "req"}
+// kindPrefix keys a node id by kind, "" for a kind this build does not know.
+// A switch: a package-level map is built at every start of the binary (RES-2).
+func kindPrefix(kind string) string {
+	switch kind {
+	case KindDecision:
+		return "dec"
+	case KindLesson:
+		return "les"
+	case KindIncident:
+		return "inc"
+	case KindConvention:
+		return "conv"
+	case KindException:
+		return "exc"
+	case KindFlow:
+		return "flow"
+	case KindObjective:
+		return "obj"
+	case KindRequirement:
+		return "req"
+	}
+	return ""
+}
 
 // NodeID is the store's id for a row: the kind's prefix and the source's
 // own id (les:B227, dec:D161).
-func NodeID(kind, id string) graph.ID { return graph.ID(prefixes[kind] + ":" + id) }
+func NodeID(kind, id string) graph.ID { return graph.ID(kindPrefix(kind) + ":" + id) }
 
 // ReadDir reads every .json file under root/Dir in name order; a missing
 // directory is no rows; a file under another schema is an error. Each file
@@ -324,7 +345,7 @@ func expiredNow(r Row) bool { return r.InvalidAt != "" && Expired(r, time.Now())
 // id has lost the row its binding covers (HoldKnowledge), whether or not the
 // index was built again.
 func Indexed(r Row) bool {
-	return r.ID != "" && prefixes[r.Kind] != "" && r.Status != StatusRetired && r.Status != StatusSuperseded && !expiredNow(r)
+	return r.ID != "" && kindPrefix(r.Kind) != "" && r.Status != StatusRetired && r.Status != StatusSuperseded && !expiredNow(r)
 }
 
 // Records is the store's records for rows: a node per row of a known kind

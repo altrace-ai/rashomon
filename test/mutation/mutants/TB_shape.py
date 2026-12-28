@@ -319,8 +319,8 @@ m("TB the session block drops the cd-failure limit", "internal/report/text.go",
   "TestTestRuns_")
 
 m("TB a task or todo update between two runs is an edit", "internal/report/testbending.go",
-  "\tif noWrite[d.ToolName] {\n",
-  "\tif false && noWrite[d.ToolName] {\n",
+  "\tif slices.Contains(noWrite, d.ToolName) {\n",
+  "\tif false && slices.Contains(noWrite, d.ToolName) {\n",
   "TestTestBending")
 
 m("TB a flag's =value form is not refused", "internal/shape/verb.go",

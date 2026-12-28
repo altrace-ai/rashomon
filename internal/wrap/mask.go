@@ -198,15 +198,25 @@ type shortFlag struct {
 //
 // The word after -p is the database to mysql and no password. It is masked
 // all the same, since that is where a person who takes it for one puts it.
-var shortFlags = map[string][]shortFlag{
-	"curl":       {{"-u", ':'}, {"--user", ':'}, {"-U", ':'}, {"--proxy-user", ':'}},
-	"mysql":      {{"-p", 0}},
-	"mysqldump":  {{"-p", 0}},
-	"mysqladmin": {{"-p", 0}},
-	"mariadb":    {{"-p", 0}},
-	"sshpass":    {{"-p", 0}},
-	"redis-cli":  {{"-a", 0}, {"--pass", 0}},
+func shortFlags(prog string) []shortFlag {
+	switch prog {
+	case "curl":
+		return curlFlags[:]
+	case "mysql", "mysqldump", "mysqladmin", "mariadb", "sshpass":
+		return passwordFlags[:]
+	case "redis-cli":
+		return redisFlags[:]
+	}
+	return nil
 }
+
+// Arrays of constants, which the compiler lays out: a map of them is built at
+// every start of the binary (RES-2).
+var (
+	curlFlags     = [...]shortFlag{{"-u", ':'}, {"--user", ':'}, {"-U", ':'}, {"--proxy-user", ':'}}
+	passwordFlags = [...]shortFlag{{"-p", 0}}
+	redisFlags    = [...]shortFlag{{"-a", 0}, {"--pass", 0}}
+)
 
 // shorts reads a command's words in turn for the secrets its short flags
 // carry. A program is known by its name wherever it stands, since one may be
@@ -226,12 +236,13 @@ func (s *shorts) word(w string) (name, value int) {
 	}
 	bare := strings.Trim(w, quotes)
 	lead := len(w) - len(strings.TrimLeft(w, quotes))
-	if _, ok := shortFlags[path.Base(bare)]; ok {
+	if shortFlags(path.Base(bare)) != nil {
 		s.prog = path.Base(bare)
 		return -1, -1
 	}
-	for i := range shortFlags[s.prog] {
-		f := &shortFlags[s.prog][i]
+	flags := shortFlags(s.prog)
+	for i := range flags {
+		f := &flags[i]
 		switch rest, ok := strings.CutPrefix(bare, f.flag); {
 		case !ok:
 		case rest == "":
@@ -276,8 +287,8 @@ func clustered(word string) (f *shortFlag, value int) {
 	if i == 0 {
 		return nil, 0
 	}
-	for k := range shortFlags["curl"] {
-		if f := &shortFlags["curl"][k]; f.flag == "-"+word[i:i+1] {
+	for k := range curlFlags {
+		if f := &curlFlags[k]; f.flag == "-"+word[i:i+1] {
 			return f, i + 1
 		}
 	}
