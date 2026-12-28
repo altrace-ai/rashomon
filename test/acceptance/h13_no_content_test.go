@@ -273,6 +273,31 @@ var (
 		"prompt_id", "agent_id", "file_path", "memory_type", "load_reason", "trigger_file_path", "globs_count", "file_sha256",
 		"prompt_id_withheld", "agent_id_withheld", "file_path_withheld", "trigger_file_path_withheld",
 	}
+	directiveKeys = []string{
+		"type", "schema_version", "critical", "seq", "recorded_at_unix_ms", "session_id",
+		"prompt_id", "items", "prompt_id_withheld",
+	}
+	subagentKeys = []string{
+		"type", "schema_version", "critical", "seq", "recorded_at_unix_ms", "session_id",
+		"prompt_id", "agent_id", "agent_type", "phase", "internal", "claim_class",
+		"stop_hook_active", "background_present",
+		"prompt_id_withheld", "agent_id_withheld", "agent_type_withheld",
+	}
+	sessionKeys = []string{
+		"type", "schema_version", "critical", "seq", "recorded_at_unix_ms", "session_id",
+		"source", "model", "agent_type", "harness", "harness_evidence", "writer",
+		"rules_version", "class_table_version", "masker_version", "project", "git",
+		"scopes", "scopes.record_scope", "scopes.switches", "entries", "steer_state",
+		"claude_code_version", "claude_code_version_source", "could_not_see", "resume",
+		"agent_type_withheld", "project_withheld", "git_withheld",
+	}
+	promptKeys = []string{
+		"type", "schema_version", "critical", "seq", "recorded_at_unix_ms", "session_id",
+		"prompt_id", "prompt_source", "prompt_class", "prompt_bytes",
+		"previous_prompt_id", "previous_turn_state", "git", "permission_mode",
+		"prompt_id_withheld", "previous_prompt_id_withheld", "prompt_class_withheld",
+		"git_withheld", "permission_mode_withheld",
+	}
 )
 
 func TestH13_RecordKeySetsAreClosed(t *testing.T) {

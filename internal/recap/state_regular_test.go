@@ -10,7 +10,7 @@ import (
 // stateOfSize writes a recap.json that parses and is exactly n bytes long.
 func stateOfSize(t *testing.T, path string, n int) {
 	t.Helper()
-	head, tail := `{"spoken":{"s":"`, `"}}`
+	head, tail := `{"healthy":true,"pad":"`, `"}`
 	b := head + strings.Repeat("a", n-len(head)-len(tail)) + tail
 	if err := os.WriteFile(path, []byte(b), 0o600); err != nil {
 		t.Fatal(err)

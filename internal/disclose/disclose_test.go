@@ -526,7 +526,10 @@ func TestTRU23_WriteCallSitesArePinned(t *testing.T) {
 		// foreground test or build line leaves (tree-state-* in the
 		// inventory; purge's run files and run temp prefixes, purge.go:81
 		// and :364).
-		{"store", 41},
+		// Moved 2026-12-27 (Rashomon 2.0, C5) to 43: fold_io.go's OpenFile
+		// lock on records.ndjson and subagentseen.go's TakeSubagentSeen
+		// OpenFile (runs/<session>/subagent-<16hex>).
+		{"store", 43},
 		// Pinned 2026-08: internal/recap/state.go's writeState, one
 		// os.WriteFile.
 		{"recap", 1},

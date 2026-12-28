@@ -33,9 +33,9 @@ func TestROOT1_ACompactStartSaysWhatThePersonFirstAskedFor(t *testing.T) {
 		t.Errorf("the transcript was read %d times, want 1", *calls)
 	}
 	lines := e.briefingLines(session)
-	if len(lines) != 1 || lines[0].Key != "a2" || lines[0].State != "delivered" ||
+	if len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].State != "delivered" ||
 		!strings.HasSuffix(lines[0].ModelText, "\na quote of 18 bytes") || len(lines[0].Slots["said1"]) == 0 {
-		t.Fatalf("briefing lines = %+v; want one delivered under a2 that holds a quote of 18 bytes", lines)
+		t.Fatalf("briefing lines = %+v; want one delivered under compact:1 that holds a quote of 18 bytes", lines)
 	}
 	if hits := storeHolding(t, e.root, rootAsk, rootLater); len(hits) > 0 {
 		t.Errorf("the store holds the person's words: %v", hits)

@@ -1,15 +1,18 @@
 package recap
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/altrace-ai/rashomon/v2/internal/fold"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // TestRubricCONC2_ConcurrentWritersNeverCorruptTheState runs two writers of
@@ -24,11 +27,7 @@ func TestRubricCONC2_ConcurrentWritersNeverCorruptTheState(t *testing.T) {
 	markInstalled(t, root)
 	path := statePath(root)
 
-	big, small := newState(), newState()
-	for i := 0; i < maxTrackedSessions; i++ {
-		big.Spoken[fmt.Sprintf("session-%03d-%s", i, strings.Repeat("x", 40))] = "prompt"
-	}
-	small.Spoken["s"] = "p"
+	big, small := state{LastEvaluatedAtUnixMS: 1 << 62}, state{LastEvaluatedAtUnixMS: 1, Healthy: true}
 
 	const rounds = 300
 	var wg sync.WaitGroup
@@ -81,6 +80,72 @@ func TestRubricCONC2_ConcurrentWritersNeverCorruptTheState(t *testing.T) {
 	}
 }
 
+// TestC5_AClaimAndAFrontierNeverLoseEachOther: a Stop's claim and a hook that
+// saves the session's frontier each replace fold.json while the other does.
+// Every write that answered nil is in the file at the end: the last claim,
+// the count of the takes, and the last frontier and offset. Break: read the
+// file outside the lock it is written under, and one puts back what the other
+// had replaced.
+func TestC5_AClaimAndAFrontierNeverLoseEachOther(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendCoverage(store.Coverage{Type: store.TypeCoverage, SchemaVersion: store.SessionSchemaVersion, SessionID: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendDeclaration(store.Declaration{Type: store.TypeDeclaration, SchemaVersion: store.SchemaVersion, SessionID: "s", ToolUseID: "t1", ToolName: "Bash"}); err != nil {
+		t.Fatal(err)
+	}
+	const rounds = 40
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 1; i <= rounds; i++ {
+			if speak, err := ClaimStop(root, "s", fmt.Sprintf("p%d", i), time.Now(), true, "", Owed{}, DoneMarks{}, true); err != nil || !speak {
+				t.Errorf("claim %d: speak %v, %v", i, speak, err)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 1; i <= rounds; i++ {
+			if err := store.UpdateFoldAt(root, "s", 10*time.Second, func(f *fold.File) bool {
+				var held struct {
+					N int `json:"n"`
+				}
+				if len(f.Frontier) > 0 {
+					if err := json.Unmarshal(f.Frontier, &held); err != nil {
+						t.Error(err)
+					}
+				}
+				if held.N != i-1 {
+					t.Errorf("the frontier went back to %d before save %d", held.N, i)
+				}
+				if f.Turn == nil {
+					f.Turn = &fold.TurnState{}
+				}
+				f.Turn.QueuedOffset = int64(i)
+				f.Frontier = json.RawMessage(fmt.Sprintf(`{"n":%d}`, i))
+				return true
+			}); err != nil {
+				t.Errorf("save %d: %v", i, err)
+			}
+			time.Sleep(3 * time.Millisecond) // a hook's own work; the claim's wait is bounded
+		}
+	}()
+	wg.Wait()
+	f, err := store.ReadFoldAt(root, "s")
+	if err != nil || f == nil || f.Turn == nil {
+		t.Fatalf("%+v, %v", f, err)
+	}
+	if last := fmt.Sprintf("p%d", rounds); f.Turn.Spoken != last || f.Turn.QueuedOffset != rounds || string(f.Frontier) != fmt.Sprintf(`{"n":%d}`, rounds) {
+		t.Errorf("turn %+v, frontier %s; want %s, %d and the last frontier", f.Turn, f.Frontier, last, rounds)
+	}
+}
+
 // TestRubricCONC2_AKilledWritesTempFileIsClearedByTheNext holds writeState
 // to the rest of its own doc comment: a process killed between CreateTemp
 // and the rename leaves its temp file behind, since the deferred Remove
@@ -108,7 +173,7 @@ func TestRubricCONC2_AKilledWritesTempFileIsClearedByTheNext(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := writeState(path, newState(), ""); err != nil {
+	if err := writeState(path, state{}, ""); err != nil {
 		t.Fatal(err)
 	}
 

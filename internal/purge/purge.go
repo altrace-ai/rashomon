@@ -395,7 +395,7 @@ func ownTreeFile(name string, isRuns bool, level int) bool {
 		store.IsLastIndexNoticeFile(name) {
 		return true
 	}
-	if store.IsOutsideNoticeFile(name) || store.IsHeldNoticeFile(name) {
+	if store.IsOutsideNoticeFile(name) || store.IsHeldNoticeFile(name) || store.IsSubagentFile(name) {
 		return true
 	}
 	for _, p := range runTempPrefixes {

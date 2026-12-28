@@ -47,26 +47,26 @@ func TestHEADLESS2_ACallersPromptIsATypedLineWhereNoRecordHasAMark(t *testing.T)
 	for _, row := range []struct {
 		name   string
 		second string
-		want   []Typed
+		want   []at
 	}{
-		{"a second prompt is read", sdkUser("u2", "u1", "second words"), []Typed{{"first words", 1}, {"second words", 2}}},
+		{"a second prompt is read", sdkUser("u2", "u1", "second words"), []at{{"first words", 1}, {"second words", 2}}},
 		{"text parts are joined", `{"type":"user","uuid":"u2","parentUuid":"u1","promptSource":"sdk","message":{"role":"user","content":[{"type":"text","text":"paint the fence"},{"type":"text","text":"before the rain"}]}}`,
-			[]Typed{{"first words", 1}, {"paint the fence\nbefore the rain", 2}}},
-		{"no promptSource is not typed", bareUser("u2", "u1", "command output"), []Typed{{"first words", 1}}},
-		{"another promptSource is not typed", strings.Replace(sdkUser("u2", "u1", "other words"), `"promptSource":"sdk"`, `"promptSource":"hook"`, 1), []Typed{{"first words", 1}}},
-		{"isMeta is not typed", with(`"isMeta":true`), []Typed{{"first words", 1}}},
-		{"a sidechain's is not typed", with(`"isSidechain":true`), []Typed{{"first words", 1}}},
-		{"a summary is not typed", with(`"isCompactSummary":true`), []Typed{{"first words", 1}}},
-		{"a tool result is not typed", `{"type":"user","uuid":"u2","parentUuid":"u1","promptSource":"sdk","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`, []Typed{{"first words", 1}}},
-		{"a record of another type is not typed", `{"type":"system","uuid":"u2","parentUuid":"u1","promptSource":"sdk","message":{"role":"user","content":"other words"}}`, []Typed{{"first words", 1}}},
+			[]at{{"first words", 1}, {"paint the fence\nbefore the rain", 2}}},
+		{"no promptSource is not typed", bareUser("u2", "u1", "command output"), []at{{"first words", 1}}},
+		{"another promptSource is not typed", strings.Replace(sdkUser("u2", "u1", "other words"), `"promptSource":"sdk"`, `"promptSource":"hook"`, 1), []at{{"first words", 1}}},
+		{"isMeta is not typed", with(`"isMeta":true`), []at{{"first words", 1}}},
+		{"a sidechain's is not typed", with(`"isSidechain":true`), []at{{"first words", 1}}},
+		{"a summary is not typed", with(`"isCompactSummary":true`), []at{{"first words", 1}}},
+		{"a tool result is not typed", `{"type":"user","uuid":"u2","parentUuid":"u1","promptSource":"sdk","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`, []at{{"first words", 1}}},
+		{"a record of another type is not typed", `{"type":"system","uuid":"u2","parentUuid":"u1","promptSource":"sdk","message":{"role":"user","content":"other words"}}`, []at{{"first words", 1}}},
 	} {
 		got, counts, err := headlessTyped(t, first, row.second)
-		if err != nil || !slices.Equal(got, row.want) || counts != (Counts{Read: len(row.want), End: EndRoot}) {
+		if err != nil || !slices.Equal(got, typedAt(row.want)) || counts != (Counts{Read: len(row.want), End: EndRoot}) {
 			t.Errorf("%s: %+v, %+v, %v; want %+v", row.name, got, counts, err, row.want)
 		}
 	}
 	got, counts, err := headlessTyped(t, first, sdkUser("u2", "u1", strings.Repeat("x", maxTypedText+1)))
-	if err != nil || !slices.Equal(got, []Typed{{"first words", 1}}) || counts != (Counts{Read: 1, OverText: 1, End: EndRoot}) {
+	if err != nil || !slices.Equal(got, []Typed{{Text: "first words", Line: 1}}) || counts != (Counts{Read: 1, OverText: 1, End: EndRoot}) {
 		t.Errorf("a prompt over the cap: %+v, %+v, %v; want the first alone and one text over", got, counts, err)
 	}
 }

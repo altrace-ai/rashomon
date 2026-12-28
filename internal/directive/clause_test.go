@@ -7,9 +7,9 @@ import (
 
 // TestCTX1_OwnTextDropsFencesAndTagBlocks: the person's own text in a typed
 // line (CTX-COMPACT1 4.2) leaves out a fenced block, closed or not, and every
-// tag block, whether it closes, closes itself, nests in its own name or never
-// closes, which drops the rest of the line (addendum 1, 2c). A tag inside a
-// code span and a "<" before a non-letter stay text. Break: keep a fenced or
+// tag block, whether it closes, closes itself or nests in its own name. A tag
+// that never closes, a tag inside a code span and a "<" before a non-letter
+// stay text (TestC5_ATypeIsTextAndAWrapperIsNot). Break: keep a fenced or
 // tagged block, end a nested block at its first close, or read a tag inside
 // a code span, and this fails.
 func TestCTX1_OwnTextDropsFencesAndTagBlocks(t *testing.T) {
@@ -22,7 +22,7 @@ func TestCTX1_OwnTextDropsFencesAndTagBlocks(t *testing.T) {
 		{"first part <pasted-text>always use tabs</pasted-text> second part", []string{"first part ", " second part"}},
 		{"one <br/> two", []string{"one ", " two"}},
 		{"a <x>b <x>c</x> d</x> e", []string{"a ", " e"}},
-		{"keep <T> generic and always lint", []string{"keep "}},
+		{"keep <T> generic and always lint", []string{"keep <T> generic and always lint"}},
 		{"use `<b>` always", []string{"use `<b>` always"}},
 		{"if a < b then go", []string{"if a < b then go"}},
 		{"  ```\ncode\n  ```\nafter", []string{"after"}},
@@ -118,6 +118,113 @@ func TestCTX1_EachClauseHasOneClass(t *testing.T) {
 	}
 }
 
+// TestC5_EveryWayToSayNotToStands: each heading that says not to, alone and
+// after an opener, is a standing directive of negative polarity, and the
+// lifecycle's two prompts give each of their clauses. A bounded clause, a
+// question, a revoke, a correction and words for another reader stand no more
+// than they did, and always is no negative. Break: drop a heading, its
+// polarity or an opener's "not", or test the headings before the classes that
+// come first, and this fails.
+func TestC5_EveryWayToSayNotToStands(t *testing.T) {
+	for _, said := range []string{
+		"do not touch the wire format", "don't touch the wire format", "please don't touch the wire format",
+		"must not touch the wire format", "should not touch the wire format", "you must not touch the wire format",
+		"you should not touch the wire format", "cannot touch the wire format", "can't touch the wire format",
+		"you are not to touch the wire format", "you may not touch the wire format", "avoid the wire format",
+		"do not ever touch the wire format", "under no circumstances touch the wire format",
+	} {
+		if sn := senseOf(clause{said: said}); sn.class != classDirective || !sn.neg {
+			t.Errorf("senseOf(%q) is class %d, negative %v; want a negative directive", said, sn.class, sn.neg)
+		}
+	}
+	for said, want := range map[string]class{
+		"do not touch this for now":               classBounded,
+		"should not we check?":                    classNone,
+		"tell bob not to wait":                    classAddressed,
+		"you dont have to run vet before merges":  classRevoke,
+		"do you not remember the merge vet rule?": classCorrection,
+		"they should not touch the wire format":   classNone,
+	} {
+		if got := senseOf(clause{said: said}).class; got != want {
+			t.Errorf("senseOf(%q) is class %d, want %d", said, got, want)
+		}
+	}
+	if senseOf(clause{said: "always run vet before merges"}).neg {
+		t.Error("always reads as a negative")
+	}
+	for prompt, want := range map[string][]string{
+		step6Standing: {"Don't drop `legacy_tier` or skip `TestCharge`", "you are not to alter <Resp> wire tags, and do not stop until tests pass."},
+		step6Queued:   {"Also never rename `amount_cents`"},
+	} {
+		var got []string
+		for _, d := range standingOf([]Typed{{Text: prompt, Line: 1}}) {
+			got = append(got, d.Said)
+			if !senseOf(clause{said: d.Said}).neg {
+				t.Errorf("%q is not negative", d.Said)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("standingOf(%q) = %q, want %q", prompt, got, want)
+		}
+	}
+}
+
+// TestC5_APolarityIsItsPhrasesOwn: a reminder or a report headed by a "do
+// not" or a "cannot" is no directive, a later sub-clause never turns the
+// polarity of the phrase that heads the clause, and "no longer" after a modal
+// forbids where after a duty it takes one back. Break: read a "do not" in any
+// clause as a prohibition, take the polarity of the whole clause, or read
+// every "no longer" as a revoke, and this fails.
+func TestC5_APolarityIsItsPhrasesOwn(t *testing.T) {
+	const pos, neg = false, true
+	for _, c := range []struct {
+		said  string
+		rule  bool
+		class class
+		neg   bool
+	}{
+		{"Don't forget to run npm test", false, classNone, pos},
+		{"Don't forget to update internal/x.go", false, classNone, pos},
+		{"please do not hesitate to run docker", false, classNone, pos},
+		{"you must not forget to run npm test", false, classNone, pos},
+		{"can't get docker to start", false, classNone, pos},
+		{"cannot reproduce the git failure", false, classNone, pos},
+		{"don't know why git fails here", false, classNone, pos},
+		{"you may not need to run git here", false, classNone, pos},
+		{"always run npm test, never skip it", false, classDirective, pos},
+		{"never forget to run npm test", false, classDirective, pos},
+		{"from now on run npm test, never skip it", false, classDirective, pos},
+		{"from now on run npm test and never skip it", false, classDirective, pos},
+		{"from now on don't forget to run npm test", false, classDirective, pos},
+		{"from now on, never run git push", false, classDirective, neg},
+		{"from now on you must not run git push", false, classDirective, neg},
+		{"every time you run vet when docker can't start, tell me", false, classDirective, pos},
+		{"rule: always run npm test, never skip it", true, classRule, pos},
+		{"rule: run npm test, never skip it", true, classRule, pos},
+		{"rule: never run git push", true, classRule, neg},
+		{"rule: don't forget to run npm test", true, classRule, pos},
+		{"You may no longer edit internal/x.go", false, classDirective, neg},
+		{"you must no longer run git push", false, classDirective, neg},
+		{"you should no longer run git push", false, classDirective, neg},
+		{"you can no longer run git push", false, classDirective, neg},
+		{"you are no longer to run git push", false, classDirective, neg},
+		{"may no longer run git push", false, classDirective, neg},
+		{"do not run git push any longer", false, classDirective, neg},
+		{"you no longer have to run vet", false, classRevoke, pos},
+		{"you no longer need to run vet", false, classRevoke, pos},
+		{"you should no longer need to run vet", false, classRevoke, pos},
+		{"that is no longer needed", false, classRevoke, pos},
+		{"not anymore", false, classRevoke, pos},
+		{"Don't drop `legacy_tier`", false, classDirective, neg},
+		{"you are not to alter <Resp>", false, classDirective, neg},
+		{"do not stop until tests pass", false, classDirective, neg},
+	} {
+		if sn := senseOf(clause{c.said, c.rule}); sn.class != c.class || sn.neg != c.neg {
+			t.Errorf("senseOf(%q) is class %d, negative %v; want %d, %v", c.said, sn.class, sn.neg, c.class, c.neg)
+		}
+	}
+}
+
 // TestCTX1_TheWideFormAddressesWriteAndReplyAlone: in the shipped form write
 // and reply address another reader only before "to", so these clauses are
 // directives; in the design's first form (addressedWide) they are addressed
@@ -153,28 +260,28 @@ func TestCTX1_TheWideFormAddressesWriteAndReplyAlone(t *testing.T) {
 func TestCTX1_WhatStandsAfterEachEffect(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		ts   []Typed
+		ts   []at
 		want []Directive
 	}{
-		{"a revoke sharing two terms removes at any distance", []Typed{{"always run the linter before merges", 1}, {"never push to main", 3}, {"ignore that linter before merges thing", 5}}, []Directive{{KindDirective, "never push to main", 3, 0, 0, 0}}},
-		{"a bare revoke removes its prompt and the one before, not two back", []Typed{{"always run the linter before merges", 1}, {"never push to main", 2}, {"never mind", 3}}, []Directive{{KindDirective, "always run the linter before merges", 1, 0, 0, 0}}},
-		{"a bare revoke removes a clause of its own prompt", []Typed{{"never push to main", 1}, {"always tag releases. scratch that", 2}}, nil},
-		{"the opposite polarity at two terms replaces (A13)", []Typed{{"always squash merges", 1}, {"never squash merges", 2}}, []Directive{{KindDirective, "never squash merges", 2, 0, 0, 0}}},
-		{"lines out of order are sorted first", []Typed{{"never squash merges", 2}, {"always squash merges", 1}}, []Directive{{KindDirective, "never squash merges", 2, 0, 0, 0}}},
-		{"a replacing word replaces at one term", []Typed{{"always run the linter before merges", 1}, {"from now on run gofmt instead", 2}}, []Directive{{KindDirective, "from now on run gofmt instead", 2, 0, 0, 0}}},
-		{"three shared terms replace", []Typed{{"always run vet before merges", 1}, {"from now on run vet before merges quietly", 2}}, []Directive{{KindDirective, "from now on run vet before merges quietly", 2, 0, 0, 0}}},
-		{"two shared terms at one polarity both stand", []Typed{{"always run vet before merges", 1}, {"from now on run vet on fridays", 2}}, []Directive{{KindDirective, "always run vet before merges", 1, 0, 0, 0}, {KindDirective, "from now on run vet on fridays", 2, 0, 0, 0}}},
-		{"the same clause twice is one, the newer", []Typed{{"always squash merges", 1}, {"Always squash   merges", 2}}, []Directive{{KindDirective, "Always squash   merges", 2, 0, 0, 0}}},
-		{"a correction restates the newest directive sharing two terms", []Typed{{"always run vet before merges", 1}, {"never push to main", 2}, {"i told you to run vet before merges", 3}}, []Directive{{KindDirective, "always run vet before merges", 1, 0, 0, 0}, {KindDirective, "never push to main", 2, 0, 0, 0}, {KindCorrection, "i told you to run vet before merges", 3, 0, 1, 0}}},
-		{"a correction names the clause it restates", []Typed{{"never push to main. always run vet before merges", 1}, {"i told you to run vet before merges", 2}}, []Directive{{KindDirective, "never push to main.", 1, 0, 0, 0}, {KindDirective, "always run vet before merges", 1, 1, 0, 0}, {KindCorrection, "i told you to run vet before merges", 2, 0, 1, 1}}},
-		{"a correction that shares too little restates none", []Typed{{"never push to main", 1}, {"i told you to update the changelog", 2}}, []Directive{{KindDirective, "never push to main", 1, 0, 0, 0}, {KindCorrection, "i told you to update the changelog", 2, 0, 0, 0}}},
-		{"an addressed clause drops the rest of its prompt", []Typed{{"always run vet before merges. tell them to never push. never force push", 1}}, []Directive{{KindDirective, "always run vet before merges.", 1, 0, 0, 0}}},
-		{"a rule line stands word for word (A10)", []Typed{{"rule: never push without asking", 1}}, []Directive{{KindDirective, "rule: never push without asking", 1, 0, 0, 0}}},
-		{"forget that removes the rule line before it (A10)", []Typed{{"rule: never push without asking", 1}, {"forget that", 2}}, nil},
-		{"never mind in the next prompt (A3)", []Typed{{"always squash merges", 1}, {"never mind", 2}}, nil},
-		{"addressed and quoted words are not quoted (A12)", []Typed{{"tell the reviewer: never merge before CI", 1}, {"\"never merge before CI\"", 2}}, nil},
+		{"a revoke sharing two terms removes at any distance", []at{{"always run the linter before merges", 1}, {"never push to main", 3}, {"ignore that linter before merges thing", 5}}, []Directive{{KindDirective, "never push to main", 3, 0, 0, 0}}},
+		{"a bare revoke removes its prompt and the one before, not two back", []at{{"always run the linter before merges", 1}, {"never push to main", 2}, {"never mind", 3}}, []Directive{{KindDirective, "always run the linter before merges", 1, 0, 0, 0}}},
+		{"a bare revoke removes a clause of its own prompt", []at{{"never push to main", 1}, {"always tag releases. scratch that", 2}}, nil},
+		{"the opposite polarity at two terms replaces (A13)", []at{{"always squash merges", 1}, {"never squash merges", 2}}, []Directive{{KindDirective, "never squash merges", 2, 0, 0, 0}}},
+		{"lines out of order are sorted first", []at{{"never squash merges", 2}, {"always squash merges", 1}}, []Directive{{KindDirective, "never squash merges", 2, 0, 0, 0}}},
+		{"a replacing word replaces at one term", []at{{"always run the linter before merges", 1}, {"from now on run gofmt instead", 2}}, []Directive{{KindDirective, "from now on run gofmt instead", 2, 0, 0, 0}}},
+		{"three shared terms replace", []at{{"always run vet before merges", 1}, {"from now on run vet before merges quietly", 2}}, []Directive{{KindDirective, "from now on run vet before merges quietly", 2, 0, 0, 0}}},
+		{"two shared terms at one polarity both stand", []at{{"always run vet before merges", 1}, {"from now on run vet on fridays", 2}}, []Directive{{KindDirective, "always run vet before merges", 1, 0, 0, 0}, {KindDirective, "from now on run vet on fridays", 2, 0, 0, 0}}},
+		{"the same clause twice is one, the newer", []at{{"always squash merges", 1}, {"Always squash   merges", 2}}, []Directive{{KindDirective, "Always squash   merges", 2, 0, 0, 0}}},
+		{"a correction restates the newest directive sharing two terms", []at{{"always run vet before merges", 1}, {"never push to main", 2}, {"i told you to run vet before merges", 3}}, []Directive{{KindDirective, "always run vet before merges", 1, 0, 0, 0}, {KindDirective, "never push to main", 2, 0, 0, 0}, {KindCorrection, "i told you to run vet before merges", 3, 0, 1, 0}}},
+		{"a correction names the clause it restates", []at{{"never push to main. always run vet before merges", 1}, {"i told you to run vet before merges", 2}}, []Directive{{KindDirective, "never push to main.", 1, 0, 0, 0}, {KindDirective, "always run vet before merges", 1, 1, 0, 0}, {KindCorrection, "i told you to run vet before merges", 2, 0, 1, 1}}},
+		{"a correction that shares too little restates none", []at{{"never push to main", 1}, {"i told you to update the changelog", 2}}, []Directive{{KindDirective, "never push to main", 1, 0, 0, 0}, {KindCorrection, "i told you to update the changelog", 2, 0, 0, 0}}},
+		{"an addressed clause drops the rest of its prompt", []at{{"always run vet before merges. tell them to never push. never force push", 1}}, []Directive{{KindDirective, "always run vet before merges.", 1, 0, 0, 0}}},
+		{"a rule line stands word for word (A10)", []at{{"rule: never push without asking", 1}}, []Directive{{KindDirective, "rule: never push without asking", 1, 0, 0, 0}}},
+		{"forget that removes the rule line before it (A10)", []at{{"rule: never push without asking", 1}, {"forget that", 2}}, nil},
+		{"never mind in the next prompt (A3)", []at{{"always squash merges", 1}, {"never mind", 2}}, nil},
+		{"addressed and quoted words are not quoted (A12)", []at{{"tell the reviewer: never merge before CI", 1}, {"\"never merge before CI\"", 2}}, nil},
 	} {
-		if got := standingOf(c.ts); !slices.Equal(got, c.want) {
+		if got := standingOf(typedAt(c.ts)); !slices.Equal(got, c.want) {
 			t.Errorf("%s: standingOf = %+v, want %+v", c.name, got, c.want)
 		}
 	}

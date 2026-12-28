@@ -31,11 +31,9 @@ import (
 // a kind's writer adds its def and drops it from here, or
 // TestStoreSchemaHasADefForEveryWrittenKind fails.
 var unwrittenKinds = []string{
-	store.TypeSession, store.TypePrompt, store.TypeTurnEnd, store.TypeTurnCost, store.TypeHuman,
-	store.TypeSubagent, store.TypeBatch, store.TypeTask, store.TypeCompact,
+	store.TypeTurnEnd, store.TypeTurnCost, store.TypeHuman,
+	store.TypeBatch, store.TypeTask, store.TypeCompact,
 	store.TypeModel, store.TypeWriteObserved,
-	// Its constant and its writer land with store/directive_record.go (C5).
-	"directive",
 }
 
 // TestStoreSchemaHasADefForEveryWrittenKind: every kind the store accepts

@@ -48,6 +48,18 @@
     },
     {
       "$ref": "#/$defs/verify"
+    },
+    {
+      "$ref": "#/$defs/directive"
+    },
+    {
+      "$ref": "#/$defs/subagent"
+    },
+    {
+      "$ref": "#/$defs/session"
+    },
+    {
+      "$ref": "#/$defs/prompt"
     }
   ],
   "$defs": {
@@ -3975,6 +3987,644 @@
         "fact_id": {
           "description": "Canonical keyed fact identifier fact:mut:<24-hex HMAC-SHA256>.",
           "type": "string"
+        }
+      }
+    },
+    "directive": {
+      "title": "directive",
+      "description": "Standing directives added or revoked by a prompt, by keyed digest and closed tokens (C5). Written critical false.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "schema_version",
+        "critical",
+        "seq",
+        "recorded_at_unix_ms",
+        "session_id",
+        "prompt_id",
+        "items",
+        "prompt_id_withheld"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "directive"
+          ]
+        },
+        "schema_version": {
+          "description": "The event kinds version; directive first exists at 5 (C5).",
+          "type": "integer",
+          "enum": [
+            5
+          ]
+        },
+        "critical": {
+          "description": "false on every record this build writes: a reader that passes it over loses no call.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "The record place in the run order, allocated under the run lock.",
+          "type": "integer"
+        },
+        "recorded_at_unix_ms": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "description": "The prompt id whose clauses added or revoked these directives, null when absent or withheld.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The directives stated or revoked by the prompt, by keyed digest and closed token, never by prompt text (D160).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fact_id",
+              "op",
+              "kind",
+              "polarity",
+              "said_digest",
+              "said_bytes",
+              "replaces_fact_ids",
+              "scope_paths",
+              "scope_path_digests",
+              "programs",
+              "scope_paths_withheld"
+            ],
+            "properties": {
+              "fact_id": {
+                "type": "string"
+              },
+              "op": {
+                "type": "string",
+                "enum": [
+                  "add",
+                  "revoke"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "intent",
+                  "directive",
+                  "correction",
+                  "revoke"
+                ]
+              },
+              "polarity": {
+                "type": "string",
+                "enum": [
+                  "pos",
+                  "neg",
+                  "none"
+                ]
+              },
+              "said_digest": {
+                "type": "string"
+              },
+              "said_bytes": {
+                "type": "integer"
+              },
+              "replaces_fact_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "scope_paths": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "scope_path_digests": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "programs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "scope_paths_withheld": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  null,
+                  "no_consent",
+                  "oversize",
+                  "switched_off"
+                ]
+              }
+            }
+          }
+        },
+        "prompt_id_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        }
+      }
+    },
+    "subagent": {
+      "title": "subagent",
+      "description": "Subagent start or stop boundary observed by SubagentStart, SubagentStop or first subagent PreToolUse fallback (C5). Written critical false.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "schema_version",
+        "critical",
+        "seq",
+        "recorded_at_unix_ms",
+        "session_id",
+        "prompt_id",
+        "agent_id",
+        "agent_type",
+        "phase",
+        "internal",
+        "claim_class",
+        "stop_hook_active",
+        "background_present",
+        "prompt_id_withheld",
+        "agent_id_withheld",
+        "agent_type_withheld"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "subagent"
+          ]
+        },
+        "schema_version": {
+          "description": "The event kinds version; subagent is written at 5 (C5).",
+          "type": "integer",
+          "enum": [
+            5
+          ]
+        },
+        "critical": {
+          "description": "false on every record this build writes: a reader that passes it over loses no call.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "The record place in the run order, allocated under the run lock.",
+          "type": "integer"
+        },
+        "recorded_at_unix_ms": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "start",
+            "stop"
+          ]
+        },
+        "internal": {
+          "type": "boolean"
+        },
+        "claim_class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stop_hook_active": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "background_present": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "prompt_id_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        },
+        "agent_id_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        },
+        "agent_type_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        }
+      }
+    },
+    "session": {
+      "title": "session",
+      "description": "Session context boundary written by probe start on compact, resume or clear (C5). Written critical false.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "schema_version",
+        "critical",
+        "seq",
+        "recorded_at_unix_ms",
+        "session_id",
+        "source",
+        "model",
+        "agent_type",
+        "harness",
+        "harness_evidence",
+        "writer",
+        "rules_version",
+        "class_table_version",
+        "masker_version",
+        "project",
+        "git",
+        "scopes",
+        "entries",
+        "steer_state",
+        "claude_code_version",
+        "claude_code_version_source",
+        "could_not_see",
+        "resume",
+        "agent_type_withheld",
+        "project_withheld",
+        "git_withheld"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "session"
+          ]
+        },
+        "schema_version": {
+          "description": "The event kinds version; session is written at 5 (C5).",
+          "type": "integer",
+          "enum": [
+            5
+          ]
+        },
+        "critical": {
+          "description": "false on every record this build writes: a reader that passes it over loses no call.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "The record place in the run order, allocated under the run lock.",
+          "type": "integer"
+        },
+        "recorded_at_unix_ms": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "resume",
+            "clear"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "harness_evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "writer": {
+          "type": "string"
+        },
+        "rules_version": {
+          "type": "integer"
+        },
+        "class_table_version": {
+          "type": "integer"
+        },
+        "masker_version": {
+          "type": "integer"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "git": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "scopes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "record_scope",
+            "switches"
+          ],
+          "properties": {
+            "record_scope": {
+              "type": "string"
+            },
+            "switches": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "entries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "steer_state": {
+          "type": "string"
+        },
+        "claude_code_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claude_code_version_source": {
+          "type": "string"
+        },
+        "could_not_see": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resume": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "agent_type_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        },
+        "project_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "no_consent",
+            "oversize"
+          ]
+        },
+        "git_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "switched_off"
+          ]
+        }
+      }
+    },
+    "prompt": {
+      "title": "prompt",
+      "description": "Zero-word prompt boundary written at UserPromptSubmit (C5). Written critical false.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "schema_version",
+        "critical",
+        "seq",
+        "recorded_at_unix_ms",
+        "session_id",
+        "prompt_id",
+        "prompt_source",
+        "prompt_class",
+        "prompt_bytes",
+        "previous_prompt_id",
+        "previous_turn_state",
+        "git",
+        "permission_mode",
+        "prompt_id_withheld",
+        "previous_prompt_id_withheld",
+        "prompt_class_withheld",
+        "git_withheld",
+        "permission_mode_withheld"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "prompt"
+          ]
+        },
+        "schema_version": {
+          "description": "The event kinds version; prompt is written at 5 (C5).",
+          "type": "integer",
+          "enum": [
+            5
+          ]
+        },
+        "critical": {
+          "description": "false on every record this build writes: a reader that passes it over loses no call.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "The record place in the run order, allocated under the run lock.",
+          "type": "integer"
+        },
+        "recorded_at_unix_ms": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "prompt_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt_source": {
+          "type": "string",
+          "enum": [
+            "typed_presumed",
+            "background_report"
+          ]
+        },
+        "prompt_class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt_bytes": {
+          "type": "integer"
+        },
+        "previous_prompt_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "previous_turn_state": {
+          "type": "string",
+          "enum": [
+            "none",
+            "no_stop",
+            "ended"
+          ]
+        },
+        "git": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "permission_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt_id_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        },
+        "previous_prompt_id_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
+        },
+        "prompt_class_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "switched_off"
+          ]
+        },
+        "git_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "switched_off"
+          ]
+        },
+        "permission_mode_withheld": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "oversize"
+          ]
         }
       }
     }

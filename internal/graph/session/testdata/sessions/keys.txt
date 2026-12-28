@@ -1,29 +1,54 @@
-# The keys the session fixtures under stores/ were cut to: every json tag
-# the session decoder reads (recordHead for records.ndjson, steerHead for
-# steer.ndjson), one per line as "<file> <path>", where "[]." steps into a
-# list's rows and "." into an object's keys. Lines are sorted (C locale).
+# The keys the session decoder reads: every json tag of recordHead for
+# records.ndjson and of steerHead for steer.ndjson, one per line as
+# "<file> <path>", where "[]." steps into a list's rows and "." into an
+# object's keys. Lines are sorted (C locale).
 # TestFixtures_KeysAreTheDecodersTags compares this list with the decoder's
-# tags, so a tag the decoder gains fails until the fixtures are regenerated
-# from the raw set (PROVENANCE.txt).
-records checkpoint_seq
+# tags. The fixtures under stores/ were cut to the keys of fold_version 1, so
+# they hold none of the record keys fold_version 2 added (landed, items, the
+# verify snapshot, rows): those rules are tested on synthetic records until the
+# set is cut again from a raw set that has them (PROVENANCE.txt).
+records claims[].strict
+records claims[].verdict
+records continues
 records cwd
-records done_flagged
-records file_path
-records file_path_withheld
-records obligations[].id
-records obligations[].kind
-records obligations[].state
-records obligations[].unit
-records obligations_omitted
+records file
+records gates[].gate
+records gates[].kind
+records gates[].required
+records gates[].state
+records gates_omitted
+records integrity.unresolved[].check
+records integrity_omitted
+records items[].fact_id
+records items[].kind
+records items[].op
+records items[].polarity
+records items[].programs
+records items[].replaces_fact_ids
+records items[].said_bytes
+records items[].said_digest
+records items[].scope_path_digests
+records items[].scope_paths
+records items[].scope_paths_withheld
+records landed[].op
+records landed[].path
+records landed_complete
+records landed_seq
 records point
 records project
+records prompt_id
+records reason
+records record_green
+records rows[].key
+records rows[].kind
+records rows[].unit
+records rule_id
 records seq
 records source
+records spec_verdicts[].rule
+records spec_verdicts[].verdict
+records spec_verdicts_omitted
 records type
-records unit_rows_cut
-records unmet
-records written_paths
-records written_paths_withheld
 steer after_seq
 steer at_unix_ms
 steer id

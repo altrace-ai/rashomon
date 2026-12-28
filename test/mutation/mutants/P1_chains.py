@@ -63,7 +63,9 @@ m("P1 the chain flag is inverted", "cmd/rashomon/report.go",
 # Re-anchored after the schema-3 bump reformatted the file. The mutation is
 # unchanged: remove a declared key and confirm the allowlist test notices.
 m("the store schema drops a record's key", "docs/store-schema.json",
-  '        "agent_type": {\n', '        "agent_type_REMOVED": {\n', "TestStoreSchema")
+  '        "agent_type": {\n          "description": "Null outside a subagent call.",\n',
+  '        "agent_type_REMOVED": {\n          "description": "Null outside a subagent call.",\n',
+  "TestStoreSchema")
 # Anchored on schema 2, where tool_name is no longer the last property of the
 # declaration block. The previous anchor assumed it was and silently stopped
 # matching when hosts/ssh_hosts were added -- reported as ANCHOR MISSING, which

@@ -146,14 +146,15 @@ m("GI-1 the prompt stops before the owed note", P,
 m("GI-1 the owed note is not routed", P,
   "\tif f, ok := owedFinding(p.owed, run.LastSeq(), lines); ok {\n", "\tif f, ok := owedFinding(p.owed, run.LastSeq(), lines); false && ok {\n",
   "TestGI1na_")
-m("GI-1 recap.json drops the owed note", Q,
-  "\t\ts.Owed[sessionID] = owed\n", "", "TestGI1s_|TestGI1na_")
+m("GI-1 the claim drops the owed note", Q,
+  "\t\tt.Owed = fold.TurnOwed(owed)\n", "", "TestGI1s_|TestGI1na_")
 m("GI-1 a turn end that owes nothing keeps the last", Q,
-  "\tdefault:\n\t\tdelete(s.Owed, sessionID)\n", "\tdefault:\n", "TestGI1s_")
-m("GI-1 the owed map is left out of the cap", Q,
-  "\tcapSessions(s.Owed, current, s.Seen)\n", "", "TestGI1s_")
+  "\t\tt.Owed = fold.TurnOwed{}\n", "", "TestGI1s_")
+m("GI-1 the owed packages are not kept", Q,
+  "\t\tt.Owed = fold.TurnOwed(owed)\n",
+  "\t\tt.Owed = fold.TurnOwed{Seq: owed.Seq, Stale: owed.Stale, Gate: owed.Gate, From: owed.From}\n", "TestGI1s_")
 m("GI-1 Turn reads every prompt as pending", Q,
-  "return promptID != \"\" && s.Checked[sessionID] != promptID, s.Owed[sessionID]", "return promptID != \"\", s.Owed[sessionID]", "TestGI1s_")
+  "return promptID != \"\" && t.Checked != promptID, Owed", "return promptID != \"\", Owed", "TestGI1s_")
 m("GI-1 the Stop's command is not declared", C,
   "From: in.From, Declared: in.Declared}", "From: in.From}", "TestGI1na_")
 m("GI-1 the Stop's file is not carried", C,

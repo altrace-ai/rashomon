@@ -171,6 +171,9 @@ func TestClaimSurvivesACorruptStateFile(t *testing.T) {
 	if !speak {
 		t.Error("a corrupt bookkeeping file suppressed a real finding")
 	}
+	if evaluated, _, healthy, err := Status(root); err != nil || !evaluated || !healthy {
+		t.Errorf("Status after the claim = %v, %v, %v; want a clean state again", evaluated, healthy, err)
+	}
 }
 
 // TestRubricERRORS11_RecordFailureReportsAFailedWrite: a failure that cannot

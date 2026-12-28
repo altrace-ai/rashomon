@@ -6,8 +6,8 @@ m("RUBRIC test-8 the store reads a line one byte past maxLine", "internal/store/
   "\t\t\tif len(line)+len(chunk) > maxLine {", "\t\t\tif len(line)+len(chunk) > maxLine+1 {", "TestRubricTEST8_")
 m("RUBRIC test-8 the store's maxLine moves", "internal/store/lines.go",
   "const maxLine = 16 << 20\n", "const maxLine = 16<<20 - 1\n", "TestRubricTEST8_")
-m("RUBRIC test-8 recap keeps one session fewer", "internal/recap/state.go",
-  "\t\tif len(m) <= maxTrackedSessions {\n\t\t\treturn\n\t\t}\n\t\tif id", "\t\tif len(m) < maxTrackedSessions {\n\t\t\treturn\n\t\t}\n\t\tif id", "TestRubricTEST8_")
+m("RUBRIC test-8 status refuses a state file exactly at its cap", "internal/recap/state.go",
+  "regfile.ReadCapped(statePath(root), maxStateBytes)", "regfile.ReadCapped(statePath(root), maxStateBytes-1)", "TestRubricTEST8_")
 m("RUBRIC test-8 a count of exactly maxTokens is implausible", "internal/spend/line.go",
   "\t\t\tif v < 0 || v > maxTokens {\n",
   "\t\t\tif v < 0 || v >= maxTokens {\n",

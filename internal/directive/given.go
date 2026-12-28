@@ -2,6 +2,7 @@ package directive
 
 import (
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
@@ -43,6 +44,45 @@ func GivenIn(lines [][]byte, key string, window []string, agent string) bool {
 		}
 	}
 	return false
+}
+
+// BriefedCut is the uuid of the record the last quoting compact start cut at
+// (fold.TurnState.LastBriefedCut), whose briefing is given under its epoch and
+// not under that uuid, and whether its transcript lagged: the record had been
+// briefed before, so what the person said since is owed.
+type BriefedCut struct {
+	UUID   string
+	Lagged bool
+}
+
+// lagPrefix opens a lagged cut in its stored form.
+const lagPrefix = "lag:"
+
+// ParseBriefedCut reads a cut's stored form (String).
+func ParseBriefedCut(s string) BriefedCut {
+	uuid, lagged := strings.CutPrefix(s, lagPrefix)
+	return BriefedCut{UUID: uuid, Lagged: lagged}
+}
+
+// String is the cut as fold.json holds it.
+func (c BriefedCut) String() string {
+	if c.Lagged {
+		return lagPrefix + c.UUID
+	}
+	return c.UUID
+}
+
+// Covers reports whether the cut's briefing is the one of the compaction at
+// uuid that removed window. A lagged one is only where nothing was written
+// after the record it ends at.
+func (c BriefedCut) Covers(uuid string, window []string) bool {
+	switch {
+	case c.UUID == "":
+		return false
+	case c.Lagged && len(window) > 0:
+		return window[len(window)-1] == c.UUID
+	}
+	return c.UUID == uuid || slices.Contains(window, c.UUID)
 }
 
 // The keys Given reads a line by, in givenKeys' order.

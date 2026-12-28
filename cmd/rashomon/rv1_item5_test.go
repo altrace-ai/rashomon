@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,14 +85,12 @@ func (e *rv5Env) add(recs ...store.Coverage) {
 }
 
 // stop runs the session's Stop through the recap entry as its turn's first
-// Stop (recap.json removed, as benchRecap does), so nothing but the notice
+// Stop (its turn state removed, as benchRecap does), so nothing but the notice
 // markers can keep a line from repeating, and returns the systemMessage, ""
 // when it printed none.
 func (e *rv5Env) stop() string {
 	e.t.Helper()
-	if err := os.Remove(filepath.Join(e.root, "recap.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		e.t.Fatal(err)
-	}
+	forgetTurns(e.t, e.root, payload.Session)
 	args, in := benchRecapInput(e.t, e.installID, false)
 	var stdout, stderr bytes.Buffer
 	if code := cmdRecap(args, bytes.NewReader(in), &stdout, &stderr); code != exitOK {
@@ -294,7 +290,7 @@ const rv5WatchRefusal = "the screen above is yours to agree to, so only you can 
 	"it runs, a `!` line included.)"
 
 // replay runs the session's Stop again for the prompt its last Stop claimed
-// (recap.json kept), so ClaimTurn refuses the line, and returns the
+// (its turn state kept), so ClaimTurn refuses the line, and returns the
 // systemMessage, "" when it printed none.
 func (e *rv5Env) replay() string {
 	e.t.Helper()

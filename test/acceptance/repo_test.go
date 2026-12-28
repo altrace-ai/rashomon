@@ -78,6 +78,10 @@ func TestStoreSchemaMatchesTheAllowlists(t *testing.T) {
 		{"conflict_check", conflictCheckKeys},
 		{"outcome_join", outcomeJoinKeys},
 		{"instructions", instructionsKeys},
+		{"directive", directiveKeys},
+		{"subagent", subagentKeys},
+		{"session", sessionKeys},
+		{"prompt", promptKeys},
 		{"verify", checkpointKeys},
 	} {
 		t.Run(c.def, func(t *testing.T) {
@@ -751,9 +755,13 @@ func assertNullability(t *testing.T, name string, r enumRow, e namedEnum) {
 var recordTypes = map[string]reflect.Type{
 	"coverage":       reflect.TypeFor[store.Coverage](),
 	"declaration":    reflect.TypeFor[store.Declaration](),
+	"directive":      reflect.TypeFor[store.DirectiveRecord](),
 	"execution":      reflect.TypeFor[store.Execution](),
 	"forgotten_host": reflect.TypeFor[store.ForgottenHostRecord](),
 	"gap":            reflect.TypeFor[store.Gap](),
+	"prompt":         reflect.TypeFor[store.Prompt](),
+	"session":        reflect.TypeFor[store.Session](),
+	"subagent":       reflect.TypeFor[store.Subagent](),
 	"terminal":       reflect.TypeFor[store.Terminal](),
 }
 
@@ -776,6 +784,7 @@ func recordField(path string) (f namedField, record, ok bool) {
 		return namedField{}, record, false
 	}
 	for _, key := range parts[1:] {
+		key, elem := strings.CutSuffix(key, "/items")
 		if typ.Kind() != reflect.Struct {
 			return namedField{}, true, false
 		}
@@ -783,6 +792,12 @@ func recordField(path string) (f namedField, record, ok bool) {
 			return namedField{}, true, false
 		}
 		typ = f.Type
+		if elem {
+			if typ.Kind() != reflect.Slice {
+				return namedField{}, true, false
+			}
+			typ = typ.Elem()
+		}
 	}
 	return f, true, true
 }

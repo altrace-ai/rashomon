@@ -8,6 +8,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/digest"
 	"github.com/altrace-ai/rashomon/v2/internal/fault"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
@@ -285,6 +286,7 @@ func recapTurnWith(router stopRouter, args []string, stdin io.Reader, stdout, st
 	d := digest.Sessionless(now)
 	var run *store.Run
 	if payload.SessionID != "" {
+		foldStopQueued(st, payload, pending, now)
 		r, rerr := digest.ReadRun(st, payload.SessionID)
 		if rerr != nil {
 			return recap.RecordFailure(root, now)
@@ -349,6 +351,8 @@ func recapTurnWith(router stopRouter, args []string, stdin io.Reader, stdout, st
 	if err := st.Flush(); err != nil {
 		return err
 	}
+	// The session's fold, once the turn is claimed and its line has printed.
+	defer syncStopFold(st, payload.SessionID, pending, run, d)
 	// The channel-evidence read, at a Stop only: the checkpoint is durable
 	// (the flush above returned), and the defer runs on every return below,
 	// after the line has printed.
@@ -377,6 +381,36 @@ func recapTurnWith(router stopRouter, args []string, stdin io.Reader, stdout, st
 		return printTurn(nil, stdout, note, client, line, notes)
 	}
 	return printLine(root, line, stdout)
+}
+
+// foldStopQueued is foldQueuedDirectives at a turn's end, before the turn is
+// read. The catch-up's own read is the prompt's (recordPromptDirectives).
+func foldStopQueued(st *store.Store, payload recapPayload, pending bool, now time.Time) {
+	if pending {
+		return
+	}
+	_ = safe.Guard(func() error {
+		foldQueuedDirectives(st, payload.SessionID, payload.StopPromptID, keyOf(payload.CWD), payload.Harness.TranscriptPath, now)
+		return nil
+	})
+}
+
+// syncStopFold brings the session's fold.json up to the turn that ended: the
+// frontier, then the digest's section and cursors, from the run and the digest
+// the Stop has already read and built (digest.SaveFromRun), which keeps the
+// frontier it finds. In that order, since the frontier is continued only where
+// the cursors saved with it still stand, and the digest writes new ones. It
+// runs after the turn's line has printed, and nothing it fails at is that
+// line's.
+func syncStopFold(st *store.Store, sessionID string, pending bool, run *store.Run, d *digest.Digest) {
+	if pending || sessionID == "" || run == nil {
+		return
+	}
+	_ = safe.Guard(func() error {
+		session.LoadFrontier(st, sessionID)
+		digest.SaveFromRun(st, sessionID, d.PromptID, run, d)
+		return nil
+	})
 }
 
 // printLine prints a turn's end line for the person, and nothing where there
@@ -424,6 +458,8 @@ func promptNotes(st *store.Store, run *store.Run, pp *pendingPayload, root strin
 	pp.unverified = flagged && recap.TakeUnverified(root, d.SessionID) && !pp.framed
 	proj := readPromptProject(st.Root(), run, pp.CWD)
 	pp.projectKey = proj.key
+	// Before anything is told: the session's own log holds the prompt first.
+	_ = safe.Guard(func() error { recordUserPrompt(st, run, pp, d, unchecked, now); return nil })
 	note, client := preflightNote(st, run, pp, proj, id, now)
 	if pp.unverified && note.AdditionalContext != "" && note.AdditionalContext == pp.doneText {
 		recap.NoteDelivered(root, d.SessionID)

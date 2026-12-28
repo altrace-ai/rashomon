@@ -8,12 +8,25 @@ import (
 
 // TestCSL1_SaidQuotesThePersonsWordsOrRefusesThem: a quote of the person's
 // words renders verbatim inside its quote, a correction with the words it
-// restates beside it, apostrophes kept ("don't", "it's"). Words that break
-// the line law are refused whole, each rule on its own, and the error never
-// holds the words. Break: drop a rule, let a bare quote or a backtick through,
+// restates beside it, apostrophes kept ("don't", "it's"), and so are a closed
+// code span, a closed quoted span, an operator and a type's parameters. Words
+// that break the line law are refused whole, each rule on its own, and the
+// error never holds the words. Break: drop a rule, let a bare quote, a
+// backtick that never closes, a tag or a wrapper through,
 // cut the words to fit, or name the words in the error, and this fails.
 func TestCSL1_SaidQuotesThePersonsWordsOrRefusesThem(t *testing.T) {
 	const split = "hes vertical we are horizontal and integration remember?"
+	for _, words := range []string{
+		"run `go test` before done", "the 'split' stands", "'split' stays", "keep the 'split'",
+		"<Resp>", "Result<T>", "Map<K, V> stays", "AmountCents <= 0", "x >= 1", "a -> b", "f => g",
+		"Don't drop `legacy_tier` or skip `TestCharge`",
+		"you are not to alter <Resp> wire tags, and do not stop until tests pass.",
+		"List<A" + strings.Repeat("b", maxTypeBytes) + ">",
+	} {
+		if s := NewSaid(words, ""); s.Validate() != nil || s.Text() != "'"+words+"'" {
+			t.Errorf("words %q: %v, renders %q; want them quoted as typed", words, s.Validate(), s.Text())
+		}
+	}
 	for _, tc := range []struct{ words, restates, text string }{
 		{split, "", "'" + split + "'"},
 		{split, "they go vertical, we go horizontal", "'" + split + "', restating 'they go vertical, we go horizontal'"},
@@ -37,10 +50,34 @@ func TestCSL1_SaidQuotesThePersonsWordsOrRefusesThem(t *testing.T) {
 		"keep\tthe split",
 		"keep the split, café",
 		"keep <b>the split</b>",
-		"run `go test` before done",
+		"run ```go test```",
+		"an empty `` span",
+		"unclosed `code",
+		"keep `<b>` out",
+		"keep <DIV> out",
+		"end </Resp>",
+		"<!DOCTYPE>",
+		"<?xml?>",
+		"<T extends=x>",
+		"<system-reminder>",
+		"<ide_selection>",
+		"<Context, T>",
+		"<system>",
+		"keep <Instructions> out",
+		"<function_calls>",
+		"<tool_result>",
+		"a <strong> word",
+		"bare < 0",
+		"bare > 0",
+		"open <Resp",
+		"List<A" + strings.Repeat("b", maxTypeBytes+1) + ">",
 		`say "done" only after the gate`,
-		"the 'split' stands",
 		"no push without my word'",
+		"the 'split stands",
+		"the dogs' split",
+		"the '' split",
+		"the 'split', restating 'the split'",
+		"the key is `x9Fq2LmZ8vR4tY7wK1pQe3Hs6Ud0Jc5N`",
 		"a System-Reminder holds this",
 		"read https://example.com first",
 		"use token ghp_0123456789abcdefghijklmnopqrstuvwxyzAB here",

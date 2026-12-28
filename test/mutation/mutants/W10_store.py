@@ -11,7 +11,7 @@ ST, DE, EJ = "internal/steer/evidence.go", "internal/steer/decide.go", "internal
 NOTE, PIPE = "TestW94_ACallersNoteNeverReadsAbsent", "TestW94_AFIFOAtASmallFileEndsTheWriteAtOnce"
 OWN, SIZED = "TestW94_RegularChecksACallersOwnOpen", "TestW94_AFileGoneSinceTheListingIsNotSized"
 FILL, CAP = "TestW94_AMarkerThatCannotBeFilledIsTakenAway", "TestW9_ASmallFileOverItsCapIsRefused"
-MERGE, STALE = "TestW94_AMergeCarriesEveryMap", "TestW94_AStopKeepsWhatAnotherSessionWroteSinceItsRead"
+KEEPS, STALE = "TestW94_AClaimKeepsEveryOtherSection", "TestW94_AStopKeepsWhatAnotherSessionWroteSinceItsRead"
 LATER = "TestW9_AMergeKeepsTheLaterEvaluation"
 OPEN = "os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|noWait, fileMode)"
 ARM = "os.OpenFile(filepath.Join(s.RunDir(sessionID), FileStaleArmed), os.O_CREATE|os.O_WRONLY|noWait, fileMode)"
@@ -44,13 +44,15 @@ m("W10 a folder's listing waits on a pipe in its place", W, "regfile.OpenDir(pat
 IMPORTS["W10 a folder's listing waits on a pipe in its place"] = (W, '\t"time"\n\n\t"github.com/altrace-ai/rashomon/v2/internal/regfile"\n)', '\t"time"\n)')
 
 # recap.json, replaced since it was read.
-m("W10 a Stop writes back the state it read", R, "\t\ts = s.merged(path, current)\n", "", STALE)
+m("W10 a Stop writes back the state it read", R, "\t\ts = s.merged(path)\n", "", STALE)
 m("W10 a state forgets the file it was read from", R, "s.base = &baseFile{info: fi}", "_ = fi", STALE)
 m("W10 an older evaluation replaces a later one", R, "if s.evaluated && s.LastEvaluatedAtUnixMS >= disk.LastEvaluatedAtUnixMS {", "if s.evaluated {", LATER)
 m("W10 an evaluation of the same millisecond is dropped", R, "s.LastEvaluatedAtUnixMS >= disk.LastEvaluatedAtUnixMS", "s.LastEvaluatedAtUnixMS > disk.LastEvaluatedAtUnixMS", LATER)
-m("W10 a failure of no session puts back its stale claims", R, 'if current == "" {\n\t\treturn disk\n\t}', 'if current == "" {\n\t\treturn s\n\t}', "TestW94_AFailureOverAReplacedFileKeepsTheClaims")
-m("W10 a merge leaves out when a session was seen", R, "\tdisk.Seen = carry(disk.Seen, s.Seen, current)\n", "", MERGE)
-m("W10 a merge keeps an entry the claim dropped", R, "\t\tdelete(to, id)\n", "", MERGE)
+
+# The turn section, in a file recap shares with the run's fold.
+m("W10 a claim writes a new file over the run's fold", R, "\t\tf.Turn = &t\n", "\t\t*f = fold.File{Turn: &t}\n", KEEPS)
+m("W10 a claim keeps only its own part of the turn", R, "\t\t\tt = *f.Turn\n", "\t\t\tt = fold.TurnState{Spoken: f.Turn.Spoken}\n", KEEPS)
+m("W10 a claim leaves the turn it read in the file", R, "\t\tf.Turn = &t\n", "\t\t_ = t\n", KEEPS)
 
 # NEW_TEST needed, so no row: writeState's second look (`tries < mergeTries &&
 # s.base.replaced(path)` behind `false &&`) survives. It needs a seam that

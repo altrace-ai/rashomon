@@ -478,6 +478,13 @@ func (r rig) medianRSS(t *testing.T, command []string, mk func(i int) []byte) (m
 		if err := os.Remove(filepath.Join(r.home, "recap.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatal(err)
 		}
+		if folds, _ := filepath.Glob(filepath.Join(r.home, "runs", "*", "fold.json")); len(folds) > 0 {
+			for _, fp := range folds {
+				if err := os.Remove(fp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+		}
 		for _, m := range r.subagentMarks(t) {
 			if err := os.Remove(m); err != nil {
 				t.Fatal(err)

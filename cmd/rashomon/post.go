@@ -67,11 +67,30 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// An approved lesson at its trigger ranks below both (learned-fact's
 		// priority), as at the prompt (learn_deliver.go).
 		transcript, _ := payloadTranscript(payload)
+		foldPostQueued(st, payload, transcript)
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
 		env.Join = append(env.Join, guardrailJoin(st, p, env)...)
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
 		}
+		return nil
+	})
+}
+
+// foldPostQueued is foldQueuedDirectives after a tool call of the main
+// agent's. A subagent's call names the subagent's own transcript, or the
+// session's while its main agent waits, and nothing is queued to it.
+func foldPostQueued(st *store.Store, payload *hookio.Payload, transcript string) {
+	if payload == nil {
+		return
+	}
+	if agentID, _ := payload.Str(hookio.AgentID); agentID != "" {
+		return
+	}
+	promptID, _ := payload.Str(hookio.PromptID)
+	cwd, _ := payload.Str(hookio.CWD)
+	_ = safe.Guard(func() error {
+		foldQueuedDirectives(st, sessionOf(payload), promptID, keyOf(cwd), transcript, time.Now())
 		return nil
 	})
 }

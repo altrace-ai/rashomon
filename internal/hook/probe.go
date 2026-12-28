@@ -11,6 +11,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -95,6 +96,9 @@ func runProbeFromPayload(sig *Signals, phase string, payload *hookio.Payload, in
 			}
 			syncSteerDisclosure(st.Root())
 			syncSessionContent(st.Root())
+			// After the scope is set, since the record is cut to it. Its loss
+			// is a compaction no epoch counts, never a probe that did not run.
+			_ = safe.Guard(func() error { return recordSessionStart(st, payload, sessionID, cwd, now()) })
 			return nil
 		case store.PhaseEnd:
 			// Read here alone, and a path that is not a string is no copy:
@@ -168,3 +172,60 @@ func runProbeFromPayload(sig *Signals, phase string, payload *hookio.Payload, in
 // prints as its own line; store.ErrBodyOverCap, joined beside it, is the
 // transcript copy's (card 4.1b).
 var ErrEvictIncomplete = errors.New("store eviction incomplete")
+
+// sessionStart is store.Session as the ordered stream takes it
+// (store.SeqRecord).
+type sessionStart struct{ store.Session }
+
+// Kind is the record's type and schema version.
+func (s *sessionStart) Kind() (string, int) { return s.Type, s.SchemaVersion }
+
+// SetSeq is the seq the store allocated the record under the run's lock.
+func (s *sessionStart) SetSeq(seq *int64) { s.Seq = seq }
+
+// recordSessionStart appends the session record of a start that takes up a
+// session: at source compact, resume or clear, where the context was rebuilt
+// or emptied, and at no other. The session fold counts its compactions from
+// these (Frontier.CompactionEpoch), so a briefing can be keyed by the
+// compaction it is for. What the start did not look at is said as unknown or
+// left null, never guessed. A key of the wrong type is read as absent: the
+// probe ran before this record and must not start failing for it. A start
+// that names no session has none to take up.
+func recordSessionStart(st *store.Store, payload *hookio.Payload, sessionID, cwd string, now time.Time) error {
+	source, _ := payload.Str(hookio.Source)
+	if source != "compact" && source != "resume" && source != "clear" || sessionID == store.UnattributedSession {
+		return nil
+	}
+	reason := func(why string) *string { return &why }
+	scope := PromptRecordScope(st)
+	rec := &sessionStart{store.Session{
+		EventHeader: store.EventHeader{Type: store.TypeSession, SchemaVersion: store.EventSchemaVersion,
+			RecordedAtMS: now.UnixMilli(), SessionID: sessionID},
+		Source: source, Harness: "claude-code", HarnessEvidence: []string{}, Writer: "rashomon",
+		RulesVersion: shape.RulesVersion, CouldNotSee: []string{}, Entries: map[string]string{},
+		Scopes:     store.RecordScopes{RecordScope: scope, Switches: map[string]bool{}},
+		SteerState: "unknown", ClaudeCodeVersionSource: "unknown",
+	}}
+	// The model has no withheld key: an oversize one is left null.
+	if model, _ := payload.Str(hookio.Model); model != "" && len(model) <= store.MaxIDBytes {
+		rec.Model = &model
+	}
+	switch agentType, _ := payload.Str(hookio.AgentType); {
+	case len(agentType) > store.MaxIDBytes:
+		rec.AgentTypeWithheld = reason("oversize")
+	case agentType != "":
+		rec.AgentType = &agentType
+	}
+	switch {
+	case cwd == "":
+	case scope != store.RecordScopeV5:
+		rec.ProjectWithheld = reason("no_consent")
+	default:
+		if proj := baseline.Key(cwd); len(proj) <= store.MaxPathBytes {
+			rec.Project = &proj
+		} else {
+			rec.ProjectWithheld = reason("oversize")
+		}
+	}
+	return st.AppendRecord(sessionID, rec)
+}

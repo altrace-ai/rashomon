@@ -1,10 +1,14 @@
 package disclose
 
-import "github.com/altrace-ai/rashomon/v2/internal/store"
+import (
+	"github.com/altrace-ai/rashomon/v2/internal/fold"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+)
 
 // treeStateFiles is the check by file state's tables (item 10) under
 // runSegment, kept at record scope v5 only (TREEGATE1): a run's table, then
-// its write's temp name; apart from runSegmentFiles for Law 10 as noticeFiles
+// its write's temp name; and the per-session fold cursor, frontier and
+// subagent markers (C5); apart from runSegmentFiles for Law 10 as noticeFiles
 // is.
 func treeStateFiles(runSegment string) []FileRule {
 	return []FileRule{
@@ -26,6 +30,36 @@ func treeStateFiles(runSegment string) []FileRule {
 			Holds:      "the same fields a tree-state table holds",
 			NeverHolds: "a path, a file's contents, the call's tool use id or a command's text",
 			RemovedBy:  "the write that made it (renamed over its table, or removed when the write fails); size-cap eviction, with its run; purge",
+			Owner:      "store",
+		},
+		{
+			Base:       runSegment,
+			Pattern:    fold.FileName,
+			Mode:       "0600",
+			Purpose:    "the session's incremental fold cursor, pure-replay frontier cache and per-session recap turn state, so turn-end and continuity hooks read only new lines",
+			Holds:      "record-file offsets and inodes, folded counts, standing directive digests, open obligation ids, compaction epoch and turn state",
+			NeverHolds: "a prompt's words, a response's words or a file's contents",
+			RemovedBy:  "forget --since, --before or --host, with the run's rewrite; size-cap eviction, with its run; purge",
+			Owner:      "store",
+		},
+		{
+			Base:       runSegment,
+			Pattern:    fold.TempPrefix + "*",
+			Mode:       "0600",
+			Purpose:    "fold.json's temp-then-rename write target; present only between the write and the rename, or after a crash in between",
+			Holds:      "what fold.json is about to hold",
+			NeverHolds: "a prompt's words, a response's words or a file's contents",
+			RemovedBy:  "the write that made it (renamed over fold.json, or swept when stale); size-cap eviction, with its run; purge",
+			Owner:      "store",
+		},
+		{
+			Base:       runSegment,
+			Pattern:    store.FileSubagentPrefix + "*",
+			Mode:       "0600",
+			Purpose:    "an empty marker per subagent seen in the session, named by a 16-hex HMAC of the agent id",
+			Holds:      "nothing (0 bytes)",
+			NeverHolds: "an agent id in the clear, a prompt, a command or a path",
+			RemovedBy:  "size-cap eviction, with its run; purge",
 			Owner:      "store",
 		},
 	}

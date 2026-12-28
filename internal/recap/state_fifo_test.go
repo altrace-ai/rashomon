@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // fifoAt makes a named pipe at path; its cleanup wakes a read still waiting
@@ -46,6 +48,32 @@ func TestSRR1_AFIFOStateFileReadsAtOnce(t *testing.T) {
 	returnsWithin(t, 2*time.Second, func() { _, err = readState(path) })
 	if err == nil {
 		t.Error("readState on a named pipe read as a state; want an error")
+	}
+}
+
+// TestSRR1_AFIFOTurnFileHoldsNoClaim: a named pipe at a session's fold.json
+// holds neither the prompt's read nor a Stop: the read knows nothing, and the
+// Stop claims over it. Break: read it with os.ReadFile in store.ReadFoldAt.
+func TestSRR1_AFIFOTurnFileHoldsNoClaim(t *testing.T) {
+	root := t.TempDir()
+	markInstalled(t, root)
+	path := store.FoldPathAt(root, "s")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fifoAt(t, path)
+	var pending, took, speak bool
+	var err error
+	returnsWithin(t, 5*time.Second, func() {
+		pending, _, _ = Turn(root, "s", "p")
+		took = TakeUnverified(root, "s")
+		speak, err = Claim(root, "s", "p", time.Now(), true)
+	})
+	if pending || took {
+		t.Errorf("over a named pipe: pending %v, taken %v; want nothing known", pending, took)
+	}
+	if err != nil || !speak || turnOf(t, root, "s").Spoken != "p" {
+		t.Errorf("the claim: speak %v, %v; want it made over the pipe", speak, err)
 	}
 }
 

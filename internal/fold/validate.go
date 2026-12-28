@@ -121,3 +121,8 @@ func CursorValid(path string, c Cursor) (bool, error) {
 	}
 	return b[0] == '\n', nil
 }
+
+// Identity is the device and inode of the file at path, the two facts
+// File.Dev and File.Inode record of records.ndjson. exists is false, with no
+// error, where nothing is there.
+func Identity(path string) (dev, inode uint64, exists bool, err error) { return identity(path) }

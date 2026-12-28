@@ -1,7 +1,7 @@
 # DONE1: a Stop whose done flag fired reaches the agent once, at the next
 # prompt of the same session (card c4, PF-PG9). The Stop keeps the verdict in
-# recap.json beside its claim; the prompt takes it once, before the preflight,
-# where its one read of recap.json (Turn) saw it, and routes it as claim-vs-record/done-unverified; steering off (an unreadable
+# the session's fold.json beside its claim; the prompt takes it once, before the preflight,
+# where its one read of that file (Turn) saw it, and routes it as claim-vs-record/done-unverified; steering off (an unreadable
 # config reads as off) and no consent drop it before Route and still consume it. The kill row
 # is the named test's.
 P = "cmd/rashomon/preflight.go"
@@ -41,36 +41,36 @@ m("DONE1 the prompt takes nothing", T,
 # The prompt's one read (#279): Turn says whether there is a flag to take, so
 # the take, which reads again and writes, runs only then.
 m("DONE1 Turn sees no flag to take", R,
-  "u != \"\" && u != s.Noted[sessionID]", "u != \"\" && false", "TestDONE1_|TestDONE1j_")
+  "Owed(t.Owed), untaken(t)\n", "Owed(t.Owed), false\n", "TestDONE1_|TestDONE1j_")
 m("DONE1 Turn sees a taken flag again", R,
-  "u != \"\" && u != s.Noted[sessionID]", "u != \"\"", "TestDONE1j_")
-# Both maps are nil until their one write, as Owed is: the write makes them.
-m("DONE1 a Stop flags into a nil map", R,
-  "\t\tif s.Unverified == nil {\n\t\t\ts.Unverified = map[string]string{}\n\t\t}\n", "", "TestDONE1g_|TestDONE1j_")
-m("DONE1 the take writes into a nil map", R,
-  "\tif s.Noted == nil {\n\t\ts.Noted = map[string]string{}\n\t}\n", "", "TestDONE1g_|TestDONE1j_")
+  "Owed(t.Owed), untaken(t)\n", "Owed(t.Owed), t.Unverified != \"\"\n", "TestDONE1j_")
+# The two marks, each in the session's own turn section.
+m("DONE1 a flagged Stop keeps no flag", R,
+  "\t\tt.Unverified = promptID\n", "", "TestDONE1g_|TestDONE1j_")
+m("DONE1 the take marks nothing", R,
+  "\tt.Noted = t.Unverified\n", "", "TestDONE1g_|TestDONE1j_")
 m("DONE1 the take not written before it answers", R,
-  "\ts.Noted[sessionID] = flagged\n\treturn writeState(path, s, sessionID) == nil\n", "\treturn true\n", "TestDONE1g_")
+  "\t\treturn took\n", "\t\treturn false\n", "TestDONE1g_")
 # The two guards below are shadowed in the hook path: promptNotes takes only
 # where recap.Turn already found a flag not yet noted for this session
-# (u != "" && u != s.Noted[sessionID], TestDONE1j_), so the acceptance tests
-# cannot see the take's own checks. They are judged where the take is
-# observed directly (W-M1.9; both survived TestDONE1_ and TestDONE1b_).
+# (untaken, TestDONE1j_), so the acceptance tests cannot see the take's own
+# checks. They are judged where the take is observed directly (W-M1.9; both
+# survived TestDONE1_ and TestDONE1b_).
 m("DONE1 a taken Stop taken again", R,
-  "\tif flagged == \"\" || flagged == s.Noted[sessionID] {\n", "\tif flagged == \"\" {\n", "TestDONE1g_")
+  "\tif !untaken(*t) {\n", "\tif t.Unverified == \"\" {\n", "TestDONE1g_")
 m("DONE1 the take reads another session's flag", R,
-  "\tflagged := s.Unverified[sessionID]\n", "\tflagged := \"\"\n\tfor _, v := range s.Unverified {\n\t\tflagged = v\n\t}\n", "TestDONE1g_")
-m("DONE1 the unverified map not capped", R,
-  "[]map[string]string{s.Spoken, s.Checked, s.Shown, s.Unverified, s.Noted, s.Continued}", "[]map[string]string{s.Spoken, s.Checked, s.Shown, s.Continued}", "TestDONE1i_")
+  "\terr := updateTurn(root, sessionID, func(", "\terr := updateTurn(root, \"s1\", func(", "TestDONE1g_")
+m("DONE1 every session's flag is under one name", R,
+  "\treturn store.UpdateFoldAt(root, sessionID, ", "\treturn store.UpdateFoldAt(root, \"one\", ", "TestDONE1i_")
 
 # Step 1b: the note and the flag once per evidence (verify.DoneEvidence, a
 # digest of what the flag judged). A Stop over the evidence whose note already
 # reached the agent keeps no flag; the digest does not depend on the gates'
 # order; only a prompt whose printed note is the done note marks it
-# delivered; the digests are capped with the other maps.
+# delivered.
 V = "internal/verify/doneevidence.go"
 m("DONE-1j the delivered evidence flags again", R,
-  " && done.Flagged != s.DoneEvidence[sessionID].Delivered {\n", " {\n", "TestDONE1j_UnchangedEvidenceDeliversOnce|TestDONE1l_")
+  " && done.Flagged != t.DoneEvidence.Delivered {\n", " {\n", "TestDONE1j_UnchangedEvidenceDeliversOnce|TestDONE1l_")
 m("DONE-1k the digest follows the gates' order", V,
   "\tslices.Sort(parts)\n", "", "TestDONE1k_")
 # Where no gate is required the row and the sentence read the learned gates,
@@ -81,5 +81,5 @@ m("DONE-1s the digest reads the required gates alone", V,
   "\tfor i := range v.Snap.Gates {\n\t\tg := &v.Snap.Gates[i]\n\t\tif !g.Required || g.offTurn {\n", "TestDONE1s_")
 m("DONE1q an outranked note counts as delivered", T,
   "\tif pp.unverified && note.AdditionalContext != \"\" && note.AdditionalContext == pp.doneText {\n", "\tif pp.unverified {\n", "TestDONE1q_")
-m("DONE1 the done evidence not capped", R,
-  "\tcapSessions(s.DoneEvidence, current, s.Seen)\n", "", "TestDONE1i_")
+m("DONE1 a flagged Stop keeps no evidence", R,
+  "\t\tt.DoneEvidence.Flagged = done.Flagged\n", "", "TestDONE1i_")

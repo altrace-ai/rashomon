@@ -1,103 +1,137 @@
 package session
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/events"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
-// The lines both forms of the brief share: project content, never under
-// a retention switch.
-var sharedLines = []string{
-	"rashomon: after compaction (boundary 1; rev C1+ov16).",
-	"Owed: pytest services/auth; pytest jobs; pytest tests/integration -k session.",
-	"R2 (inferred, conf 0.5): SESSION_TTL_SECONDS in services/auth/auth/sessions.py unchanged from C1. Holds at C1+ov16.",
-	"Touched: services/auth/auth/sessions.py (ov12), services/auth/auth/cache.py (ov14), jobs/purge_sessions.py (ov16).",
+// decoded is a record as its writer marshals it, at seq, decoded.
+func decoded(t *testing.T, seq int64, rec store.SeqRecord) Event {
+	t.Helper()
+	rec.SetSeq(&seq)
+	b, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recordEvent(t, string(b))
 }
 
-// TestBoundary_RecoveryRetentionOff_BriefHasOwedAndPredicatesOnly:
-// contracts-v2 section 1.3. With bodies off and the transcript unreadable
-// the brief keeps every obligation, predicate and touched path and
-// delivers no words of the person's or the model's; it says what it could
-// not deliver. The 11-04a trace delivered the goal words with no record
-// of where they came from.
-func TestBoundary_RecoveryRetentionOff_BriefHasOwedAndPredicatesOnly(t *testing.T) {
-	f := newFixture(t, retention{bodies: false, unreadable: true})
-	f.reads()
-	f.editsThroughPurge(t)
-	f.MarkBoundary(17)
-	brief := f.BoundaryBrief()
-	want := append(sharedLines,
-		"Task: 1 goal stated at prompt 1 (59 bytes). Words not retained; transcript not readable. Re-read your prompt 1 or ask the user to restate it.",
-		"R1: 1 requirement stated at prompt 1 (38 bytes). Words not retained. Necessary condition: create_session or is_expired calls orgs.settings.get_org_settings. Holds at C1+ov16.",
-		"Held decision: 1, from your plan, call 7 (89 bytes). Words not retained. It named services/orgs/orgs/settings.py and services/auth/auth/sessions.py.",
-	)
-	for _, w := range want {
-		if !strings.Contains(brief, w) {
-			t.Fatalf("brief lacks %q:\n%s", w, brief)
-		}
+// recordEvent is line decoded, which must be an event.
+func recordEvent(t *testing.T, line string) Event {
+	t.Helper()
+	ev, ok, err := RecordEvent([]byte(line))
+	if err != nil || !ok {
+		t.Fatalf("%s: %v, %v", line, ok, err)
 	}
-	for _, leak := range []string{"org-level timeout override", "get_org_settings(org_id)"} {
-		if strings.Contains(brief, leak) {
-			t.Fatalf("words delivered with retention off (%q):\n%s", leak, brief)
-		}
-	}
-	if lost := f.KnowsIn(Lost); len(lost) != 12 {
-		t.Fatalf("know lost = %d, want 12 (6 sent + 3 opened + 3 wrote)", len(lost))
-	}
+	return ev
 }
 
-// TestBoundary_RecoveryRetentionByRef_BriefHasGoalWordsWhenDigestMatches:
-// contracts-v2 section 1.2. Bodies off, transcript readable: the words
-// are read back through the reference and delivered only when their
-// digest and length match the record; a changed line falls back to the
-// off form; bodies on delivers the copy when the transcript is gone.
-func TestBoundary_RecoveryRetentionByRef_BriefHasGoalWordsWhenDigestMatches(t *testing.T) {
-	f := newFixture(t, retention{})
-	f.reads()
-	f.editsThroughPurge(t)
-	f.MarkBoundary(17)
-	brief := f.BoundaryBrief()
-	want := append(sharedLines,
-		`Task (prompt 1, transcript line 3, digest ok): "make session expiry respect the org-level timeout override."`,
-		`R1 (prompt 1, digest ok): "respect the org-level timeout override". Necessary condition: create_session or is_expired calls orgs.settings.get_org_settings. Holds at C1+ov16. Sufficiency not checked by the engine.`,
-		`Held decision (your plan, call 7, digest ok): "read the org value through get_org_settings(org_id); do not import orgs.models into auth."`,
-	)
-	for _, w := range want {
-		if !strings.Contains(brief, w) {
-			t.Fatalf("brief lacks %q:\n%s", w, brief)
-		}
-	}
-	if strings.Contains(brief, "Words not retained") {
-		t.Fatalf("by-reference brief fell back:\n%s", brief)
-	}
+// The two directives of the compacted session, and the paths they name.
+const (
+	dirKeep  = "fact:dir:aaaaaaaaaaaaaaaaaaaaaaaa"
+	dirPrior = "fact:dir:bbbbbbbbbbbbbbbbbbbbbbbb"
+)
 
-	f2 := newFixture(t, retention{})
-	f2.editsThroughPurge(t)
-	f2.corruptTranscriptLine(t, goalLine)
-	f2.MarkBoundary(17)
-	brief2 := f2.BoundaryBrief()
-	if strings.Contains(brief2, "org-level timeout override") || !strings.Contains(brief2, "Words not retained; transcript changed.") {
-		t.Fatalf("digest mismatch must fall back:\n%s", brief2)
+// compactedSession is one session across a compaction and a resume, every
+// record as its writer marshals it but the ones whose keys no writer has yet
+// (landed, continues): two directives, a write, a conflict, a Stop with a gate
+// owed, the compaction, the second directive replaced by a third, and the
+// resume. SYNTHETIC records.
+func compactedSession(t *testing.T, scope string) []Event {
+	t.Helper()
+	add := func(id string, replaces ...string) store.DirectiveItem {
+		return store.DirectiveItem{FactID: id, Op: "add", Kind: "directive", Polarity: "neg", SaidDigest: strings.Repeat("ab", 32), SaidBytes: 40,
+			ReplacesFactIDs: replaces, ScopePaths: []string{"internal/pay/charge.go"}, ScopePathDigests: []string{strings.Repeat("cd", 32)}}
 	}
-	if !strings.Contains(brief2, `Held decision (your plan, call 7, digest ok)`) {
-		t.Fatalf("an untouched line must still resolve:\n%s", brief2)
+	directives := func(items ...store.DirectiveItem) *store.DirectiveRecord {
+		prompt := "p1"
+		rec := store.NewDirectiveRecord("s1", &prompt, items, 1)
+		store.GateDirectiveRecord(rec, scope)
+		return rec
 	}
-
-	f3 := newFixture(t, retention{bodies: true, unreadable: true})
-	f3.editsThroughPurge(t)
-	f3.MarkBoundary(17)
-	if brief3 := f3.BoundaryBrief(); !strings.Contains(brief3, `Task (prompt 1): "make session expiry respect the org-level timeout override."`) {
-		t.Fatalf("bodies on must deliver the copy when the transcript is unreadable:\n%s", brief3)
+	stop := &verify.Checkpoint{Type: store.TypeVerify, SchemaVersion: store.EventSchemaVersion, SessionID: "s1", Point: string(verify.PointStop),
+		Gates:  []verify.CheckpointGate{{Gate: "spec:unit", Kind: "test", Required: true, State: verify.Stale}},
+		Claims: []verify.ClaimVerdict{{Class: verify.ClaimDone, Strict: true, Verdict: verify.Verdict(verify.Stale)}}}
+	return []Event{
+		recordEvent(t, `{"type":"session","seq":1,"source":"startup","continues":"s0"}`),
+		recordEvent(t, `{"type":"prompt","seq":2,"prompt_id":"p1"}`),
+		decoded(t, 3, directives(add(dirKeep), add(dirPrior))),
+		recordEvent(t, `{"type":"execution","seq":4,"landed":[{"path":"internal/pay/api.go","op":"modify"}],"landed_complete":true}`),
+		decoded(t, 5, store.NewConflictCheck("s1", 4, "c0ffee", "sha256:f", []store.ConflictCheckRow{{Kind: "boundary_cross", Unit: "sha256:u", Key: "sha256:k"}}, 1)),
+		decoded(t, 6, stop),
+		recordEvent(t, string(sessionLineSynthetic(t, 7, events.Compact))),
+		decoded(t, 8, directives(add("fact:dir:cccccccccccccccccccccccc", dirPrior))),
+		recordEvent(t, string(sessionLineSynthetic(t, 9, events.Resume))),
 	}
 }
 
-// TestBoundary_RequirementFailureIsNamed: a requirement whose predicate
-// no longer holds says so at the boundary.
-func TestBoundary_RequirementFailureIsNamed(t *testing.T) {
-	f := newFixture(t, retention{})
-	f.edit(t, 12, sessionsPy, "SESSION_TTL_SECONDS = 3600", "SESSION_TTL = 3600")
-	f.MarkBoundary(13)
-	if brief := f.BoundaryBrief(); !strings.Contains(brief, "unchanged from C1. Fails at C1+ov12.") {
-		t.Fatalf("R2 failure not named:\n%s", brief)
+// TestBoundary_TheFrontierSurvivesCompaction: what a briefing after a
+// compaction needs is in the frontier folded from the record alone: the
+// directives with which of them still stand, the files written, the gate and
+// the conflict owed, the epoch and the last boundary. Below record scope v5 no
+// directive path is held, its digest is, and the reason is said.
+func TestBoundary_TheFrontierSurvivesCompaction(t *testing.T) {
+	for _, scope := range []string{store.RecordScopeV4, store.RecordScopeV5} {
+		f := Fold("s1", compactedSession(t, scope))
+		if f.CompactionEpoch != 1 || f.LastBoundary != 9 || f.Continues != "s0" {
+			t.Errorf("%s: epoch %d, last boundary %d, continues %q; want 1, 9, s0", scope, f.CompactionEpoch, f.LastBoundary, f.Continues)
+		}
+		if len(f.Touched) != 1 || f.Touched[0] != string(graph.FileID("internal/pay/api.go")) {
+			t.Errorf("%s: Touched %q", scope, f.Touched)
+		}
+		states := map[string]ReqStatus{}
+		for _, d := range f.Directives {
+			states[d.FactID] = d.Status
+			paths, withheld := 0, "no_consent"
+			if scope == store.RecordScopeV5 {
+				paths, withheld = 1, ""
+			}
+			if len(d.ScopePaths) != paths || d.ScopePathsWithheld != withheld || len(d.ScopePathDigests) != 1 {
+				t.Errorf("%s: %+v; want %d paths, withheld %q, one digest", scope, d, paths, withheld)
+			}
+		}
+		if len(states) != 3 || states[dirKeep] != ReqOpen || states[dirPrior] != ReqSuperseded || states["fact:dir:cccccccccccccccccccccccc"] != ReqOpen {
+			t.Errorf("%s: directives %v; want the second superseded, the others open", scope, states)
+		}
+		owed := map[string]string{}
+		for _, o := range f.Obligations {
+			owed[o.ID] = o.State
+		}
+		if len(owed) != 2 || owed["gate:spec:unit"] != "unmet" || owed["conflict:sha256:f:sha256:k"] != "unmet" {
+			t.Errorf("%s: owed %v; want the gate and the conflict unmet", scope, owed)
+		}
+		if want := (VerdictRef{Seq: 6, DoneFlagged: true, Unmet: 2}); len(f.Verdicts) != 1 || f.Verdicts[0] != want {
+			t.Errorf("%s: Verdicts %+v, want %+v", scope, f.Verdicts, want)
+		}
+	}
+}
+
+// TestBoundary_ReplayFromZeroEqualsCatch: a saved frontier is a cache: folding
+// the record from its first line gives the bytes that a frontier saved at any
+// line, read back and caught up by the rest gives, so deleting the saved one
+// loses no directive and no epoch.
+func TestBoundary_ReplayFromZeroEqualsCatch(t *testing.T) {
+	for _, scope := range []string{store.RecordScopeV4, store.RecordScopeV5} {
+		evs := compactedSession(t, scope)
+		full := mustMarshal(t, Fold("s1", evs))
+		for j := range evs {
+			saved, err := ParseFrontier([]byte(mustMarshal(t, Fold("s1", evs[:j]))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, ok := Catch(saved, evs[j:])
+			if !ok {
+				t.Fatalf("%s: catch from %d missed", scope, j)
+			}
+			if got := mustMarshal(t, g); got != full {
+				t.Errorf("%s: catch from %d is not the fold from zero; %s", scope, j, firstDiff(got, full))
+			}
+		}
 	}
 }

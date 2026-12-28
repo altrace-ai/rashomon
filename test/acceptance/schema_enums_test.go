@@ -95,6 +95,10 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 			{"/$defs/conflict_check/properties/type", "store.TypeConflictCheck", []string{store.TypeConflictCheck}, false},
 			{"/$defs/outcome_join/properties/type", "store.TypeOutcomeJoin", []string{store.TypeOutcomeJoin}, false},
 			{"/$defs/instructions/properties/type", "store.TypeInstructions", []string{store.TypeInstructions}, false},
+			{"/$defs/directive/properties/type", "store.TypeDirective", []string{store.TypeDirective}, false},
+			{"/$defs/subagent/properties/type", "store.TypeSubagent", []string{store.TypeSubagent}, false},
+			{"/$defs/session/properties/type", "store.TypeSession", []string{store.TypeSession}, false},
+			{"/$defs/prompt/properties/type", "store.TypePrompt", []string{store.TypePrompt}, false},
 			{"/$defs/verify/properties/type", "store.TypeVerify", []string{store.TypeVerify}, false},
 		}},
 		{"outcome", []enumRow{
@@ -108,6 +112,8 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 		{"phase", []enumRow{
 			{"/$defs/coverage/properties/phase", "store.Phase*",
 				[]string{store.PhaseStart, store.PhaseCall, store.PhasePost, store.PhaseEnd}, false},
+			{"/$defs/subagent/properties/phase", "store.Subagent.Phase (start | stop)",
+				[]string{"start", "stop"}, false},
 			// flushOrMark's two callers (internal/hook/flush.go:14 and :19);
 			// Close's terminal leaves phase null.
 			{"/$defs/terminal/properties/phase", "the terminal writers' phases",
@@ -140,6 +146,14 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 				eventVersions(t, store.TypeOutcomeJoin), false},
 			{"/$defs/instructions/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for instructions",
 				eventVersions(t, store.TypeInstructions), false},
+			{"/$defs/directive/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for directive",
+				eventVersions(t, store.TypeDirective), false},
+			{"/$defs/subagent/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for subagent",
+				eventVersions(t, store.TypeSubagent), false},
+			{"/$defs/session/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for session",
+				eventVersions(t, store.TypeSession), false},
+			{"/$defs/prompt/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for prompt",
+				eventVersions(t, store.TypePrompt), false},
 			{"/$defs/verify/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for verify",
 				eventVersions(t, store.TypeVerify), false},
 		}},
@@ -174,6 +188,8 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 				[]string{store.CallStateSame, store.CallStateMoved}, true},
 		}},
 		{"op", []enumRow{
+			{"/$defs/directive/properties/items/items/properties/op", "store.DirectiveItem.Op (add | revoke)",
+				[]string{"add", "revoke"}, false},
 			{"/$defs/landed_write/properties/op", "store.Mut*",
 				[]string{store.MutCreate, store.MutModify, store.MutDelete}, false},
 		}},
@@ -276,6 +292,22 @@ func TestStoreSchemaLandedWriteSourceIsItsCodeList(t *testing.T) {
 		store.MutSourceTool: true, store.MutSourceLexical: true,
 		store.MutSourceTreeDiff: true, store.MutSourceExternal: true,
 	}
+	for _, e := range namedEnums(readSchema(t), "source") {
+		if e.path != path {
+			continue
+		}
+		if !maps.Equal(e.words, want) || e.null || e.typeNull {
+			t.Errorf("the source enum at %s in %s offers %v, null %v, want %v alone",
+				path, schemaPath, slices.Sorted(maps.Keys(e.words)), e.null || e.typeNull, slices.Sorted(maps.Keys(want)))
+		}
+		return
+	}
+	t.Errorf("%s publishes no source at %s", schemaPath, path)
+}
+
+func TestStoreSchemaSessionSourceIsItsCodeList(t *testing.T) {
+	const path = "/$defs/session/properties/source"
+	want := map[string]bool{"compact": true, "resume": true, "clear": true}
 	for _, e := range namedEnums(readSchema(t), "source") {
 		if e.path != path {
 			continue

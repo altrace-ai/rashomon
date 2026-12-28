@@ -20,9 +20,9 @@ m("FF the separator after cd is found without the command-end scan", "internal/s
 # Removed by 5.15 (RulesVersion 9): the program stream holds no comment token (lex), so the branch it broke was
 # dead and is deleted: "FF a separator in a comment after cd is followed" (directoryChanges).
 m("FF a refused turn is never reported", "internal/recap/state.go",
-  "\treturn promptID != \"\" && s.Checked[sessionID] != promptID, s.Owed[sessionID]",
-  "\treturn promptID != \"\" && s.Checked[sessionID] != promptID && false, s.Owed[sessionID]",
+  "\treturn promptID != \"\" && t.Checked != promptID, Owed(t.Owed)",
+  "\treturn promptID != \"\" && t.Checked != promptID && false, Owed(t.Owed)",
   "TestH106_")
 m("FF the catch-up re-rules on a turn Stop checked", "internal/recap/state.go",
-  "\t\ts.Checked[sessionID] = promptID\n", "\t\t_ = promptID\n",
+  "\t\tt.Checked = promptID\n", "\t\t_ = promptID\n",
   "TestH106_")

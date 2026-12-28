@@ -89,7 +89,7 @@ var kindVersion = map[string]int{
 	TypePlanCheck:     EventSchemaVersion,
 	TypeUnitBriefMiss: EventSchemaVersion,
 	TypeConflictCheck: EventSchemaVersion,
-	"directive":       EventSchemaVersion, // TypeDirective, defined in store/directive_record.go (Lane 5 claim)
+	TypeDirective:     EventSchemaVersion,
 }
 
 // KindVersion returns the version a writer stamps on kind, and whether kind

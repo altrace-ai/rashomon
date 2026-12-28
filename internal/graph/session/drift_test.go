@@ -5,14 +5,16 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
+
+// lineSuppressed is the state of a line the agent was not given.
+const lineSuppressed = "suppressed"
 
 // line is a steer line of prompt under key at after_seq seq, stating pred on
 // each arg, in the given state.
 func line(seq int64, key, prompt, state, pred string, args ...string) Event {
-	ev := Event{Seq: seq, Steer: true, ID: fmt.Sprint("l-", seq, "-", key, "-", prompt), AtUnixMS: seq, Type: steer.LineType, State: state, Key: key, PromptID: prompt}
+	ev := Event{Seq: seq, Steer: true, ID: fmt.Sprint("l-", seq, "-", key, "-", prompt), AtUnixMS: seq, Type: steerLine, State: state, Key: key, PromptID: prompt}
 	for _, a := range args {
 		ev.Stated = append(ev.Stated, StatedReq{Pred: pred, Arg: a})
 	}
@@ -21,7 +23,7 @@ func line(seq int64, key, prompt, state, pred string, args ...string) Event {
 
 // brief is the graph brief a prompt was given, naming each arg as a unit.
 func brief(seq int64, prompt string, units ...string) Event {
-	return line(seq, promptBriefKey, prompt, string(steer.LineStateDelivered), steer.PredOpenedUnit, units...)
+	return line(seq, promptBriefKey, prompt, lineDelivered, predOpenedUnit, units...)
 }
 
 // wrote is a declaration that names paths as written.
@@ -50,7 +52,7 @@ func TestDRIFT1_ARunIsActsInARowThatWriteOnlyOutsideTheNamedPlaces(t *testing.T)
 			[]Event{brief(0, "p1", "internal/a"), writeAt(1, "x/1.go"), writeAt(2, "docs/z.txt", "internal/a/sub/x.go")},
 			Drift{Declared: 1, Inside: 1, Outside: 1, Prompts: 1, Longest: 1, LongestSince: 1}},
 		{"a file a brief names to edit or verify is a place; the file beside it is not",
-			[]Event{line(0, promptBriefKey, "p1", string(steer.LineStateDelivered), steer.PredEditedOrVerified, "cmd/x/main.go"), writeAt(1, "cmd/x/main.go"), writeAt(2, "cmd/x/other.go")},
+			[]Event{line(0, promptBriefKey, "p1", lineDelivered, predEditedOrVerified, "cmd/x/main.go"), writeAt(1, "cmd/x/main.go"), writeAt(2, "cmd/x/other.go")},
 			Drift{Declared: 1, Inside: 1, Outside: 1, Prompts: 1, Run: 1, RunSince: 2, Longest: 1, LongestSince: 2}},
 		{"the root unit holds the root's own files, not the tree",
 			[]Event{brief(0, "p1", "."), writeAt(1, "main.go"), writeAt(2, "internal/a/x.go")},
@@ -59,7 +61,7 @@ func TestDRIFT1_ARunIsActsInARowThatWriteOnlyOutsideTheNamedPlaces(t *testing.T)
 			[]Event{brief(0, "p1", "internal/a"), writeAt(1, "x/1.go"), writeAt(2, "x/2.go"), writeAt(3, "internal/a/x.go"), writeAt(4, "x/3.go"), writeAt(5, "x/4.go")},
 			Drift{Declared: 1, Inside: 1, Outside: 4, Prompts: 1, Run: 2, RunSince: 4, Longest: 2, LongestSince: 1}},
 		{"a brief the agent was not given still names the person's places",
-			[]Event{line(0, promptBriefKey, "p1", string(steer.LineStateSuppressed), steer.PredOpenedUnit, "internal/a"), writeAt(1, "x/1.go")},
+			[]Event{line(0, promptBriefKey, "p1", lineSuppressed, predOpenedUnit, "internal/a"), writeAt(1, "x/1.go")},
 			Drift{Declared: 1, Outside: 1, Prompts: 1, Run: 1, RunSince: 1, Longest: 1, LongestSince: 1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -82,7 +84,6 @@ func TestDRIFT1_ARunIsActsInARowThatWriteOnlyOutsideTheNamedPlaces(t *testing.T)
 // gives after an edit, of the unit the agent itself went to, names no place:
 // an agent cannot declare its own way.
 func TestDRIFT1_APromptOrAPlanEndsTheRun(t *testing.T) {
-	delivered := string(steer.LineStateDelivered)
 	for _, c := range []struct {
 		name string
 		evs  []Event
@@ -95,17 +96,17 @@ func TestDRIFT1_APromptOrAPlanEndsTheRun(t *testing.T) {
 			[]Event{brief(0, "p1", "internal/a"), brief(1, "p2", "internal/a"), writeAt(2, "internal/a/x.go")},
 			Drift{Declared: 1, Inside: 1, Prompts: 2}},
 		{"a prompt that names no place ends the run too",
-			[]Event{brief(0, "p1", "internal/a"), writeAt(1, "x/1.go"), line(1, "note", "p2", delivered, ""), writeAt(2, "x/2.go")},
+			[]Event{brief(0, "p1", "internal/a"), writeAt(1, "x/1.go"), line(1, "note", "p2", lineDelivered, ""), writeAt(2, "x/2.go")},
 			Drift{Declared: 1, Outside: 2, Prompts: 2, Run: 1, RunSince: 2, Longest: 1, LongestSince: 1}},
 		{"a plan that landed ends the run",
 			[]Event{brief(0, "p1", "internal/a"), writeAt(1, "x/1.go"), writeAt(2, "x/2.go"), {Seq: 3, Type: store.TypePlanCheck}, writeAt(4, "x/3.go")},
 			Drift{Declared: 1, Outside: 3, Prompts: 1, Plans: 1, Run: 1, RunSince: 4, Longest: 2, LongestSince: 1}},
 		{"the brief after an edit names no place and ends no run",
 			[]Event{brief(0, "p1", "internal/a"), writeAt(1, "internal/b/1.go"),
-				line(1, "unitbrief:internal/b@0a1b", "p1", delivered, steer.PredOpenedUnit, "internal/b"), writeAt(2, "internal/b/2.go")},
+				line(1, "unitbrief:internal/b@0a1b", "p1", lineDelivered, predOpenedUnit, "internal/b"), writeAt(2, "internal/b/2.go")},
 			Drift{Declared: 1, Outside: 2, Prompts: 1, Run: 2, RunSince: 1, Longest: 2, LongestSince: 1}},
 		{"a decision to leave paths alone and a symbol to reuse name no place to write",
-			[]Event{line(0, promptBriefKey, "p1", delivered, steer.PredPathsUntouched, "dec:d1"), line(0, promptBriefKey, "p1", delivered, steer.PredCalledSymbol, "internal/r/r.go"),
+			[]Event{line(0, promptBriefKey, "p1", lineDelivered, predPathsUntouched, "dec:d1"), line(0, promptBriefKey, "p1", lineDelivered, predCalledSymbol, "internal/r/r.go"),
 				writeAt(1, "internal/r/r.go")},
 			Drift{Unjudged: 1, Prompts: 1}},
 	} {
@@ -150,7 +151,9 @@ func TestDRIFT1_AWriteTheRecordCannotPlaceIsCountedApart(t *testing.T) {
 // wrote, every write a declaration names is in exactly one count, a run is
 // never longer than the longest or than the acts outside, and a session
 // whose log holds a prompt's brief naming a unit has a place declared: the
-// key the counter reads is the one the writer writes.
+// key the counter reads is the one the writer writes. A decoded declaration
+// has named no write since fold_version 2 (drift.go), so today both sides of
+// the act count are 0 here, and the place is what this holds.
 func TestDRIFT1_RecordedSessionsCountEveryWriteOnce(t *testing.T) {
 	briefs := 0
 	for _, run := range loadFixtures(t) {
@@ -160,7 +163,7 @@ func TestDRIFT1_RecordedSessionsCountEveryWriteOnce(t *testing.T) {
 			if ev.Type == store.TypeDeclaration && (len(ev.Wrote) > 0 || ev.WroteWithheld || ev.WroteOutside) {
 				acts++
 			}
-			if ev.Key == "graph" && slices.ContainsFunc(ev.Stated, func(r StatedReq) bool { return r.Pred == steer.PredOpenedUnit }) {
+			if ev.Key == "graph" && slices.ContainsFunc(ev.Stated, func(r StatedReq) bool { return r.Pred == predOpenedUnit }) {
 				named = true
 			}
 		}

@@ -12,11 +12,10 @@ R = "internal/directive/briefing.go"
 D = "internal/intent/digest.go"
 
 m("CSL-1 a bare quote passes as the person's words", S,
-  "\t\tcase c == '\\'' && (i == 0 || i == len(w)-1 || !isAlnum(w[i-1]) || !isAlnum(w[i+1])):\n"
-  "\t\t\treturn errors.New(\"slot: said words hold a quote that is not an apostrophe\")\n", "",
+  "\tif !quotesClose(w) {\n", "\tif false && !quotesClose(w) {\n",
   "TestCSL1_SaidQuotesThePersonsWordsOrRefusesThem")
 m("CSL-1 a backtick passes as the person's words", S,
-  "\t\tcase c == '<' || c == '>' || c == '`' || c == '\"':\n", "\t\tcase c == '<' || c == '>' || c == '\"':\n",
+  "\tif !codeSpansClose(w) {\n", "\tif false && !codeSpansClose(w) {\n",
   "TestCSL1_SaidQuotesThePersonsWordsOrRefusesThem")
 m("CSL-1 words over the cap are quoted", S,
   "\tif len(w) == 0 || len(w) > MaxSaidBytes {\n", "\tif len(w) == 0 {\n",
@@ -145,7 +144,7 @@ m("CSL-1 an arm-off briefing is given again", G,
 m("CSL-1 the briefing at every start source", C,
   "source != \"compact\" && source != \"resume\" || ", "false || ", "TestCSL1_NoBriefingWithoutAKeptRecordOrAQuote")
 m("CSL-1 a briefing given twice for one compaction", C,
-  "\treturn b, !directive.GivenIn(lines, b.UUID, window, \"\")\n", "\t_ = lines\n\treturn b, true\n",
+  "\treturn b, !directive.GivenIn(lines, b.UUID, window, \"\") && !lastBriefedCut(st, sessionID).Covers(b.UUID, window)\n", "\t_ = lines\n\treturn b, true\n",
   "TestCSL1_OneBriefingPerCompaction|TestCSL1_AResumeArmsOnlyAnOwedBoundary")
 m("CSL-1 the briefing's mirror drops the lead", C,
   "\t\tout.SystemMessage = lead + \"\\n\" + out.SystemMessage\n", "", "TestCSL1_TheLeadOpensTheBriefingsMirror")

@@ -48,6 +48,14 @@ func sampleFrontier() Frontier {
 	f.Delivered = []LineRef{{ID: "l2", Key: "unit:b", Kind: "unit", Unit: "b", Seq: 41}, {ID: "l1", Key: "unit:a", Kind: "unit", Unit: "a", Seq: 4}}
 	f.Verdicts = []VerdictRef{{Seq: 30, DoneFlagged: false, Unmet: 1}, {Seq: 12, DoneFlagged: true}}
 	f.StopsWithoutVerdict = []int64{50, 40}
+	f.CompactionEpoch = 2
+	f.Directives = []DirectiveRef{
+		{FactID: "fact:dir:2", Kind: "directive", Polarity: "neg", SaidDigest: strings.Repeat("d", 64), SaidBytes: 30,
+			ScopePaths: []string{"b.go", "a.go"}, ScopePathDigests: []string{"e2", "e1"}, Programs: []string{"npm", "git"}, StatedAt: 44, Status: ReqOpen},
+		{FactID: "fact:dir:1", Kind: "correction", Polarity: "pos", SaidDigest: strings.Repeat("c", 64), SaidBytes: 12,
+			ScopePathsWithheld: "no_consent", StatedAt: 44, Status: ReqSuperseded},
+		{FactID: "fact:dir:3", Kind: "directive", Polarity: "none", StatedAt: 5, Status: ReqDropped},
+	}
 	f.LastBoundary = 20
 	return f
 }
@@ -77,6 +85,11 @@ func shuffled(f Frontier) Frontier {
 	}
 	for i := range g.Decisions {
 		rev(reflect.ValueOf(g.Decisions[i].IDs))
+	}
+	for i := range g.Directives {
+		for _, list := range [][]string{g.Directives[i].ScopePaths, g.Directives[i].ScopePathDigests, g.Directives[i].Programs} {
+			rev(reflect.ValueOf(list))
+		}
 	}
 	return g
 }
@@ -163,7 +176,30 @@ func TestFrontier_VerdictKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `"verdicts":[{"seq":12,"done_flagged":true,"unmet":0},{"seq":30,"done_flagged":false,"unmet":1}],"stops_without_verdict":[40,50],"last_boundary":20}`; !bytes.Contains(b, []byte(want)) {
+	if want := `"verdicts":[{"seq":12,"done_flagged":true,"unmet":0},{"seq":30,"done_flagged":false,"unmet":1}],"stops_without_verdict":[40,50],"compaction_epoch":2,"directives":[`; !bytes.Contains(b, []byte(want)) {
+		t.Errorf("frontier does not hold %s:\n%s", want, b)
+	}
+}
+
+// TestFrontier_DirectiveKeys: the directives, by the seq that stated them then
+// by id, each with its lists sorted and a list it has none of as [], never
+// null, stand between the compaction epoch and the last boundary.
+func TestFrontier_DirectiveKeys(t *testing.T) {
+	b, err := MarshalFrontier(sampleFrontier())
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(id, kind, polarity, digest string, said int, lists, withheld string, at int, status string) string {
+		return `{"fact_id":"fact:dir:` + id + `","kind":"` + kind + `","polarity":"` + polarity + `","said_digest":"` + digest + `","said_bytes":` + strconv.Itoa(said) +
+			`,` + lists + `,"scope_paths_withheld":"` + withheld + `","stated_at":` + strconv.Itoa(at) + `,"status":"` + status + `"}`
+	}
+	const none = `"scope_paths":[],"scope_path_digests":[],"programs":[]`
+	want := `"compaction_epoch":2,"directives":[` +
+		row("3", "directive", "none", "", 0, none, "", 5, "dropped") + `,` +
+		row("1", "correction", "pos", strings.Repeat("c", 64), 12, none, "no_consent", 44, "superseded") + `,` +
+		row("2", "directive", "neg", strings.Repeat("d", 64), 30, `"scope_paths":["a.go","b.go"],"scope_path_digests":["e1","e2"],"programs":["git","npm"]`, "", 44, "open") +
+		`],"last_boundary":20}`
+	if !bytes.Contains(b, []byte(want)) {
 		t.Errorf("frontier does not hold %s:\n%s", want, b)
 	}
 }
@@ -312,6 +348,16 @@ var frontierStrings = map[string]string{
 	"Delivered[].Key":     "line key",
 	"Delivered[].Kind":    "line kind name",
 	"Delivered[].Unit":    "unit id",
+
+	"Directives[].FactID":             "directive fact id",
+	"Directives[].Kind":               "directive kind name",
+	"Directives[].Polarity":           "polarity name",
+	"Directives[].SaidDigest":         "keyed digest of the person's clause",
+	"Directives[].ScopePaths[]":       "path that exists in the repository, at record scope v5 alone",
+	"Directives[].ScopePathDigests[]": "keyed digest of such a path",
+	"Directives[].Programs[]":         "closed program or runner token",
+	"Directives[].ScopePathsWithheld": "withheld reason name, or empty",
+	"Directives[].Status":             "ReqStatus",
 }
 
 func stringLeaves(t reflect.Type, path string, out *[]string) {

@@ -131,7 +131,7 @@ func cmpSaid(text string) bool {
 // run, so at a session's first compaction the transcript the start reads
 // holds no row at all. The start prints the briefing all the same, both
 // instructions, the later first, and logs one delivered line at SessionStart
-// keyed by the uuid of the last record in the file (CMP1). Break: need a
+// keyed by the session's compaction epoch (CMP1, C5). Break: need a
 // compact_boundary at the start, key the line by anything else, or quote
 // fewer than the file holds, and this fails.
 func TestCMP1_AFirstCompactionBriefsBeforeItsRowExists(t *testing.T) {
@@ -139,8 +139,8 @@ func TestCMP1_AFirstCompactionBriefsBeforeItsRowExists(t *testing.T) {
 	cmpWrite(t, tr, cmpUser("u1", "", cmpFirst), cmpAsst("a1", "u1"), cmpUser("u2", "a1", cmpSecond), cmpAsst("a2", "u2"))
 	cmpWantBoth(t, "the first compaction's start", cmpContext(t, e.compactStart(session, tr)))
 	lines := e.briefingLines(session)
-	if len(lines) != 1 || lines[0].Key != "a2" || lines[0].Event != "SessionStart" || lines[0].State != "delivered" {
-		t.Errorf("briefing lines = %+v; want one delivered at SessionStart under a2, the last record", lines)
+	if len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].Event != "SessionStart" || lines[0].State != "delivered" {
+		t.Errorf("briefing lines = %+v; want one delivered at SessionStart under compact:1", lines)
 	}
 }
 
@@ -219,7 +219,7 @@ func TestCMP1_ALateRecordBeforeTheRowIsStillInTheWindow(t *testing.T) {
 // file holds the row of the compaction before, which was written after that
 // compaction's own start, and not this compaction's row. Everything in the
 // file is before this compaction, so the briefing holds the instruction typed
-// after that row as well as the one before it, under the last record's uuid.
+// after that row as well as the one before it, under the session's epoch.
 // Cut at the row, it dropped everything typed since. Break: cut at the last
 // row in the file, and this fails.
 func TestCMP1_ALaterCompactionIsNotCutAtTheRowBeforeIt(t *testing.T) {
@@ -227,16 +227,16 @@ func TestCMP1_ALaterCompactionIsNotCutAtTheRowBeforeIt(t *testing.T) {
 	cmpWrite(t, tr, cmpUser("u1", "", cmpFirst), cmpAsst("a1", "u1"), cmpRow("b1"), cmpSummary("s1", "b1"),
 		cmpUser("u2", "s1", cmpSecond), cmpAsst("a2", "u2"))
 	cmpWantBoth(t, "the later compaction's start", cmpContext(t, e.compactStart(session, tr)))
-	if lines := e.briefingLines(session); len(lines) != 1 || lines[0].Key != "a2" || lines[0].State != "delivered" {
-		t.Errorf("briefing lines = %+v; want one delivered under a2", lines)
+	if lines := e.briefingLines(session); len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].State != "delivered" {
+		t.Errorf("briefing lines = %+v; want one delivered under compact:1", lines)
 	}
 }
 
 // TestCMP1_ASecondCompactionIsNotBriefedAsTheFirstWas: the first compaction was
-// briefed at its start, under a1, the record before its row. When the second
+// briefed at its start, up to a1, the record before its row. When the second
 // compaction's start reads the file it holds that row, and the window of that
-// row holds a1. The second compaction is still briefed, whole, under the last
-// record's uuid: the briefing of the compaction before is not its own. Break:
+// row holds a1. The second compaction is still briefed, whole, under its own
+// epoch: the briefing of the compaction before is not its own. Break:
 // read the window at a compact start, and this fails.
 func TestCMP1_ASecondCompactionIsNotBriefedAsTheFirstWas(t *testing.T) {
 	e, session, tr := cmp1Session(t, "second")
@@ -248,15 +248,15 @@ func TestCMP1_ASecondCompactionIsNotBriefedAsTheFirstWas(t *testing.T) {
 	cmpWrite(t, tr, cmpRow("b1"), cmpSummary("s1", "b1"), cmpUser("u2", "s1", cmpSecond), cmpAsst("a2", "u2"))
 	cmpWantBoth(t, "the second compaction's start", cmpContext(t, e.compactStart(session, tr)))
 	lines := e.briefingLines(session)
-	if len(lines) != 2 || lines[0].Key != "a1" || lines[1].Key != "a2" || lines[1].State != "delivered" {
-		t.Errorf("briefing lines = %+v; want a1, then a2 delivered", lines)
+	if len(lines) != 2 || lines[0].Key != "compact:1" || lines[1].Key != "compact:2" || lines[1].State != "delivered" {
+		t.Errorf("briefing lines = %+v; want compact:1, then compact:2 delivered", lines)
 	}
 }
 
-// TestCMP1_ARowWrittenFirstKeepsItsKeyAndIsNotBriefedTwice: a client that
-// writes the row before its start hooks, and an older store, key the briefing
-// by the row's own uuid, and the row stays the cut while nothing was said or
-// answered after it. The conversation then goes on: the resume does not arm,
+// TestCMP1_ARowWrittenFirstKeepsItsKeyAndIsNotBriefedTwice: for a client that
+// writes the row before its start hooks the row stays the cut while nothing
+// was said or answered after it, and the briefing under the epoch keeps the
+// row's own uuid as the cut it quoted up to. The conversation then goes on: the resume does not arm,
 // no prompt briefs and no full pass runs. Break: key every cut by the last
 // record, so the briefing is under a record the resume's light pass cannot
 // see, and this fails.
@@ -267,8 +267,8 @@ func TestCMP1_ARowWrittenFirstKeepsItsKeyAndIsNotBriefedTwice(t *testing.T) {
 	if ctx := cmpContext(t, e.compactStart(session, tr)); !strings.Contains(ctx, "'"+cmpFirst+"'") {
 		t.Fatalf("premise: the compact start printed %q; want the briefing", ctx)
 	}
-	if lines := e.briefingLines(session); len(lines) != 1 || lines[0].Key != "b1" || lines[0].State != "delivered" {
-		t.Fatalf("briefing lines = %+v; want one delivered under b1, the row", lines)
+	if lines := e.briefingLines(session); len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].State != "delivered" {
+		t.Fatalf("briefing lines = %+v; want one delivered under compact:1", lines)
 	}
 	cmpWrite(t, tr, cmpSummary("s1", "b1"), cmpAsst("a2", "s1"), cmpUser("u2", "a2", cmpSecond))
 	was := *calls
@@ -286,9 +286,9 @@ func TestCMP1_ARowWrittenFirstKeepsItsKeyAndIsNotBriefedTwice(t *testing.T) {
 
 // TestCMP1_ARowWithOnlyItsSummaryAfterIsTheCut: a file that ends at a row and
 // its summary has had nothing said or answered since the row, so the row is
-// this compaction's own: the briefing prints once under its uuid, a second
+// this compaction's own: the briefing prints once, up to the row, a second
 // start prints nothing and the resume arms nothing. Break: cut at the last
-// record when only a summary follows the row, and the line is keyed s1, the
+// record when only a summary follows the row, and the cut kept is s1, the
 // row's briefing is owed at the resume and this fails.
 func TestCMP1_ARowWithOnlyItsSummaryAfterIsTheCut(t *testing.T) {
 	e, session, tr := cmp1Session(t, "marker-last")
@@ -302,14 +302,14 @@ func TestCMP1_ARowWithOnlyItsSummaryAfterIsTheCut(t *testing.T) {
 	if e.startAt(session, tr, "resume"); e.armed(session) {
 		t.Error("the resume armed the marker for a compaction briefed under its row")
 	}
-	if lines := e.briefingLines(session); len(lines) != 1 || lines[0].Key != "b1" || lines[0].State != "delivered" {
-		t.Errorf("briefing lines = %+v; want one delivered under b1", lines)
+	if lines := e.briefingLines(session); len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].State != "delivered" {
+		t.Errorf("briefing lines = %+v; want one delivered under compact:1", lines)
 	}
 }
 
 // TestCMP1_AWithheldStartBriefsAtTheResumePrompt: a start on a Claude Code
-// whose compact row is closed (2.1.279) logs its briefing suppressed under the
-// last record, which is no briefing given. The row follows, the session is
+// whose compact row is closed (2.1.279) logs its briefing suppressed under its
+// epoch, which is no briefing given. The row follows, the session is
 // resumed on one whose prompt channel is open, and the first prompt gives the
 // briefing under the row's uuid, after the suppressed line. Break: count a
 // suppressed line as given, or fail to find the row's briefing owed through
@@ -322,8 +322,8 @@ func TestCMP1_AWithheldStartBriefsAtTheResumePrompt(t *testing.T) {
 		t.Fatalf("premise: the closed compact row printed %s", out)
 	}
 	lines := e.briefingLines(session)
-	if len(lines) != 1 || lines[0].Key != "a1" || lines[0].State != "suppressed" || lines[0].SuppressedBy == nil || *lines[0].SuppressedBy != "unverified_channel" {
-		t.Fatalf("briefing lines = %+v; want one suppressed unverified_channel under a1", lines)
+	if len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].State != "suppressed" || lines[0].SuppressedBy == nil || *lines[0].SuppressedBy != "unverified_channel" {
+		t.Fatalf("briefing lines = %+v; want one suppressed unverified_channel under compact:1", lines)
 	}
 	cmpWrite(t, tr, cmpRow("b1"), cmpSummary("s1", "b1"))
 	t.Setenv("AI_AGENT", "claude-code_2-1-316_harness")
@@ -336,6 +336,6 @@ func TestCMP1_AWithheldStartBriefsAtTheResumePrompt(t *testing.T) {
 	}
 	lines = e.briefingLines(session)
 	if len(lines) != 2 || lines[1].Key != "b1" || lines[1].Event != "UserPromptSubmit" || lines[1].State != "delivered" {
-		t.Errorf("briefing lines = %+v; want the suppressed a1, then one delivered at the prompt under b1", lines)
+		t.Errorf("briefing lines = %+v; want the suppressed compact:1, then one delivered at the prompt under b1", lines)
 	}
 }

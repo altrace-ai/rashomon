@@ -121,6 +121,7 @@ func (s *Store) ForgetTablesWith(names func(toolUseID string) []string) { s.tabl
 // removed (ForgetTablesWith); a name IsTreeStateFile refuses, and a missing
 // file, remove nothing.
 func (s *Store) dropTables(dir string, doomed map[string]bool) {
+	dropFold(dir)
 	if s.tableNames == nil {
 		return
 	}

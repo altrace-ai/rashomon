@@ -20,7 +20,7 @@ m("CMP-1 the compact start counts the compaction before's briefing as given", C,
   "\tb, ok := owedFor(st, sessionID, rd.Cut, nil)\n", "\tb, ok := owedFor(st, sessionID, rd.Cut, rd.Window)\n",
   "TestCMP1_ASecondCompactionIsNotBriefedAsTheFirstWas")
 m("CMP-1 the armed prompt judges a briefing by the row alone", C,
-  "\tb, ok := owedFor(st, sessionID, rd.Boundary, rd.Window)\n", "\tb, ok := owedFor(st, sessionID, rd.Boundary, nil)\n",
+  "\tb, ok := owedFor(st, sessionID, at, window)\n", "\tb, ok := owedFor(st, sessionID, at, nil)\n",
   "TestCMP1_ARowWrittenAfterTheStartIsNotABriefingOwed|TestCMP1_ALateRecordBeforeTheRowIsStillInTheWindow")
 m("CMP-1 the reading's cut is the last row", T,
   "Cut: e.cut, Window: e.window", "Cut: e.last, Window: e.window",
