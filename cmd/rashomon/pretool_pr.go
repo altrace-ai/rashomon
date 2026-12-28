@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
@@ -351,25 +352,17 @@ func isPlainRun(root string, key []byte, program, file, digest string) bool {
 }
 
 // isPlainCheckRun is isPlainRun for a command that can be a check: the file
-// itself, whatever its extension, or what runs a script (mayRunScript) on a
-// line read as a launch. Another program, such as a linter, `cat` or `rm`, only names the file, and
-// no digest is made for it.
+// itself, whatever its extension, or an interpreter given it
+// (lang.GenericProgram), or one of two more shells on a line read as a launch.
+// Another program, such as a linter, `cat` or `rm`, only names the file, and no
+// digest is made for it.
 func isPlainCheckRun(root string, key []byte, program, file, digest string) bool {
 	base := path.Base(program)
-	if base != path.Base(file) && !mayRunScript(base) {
+	if base != path.Base(file) && !(lang.GenericProgram(base) || base == "dash" || base == "ksh") {
 		return false
 	}
 	s, ok := plainRunShape(root, key, program, file, digest)
-	return ok && (s.HookLaunch() || base == path.Base(file) || base == "node" || base == "perl")
-}
-
-// mayRunScript reports a program that runs the file its first word names.
-func mayRunScript(base string) bool {
-	switch base {
-	case "sh", "bash", "zsh", "dash", "ksh", "node", "perl":
-		return true
-	}
-	return strings.HasPrefix(base, "pyt")
+	return ok && (s.HookLaunch() || base == path.Base(file) || lang.GenericProgram(base))
 }
 
 // plainRunShape is the shape of the plain run of file by program that has

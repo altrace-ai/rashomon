@@ -158,11 +158,13 @@ func openProvenScripts(runs []checkRun, script func(program, digest, cwdDigest s
 	return out
 }
 
-// clearedOrRanSince reports a later run of c's check that failed, which speaks
-// for it, or that passed c's own command with its status in view.
+// clearedOrRanSince reports a later run of c's own command that failed, which
+// speaks for it, or that passed with its status in view. A run of the script
+// with other arguments does neither: it is proven to be of no script, so a
+// failure it spoke for would be named by nothing.
 func clearedOrRanSince(later []checkRun, c checkRun) bool {
 	return slices.ContainsFunc(later, func(l checkRun) bool {
-		return sameCheck(c, l) && (l.failed() || l.unmaskedPass() && sameCommand(c, l))
+		return sameCommand(c, l) && (l.failed() || l.unmaskedPass())
 	})
 }
 

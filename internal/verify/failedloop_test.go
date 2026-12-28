@@ -192,6 +192,49 @@ func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 	}
 }
 
+// TestFailedLoop_AClearedFailureIsInNoLoop: a failure of `./x.sh lint` whose own
+// command passed since is no earlier failure of `./x.sh test`, nor counted in
+// its chain; one with no such pass is both. Steps: l a failed lint, L a passed
+// one, t a failed test, e an edit. Break: drop clearedBefore from either walk.
+func TestFailedLoop_AClearedFailureIsInNoLoop(t *testing.T) {
+	for _, c := range []struct{ name, steps, told string }{
+		{"cleared", "leLet", "--"},
+		{"two failures cleared", "leleLet", "-l-"},
+		{"not cleared", "let", "-l"},
+		{"two failures not cleared", "lelet", "-l3"},
+		{"cleared after the other command failed", "leteLet", "-ll"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			calls := make([]call, len(c.steps))
+			for i, step := range c.steps {
+				if step == 'e' {
+					calls[i] = edit(int64(i+1), "api/approved.txt")
+					continue
+				}
+				calls[i] = call{seq: int64(i + 1), tool: "Bash", prog: "x.sh", class: shape.VerbExecute, outcome: store.ExecFailed, exit: 1}
+				if step == 'L' {
+					calls[i].outcome, calls[i].exit = store.ExecOK, 0
+				}
+			}
+			r := runOf(t, calls...)
+			for i, step := range c.steps {
+				if step == 'e' {
+					continue
+				}
+				digest := "d1d1"
+				if step == 't' {
+					digest = "d2d2"
+				}
+				r.Declarations[i].Launch = true
+				r.Declarations[i].Shape.Digest, r.Executions[i].ExecutedDigest = digest, digest
+			}
+			if told, last := chainTold(t, r); told != c.told {
+				t.Errorf("%s was told %s, last %q; want %s", c.steps, told, last, c.told)
+			}
+		})
+	}
+}
+
 // TestFailedLoop_ANarrowerPassIsNamed: `go test ./sub` passing between two
 // failures of `go test ./...` is no pass of it, and the note says which call
 // passed, unless a pipe hid its status.

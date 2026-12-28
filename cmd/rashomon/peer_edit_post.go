@@ -36,12 +36,11 @@ const (
 	peerEditDeadline = 10 * time.Millisecond
 )
 
-// The registry's two ends and the clock the deadline is read from, which a
-// test replaces. store.LivePeers holds the deadline to the real clock.
+// The registry's read and the clock the deadline is read from, which a test
+// replaces. store.LivePeers holds the deadline to the real clock.
 var (
-	touchLiveSessionHook = store.TouchLiveSession
-	livePeersHook        = store.LivePeers
-	peerDeadlineNow      = time.Now
+	livePeersHook   = store.LivePeers
+	peerDeadlineNow = time.Now
 )
 
 // peerEditJoin records what the call changed for the repository's other
@@ -70,7 +69,7 @@ func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hoo
 	}
 	nowMS := env.Now.UnixMilli()
 	// A write that is not recorded is one a peer is not told of, and no more.
-	_ = touchLiveSessionHook(st.Root(), store.LiveSessionEntry{Session: call.Session, CommonDir: commonDir, Worktree: worktree,
+	_ = store.TouchLiveSession(st.Root(), store.LiveSessionEntry{Session: call.Session, CommonDir: commonDir, Worktree: worktree,
 		UpdatedUnixMS: nowMS, LastMutUnixMS: nowMS, Paths: paths}, env.Now)
 	if call.Failed || call.Interrupted || !peerEditHeard(p, env, payload, call, string(muts[0].FactID)) || peerLate(deadline) {
 		return nil
@@ -182,12 +181,13 @@ func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Paylo
 	var best peerWrite
 	var rest string
 	bestSame := false
+	resolvedWT := baseline.Resolve(worktree)
 	for _, w := range writes {
 		at := w.by.LastMutUnixMS
 		if w.by.Session == "" || w.by.Session == call.Session || at <= 0 || now.Sub(time.UnixMilli(at)) > store.LiveSessionTTL {
 			continue
 		}
-		same := peerSameCheckout(w.by.Worktree, worktree)
+		same := peerSameCheckout(w.by.Worktree, worktree, resolvedWT)
 		if best.file != "" && (bestSame && !same || bestSame == same && at <= best.by.LastMutUnixMS) {
 			continue
 		}
@@ -199,6 +199,9 @@ func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Paylo
 	if best.file == "" {
 		return nil
 	}
+	if peerLate(deadline) {
+		return nil
+	}
 	m, ok := peerEditMessage(best.file, bestSame, best.by.LastMutUnixMS, now)
 	if !ok {
 		return nil
@@ -208,9 +211,10 @@ func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Paylo
 		MaxLevel: steer.LevelNudge, StopForm: steer.StopFormNone, Message: m, Evidence: []int64{call.Seq}, AfterSeq: call.Seq}}
 }
 
-// peerSameCheckout reports two worktree roots as one folder.
-func peerSameCheckout(a, b string) bool {
-	return a != "" && (a == b || baseline.Resolve(a) == baseline.Resolve(b))
+// peerSameCheckout reports a peer's worktree root as this session's, worktree,
+// whose resolved name the caller makes once.
+func peerSameCheckout(peerWT, worktree, resolvedWT string) bool {
+	return peerWT != "" && (peerWT == worktree || baseline.Resolve(peerWT) == resolvedWT)
 }
 
 // peerEditGiven is the keys, less their prefix, of the notes lines show as

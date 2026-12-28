@@ -106,6 +106,33 @@ func TestFailFix_OpenScripts(t *testing.T) {
 	}
 }
 
+// TestFailFix_AFailureWithOtherArgumentsLeavesTheFirstOpen: `./scripts/check.sh`
+// failed at call 5 and `./scripts/check.sh -v`, which no script proves, at call
+// 9: the first is still open. Break: let a run of the same check speak for it.
+func TestFailFix_AFailureWithOtherArgumentsLeavesTheFirstOpen(t *testing.T) {
+	const script, plain = "scripts/check.sh", "d1d1"
+	failed := func(seq int64) call {
+		return call{seq: seq, tool: "Bash", prog: "check.sh", class: shape.VerbExecute, outcome: store.ExecFailed, exit: 1}
+	}
+	r := runOf(t, edit(1, "a.go"), edit(2, "a.go"), failed(3), edit(4, "a.go"), failed(5))
+	for i, digest := range map[int]string{2: plain, 4: "d2d2"} {
+		r.Declarations[i].Launch = true
+		r.Declarations[i].Shape.Digest, r.Executions[i].ExecutedDigest = digest, digest
+	}
+	if first, second := declSeq(r, 2), declSeq(r, 4); first != 5 || second != 9 {
+		t.Fatalf("the runs are at calls %d and %d, want 5 and 9", first, second)
+	}
+	got := OpenChecks(r, nil, lastSeqOf(r), func(program, digest, _ string) string {
+		if program == "check.sh" && digest == plain {
+			return script
+		}
+		return ""
+	})
+	if len(got) != 1 || got[0].Script != script || got[0].Seq != 5 {
+		t.Errorf("open: %+v, want %s at call 5 alone", got, script)
+	}
+}
+
 // TestFailFix_AScriptIsProvenWhereItRan: the folder a failed command ran in is
 // asked about with it, so the same words run in another folder are no run of
 // the project's script.

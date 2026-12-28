@@ -319,6 +319,23 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 	}
 }
 
+// TestFailFix_AFailureWithOtherArgumentsIsNotVerified: a script that failed,
+// and then failed again with an argument, which no digest proves to be a run of
+// it, is still open at the first failure, and the turn is not verified.
+func TestFailFix_AFailureWithOtherArgumentsIsNotVerified(t *testing.T) {
+	const script = "scripts/check.sh"
+	s := newTrailSession(t, store.RecordScopeV5)
+	s.edit(prApproved)
+	s.bash("./"+script, 1)
+	calls := s.run().Declarations
+	first := calls[len(calls)-1].Seq
+	s.bash("./"+script+" -v", 1)
+	s.bash(trailTests, 0)
+	line := s.stop()
+	says(t, "the line", line, fmt.Sprintf("still failing: '%s' (call %d, exit 1).", script, first))
+	nothingOf(t, "the line", line, "verified")
+}
+
 // TestFailFix_AnOpenCheckOutlivesItsTurn: a script that failed in an earlier
 // turn is open at the end of a later one, until it passes.
 func TestFailFix_AnOpenCheckOutlivesItsTurn(t *testing.T) {

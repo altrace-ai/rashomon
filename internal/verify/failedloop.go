@@ -150,7 +150,8 @@ func bashRunsPicked(run *store.Run, picked map[string]*store.Execution, at int64
 // and files were edited between the two. The second failure of a chain is the
 // loop's note; the third, fifth and ninth are told by their count, and those
 // between are told by nothing. A pass whose status the line hid ends no chain,
-// nor does one of another command line of the check, which the note names.
+// nor does one of another command line of the check, which the note names; but
+// a failure whose own command passed since is in none (clearedBefore).
 // script is the check's file in the project, which the hook reads from the
 // call's own input, "" where it names none; the steer line never holds it.
 func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Finding {
@@ -169,8 +170,15 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 		return nil
 	}
 	first := last - 1
-	for first >= 0 && !(sameCheck(runs[first], runs[last]) &&
-		(runs[first].failed() || runs[first].unmaskedPass() && sameCommand(runs[first], runs[last]))) {
+	for first >= 0 {
+		if sameCheck(runs[first], runs[last]) {
+			if runs[first].unmaskedPass() && sameCommand(runs[first], runs[last]) {
+				break
+			}
+			if runs[first].failed() && !clearedBefore(runs, first, last) {
+				break
+			}
+		}
 		first--
 	}
 	if first < 0 || !runs[first].failed() {
@@ -196,10 +204,20 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 	return loopFinding(runs[first], runs[last], paths, edits, pt, script, pass)
 }
 
+// clearedBefore reports that the command of runs[i] passed, its status in view,
+// after i and before hi: the failure at i was cleared, whatever the same script
+// does with other arguments since.
+func clearedBefore(runs []checkRun, i, hi int) bool {
+	return slices.ContainsFunc(runs[i+1:hi], func(r checkRun) bool {
+		return r.unmaskedPass() && sameCommand(r, runs[i])
+	})
+}
+
 // failureChain is the failed runs of one check that end at runs[last], oldest
 // first, with no pass of runs[last]'s command between them: one for each state
 // of the files, so a re-run with no edit before it is the failure it repeats.
-// A call skip reports is no edit. picked is pickExecutions(run).
+// A failure cleared before runs[last] is not among them (clearedBefore). A
+// call skip reports is no edit. picked is pickExecutions(run).
 func failureChain(run *store.Run, picked map[string]*store.Execution, runs []checkRun, last int, skip func(d *store.Declaration) bool) []checkRun {
 	chain := []checkRun{runs[last]}
 	at := last
@@ -210,7 +228,7 @@ func failureChain(run *store.Run, picked map[string]*store.Execution, runs []che
 		if runs[i].unmaskedPass() && sameCommand(runs[i], runs[last]) {
 			break
 		}
-		if !runs[i].failed() {
+		if !runs[i].failed() || clearedBefore(runs, i, last) {
 			continue
 		}
 		if _, e := editsBetweenPicked(run, picked, runs[i].d.Seq, runs[at].d.Seq, skip); e == 0 {

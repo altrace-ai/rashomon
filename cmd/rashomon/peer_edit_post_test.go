@@ -406,14 +406,15 @@ func TestPeerEdit_EachFileHasItsOwnTime(t *testing.T) {
 // TestPeerEdit_PastItsDeadlineItSaysNothing: a deadline that passes before the
 // call is recorded stops there, one that passes after it stops before the
 // other sessions are asked for, and one that passes while the session's own
-// notes are read says nothing of the answer.
+// notes are read, or while the write to tell is chosen, says nothing of the
+// answer.
 func TestPeerEdit_PastItsDeadlineItSaysNothing(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		inTime   int // the reads of the clock before the deadline passes
 		recorded bool
 		asked    int
-	}{{"before the record", 1, false, 0}, {"after the record", 2, true, 0}, {"at the steer log", 4, true, 1}} {
+	}{{"before the record", 1, false, 0}, {"after the record", 2, true, 0}, {"at the steer log", 4, true, 1}, {"at the note", 5, true, 1}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPeerRig(t, store.RecordScopeV5)
 			r.peer("peer", peerFile, time.Minute)
