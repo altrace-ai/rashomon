@@ -24,7 +24,7 @@ var lazyGetters = map[string][]string{
 	"internal/steer":         {"budgetKeys", "mirrorVerifiedOn", "outputKeys"},
 	"internal/steer/pattern": {"kinds", "priority"},
 	"internal/steer/render":  {"templates"},
-	"internal/store":         {"runKindNames"},
+	"internal/store":         {"runKindNames", "liveTopKeys", "liveEntryKeys"},
 	"internal/ui/graphview":  {"heredoc"},
 	"internal/ui/pagetext":   {"homes"},
 	"internal/verify":        {"markerTable", "obligationScopes", "integrityKinds", "claimKinds", "reasonState"},

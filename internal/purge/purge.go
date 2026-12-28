@@ -58,6 +58,7 @@ var topFiles = []string{store.FileGaps, store.FileForgottenHosts, store.FileReco
 	spec.TrustKeyFile,
 	knowledge.TrustFile,
 	store.FileRecordScope, store.FileSteerDisclosure, store.FileSessionContent,
+	store.FileLiveSessions,
 	store.FileLab,
 	seed.KeptFile,
 	recap.StateFileName, recap.StateTempName, store.FileBodies, store.FileConfig, store.FileConfigLock}
@@ -97,6 +98,7 @@ var tempPrefixes = []string{"." + InstallMeta + ".tmp-", "." + InstallKey + ".tm
 	"." + spec.TrustFile + ".tmp-",
 	"." + spec.TrustKeyFile + ".tmp-",
 	"." + knowledge.TrustFile + ".tmp-",
+	store.TempLiveSessionsPrefix,
 	"." + seed.KeptFile + ".tmp-",
 	"." + store.FileHarnessCounts + ".rashomon-", recap.StateTempPrefix, "." + store.FileBodies + ".tmp-", "." + store.FileConfig + ".tmp-", "." + store.FileLab + ".tmp-"}
 

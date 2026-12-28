@@ -96,16 +96,17 @@ func quoted(s string) string {
 
 // FuzzBoundaryReadersAgree: over a transcript built of records, ReadAt and
 // LastBoundary name one compact_boundary, the last whose uuid is one, however
-// its keys are spelled; every directive is words of the typed line it names;
+// its keys are spelled, and LastBoundaryWithin gives the same uuid whatever
+// step it reads back by; every directive is words of the typed line it names;
 // and what stands is what the rules leave when each is read anew. script gives
-// each record its type and its uuid's length, a byte each, and prompts, cut at
-// each blank line, are the person's words in turn.
+// each record its type and its uuid's length, a byte each, prompts, cut at
+// each blank line, are the person's words in turn, and chunk is the step.
 func FuzzBoundaryReadersAgree(f *testing.F) {
-	f.Add([]byte{1, 4, 0, 4, 3, 5, 1, 4}, "always run vet before merges\n\nrule: never push to main. scratch that\n\ni told you to run vet before merges")
-	f.Add([]byte{0, 4, 0, 1, 0, 2, 0, 3, 1, 4}, "never mind")
-	f.Add([]byte{4, 4, 1, 4, 5, 0, 2, 0, 1, 3, 1, 3}, "rule: a1\nrule: a2\nRULE:  a1\nrule: a3\n\nfrom now on use a1 instead")
-	f.Add([]byte{1, 4, 1, 4, 1, 4}, "always squash merges\n\nnever squash merges; tell them \u201cx. y\u201d\n\nforget that <b>x</b> `y")
-	f.Fuzz(func(t *testing.T, script []byte, prompts string) {
+	f.Add([]byte{1, 4, 0, 4, 3, 5, 1, 4}, "always run vet before merges\n\nrule: never push to main. scratch that\n\ni told you to run vet before merges", uint16(17))
+	f.Add([]byte{0, 4, 0, 1, 0, 2, 0, 3, 1, 4}, "never mind", uint16(64))
+	f.Add([]byte{4, 4, 1, 4, 5, 0, 2, 0, 1, 3, 1, 3}, "rule: a1\nrule: a2\nRULE:  a1\nrule: a3\n\nfrom now on use a1 instead", uint16(1))
+	f.Add([]byte{1, 4, 1, 4, 1, 4}, "always squash merges\n\nnever squash merges; tell them \u201cx. y\u201d\n\nforget that <b>x</b> `y", uint16(128))
+	f.Fuzz(func(t *testing.T, script []byte, prompts string, chunk uint16) {
 		if len(script) > 256 || len(prompts) > 4<<10 {
 			return
 		}
@@ -150,6 +151,16 @@ func FuzzBoundaryReadersAgree(f *testing.F) {
 		last, found, err := LastBoundary(path, ctx1Cap)
 		if err != nil || last != want || found != (want != Boundary{}) {
 			t.Fatalf("LastBoundary = %+v, %v, %v; want %+v\n%s", last, found, err, want, file.String())
+		}
+		// Steps of a few bytes, and over the largest files no more than some
+		// thousands of them, so that the budget is never what ends the read.
+		step := max(int64(chunk)%512+1, int64(file.Len())>>12)
+		back := Boundary{UUID: want.UUID}
+		if b, ok, err := lastBoundaryWithin(path, ctx1Cap, step, time.Second, time.Now); b != back || ok != found || err != nil {
+			t.Fatalf("lastBoundaryWithin by steps of %d = %+v, %v, %v; want %+v, %v\n%s", step, b, ok, err, back, found, file.String())
+		}
+		if b, ok, err := LastBoundaryWithin(path, ctx1Cap, time.Second); b != back || ok != found || err != nil {
+			t.Fatalf("LastBoundaryWithin = %+v, %v, %v; want %+v, %v\n%s", b, ok, err, back, found, file.String())
 		}
 		r, err := ReadAt(path, ctx1Cap)
 		if err != nil || r.Boundary != want || r.Found != found {

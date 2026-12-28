@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
@@ -170,4 +171,106 @@ func LastBoundaryTail(path string) (Boundary, bool, error) {
 		buf = buf[:end+1]
 	}
 	return Boundary{}, false, nil
+}
+
+// backChunk is how far back each step of LastBoundaryWithin reads, and so the
+// most it reads between two looks at the clock, beside its margins.
+const backChunk = 1 << 20
+
+// LastBoundaryWithin is the last compact_boundary record whose word is within
+// the final capBytes of the transcript, read back from the end a step at a
+// time and given up once budget is spent: the hook path's read for a
+// compaction further back than LastBoundaryTail looks. false says none was
+// seen, whether there is none, it is older than the cap or the time ran out,
+// so a caller takes it as no news and never as news of none. Its Line is 0, as
+// LastBoundaryTail's is.
+func LastBoundaryWithin(path string, capBytes int64, budget time.Duration) (Boundary, bool, error) {
+	return lastBoundaryWithin(path, capBytes, backChunk, budget, time.Now)
+}
+
+// lastBoundaryWithin is LastBoundaryWithin by steps of chunk bytes and the
+// clock now. A step looks for the word in its own bytes alone and reads
+// maxBoundaryLine more on either side, which holds the whole of any line short
+// enough to be a boundary, so a record that straddles two steps is found by
+// the one its word begins in.
+func lastBoundaryWithin(path string, capBytes, chunk int64, budget time.Duration, now func() time.Time) (Boundary, bool, error) {
+	if capBytes <= 0 || budget <= 0 {
+		return Boundary{}, false, nil
+	}
+	if chunk <= 0 {
+		chunk = backChunk
+	}
+	if now == nil {
+		now = time.Now
+	}
+	deadline := now().Add(budget)
+	f, err := regfile.Open(path)
+	if err != nil {
+		return Boundary{}, false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Boundary{}, false, err
+	}
+	size := fi.Size()
+	floor := max(size-capBytes, 0)
+	buf := make([]byte, min(size, chunk+2*maxBoundaryLine))
+	for end := size; end > floor; end -= chunk {
+		if now().After(deadline) {
+			return Boundary{}, false, nil
+		}
+		start := max(end-chunk, floor)
+		lo := max(start-maxBoundaryLine, 0)
+		hi := min(end+maxBoundaryLine, size)
+		n, err := f.ReadAt(buf[:hi-lo], lo)
+		if err != nil && err != io.EOF {
+			return Boundary{}, false, err
+		}
+		if id, ok := boundaryIn(buf[:n], int(start-lo), int(end-lo), lo == 0, hi == size); ok {
+			return Boundary{UUID: id}, true, nil
+		}
+	}
+	return Boundary{}, false, nil
+}
+
+// boundaryIn is the uuid of the last boundary record in w whose word begins at
+// from or later and before to. first and last say w begins and ends where the
+// file does: elsewhere a line that w's edge cuts is not whole, and is passed
+// over, as one of maxBoundaryLine bytes or more is.
+func boundaryIn(w []byte, from, to int, first, last bool) (string, bool) {
+	word := []byte("compact_boundary")
+	region := w[:min(to+len(word)-1, len(w))]
+	var hits []int
+	for at := from; at < len(region); {
+		i := bytes.Index(region[at:], word)
+		if i < 0 {
+			break
+		}
+		hits = append(hits, at+i)
+		at += i + len(word)
+	}
+	read := len(w) // where the lines already looked at begin
+	for k := len(hits) - 1; k >= 0; k-- {
+		h := hits[k]
+		if h >= read {
+			continue
+		}
+		ls := bytes.LastIndexByte(w[:h], '\n') + 1
+		read = ls
+		le := bytes.IndexByte(w[h:], '\n')
+		if ls == 0 && !first || le < 0 && !last {
+			continue
+		}
+		if le < 0 {
+			le = len(w) - h
+		}
+		if h+le-ls >= maxBoundaryLine {
+			continue
+		}
+		if id, ok := boundaryUUID(w[ls : h+le]); ok {
+			return id, true
+		}
+	}
+	return "", false
 }

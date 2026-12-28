@@ -529,7 +529,10 @@ func TestTRU23_WriteCallSitesArePinned(t *testing.T) {
 		// Moved 2026-12-27 (Rashomon 2.0, C5) to 43: fold_io.go's OpenFile
 		// lock on records.ndjson and subagentseen.go's TakeSubagentSeen
 		// OpenFile (runs/<session>/subagent-<16hex>).
-		{"store", 43},
+		// Moved 2026-12-27 (Rashomon 2.0, W2-5) to 44: live_sessions.go's
+		// stageLiveSessions CreateTemp (.live_sessions.json.rashomon-* renamed
+		// over live_sessions.json).
+		{"store", 44},
 		// Pinned 2026-08: internal/recap/state.go's writeState, one
 		// os.WriteFile.
 		{"recap", 1},
