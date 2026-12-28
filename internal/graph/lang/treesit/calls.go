@@ -369,6 +369,9 @@ func (w *writer) calls(s scanned, x *symIndex) {
 			src = w.r.symbol(w.sp, s.at, d)
 		}
 		to, ok := w.sp.callee(x, x.modules[s.at.stem], at, &c)
+		if !ok && w.peers != nil {
+			to, ok = w.sp.callee(w.peers.x, x.modules[s.at.stem], at, &c)
+		}
 		if !ok || to.id == src || seen[[2]graph.ID{src, to.id}] {
 			continue
 		}

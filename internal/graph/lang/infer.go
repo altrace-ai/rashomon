@@ -52,11 +52,11 @@ type Left struct{ Path, Why string }
 // them, whose presence at a root marks a project there: the closed list
 // package brief looks for at the root, less Makefile, which names no
 // language, with Package.swift and pubspec.yaml, which the test gate reads
-// (package gateinfer). A root holding none of them, nor a manifest of a
+// (package gateinfer), and build.sbt, which the structural reader does. A root holding none of them, nor a manifest of a
 // rule's own, is bare: a rule that takes one (TestNames.Bare, pylite's
 // inference) makes the root a project of its language by its files alone.
 var BuildManifests = []string{"go.mod", "package.json", "pyproject.toml", "setup.py", "Cargo.toml", "pom.xml",
-	"build.gradle", "build.gradle.kts", "CMakeLists.txt", "Gemfile", MixManifest, "composer.json",
+	"build.gradle", "build.gradle.kts", "build.sbt", "CMakeLists.txt", "Gemfile", MixManifest, "composer.json",
 	"Package.swift", "pubspec.yaml"}
 
 // MixManifest is the build manifest of a Mix project, the file Elixir's build

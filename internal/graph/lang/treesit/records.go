@@ -86,8 +86,10 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 	if sp.calls != nil {
 		x = r.index(sp, kept)
 	}
+	w.jvmPeers(kept, x, rt)
 	for _, s := range kept {
 		w.file(s)
+		w.jvmImports(s)
 		w.contracts(s, bases)
 		if x != nil {
 			w.calls(s, x)
@@ -187,6 +189,8 @@ type writer struct {
 	rev  graph.Rev
 	conf float64
 	recs []graph.Record
+
+	peers *peersJVM // the files of other languages these name, nil for none
 }
 
 // prov is the provenance of every record.

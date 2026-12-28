@@ -17,6 +17,7 @@ type spec struct {
 	quotes         string   // the bytes that open a string
 	multi, triple  bool     // a string spans lines; three quotes open one that does
 	field, fielded string   // what opens a field, in a string opened by one of fielded
+	dollar         bool     // a name after a dollar is a field too, in a string that has them
 	sigils         string   // the bytes that may lead a name
 	marks          bool     // a name may end in a mark: ?, ! or a key's colon
 	directives     bool     // a line opening with # is the preprocessor's
@@ -29,6 +30,7 @@ type spec struct {
 
 	read    func(*reader) error
 	targets func(Import, place) [][]string
+	also    func(*reader) // reads the contracts only this language writes
 
 	// calls reads a file's calls, and callee is the declaration one of them
 	// is of; both nil for a language whose calls are not read.
@@ -90,6 +92,16 @@ var specs = [...]spec{
 		suffixes: []string{".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".hxx", ".h"}, counted: true,
 		line: []string{"//"}, block: true, quotes: `"'`, directives: true,
 		prefixed: prefixedCpp, read: readCpp, targets: targetsCpp, calls: callsCpp, callee: calleeCpp},
+	{lang: "scala", name: "Scala", manifests: []string{"build.sbt", "pom.xml", "build.gradle", "build.gradle.kts"},
+		suffixes: []string{".scala"}, counted: true,
+		line: []string{"//"}, block: true, nested: true, quotes: `"'`, triple: true, field: "${", dollar: true, // fields by a prefix alone
+		open: openJVM, prefixed: prefixedScala, read: readScala, targets: targetsScala, also: contractsJVM,
+		calls: callsScala, callee: calleeScala},
+	{lang: "kotlin", name: "Kotlin", manifests: []string{"pom.xml", "build.gradle", "build.gradle.kts"},
+		suffixes: []string{".kt", ".kts"}, counted: true,
+		line: []string{"//"}, block: true, nested: true, quotes: `"'`, triple: true, field: "${", fielded: `"`, dollar: true,
+		open: openJVM, read: readKotlin, targets: targetsKotlin, also: contractsJVM,
+		calls: callsKotlin, callee: calleeKotlin},
 }
 
 // specOf is the language l's spec, nil for one this package does not read.

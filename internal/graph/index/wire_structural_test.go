@@ -19,6 +19,8 @@ var structuralFiles = []struct{ lang, file, text, name string }{
 	{"php", "u/a.php", "<?php\nfunction total($n) {\n  return $n;\n}\n", "total"},
 	{"ruby", "u/a.rb", "def total(n)\n  n\nend\n", "total"},
 	{"cpp", "u/a.cc", "int total(int n) {\n  return n;\n}\n", "total"},
+	{"scala", "u/A.scala", "object A {\n  def total(n: Int): Int = n\n}\n", "total"},
+	{"kotlin", "u/a.kt", "fun total(n: Int): Int {\n  return n\n}\n", "total"},
 }
 
 // TestBuild_EachStructuralLanguageIsIndexed: a unit declared in each
