@@ -426,5 +426,29 @@ func alreadyGiven(lines [][]byte, key string) bool {
 	return given
 }
 
+// fileHolds reports whether f holds word, reading through one stack buffer
+// with overlap so no heap buffer is allocated.
+func fileHolds(path, word string) bool {
+	f, err := regfile.Open(path)
+	if err != nil || word == "" {
+		return err == nil
+	}
+	defer func() { _ = f.Close() }()
+	want, keep := []byte(word), 0
+	var buf [4096]byte
+	for {
+		n, err := f.Read(buf[keep:])
+		chunk := buf[:keep+n]
+		if n > 0 && bytes.Contains(chunk, want) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		keep = min(len(want)-1, len(chunk))
+		copy(buf[:keep], chunk[len(chunk)-keep:])
+	}
+}
+
 // SHIM-DELETE-AT-LANE6: called by cmd/rashomon/preflight_toolchain.go:47 until Lane 2 rebase
 func clauseSafeNames(s string) string { return s }

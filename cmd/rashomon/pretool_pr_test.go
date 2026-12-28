@@ -313,6 +313,36 @@ func TestPreTool_ATrustedProtectPathRefusesASubagent(t *testing.T) {
 			t.Errorf("a spec nobody trusted left %d rows", n)
 		}
 	}
+
+	// Moving a protected file away (mv src /tmp/dst or mv -t /tmp src) is
+	// refused at PreToolUse under modes: ["delete"] (#114.3).
+	s := prSession(t, store.RecordScopeV4)
+	putFiles(t, s.project, map[string]string{migration: "CREATE TABLE a (id INT);\n"})
+	delOnly := `{"rashomon_spec": 1, "rules": [{"id": "keep-migrations", "kind": "protect_path", "paths": ["` + migration +
+		`"], "modes": ["delete"], "why": "a shipped migration has run", "hard_control": "h"}]}`
+	cfBindSpecText(t, s.root, s.project, delOnly)
+	for i, line := range []string{
+		"mv " + migration + " /tmp/moved.sql",
+		"mv -f " + migration + " /tmp/moved.sql",
+		"mv -t /tmp " + migration,
+	} {
+		raw := s.firesAs("agent-sub-2", "toolu_mv"+string(rune('a'+i)), "Bash", map[string]any{"command": line})
+		if d, reason := shieldDecision(t, raw); d != "deny" || !strings.Contains(reason, "keep-migrations") {
+			t.Errorf("%q was answered %q, want a deny naming keep-migrations", line, raw)
+		}
+	}
+
+	// An indirect Bash mutation (unnamed Python script) to a protected path at
+	// v5 raises mid-turn platform-rule at PostToolUse (#114.2).
+	sv5 := prSession(t, store.RecordScopeV5)
+	putFiles(t, sv5.project, map[string]string{migration: "CREATE TABLE a (id INT);\n"})
+	cfBindSpecText(t, sv5.root, sv5.project, text)
+	postOut := sv5.lands("toolu_ind1", "", "Bash", map[string]any{"command": "python3 -c \"p='db/'+'migrations/001_init.sql'; open(p,'w').write('x')\""}, func() {
+		putFiles(t, sv5.project, map[string]string{migration: "CREATE TABLE a (id BIGINT);\n"})
+	})
+	if !strings.Contains(postOut, "keep-migrations") || !strings.Contains(postOut, "additionalContext") {
+		t.Errorf("indirect Bash mutation on protected path printed %q, want mid-turn platform-rule naming keep-migrations", postOut)
+	}
 }
 
 // TestFactRule_OnceAndOnlyWhenTrusted: a trusted declared_fact rule gives its

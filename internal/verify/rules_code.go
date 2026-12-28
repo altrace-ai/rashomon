@@ -41,6 +41,7 @@ const maxCodeScanBytes = 256 << 10
 type LandedFile struct {
 	AbsPath     string
 	Rel         string
+	Op          string
 	Deleted     bool
 	Content     []byte
 	ContentRead bool
@@ -59,7 +60,9 @@ func LandedFiles(cwd string, names []string) []LandedFile {
 		}
 		if !strings.ContainsAny(name, "*?[{~$") {
 			_, err := os.Lstat(f.AbsPath)
-			f.Deleted = errors.Is(err, fs.ErrNotExist)
+			if f.Deleted = errors.Is(err, fs.ErrNotExist); f.Deleted {
+				f.Op = store.MutDelete
+			}
 		}
 		out = append(out, f)
 	}
@@ -74,7 +77,7 @@ func LandedMutations(cwd, root string, names []string, muts []events.LandedMutat
 	}
 	out := make([]LandedFile, len(muts))
 	for i, m := range muts {
-		out[i] = LandedFile{AbsPath: filepath.Join(m.ProjectRoot, filepath.FromSlash(m.RelPath)), Rel: m.RelPath, Deleted: m.Op == store.MutDelete}
+		out[i] = LandedFile{AbsPath: filepath.Join(m.ProjectRoot, filepath.FromSlash(m.RelPath)), Rel: m.RelPath, Op: m.Op, Deleted: m.Op == store.MutDelete}
 	}
 	if muts[0].ProjectRoot != "" {
 		root = muts[0].ProjectRoot
@@ -126,6 +129,21 @@ func landedIn(call *RuleCall, rel string, inside bool) []landedFile {
 		}
 	}
 	return out
+}
+
+// protectLanded reports the first project-relative path a Bash call's C1 landed
+// mutations wrote under r, "" for none (Contract C4 s1.1 StagePostTool indirect
+// Bash mutation).
+func protectLanded(r *spec.Rule, call RuleCall) string {
+	if call.ToolName != "Bash" || len(r.Paths) == 0 || len(call.Landed) == 0 {
+		return ""
+	}
+	for _, lf := range landedIn(&call, "", false) {
+		if protects(r, lf.Rel) && (len(r.Modes) == 0 || lf.Op != "" && slices.Contains(r.Modes, lf.Op)) {
+			return lf.Rel
+		}
+	}
+	return ""
 }
 
 // codeCovers reports a forbid_code rule the post reads a write to rel for:

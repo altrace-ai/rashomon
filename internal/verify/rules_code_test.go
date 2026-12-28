@@ -384,3 +384,30 @@ func TestEM2_AFileOfAnotherLanguageIsNotUnread(t *testing.T) {
 		}
 	}
 }
+
+// TestRulesAtCall_IndirectBashProtectPathRaisesMidTurn (#114.2): a Bash script
+// whose C1 LandedMutations touch a protect_path file raises model-visible
+// platform-rule at PostToolUse when trusted, and user-only integrity/frozen-path
+// when untrusted, respecting the rule's modes.
+func TestRulesAtCall_IndirectBashProtectPathRaisesMidTurn(t *testing.T) {
+	rule := spec.Rule{ID: "frozen-init", Kind: string(spec.ProtectPath), Paths: []string{"db/migrations/**"}, Modes: []string{"modify", "delete"}, Why: "frozen", HardControl: "h"}
+	pt := Point{Seq: 4, SessionID: "s1"}
+	call := RuleCall{
+		Seq: 4, ToolName: "Bash", Command: "python3 -c \"open('db/migrations/001.sql','w').write('x')\"",
+		Project: "/repo", CWD: "/repo",
+		Landed: []LandedFile{{AbsPath: "/repo/db/migrations/001.sql", Rel: "db/migrations/001.sql", Op: store.MutModify}},
+	}
+	got := RulesAtCall(ruleSpec(spec.Trusted, rule), call, pt, postEvent)
+	if len(got.Findings) != 1 || got.Findings[0].Pattern != pattern.PlatformRule || got.Findings[0].MaxLevel != steer.LevelNudge || !strings.Contains(got.Findings[0].Message.Text(), "frozen-init") {
+		t.Fatalf("trusted indirect Bash protect_path findings = %+v, want 1 model-visible platform-rule", got.Findings)
+	}
+	untrusted := RulesAtCall(ruleSpec(spec.Untrusted, rule), call, pt, postEvent)
+	if len(untrusted.Findings) != 1 || untrusted.Findings[0].Pattern != pattern.Integrity || untrusted.Findings[0].MaxLevel != steer.LevelFlag {
+		t.Fatalf("untrusted indirect Bash protect_path findings = %+v, want 1 user-only integrity flag", untrusted.Findings)
+	}
+	createCall := call
+	createCall.Landed = []LandedFile{{AbsPath: "/repo/db/migrations/002.sql", Rel: "db/migrations/002.sql", Op: store.MutCreate}}
+	if createGot := RulesAtCall(ruleSpec(spec.Trusted, rule), createCall, pt, postEvent); len(createGot.Findings) != 0 {
+		t.Fatalf("create under modify/delete rule raised %+v, want none", createGot.Findings)
+	}
+}

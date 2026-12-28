@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -209,15 +208,13 @@ func policyID(id string) string {
 }
 
 // pretoolCall is what a call says it will do, read once for every rule: a
-// shell's line and its commands, the project's files it writes by name and an
-// edit's texts.
+// shell's line and its commands, and the project's files it writes or moves by
+// name.
 type pretoolCall struct {
 	tool, line string
 	cmds       []shape.Command
 	whole      bool
 	writes     []pretoolWrite
-	edit       lang.LandedChange
-	edits      bool
 	root       string
 }
 
@@ -233,13 +230,58 @@ func readPretoolCall(at *pretoolAt) *pretoolCall {
 		for _, name := range targets {
 			c.write(at, name, true)
 		}
+		for _, src := range mvSources(c.cmds) {
+			if rel, ok := projectRel(at.root, at.CWD, src); ok && !slices.Contains(c.writes, pretoolWrite{rel, "delete"}) {
+				c.writes = append(c.writes, pretoolWrite{rel, "delete"})
+			}
+		}
 		return c
 	}
 	if name := shape.DeclaredPath(at.tool, at.input); name != nil {
 		c.write(at, *name, false)
 	}
-	c.edit, c.edits = pretoolEditChange(at.root, at.CWD, at.tool, at.input)
 	return c
+}
+
+// mvSources are the non-flag source operands of any mv command in cmds: shape's
+// WrittenPaths reports mv's destination, while moving a protected file away
+// deletes it from its path.
+func mvSources(cmds []shape.Command) []string {
+	var out []string
+	for _, cmd := range cmds {
+		if len(cmd.Words) < 3 || path.Base(cmd.Words[0]) != "mv" {
+			continue
+		}
+		var ops []string
+		endFlags, targetFlag := false, false
+		for i := 1; i < len(cmd.Words); i++ {
+			w := cmd.Words[i]
+			if !endFlags && w == "--" {
+				endFlags = true
+				continue
+			}
+			if !endFlags && strings.HasPrefix(w, "-") && w != "-" {
+				if w == "-t" || w == "--target-directory" {
+					targetFlag = true
+					i++
+				} else if strings.HasPrefix(w, "--target-directory=") {
+					targetFlag = true
+				} else if w == "-S" || w == "--suffix" {
+					i++
+				}
+				continue
+			}
+			if i >= len(cmd.Expands) || !cmd.Expands[i] {
+				ops = append(ops, w)
+			}
+		}
+		if targetFlag {
+			out = append(out, ops...)
+		} else if len(ops) >= 2 {
+			out = append(out, ops[:len(ops)-1]...)
+		}
+	}
+	return out
 }
 
 // write adds the file name to what the call writes, where it is the project's.
@@ -293,8 +335,6 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 			found = slices.ContainsFunc(c.writes, func(w pretoolWrite) bool {
 				return dr.Rule.Covers(w.rel) && (len(dr.Rule.Modes) == 0 || slices.Contains(dr.Rule.Modes, w.mode))
 			})
-		case spec.ForbidCode:
-			found = c.addsCode(&dr.Rule)
 		}
 		if found {
 			out = append(out, dr)
@@ -302,37 +342,6 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 	}
 	return out
 }
-
-// addsCode reports an edit that leaves more matches of r's pattern than it
-// found, on a file of r's paths and languages. One that keeps a match which was
-// there adds none: refusing it would refuse the edits that take the others out.
-func (c *pretoolCall) addsCode(r *spec.Rule) bool {
-	if !c.edits || r.Pattern == "" || !r.Covers(c.edit.Rel) {
-		return false
-	}
-	ext := strings.TrimPrefix(path.Ext(c.edit.Rel), ".")
-	if len(r.Languages) > 0 && !slices.ContainsFunc(r.Languages, func(l string) bool {
-		return ext != "" && strings.EqualFold(strings.TrimPrefix(l, "."), ext)
-	}) {
-		return false
-	}
-	re, err := regexp.Compile(r.Pattern)
-	if err != nil {
-		return false
-	}
-	count := func(texts []string) (n int) {
-		for _, t := range texts {
-			n += len(re.FindAllStringIndex(t, -1))
-		}
-		return n
-	}
-	after := count(c.edit.To)
-	return after > 0 && after > count(c.replaced())
-}
-
-// replaced is the texts the edit replaces: a Write's is the whole file that is
-// still there, nothing where there is none yet.
-func (c *pretoolCall) replaced() []string { return replacedBy(c.root, c.edit) }
 
 func replacedBy(root string, ch lang.LandedChange) []string {
 	if !ch.Whole {

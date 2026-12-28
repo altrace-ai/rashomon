@@ -75,19 +75,10 @@ func RulesAtCall(sp *spec.Compiled, call RuleCall, pt Point, event string) Steer
 		return SteerView{}
 	}
 	view := SteerView{Spec: specInfo(sp)}
-	agent := ""
-	if pt.AgentID != nil {
-		agent = *pt.AgentID
-	}
-	cmds, ok := call.Cmds, call.CmdsOK
-	read := call.CmdsRead
+	agent, rel, inside := callRel(call, pt.AgentID)
+	cmds, ok, read, judged, ordRead := call.Cmds, call.CmdsOK, call.CmdsRead, false, false
 	var ord orderView
 	var ordLine ruleLine
-	judged, ordRead := false, false
-	rel, inside := "", false
-	if call.FilePath != "" {
-		rel, inside = projectPath(relativise(call.FilePath, &call.Project, &call.CWD))
-	}
 	for i := range sp.Rules {
 		dr := &sp.Rules[i]
 		if dr.Source == spec.SourceImplied {
@@ -117,10 +108,13 @@ func RulesAtCall(sp *spec.Compiled, call RuleCall, pt Point, event string) Steer
 			}
 			f.Pattern, f.Class = pattern.PlatformRule, Literal
 		case spec.ProtectPath:
+			hitRel := rel
 			if !fileTool(call.ToolName) || !inside || len(dr.Rule.Paths) == 0 || !protects(&dr.Rule, rel) || modeTri(call.ToolName, dr.Rule.Modes) != triYes {
-				continue
+				if hitRel = protectLanded(&dr.Rule, call); hitRel == "" {
+					continue
+				}
 			}
-			protectRaise(&f, &fact, rel)
+			protectRaise(&f, &fact, hitRel)
 		case spec.Order:
 			if call.ToolName != "Bash" || dr.Rule.Then == nil || len(dr.Rule.Then.Argv) == 0 || dr.Rule.After == nil || len(dr.Rule.After.Argv) == 0 {
 				continue
@@ -175,6 +169,16 @@ func RulesAtCall(sp *spec.Compiled, call RuleCall, pt Point, event string) Steer
 	}
 	view.Findings = append(view.Findings, factRules(sp, call, rel, inside, pt, event)...)
 	return codeRules(view, sp, call, rel, inside, pt, event)
+}
+
+func callRel(call RuleCall, agentID *string) (agent, rel string, inside bool) {
+	if agentID != nil {
+		agent = *agentID
+	}
+	if call.FilePath != "" {
+		rel, inside = projectPath(relativise(call.FilePath, &call.Project, &call.CWD))
+	}
+	return agent, rel, inside
 }
 
 // protectRaise sets f and fact for a protect_path rule the call wrote at rel

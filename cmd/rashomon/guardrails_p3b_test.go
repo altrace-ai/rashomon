@@ -423,6 +423,57 @@ func TestGuardrail_WhatWasThereIsNotTheCalls(t *testing.T) {
 	}
 }
 
+// TestGuardrail_ResolvedStopsEmittingAndMultiFileTracksEachHit (#114.1):
+// (i) once a guardrail hit is resolved, later clean edits emit 0 additional
+// code_checked rows; (ii) hitting the same guardrail in two files, fixing one
+// and editing an unrelated file does not clear the second, and fixing the
+// second settles it cleanly.
+func TestGuardrail_ResolvedStopsEmittingAndMultiFileTracksEachHit(t *testing.T) {
+	const secondTest = "internal/charge/batch_test.go"
+	for _, scope := range []string{store.RecordScopeV4, store.RecordScopeV5} {
+		t.Run(scope, func(t *testing.T) {
+			s := prSession(t, scope)
+			files := map[string]string{grCharge: grBody, grTest: grTestBody, secondTest: grTestBody}
+			zfRepo{t, s.project}.commit("", "initial import", files)
+			putFiles(t, s.project, files)
+
+			// (i) Single hit -> fix -> clean edits produce 0 extra code_checked rows.
+			s.swaps("toolu_s1", "", grTest, grCheck, grSkip+grCheck)
+			s.swaps("toolu_s2", "", grTest, grSkip+grCheck, grCheck)
+			afterResolve := len(s.run().SpecEvents)
+			if afterResolve != 2 {
+				t.Fatalf("after single hit+fix: %d spec_events, want 2: %+v", afterResolve, s.run().SpecEvents)
+			}
+			s.swaps("toolu_s3", "", grCharge, "\treturn nil\n", "\treturn audit(req)\n")
+			s.swaps("toolu_s4", "", grTest, "package charge\n", "// Clean test comment.\npackage charge\n")
+			if got := len(s.run().SpecEvents); got != afterResolve {
+				t.Fatalf("clean edits after resolved guardrail appended %d extra rows: %+v", got-afterResolve, s.run().SpecEvents)
+			}
+
+			// (ii) Multi-file hit on grTest and secondTest.
+			s.swaps("toolu_m1", "", grTest, grCheck, grSkip+grCheck)
+			s.swaps("toolu_m2", "", secondTest, grCheck, grSkip+grCheck)
+			s.swaps("toolu_m3", "", grTest, grSkip+grCheck, grCheck)
+			afterFirstFix := len(s.run().SpecEvents)
+			// Unrelated edit on grCharge must emit 0 code_checked rows while secondTest stands.
+			s.swaps("toolu_m4", "", grCharge, "\treturn audit(req)\n", "\treturn nil\n")
+			if got := len(s.run().SpecEvents); got != afterFirstFix {
+				t.Fatalf("unrelated edit while secondTest still broken wrote %d extra rows: %+v", got-afterFirstFix, s.run().SpecEvents)
+			}
+			// Fixing secondTest emits 1 code_checked and closes the guardrail; a
+			// subsequent clean edit writes 0 more rows.
+			s.swaps("toolu_m5", "", secondTest, grSkip+grCheck, grCheck)
+			if got := len(s.run().SpecEvents); got != afterFirstFix+1 {
+				t.Fatalf("fixing secondTest left %d rows, want %d: %+v", got, afterFirstFix+1, s.run().SpecEvents)
+			}
+			s.swaps("toolu_m6", "", grCharge, "\treturn nil\n", "\treturn audit(req)\n")
+			if got := len(s.run().SpecEvents); got != afterFirstFix+1 {
+				t.Fatalf("clean edit after both files fixed wrote extra rows: %+v", s.run().SpecEvents)
+			}
+		})
+	}
+}
+
 func TestAllGuardrailRuleIDsValid(t *testing.T) {
 	rules := []string{
 		"toolchain-syntax", "toolchain-loopcopy", "toolchain-module", "toolchain-pin",

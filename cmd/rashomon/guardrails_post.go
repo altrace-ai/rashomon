@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -107,14 +106,6 @@ type rail struct {
 	commit string
 	done   func()
 	walked *treestate.Walked
-}
-
-// openRail is a kind the session's record has a hit of: when the first one no
-// check has followed was recorded, whether a hit's call named no file, and
-// whether that call ran in another project.
-type openRail struct {
-	since           int64
-	unnamed, abroad bool
 }
 
 // guardrailJoin is the guardrails' step of the post: the rows of what the call
@@ -379,128 +370,6 @@ func (r *rail) changed(since time.Time) ([]string, bool) {
 		out = append(out, r.walked.Rels[i])
 	}
 	return out, true
-}
-
-// open is the obligations the session's record has a hit of. A session with
-// none, nearly every one, pays one pass over its records and no decode.
-func (r *rail) open() map[string]openRail {
-	if r.opened != nil {
-		return r.opened
-	}
-	r.opened = map[string]openRail{}
-	dir := r.st.RunDir(r.call.Session)
-	if !fileHolds(filepath.Join(dir, store.FileRecords), guardrailSourceDigest) && !fileHolds(filepath.Join(dir, store.FileSpill), guardrailSourceDigest) {
-		return r.opened
-	}
-	run, err := r.st.ReadRunConsistent(r.call.Session, hook.SteerReadBudget)
-	if err != nil {
-		return r.opened
-	}
-	for i := range run.SpecEvents {
-		e := &run.SpecEvents[i]
-		kind, ok := strings.CutPrefix(e.RuleID, guardrailRulePrefix)
-		if !ok || e.SourceDigest != guardrailSourceDigest {
-			continue
-		}
-		o := r.opened[kind]
-		if e.Reason == store.SpecEventCodeChecked {
-			r.opened[kind] = openRail{}
-			continue
-		}
-		if o.since == 0 {
-			o.since = e.RecordedAtMS
-		}
-		if d := declarationOf(run, e.LandedSeq); d == nil || d.FilePath == nil && len(d.WrittenPaths) == 0 {
-			o.unnamed = true
-			o.abroad = o.abroad || d != nil && d.CWD != nil && baseline.Key(*d.CWD) != r.root
-		}
-		r.opened[kind] = o
-	}
-	return r.opened
-}
-
-// declarationOf is the declaration of the call whose execution landed at seq.
-func declarationOf(run *store.Run, seq int64) *store.Declaration {
-	for i := range run.Executions {
-		if x := &run.Executions[i]; x.Seq != nil && *x.Seq == seq {
-			for k := range run.Declarations {
-				if d := &run.Declarations[k]; d.ToolUseID == x.ToolUseID {
-					return d
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// fileHolds reports whether f holds word, reading through one stack buffer
-// with overlap so no heap buffer is allocated.
-func fileHolds(path, word string) bool {
-	f, err := regfile.Open(path)
-	if err != nil || word == "" {
-		return err == nil
-	}
-	defer func() { _ = f.Close() }()
-	want, keep := []byte(word), 0
-	var buf [4096]byte
-	for {
-		n, err := f.Read(buf[keep:])
-		chunk := buf[:keep+n]
-		if n > 0 && bytes.Contains(chunk, want) {
-			return true
-		}
-		if err != nil {
-			return false
-		}
-		keep = min(len(want)-1, len(chunk))
-		copy(buf[:keep], chunk[len(chunk)-keep:])
-	}
-}
-
-// checks is the kinds this call left clean: ones the session has a hit of that
-// no file it wrote violates any more. The Stop holds a hit to the file its
-// call named (verify's hitSettled), so a clean read of another file settles
-// nothing there. A hit whose call named no file is settled by any clean read,
-// so for one of those the project's other changed files are read first
-// (elsewhere), unless this very call took the violation out.
-func (r *rail) checks() []string {
-	if len(r.landed) == 0 && !r.rightRuntime {
-		return nil
-	}
-	var out []string
-	for kind, o := range r.open() {
-		switch {
-		case kind == railWrongRuntime:
-			if r.rightRuntime {
-				out = append(out, kind)
-			}
-		case len(r.landed) == 0 || r.unread || r.standing[kind]:
-		case o.unnamed && !r.fixed[kind] && r.elsewhere(kind, o):
-		default:
-			out = append(out, kind)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// elsewhere reports a hit of kind that may stand in a file this call did not
-// write.
-func (r *rail) elsewhere(kind string, o openRail) bool {
-	if o.abroad {
-		return true
-	}
-	files, _ := r.changed(time.UnixMilli(o.since).Add(-railWindow))
-	for _, rel := range files {
-		if slices.Contains(r.landed, rel) {
-			continue
-		}
-		cur, read, _ := r.current(rel)
-		if read && r.headCommit() != "" && hasKind(r.scan(rel, r.head(rel), cur), kind) {
-			return true
-		}
-	}
-	return false
 }
 
 // finish keeps the rows and is the call's note. A subagent's rows are kept as
