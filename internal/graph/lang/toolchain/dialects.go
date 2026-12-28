@@ -47,7 +47,9 @@ var (
 // to write. It is a function, so no program pays for the table at init
 // (RES-2).
 func dialects() []dialect {
-	return []dialect{
+	openAI := append(openAIModels[:], extendedOpenAIModels()...)
+	claude := append(anthropicModels[:], extendedAnthropicModels()...)
+	return append([]dialect{
 		{eco: Python, label: "Pydantic", pkg: "pydantic", forms: []form{
 			{lo: v2, hint: "validator", pattern: `^\s*@validator\(`, theirs: "1", construct: "@validator", rewrite: "@field_validator over a @classmethod"},
 			{lo: v2, hint: "root_validator", pattern: `^\s*@root_validator\b`, theirs: "1", construct: "@root_validator", rewrite: "@model_validator(mode=...)"},
@@ -88,23 +90,23 @@ func dialects() []dialect {
 			{lo: v5, hint: ".sendfile(", pattern: `\bres\.sendfile\(`, theirs: "4", construct: "res.sendfile()", rewrite: "res.sendFile()"},
 			{hi: v5, hint: "/", pattern: `\.(get|post|put|patch|delete|all|use|options)\(\s*["'][^"']*(/\*[a-zA-Z]\w*|\{/:\w+\})`, flags: inText, theirs: "5", construct: "a named wildcard or a braced part in a route", rewrite: "a bare * or :id?"},
 		}},
-		{eco: Python, label: "OpenAI SDK", pkg: "openai", sunset: openAIModels[:], forms: []form{
+		{eco: Python, label: "OpenAI SDK", pkg: "openai", sunset: openAI, forms: []form{
 			{lo: v1, hint: "openai.", pattern: `\bopenai\.(ChatCompletion|Completion|Embedding|Image|Audio|Moderation)\.a?create\(`, theirs: "0", construct: "openai.ChatCompletion.create()", rewrite: "OpenAI().chat.completions.create()"},
 			{lo: v1, hint: "openai.error", pattern: `\bopenai\.error\b`, theirs: "0", construct: "openai.error", rewrite: "the exceptions of openai itself, openai.APIError"},
 			{hi: v1, hint: "OpenAI", pattern: `from openai import\b.*\b(Async)?OpenAI\b|\bopenai\.(Async)?OpenAI\(`, theirs: "1", construct: "the OpenAI client class", rewrite: "openai.ChatCompletion.create()"},
 		}},
-		{eco: Node, label: "OpenAI SDK", pkg: "openai", sunset: openAIModels[:], forms: []form{
+		{eco: Node, label: "OpenAI SDK", pkg: "openai", sunset: openAI, forms: []form{
 			{lo: v4, hint: "OpenAIApi", pattern: `\bOpenAIApi\b`, theirs: "3", construct: "OpenAIApi and Configuration", rewrite: "new OpenAI()"},
 			{lo: v4, hint: ".create", pattern: `\.create(ChatCompletion|Completion|Embedding)\(`, theirs: "3", construct: "createChatCompletion()", rewrite: "chat.completions.create()"},
 			{hi: v4, hint: "OpenAI", pattern: `\bnew OpenAI\(`, theirs: "4", construct: "new OpenAI()", rewrite: "new OpenAIApi(new Configuration())"},
 		}},
-		{eco: Python, label: "Anthropic SDK", pkg: "anthropic", sunset: anthropicModels[:], forms: []form{
+		{eco: Python, label: "Anthropic SDK", pkg: "anthropic", sunset: claude, forms: []form{
 			{lo: v0_3, hint: "anthropic.Client(", pattern: `\banthropic\.Client\(`, theirs: "0.2", construct: "anthropic.Client()", rewrite: "anthropic.Anthropic()"},
 			{lo: v0_3, hint: ".completion(", pattern: `\.a?completion\(`, theirs: "0.2", construct: "client.completion()", rewrite: "client.messages.create()"},
 			{hi: v0_3, hint: "nthropic", pattern: `\bAnthropic\(|\.messages\.create\(`, theirs: "0.3", construct: "the Anthropic client class", rewrite: "anthropic.Client() and its completion()"},
 		}},
-		{eco: Node, label: "Anthropic SDK", pkg: "@anthropic-ai/sdk", sunset: anthropicModels[:]},
-	}
+		{eco: Node, label: "Anthropic SDK", pkg: "@anthropic-ai/sdk", sunset: claude},
+	}, extendedDialects()...)
 }
 
 const springBoot = "spring-boot"
@@ -164,6 +166,9 @@ func ScanDialect(t Tree, ch Change) (Note, bool) {
 		if n, ok := s.router(); ok {
 			return n, true
 		}
+	}
+	if n, ok := s.extended(); ok && (n.Class != Sunset || !hasSunset) {
+		return n, true
 	}
 	if hasSunset {
 		return sunsetNote, true
