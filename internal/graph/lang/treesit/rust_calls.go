@@ -261,8 +261,12 @@ func (x *symIndex) pathRust(m *module, scope string, names []string, kinds ...st
 			todo = append(todo, stepRust{m: s.m, scope: s.scope, names: append(strings.Split(b.spec, "::"), s.names[1:]...), globbed: s.globbed})
 			continue
 		}
-		if s.scope == "" && len(s.names) > 1 && s.m.hasSubmod { // a module this one declares in a file of its own
-			for _, f := range x.filesRust(s.m, append([]string{"self"}, s.names...)) {
+		if in, ok := s.inline(); ok {
+			todo = append(todo, in)
+			continue
+		}
+		if len(s.names) > 1 && s.m.hasSubmod { // a module this one declares in a file of its own
+			for _, f := range x.filesRust(s.m, selfRust(s.scope, s.names)) {
 				if len(f.names) < len(s.names) {
 					todo = append(todo, f)
 				}
@@ -287,26 +291,4 @@ func (x *symIndex) pathRust(m *module, scope string, names []string, kinds ...st
 		}
 	}
 	return sym{}, false
-}
-
-// filesRust is each file the start of a path from the module m may be, the
-// longest first, with the names left to look up in it. The path starts with
-// crate, self or super.
-func (x *symIndex) filesRust(m *module, names []string) []stepRust {
-	rest := names[1:]
-	for len(rest) > 0 && rest[0] == "super" {
-		rest = rest[1:]
-	}
-	var out []stepRust
-	for _, alts := range x.sp.targets(Import{Spec: strings.Join(names, "::")}, m.at) {
-		for k := range alts {
-			stem, ok := x.r.first(x.sp, alts[k:k+1])
-			// alts drops a name at a time, then gives the crate's own files.
-			left := rest[max(len(rest)-k, 0):]
-			if in := x.modules[stem]; ok && in != nil && len(left) > 0 {
-				out = append(out, stepRust{m: in, names: left})
-			}
-		}
-	}
-	return out
 }

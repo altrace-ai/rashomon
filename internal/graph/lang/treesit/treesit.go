@@ -37,11 +37,13 @@ import (
 // package writes, and the string Producer states. The second version reads
 // the calls of TypeScript, JavaScript and Rust (spec.calls), and marks a
 // route a test or a benchmark serves or requests (routeScope); the third
-// reads those of Java, PHP, Ruby, and C and C++ as well. An index an older
-// version wrote is without them.
+// reads those of Java, PHP, Ruby, and C and C++ as well; and the fifth
+// follows the aliases a TypeScript project configures and the files Rust's
+// path attributes name, and writes the references to types of a Java file's
+// own package. An index an older version wrote is without them.
 const (
 	provExtractor = "treesit"
-	provVersion   = "4"
+	provVersion   = "5"
 )
 
 // Decl is one declaration: its kind (func, method, class, type, const or
@@ -94,6 +96,7 @@ type File struct {
 	calls          []Call
 	binds, exports []binding
 	spans          []Decl
+	refs           []typeRef // the types it names where one stands (refsJava)
 }
 
 // ParseError is a file refused: the line it was refused at, and why.
@@ -189,9 +192,10 @@ func (r Resolver) OverlayCarried() graph.Carried {
 
 // Uses is what the text of a file says of uses: the contracts and tables
 // its literals name, and, of a language whose calls are read, the calls
-// whose callee its names lead to, none of them proven. It holds no
-// reference, and of any other language no call, so who uses a symbol there
-// is unknown under this reader alone.
+// whose callee its names lead to, none of them proven. The references
+// written are to types of a Java file's own package and no others, so none is
+// claimed, nor is a call of any other language: who uses a symbol there is
+// unknown under this reader alone.
 func (r Resolver) Uses() []lang.Uses {
 	u := lang.Uses{Extractor: provExtractor, Lang: r.Of, Carried: contractPreds()}
 	if sp := specOf(r.Of); sp != nil && sp.calls != nil {

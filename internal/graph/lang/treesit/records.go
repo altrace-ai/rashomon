@@ -79,6 +79,8 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		}
 		kept = append(kept, s)
 	}
+	aliasTS(rt, sp, kept)
+	r.moveRust(sp, kept)
 	r.oneEach(sp, kept)
 	w := writer{r: r, sp: sp, rev: rev, conf: confRead}
 	bases := consumerBases(kept)
