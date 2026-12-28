@@ -54,23 +54,30 @@ var probedFloors = map[channelKey]channelBasis{
 // SessionStart's row is the source c carries, every other event's has none;
 // the floor and exclusions here are all 2.1.x, so a 2.1.x client compares on
 // its last component, and the other clients the tests use are listed by hand.
+// A subagent's call opens only from 2.1.354 (Ruling 2A): "2.2.0", "3.0" and
+// "2.1.2800" are above it, "2.1.0280" is not, and "2.1.<n>" needs n >= 354.
 func openFor(ev Event, c Client) bool {
 	k := channelKey{event: string(ev)}
 	if ev == EventSessionStart {
 		k.source = c.StartSource
 	}
 	b, probed := probedFloors[k]
-	if !probed || !c.MirrorInBand || c.Subagent {
+	if !probed || !c.MirrorInBand {
 		return false
 	}
 	switch c.Version {
-	case "2.2.0", "3.0", "2.1.2800", "2.1.0280":
+	case "2.2.0", "3.0", "2.1.2800":
 		return true
+	case "2.1.0280":
+		return !c.Subagent
 	case "", "2.0.999", "2.1.x", "3":
 		return false
 	}
 	last, ok := strings.CutPrefix(c.Version, "2.1.")
 	n, err := strconv.Atoi(last)
+	if c.Subagent && n < 354 {
+		return false
+	}
 	floor, _ := strconv.Atoi(strings.TrimPrefix(b.floor, "2.1."))
 	return ok && err == nil && n >= floor && !slices.Contains(b.excluded, c.Version)
 }
@@ -119,8 +126,8 @@ func assertPrinted(t *testing.T, event string, o Output, b []byte) {
 // TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified: a
 // model-visible field prints only where the client's version is at or above
 // the floor a live probe set for the event, compared by component, and is
-// not excluded, with the mirror verified and on the main agent (tech spec
-// :2019, G3); everywhere else, a malformed version included, it is refused
+// not excluded, with the mirror verified and, on a subagent's call, from
+// 2.1.354 (tech spec :2019, G3; Ruling 2A); everywhere else, a malformed version included, it is refused
 // whole with ErrUnverifiedChannel, and the exempt row, a systemMessage
 // alone and a PreToolUse deny (Ruling 2B) are never gated; an ask is.
 func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T) {
@@ -136,6 +143,7 @@ func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T)
 	ask := Output{SystemMessage: "rashomon asks", Decision: &PreDecision{Ask: true, Reason: "needs a person"}}
 	both := Output{AdditionalContext: "run the gate", Decision: decision.Decision}
 	subagent := with(func(c *Client) { c.Subagent = true })
+	subagentAt := func(v string) Client { return with(func(c *Client) { c.Subagent, c.Version = true, v }) }
 	headless := with(func(c *Client) { c.MirrorInBand = false })
 	cont := Output{SystemMessage: `※ rashomon told the agent: "run the gate"`, StopContinue: "run the gate"}
 	for _, tc := range []struct {
@@ -163,6 +171,15 @@ func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T)
 		{"an empty version with the mirror verified", EventPostToolUse, version(""), nil, ctx, ErrUnverifiedChannel},
 		{"an excluded version", EventPostToolUse, verifiedClient, map[channelKey]channelBasis{{event: string(EventPostToolUse)}: {floor: "2.1.280", excluded: []string{"2.1.280"}}}, ctx, ErrUnverifiedChannel},
 		{"a subagent's call", EventPostToolUse, with(func(c *Client) { c.Subagent = true }), nil, ctx, ErrUnverifiedChannel},
+		{"a subagent's call one below its floor", EventPostToolUse, subagentAt("2.1.353"), nil, ctx, ErrUnverifiedChannel},
+		{"a subagent's call on its floor", EventPostToolUse, subagentAt("2.1.354"), nil, ctx, nil},
+		{"a subagent's call above its floor", EventPostToolUse, subagentAt("2.1.400"), nil, ctx, nil},
+		{"a subagent's failed call on its floor", EventPostToolUseFailure, subagentAt("2.1.354"), nil, ctx, nil},
+		{"a subagent's PreToolUse note on its floor", EventPreToolUse, subagentAt("2.1.354"), nil, ctx, nil},
+		{"a subagent's PreToolUse deny with a note on its floor", EventPreToolUse, subagentAt("2.1.354"), nil, both, nil},
+		{"SubagentStart stays closed on the subagent floor", EventSubagentStart, subagentAt("2.1.354"), nil, ctx, ErrUnverifiedChannel},
+		{"a subagent's call with a malformed version", EventPostToolUse, subagentAt("2.1.x"), nil, ctx, ErrUnverifiedChannel},
+		{"a subagent's call with an empty version", EventPostToolUse, subagentAt(""), nil, ctx, ErrUnverifiedChannel},
 		{"the mirror unverified on this surface", EventPostToolUse, with(func(c *Client) { c.MirrorInBand = false }), nil, ctx, ErrUnverifiedChannel},
 		{"the zero Client", EventPostToolUse, Client{}, nil, ctx, ErrUnverifiedChannel},
 		{"PostToolUseFailure below its floor", EventPostToolUseFailure, verifiedClient, nil, ctx, ErrUnverifiedChannel},
@@ -229,8 +246,8 @@ func TestST4_PostToolUseContextAllowedOnlyWhenTheChannelIsVerified(t *testing.T)
 // ContextAllowed is true, and MarshalFor prints a model-visible field, only
 // on the rows probedFloors gives a floor (SessionStart's by the source the
 // call carries), for a version at or above it,
-// with the mirror verified and no subagent, and the predicate and the
-// marshal never disagree. A deny is the exception (Ruling 2B): it prints for
+// with the mirror verified and, on a subagent's call, from 2.1.354, and the
+// predicate and the marshal never disagree. A deny is the exception (Ruling 2B): it prints for
 // every client.
 func TestTRU12_UnknownClientVersionShipsInShadow(t *testing.T) {
 	for _, ev := range AllEvents() {
@@ -261,6 +278,8 @@ func TestTRU12_UnknownClientVersionShipsInShadow(t *testing.T) {
 		{Version: "2.1.316", Source: VersionSourceEnv, MirrorInBand: true, StartSource: "startup"},
 		{Version: "2.1.316", Source: VersionSourceEnv, MirrorInBand: true, StartSource: "clear"},
 		{Version: "2.1.316", Source: VersionSourceEnv, MirrorInBand: true, Subagent: true, StartSource: "compact"},
+		{Version: "2.1.353", Source: VersionSourceEnv, MirrorInBand: true, Subagent: true},
+		{Version: "2.1.354", Source: VersionSourceEnv, MirrorInBand: true, Subagent: true},
 	}
 	ctx := Output{AdditionalContext: "ctx"}
 	deny := Output{Decision: &PreDecision{Reason: "r"}}
@@ -397,7 +416,9 @@ func TestVG1a_VersionsCompareByComponent(t *testing.T) {
 // SessionStart the floor 2.1.300, a version is verified on an event only at
 // or above that event's floor and only when it equals none of that event's
 // exclusions, by component; an event the table does not name is closed. Each
-// refusal names its reason (shutBy), the reason the notice prints.
+// refusal names its reason (shutBy), the reason the notice prints. A
+// subagent's call reads the compiled table's rows from 2.1.354 on, and is
+// shutSubagent below it or on a malformed version (Ruling 2A).
 func TestVG1b_FloorAndExclusionPerEvent(t *testing.T) {
 	table := map[channelKey]channelBasis{
 		{event: string(EventPostToolUse)}:                     {floor: "2.1.280", excluded: []string{"2.1.300"}},
@@ -437,6 +458,27 @@ func TestVG1b_FloorAndExclusionPerEvent(t *testing.T) {
 		}
 		if got, want := allowed(e, tc.c, table), tc.want == channelOpen; got != want {
 			t.Errorf("allowed(%s, %+v) = %v, want %v", e, tc.c, got, want)
+		}
+	}
+	for _, tc := range []struct {
+		event   Event
+		version string
+		want    shutReason
+	}{
+		{EventPostToolUse, "2.1.353", shutSubagent},
+		{EventPostToolUse, "2.1.354", channelOpen},
+		{EventPostToolUseFailure, "2.1.354", channelOpen},
+		{EventPreToolUse, "2.1.354", channelOpen},
+		{EventPostToolUse, "2.1.400", channelOpen},
+		{EventSubagentStart, "2.1.354", shutEventClosed},
+		{EventPostToolUse, "", shutSubagent},
+		{EventPostToolUse, "2.1.x", shutSubagent},
+		{EventPostToolUse, "9", shutSubagent},
+	} {
+		e, c := string(tc.event), at(tc.version)
+		c.Subagent = true
+		if got := shutBy(outputKeys()[e], e, c, mirrorVerifiedOn()); got != tc.want {
+			t.Errorf("shutBy(%s, %+v) = %d, want %d", e, c, got, tc.want)
 		}
 	}
 }

@@ -443,8 +443,8 @@ its steering layer, AutoSteer. The note before the agent starts reaches it on
 every supported version; a note after a call that succeeded on Claude Code
 2.1.280 and later; and a note after a failed call on Claude Code 2.1.304 and
 later. Where a note is not sent (an older version, a version that failed the
-delivery check or could not be read, a subagent's call, an SDK session, or a
-session whose surface could not be read, or an event whose notes are withheld as
+delivery check or could not be read, a subagent's call on Claude Code older than 2.1.354,
+an SDK session, or a session whose surface could not be read, or an event whose notes are withheld as
 described next), one line per session tells you a note was built and not sent,
 such as:
 

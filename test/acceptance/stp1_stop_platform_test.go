@@ -11,18 +11,29 @@ import (
 // recap.Line's sentence, "1 recorded failure", while the platform read owes
 // package a (unmet: a red line that named it alone). The Stop's end line
 // carries them all (card ENDLINE1): the sentence, then the state the red run
-// left, then the platform line, then the AutoSteer counts (the callers note
-// the edit of a/a.go was given), then the pointer, so the person is told
-// which package is unmet (eng-1's gap, se1/pw230c-step3g.log:8-9). The state
-// names go test without its "(inferred)" label: labelled, the sentence is 84
-// columns after the prefix, and the short form fits in 80. At StopFailure,
-// where the turn does not speak and the platform line never prints (tech
-// 2.2.11 condition 4), the sentence stands alone. Break: keep recap.Line's
-// sentence alone, drop the state or the counts from the end line, set the
-// platform line after the pointer, or print it at StopFailure, and this
-// fails.
+// left, then the platform line, then the AutoSteer counts (the preflight the
+// prompt was given and the callers the edit of a/a.go was told of), then the
+// pointer, so the person is told which package is unmet (eng-1's gap,
+// se1/pw230c-step3g.log:8-9). The state names go test without its
+// "(inferred)" label: labelled, the sentence is 84 columns after the prefix,
+// and the short form fits in 80. At StopFailure, where the turn does not
+// speak and the platform line never prints (tech 2.2.11 condition 4), the
+// sentence stands alone.
+//
+// The edit is told a's callers by the unit's brief, the one caller read since
+// the blast-radius note was deleted (Rule 6, CONTRACTS_V2.md 3.3 item 1). In
+// a checkout with no saved index the brief is read by the files the session's
+// prompt kept, so the turn opens with a prompt and the checkout has a HEAD.
+//
+// Break: keep recap.Line's sentence alone, drop the state or the counts from
+// the end line, set the platform line after the pointer, tell the edit
+// nothing, or print the platform line at StopFailure, and this fails.
 func TestSTP1_AFailureCountCarriesThePlatformLine(t *testing.T) {
-	files := map[string]string{".github/workflows/ci.yml": h156Files[".github/workflows/ci.yml"]}
+	files := map[string]string{
+		".git/HEAD":                "ref: refs/heads/main\n",
+		".git/config":              "[remote \"origin\"]\n\turl = https://host.example/org/m.git\n",
+		".github/workflows/ci.yml": h156Files[".github/workflows/ci.yml"],
+	}
 	for k, v := range pw1b3Files {
 		files[k] = v
 	}
@@ -31,16 +42,24 @@ func TestSTP1_AFailureCountCarriesThePlatformLine(t *testing.T) {
 	pointer := pad + "→ rashomon report --session " + testSession
 	for _, tc := range []struct{ event, want string }{
 		{"Stop", lead + "1 recorded failure.\n" +
-			pad + "1 file edited; go test exited 1 after the last edit (call 4).\n" +
+			pad + "1 file edited; go test exited 1 after the last edit (call 6).\n" +
 			pad + "platform: go test ./a/... failed after the edit\n" +
-			pad + "AutoSteer: 1 callers note given after the call.\n" + pointer},
+			pad + "AutoSteer: 2 notes given.\n" + pointer},
 		{"StopFailure", lead + "1 recorded failure.\n" + pointer},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
 			e := newSteerEnv(t)
 			dir := gi1Project(t, files)
 			h156Sync(t, dir)
-			e.dghCall(dir, "toolu_e", "Edit", pw1b2Edit(dir, "a/a.go"))
+			if res, out := e.prompt(dir, "check status", "p1"); res.exitCode != 0 || out.HookSpecificOutput.AdditionalContext == "" {
+				t.Fatalf("premise: the prompt was given no preflight: exit %d, stdout %q, stderr %q", res.exitCode, res.stdout, res.stderr)
+			}
+			told := e.dghCall(dir, "toolu_e", "Edit", pw1b2Edit(dir, "a/a.go"))
+			for _, caller := range []string{"b/b.go", "c/c.go"} {
+				if !strings.Contains(told, caller) {
+					t.Errorf("the edit of a/a.go was not told of its caller in %s: %q", caller, told)
+				}
+			}
 			e.dghFailedCall(dir, "toolu_g", "Bash", map[string]any{"command": "go test ./a"}, 1)
 			res := e.recap(stopEvent(tc.event, "I changed a/a.go.", dir), stAgent, "CI=")
 			var rec recapOutput

@@ -369,8 +369,8 @@ func (o Output) Marshal(event string) ([]byte, error) {
 // row, an ask on a decision row, or a StopContinue on Stop's row, prints
 // only where the row is exempt
 // or c's version is verified for it under mirrorVerifiedOn (at or above the
-// row's floor, not excluded) with the mirror verified and on the main agent;
-// otherwise the Output is refused whole with
+// row's floor, not excluded) with the mirror verified and, on a subagent's
+// call, from subagentContextFloor; otherwise the Output is refused whole with
 // ErrUnverifiedChannel, never printed with the field dropped. A
 // systemMessage is never gated. Neither is a deny (Ruling 2B): Claude Code
 // enforces it for the main agent, a subagent and claude -p alike, and no one

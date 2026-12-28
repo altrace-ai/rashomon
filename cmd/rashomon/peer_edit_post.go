@@ -124,7 +124,8 @@ func peerWrites(root, commonDir, session string, paths []string, peers []store.L
 
 // peerEditHeard reports whether the policy sends the note at this call: a
 // person or an opt-in reads the session, its notes are on, and the client
-// carries a note there. A subagent's call carries none.
+// carries a note there. A subagent's call carries one from Claude Code 2.1.354
+// on (Ruling 2A), and none below it.
 func peerEditHeard(p *hook.Post, env hook.SteerEnv, payload *hookio.Payload, call hook.CallFacts, factID string) bool {
 	attended := !env.CI && env.Surface != string(harness.SurfaceSDK) || env.Headless
 	var can steer.ChannelCap

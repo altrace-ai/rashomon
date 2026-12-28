@@ -21,10 +21,9 @@ type Client struct {
 	// this surface: harness.Caps(id, surface)[CapMirrorInBand] == Yes, set by
 	// the caller from the invocation's identity.
 	MirrorInBand bool
-	// Subagent is true when the call carries an agent_id. Such a call is
-	// gated on every row that is not exempt: P-TRU-1 has passed on the main
-	// agent only (:2019, "events with agent_id only once P-TRU-1 has their
-	// row").
+	// Subagent is true when the call carries an agent_id. Below
+	// subagentContextFloor such a call is gated on every row that is not
+	// exempt; from it on, the event's own row decides (Ruling 2A).
 	Subagent bool
 	// EvidenceAbsent is true when the store's channel-evidence marker for the
 	// call's event shadows it: a Stop read the transcript and did not find a
@@ -45,6 +44,15 @@ const (
 	VersionSourceEnv     = "env"
 	VersionSourceUnknown = "unknown"
 )
+
+// subagentContextFloor is the lowest Claude Code version a subagent's call is
+// verified on (Ruling 2A, :2019). P-TRU-1, 2026-12-28, on 2.1.354: a PreToolUse
+// deny's reason and a PostToolUse additionalContext each reached the subagent
+// (p-tru-1-SubagentPreToolUse-20261228T140947Z.log and
+// p-tru-1-SubagentAdditionalContext-20261228T140947Z.log under
+// /private/tmp/v200/tmp/ptru1-logs). Whether systemMessage reached the user is
+// outside both verdicts.
+const subagentContextFloor = "2.1.354"
 
 // channelBasis is one event's row of the probed-version table (tech spec
 // :2019, OutputRule.MirrorVerifiedOn, read as a floor): floor is the lowest
@@ -184,9 +192,8 @@ const (
 	// user would not see what the agent was told (claude -p and the SDKs,
 	// or a surface that could not be read).
 	shutNoMirror
-	// shutSubagent: the call carries an agent_id, and P-TRU-1 has passed on
-	// the main agent only (:2019, "events with agent_id only once P-TRU-1
-	// has their row").
+	// shutSubagent: the call carries an agent_id, and the version is below
+	// subagentContextFloor (2.1.354, Ruling 2A) or malformed.
 	shutSubagent
 	// shutEventClosed: the event's row has no floor.
 	shutEventClosed
@@ -203,9 +210,10 @@ const (
 )
 
 // shutBy is why event's model-visible field may not print for c under
-// table, or channelOpen: the row is exempt, or c is on the main agent with
-// its mirror verified and runs a version at or above the event's floor that
-// no exclusion names. A malformed version is never compared.
+// table, or channelOpen: the row is exempt, or c has its mirror verified and
+// runs a version at or above the event's floor, and subagentContextFloor on a
+// subagent's call, that no exclusion names. A malformed version is never
+// compared.
 func shutBy(keys eventKeys, event string, c Client, table map[channelKey]channelBasis) shutReason {
 	b := table[keyOf(event, c)]
 	switch {
@@ -213,7 +221,7 @@ func shutBy(keys eventKeys, event string, c Client, table map[channelKey]channel
 		return channelOpen
 	case !c.MirrorInBand:
 		return shutNoMirror
-	case c.Subagent:
+	case c.Subagent && (!digitRuns(c.Version, '.') || compareVersions(c.Version, subagentContextFloor) < 0):
 		return shutSubagent
 	case b.floor == "":
 		return shutEventClosed

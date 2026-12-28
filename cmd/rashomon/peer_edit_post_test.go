@@ -205,7 +205,8 @@ const peerFile = "api/list.txt"
 // TestPeerEdit_TheNote: a file another session changed, by a file tool or a
 // shell line, in this checkout or another worktree, itself or through a
 // subagent, is told at this session's own change of it, to the agent and the
-// person, and the log holds no session's id.
+// person, and the log holds no session's id. A subagent of this session is
+// told too, from Claude Code 2.1.354 on (Ruling 2A).
 func TestPeerEdit_TheNote(t *testing.T) {
 	const same, other = "the same checkout", "another worktree"
 	edited := func(r *peerRig) prNote { return r.edit(peerFile) }
@@ -237,6 +238,12 @@ func TestPeerEdit_TheNote(t *testing.T) {
 		{"their subagent", func(r *peerRig) {
 			r.as("peer-raw-id", r.project, 4*time.Minute, func() { r.agent = "sub-1"; r.edit(peerFile) })
 		}, edited, peerNote(peerFile, "4 minutes ago", same)},
+		{"this session's subagent on 2.1.354", func(r *peerRig) { r.peer("peer-raw-id", peerFile, 4*time.Minute) },
+			func(r *peerRig) prNote {
+				r.t.Setenv("AI_AGENT", "claude-code_2-1-354_harness")
+				r.agent = "sub-1"
+				return r.edit(peerFile)
+			}, peerNote(peerFile, "4 minutes ago", same)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPeerRig(t, store.RecordScopeV5)
@@ -253,8 +260,9 @@ func TestPeerEdit_TheNote(t *testing.T) {
 }
 
 // TestPeerEdit_Silent: nothing is told, and no line is left, where no other
-// live session changed the file, or where the call is a subagent's; and that
-// call is still recorded for the other sessions.
+// live session changed the file, or where the call is a subagent's on a Claude
+// Code below 2.1.354 (Ruling 2A); and that call is still recorded for the
+// other sessions.
 func TestPeerEdit_Silent(t *testing.T) {
 	for name, act := range map[string]func(r *peerRig){
 		"no other session": func(*peerRig) {},
@@ -264,8 +272,12 @@ func TestPeerEdit_Silent(t *testing.T) {
 			r.peer("peer", peerFile, time.Minute)
 			r.acting("peer", r.project, func() { r.probe(store.PhaseEnd) })
 		},
-		"its own subagent":  func(r *peerRig) { r.agent = "sub-1"; r.edit(peerFile); r.agent = "" },
-		"a subagent's call": func(r *peerRig) { r.peer("peer", peerFile, time.Minute); r.agent = "sub-1" },
+		"its own subagent": func(r *peerRig) { r.agent = "sub-1"; r.edit(peerFile); r.agent = "" },
+		"a subagent's call below 2.1.354": func(r *peerRig) {
+			r.t.Setenv("AI_AGENT", "claude-code_2-1-353_harness")
+			r.peer("peer", peerFile, time.Minute)
+			r.agent = "sub-1"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newPeerRig(t, store.RecordScopeV5)

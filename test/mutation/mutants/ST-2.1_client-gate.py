@@ -2,10 +2,10 @@
 # spec :2019, G3; read as a floor per event by card VERSION-GATE1). A
 # model-visible field, additionalContext or a decision, prints only on a row
 # whose floor a live probe set, for a client version at or above it by
-# component and not excluded, with the mirror verified and on the main agent;
-# the exempt row and a systemMessage are never gated; Marshal is the gate
-# under the zero Client; the version is read only from the harness form of
-# AI_AGENT. The kill row is the named test's.
+# component and not excluded, with the mirror verified and, on a subagent's
+# call, from subagentContextFloor; the exempt row and a systemMessage are never
+# gated; Marshal is the gate under the zero Client; the version is read only
+# from the harness form of AI_AGENT. The kill row is the named test's.
 C = "internal/steer/client.go"
 F = "internal/steer/finding.go"
 
@@ -73,7 +73,10 @@ m("ST-2.1 a refused row kept as written", C,
 m("ST-2.1 MirrorInBand ignored", C,
   '\tcase !c.MirrorInBand:\n\t\treturn shutNoMirror\n', '', "TestST4_")
 m("ST-2.1 Subagent ignored", C,
-  '\tcase c.Subagent:\n\t\treturn shutSubagent\n', '', "TestST4_")
+  "\tcase c.Subagent && (!digitRuns(c.Version, '.') || compareVersions(c.Version, subagentContextFloor) < 0):\n"
+  '\t\treturn shutSubagent\n', '', "TestST4_")
+m("ST-2.1 a subagent's call opened at PostToolUse's floor, below its own probe", C,
+  'const subagentContextFloor = "2.1.354"\n', 'const subagentContextFloor = "2.1.280"\n', "TestST4_")
 m("ST-2.1 Marshal calls MarshalFor with a verified Client", F,
   '\treturn o.MarshalFor(event, Client{})\n',
   '\treturn o.MarshalFor(event, Client{Version: "2.1.280", Source: VersionSourceEnv, MirrorInBand: true})\n',
