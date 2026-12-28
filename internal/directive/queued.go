@@ -113,11 +113,15 @@ func queuedLine(br *bufio.Reader, f *facts) (text string, typed, whole bool, err
 
 // The keyed digests of runfold.TurnState's queue fields: 16 hex digits, over a
 // domain of their own, so none holds a word or a path and none is another's.
+// The leading hex nibble tags the entry kind within the 16-hex-digit format:
+// '0' for a row uuid or same-turn queued words, '1' for a prompt hook's words
+// awaiting a matching queued row, and '2' for the active prompt turn id.
 const (
 	seenPath   = "queued-path"   // a transcript's path
 	seenRow    = "queued-row"    // a queued row's uuid
 	seenPrompt = "queued-prompt" // what a prompt hook was handed
 	seenQueued = "queued-said"   // what a queued row said, in the turn it was read in
+	seenTurn   = "queued-turn"   // the prompt_id of the latest TakePrompt turn
 )
 
 func seenKey(key []byte, domain, value string) string {
@@ -126,47 +130,69 @@ func seenKey(key []byte, domain, value string) string {
 	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
+func taggedKey(tag byte, key []byte, domain, value string) string {
+	return string(tag) + seenKey(key, domain, value)[1:]
+}
+
 // saidKey is the digest of the person's own words in a prompt.
-func saidKey(key []byte, domain, text string) string {
-	return seenKey(key, domain, strings.TrimSpace(strings.Join(ownText(text), "\n")))
+func saidKey(tag byte, key []byte, domain, text string) string {
+	return taggedKey(tag, key, domain, strings.TrimSpace(strings.Join(ownText(text), "\n")))
 }
 
 // TranscriptKey is runfold.TurnState.QueuedTranscript for the transcript at path.
 func TranscriptKey(key []byte, path string) string { return seenKey(key, seenPath, path) }
 
 // TakeQueued is the rows whose directives are still to be taken in, marked
-// taken in t: not one whose uuid was, and not one a prompt hook was handed the
-// words of, since Claude Code can give one prompt both ways and a revocation
-// taken twice takes back two directives. Each prompt answers for one row.
-// promptID is the turn the rows were read in.
+// taken in t: not one whose uuid was, and not one the active prompt hook was
+// handed the words of, since Claude Code can give one prompt both ways and a
+// revocation taken twice takes back two directives. Each prompt answers for one
+// row. promptID is the turn the rows were read in.
 func TakeQueued(t *runfold.TurnState, key []byte, promptID string, rows []Typed) []Typed {
 	var fresh []Typed
 	for _, r := range rows {
 		if r.UUID != "" {
-			if row := seenKey(key, seenRow, r.UUID); slices.Contains(t.QueuedSeen, row) {
+			if row := taggedKey('0', key, seenRow, r.UUID); slices.Contains(t.QueuedSeen, row) {
 				continue
 			} else {
 				see(t, row)
 			}
 		}
-		if unsee(t, saidKey(key, seenPrompt, r.Text)) {
+		if unsee(t, saidKey('1', key, seenPrompt, r.Text)) {
 			continue
 		}
-		see(t, saidKey(key, seenQueued+promptID, r.Text))
+		see(t, saidKey('0', key, seenQueued+promptID, r.Text))
 		fresh = append(fresh, r)
 	}
 	return fresh
 }
 
 // TakePrompt reports whether what a prompt hook was handed is still to be
-// taken in, and marks it taken in t. It is not where a row queued in the same
-// turn, promptID's, said it already: a prompt the turn takes in while it runs
-// has that turn's id. The same words at a later prompt are said again.
+// taken in, and marks it taken in t. When promptID advances to a new turn, any
+// unmatched prompt words from an earlier turn are dropped so they can never
+// swallow a queued row in this turn.
 func TakePrompt(t *runfold.TurnState, key []byte, promptID, text string) bool {
-	if unsee(t, saidKey(key, seenQueued+promptID, text)) {
+	turn := taggedKey('2', key, seenTurn, promptID)
+	hadTurn := false
+	for _, k := range t.QueuedSeen {
+		if len(k) > 0 && k[0] == '2' {
+			hadTurn = true
+			if k != turn {
+				t.QueuedSeen = slices.DeleteFunc(slices.Clone(t.QueuedSeen), func(s string) bool {
+					return len(s) > 0 && (s[0] == '1' || s[0] == '2')
+				})
+			}
+			break
+		}
+	}
+	if hadTurn {
+		unsee(t, turn)
+	}
+	if unsee(t, saidKey('0', key, seenQueued+promptID, text)) {
+		see(t, turn)
 		return false
 	}
-	see(t, saidKey(key, seenPrompt, text))
+	see(t, saidKey('1', key, seenPrompt, text))
+	see(t, turn)
 	return true
 }
 

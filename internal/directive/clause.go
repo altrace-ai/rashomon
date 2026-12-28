@@ -89,7 +89,8 @@ var standingAnywhere = [][]string{
 // is taken, so a phrase stands before any shorter one that opens it.
 var standingHeading = [][]string{
 	{"always"}, {"never"}, {"do", "not", "ever"}, {"dont", "ever"}, {"under", "no", "circumstances"},
-	{"do", "not"}, {"dont"}, {"must", "not"}, {"should", "not"}, {"cannot"}, {"cant"},
+	{"do", "not"}, {"dont"}, {"must", "not"}, {"should", "not"},
+	{"you", "cannot"}, {"you", "cant"}, {"cannot"}, {"cant"},
 	{"you", "are", "not", "to"}, {"you", "may", "not"}, {"avoid"},
 }
 
@@ -100,7 +101,10 @@ var standingHeading = [][]string{
 var (
 	remindful = []string{"forget", "hesitate", "worry", "bother", "mind", "know", "understand", "see", "think", "believe",
 		"remember", "recall", "suppose", "expect", "have", "need"}
-	failing = []string{"get", "find", "figure", "reproduce", "see", "tell", "understand", "make", "seem", "remember", "recall"}
+	failing = []string{"get", "find", "figure", "reproduce", "see", "tell", "understand", "make", "seem", "remember", "recall",
+		"connect", "run", "access", "use", "open", "start", "load", "reach", "build", "compile", "install", "read", "write", "parse", "resolve"}
+	qualifiers = []string{"in", "on", "at", "for", "with", "without", "under", "inside", "outside",
+		"if", "when", "whenever", "while", "during", "before", "after", "unless", "until", "where", "wherever", "as"}
 )
 
 // replacing are the words by which a directive replaces an earlier one that
@@ -285,25 +289,48 @@ func noLongerMay(ws []string, op int) (int, int) {
 }
 
 // headNegative is the polarity of the clause that a phrase which may sit
-// anywhere governs: the first part of s that holds more than the phrase.
+// anywhere governs: the first main part of s past any leading prepositional or
+// conditional qualifier.
 func headNegative(s string, phrase []string) bool {
+	var saw bool
 	for _, part := range parts(s) {
 		if at, n := find(part, [][]string{phrase}); at >= 0 {
 			part = slices.Concat(part[:at], part[at+n:])
 		}
-		if len(part) > 0 {
-			return negative(part)
+		if len(part) == 0 {
+			continue
+		}
+		saw = true
+		if wordAt(part, afterOpener(part)) == "always" {
+			return false
+		}
+		if negative(part) {
+			return true
+		}
+		if !slices.Contains(qualifiers, part[0]) {
+			return false
 		}
 	}
+	_ = saw
 	return false
 }
 
-// ruleNegative is the polarity of a rule line: that of the first part after
-// "rule:", which "always" at its head makes positive.
+// ruleNegative is the polarity of a rule line: that of the first main part
+// after "rule:" past any leading prepositional or conditional qualifier, which
+// "always" at its head makes positive.
 func ruleNegative(s string) bool {
 	for _, part := range parts(s[strings.IndexByte(s, ':')+1:]) {
-		if len(part) > 0 {
-			return wordAt(part, afterOpener(part)) != "always" && negative(part)
+		if len(part) == 0 {
+			continue
+		}
+		if wordAt(part, afterOpener(part)) == "always" {
+			return false
+		}
+		if negative(part) {
+			return true
+		}
+		if !slices.Contains(qualifiers, part[0]) {
+			return false
 		}
 	}
 	return false

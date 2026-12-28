@@ -238,17 +238,20 @@ func TestStep_AGuardrailHitOutlivesTheStop(t *testing.T) {
 }
 
 // TestStep_Snapshot: a Stop's rows replace the ones before it but for the
-// conflicts, which no verify record holds, and the rules it does not name; its
-// verdict counts the unmet rows of all; a bare checkpoint changes no row and stays without a verdict; and
+// conflicts and guardrail hits, which no verify record holds (while a spec
+// rule removed from spec.json clears when the next Stop omits it); its verdict
+// counts the unmet rows of all; a bare checkpoint changes no row and stays without a verdict; and
 // every checkpoint is in Verdicts or StopsWithoutVerdict. A Frontier copied
 // before a Step keeps its own lists. SYNTHETIC events.
 func TestStep_Snapshot(t *testing.T) {
 	conflict := ObligationRef{ID: "conflict:f1:k", Kind: "boundary_cross", State: owedUnmet}
+	guardrail := ObligationRef{ID: "rule:guardrail-skip", Kind: kindSpecRule, State: owedUnmet}
 	f := stepAll(
+		Event{Seq: 7, Type: store.TypeSpecEvent, RuleID: "guardrail-skip", RuleState: owedUnmet},
 		Event{Seq: 8, Type: store.TypeConflictCheck, ConflictFile: "f1", Obligations: []ObligationRef{conflict}},
 		Event{Seq: 9, Type: store.TypeVerify, Checkpoint: true},
 		Event{Seq: 10, Type: store.TypeVerify, Checkpoint: true, Verdict: true, DoneFlagged: true, ObligationsOmitted: 3,
-			Obligations: []ObligationRef{{ID: "gate:a", State: owedUnmet}, {ID: "rule:r", State: owedOpen}}})
+			Obligations: []ObligationRef{{ID: "gate:a", State: owedUnmet}, {ID: "rule:r", State: owedUnmet}}})
 	before := mustMarshal(t, f)
 	g := f
 	Step(&g, Event{Seq: 20, Type: store.TypeVerify, Checkpoint: true, Verdict: true, Obligations: []ObligationRef{{ID: "gate:b", State: owedMet}}})
@@ -256,10 +259,10 @@ func TestStep_Snapshot(t *testing.T) {
 	if after := mustMarshal(t, f); after != before {
 		t.Errorf("a copy changed; %s", firstDiff(after, before))
 	}
-	if want := []ObligationRef{conflict, {ID: "rule:r", State: owedOpen}, {ID: "gate:b", State: owedMet}}; !slices.Equal(g.Obligations, want) || g.ObligationsAt != 20 || g.ObligationsOmitted != 0 {
+	if want := []ObligationRef{guardrail, conflict, {ID: "gate:b", State: owedMet}}; !slices.Equal(g.Obligations, want) || g.ObligationsAt != 20 || g.ObligationsOmitted != 0 {
 		t.Errorf("Obligations %+v at %d, omitted %d; want %+v at 20, 0", g.Obligations, g.ObligationsAt, g.ObligationsOmitted, want)
 	}
-	if want := []VerdictRef{{Seq: 10, DoneFlagged: true, Unmet: 2}, {Seq: 20, Unmet: 1}}; !slices.Equal(g.Verdicts, want) || !slices.Equal(g.StopsWithoutVerdict, []int64{9, 30}) {
+	if want := []VerdictRef{{Seq: 10, DoneFlagged: true, Unmet: 4}, {Seq: 20, Unmet: 2}}; !slices.Equal(g.Verdicts, want) || !slices.Equal(g.StopsWithoutVerdict, []int64{9, 30}) {
 		t.Errorf("Verdicts %+v, without %v; want %+v, [9 30]", g.Verdicts, g.StopsWithoutVerdict, want)
 	}
 }

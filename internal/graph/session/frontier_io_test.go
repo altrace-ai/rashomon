@@ -225,6 +225,7 @@ func TestFrontierIO_LandedStandsWhileAWriteIsAsItWasLeft(t *testing.T) {
 		{"deleted and back", `{"path":"a.go","op":"delete","content_sha256":null}`, "abc", false},
 		{"no hash", `{"path":"a.go","op":"modify","content_sha256":null}`, "abc", false},
 		{"written, then deleted, and back", `{"path":"a.go","op":"modify","content_sha256":"` + sum + `"},{"path":"a.go","op":"delete"}`, "abc", false},
+		{"created and deleted in same session", `{"path":"scratch.txt","op":"create","content_sha256":"` + sum + `"},{"path":"scratch.txt","op":"delete","content_sha256":null}`, "", false},
 		{"outside the project", `{"path":"../a.go","op":"delete"}`, "", false},
 	} {
 		id, root := fmt.Sprintf("s%d", i), t.TempDir()

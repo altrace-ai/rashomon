@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1196,5 +1197,51 @@ func TestContinuity_TheOpenChecksLineIsNamesOnly(t *testing.T) {
 	}
 	if got := directive.OpenChecks(of(many...)); len(got) > directive.OpenChecksMax || !strings.HasPrefix(got, "rule-00, rule-01") || !strings.HasSuffix(got, "rule-12") {
 		t.Errorf("forty rules read %q (%d bytes)", got, len(got))
+	}
+}
+
+// TestContinuity_CrossTurnRevokeAndThreeDuplicateCompactions: a UserPromptSubmit
+// "forget that" in Turn 2 does not swallow a mid-turn queued "forget that" in
+// Turn 3; two queued rows [add, bare revoke] in one post revoke only the queued
+// add and keep Turn 1's directive open; and three duplicate SessionStart(compact)
+// calls on a state-only lagging transcript brief once.
+func TestContinuity_CrossTurnRevokeAndThreeDuplicateCompactions(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "r3-edge")
+	cmpWrite(t, tr, cmpAsst("a0", ""))
+	e.promptAt(sess, "p1", cmpFirst, tr)
+	first := e.standing(sess)
+	e.promptAt(sess, "p2", cmpSecond, tr)
+	e.promptAt(sess, "p2-rev", "forget that", tr)
+	if got := e.standing(sess); !slices.Equal(got, first) {
+		t.Fatalf("after Turn 2 revoke: %q, want %q", got, first)
+	}
+	e.promptAt(sess, "p3", "never run psql", tr)
+	if got := e.standing(sess); len(got) != 2 {
+		t.Fatalf("after Turn 3 add: %q, want 2 standing", got)
+	}
+	cmpWrite(t, tr, queuedRow("q-p3-rev", "a0", "forget that"))
+	e.declare(sess, tr, "toolu-p3-1")
+	e.post(sess, tr, "toolu-p3-1", false)
+	if got := e.standing(sess); !slices.Equal(got, first) {
+		t.Fatalf("Turn 3 queued revoke was swallowed or over-revoked: %q, want %q", got, first)
+	}
+	cmpWrite(t, tr, queuedRow("q-p3-add", "a0", "never run docker"), queuedRow("q-p3-rev2", "a0", "forget that"))
+	e.declare(sess, tr, "toolu-p3-2")
+	e.post(sess, tr, "toolu-p3-2", false)
+	if got := e.standing(sess); !slices.Equal(got, first) {
+		t.Fatalf("two queued rows [add, bare revoke] left %q, want %q", got, first)
+	}
+
+	e2, sess2, tr2 := cmp1Session(t, "r3-triple-compact")
+	if err := e2.openStore().AppendRecord(sess2, store.NewRuleHit(sess2, "PostToolUse", "guardrail-chesterton-fence", "sha256:1", 1, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if firstOut := cmpContext(t, e2.compactStart(sess2, tr2)); !strings.Contains(firstOut, "guardrail-chesterton-fence") {
+		t.Fatalf("1st state-only compact printed %q", firstOut)
+	}
+	for n := 2; n <= 3; n++ {
+		if dup := cmpContext(t, e2.compactStart(sess2, tr2)); dup != "" {
+			t.Errorf("duplicate state-only compact #%d printed %q, want nothing", n, dup)
+		}
 	}
 }

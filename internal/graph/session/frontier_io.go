@@ -115,21 +115,48 @@ func readFrontier(st *store.Store, sessionID string) (fr Frontier, steerEnd int6
 // where it does not, two starts told of one compaction. One compaction or none
 // is no.
 func ActiveSinceCompaction(st *store.Store, sessionID string) bool {
-	// The last two compactions' seqs, the session records between them and
-	// those since the last.
-	var was, last, between, since int64
+	return len(PriorInactiveEpochs(st, sessionID)) == 0 && compactionCount(st, sessionID) >= 2
+}
+
+// PriorInactiveEpochs returns all earlier compaction epoch numbers in the
+// trailing run of SessionStart(compact) records that had zero non-session
+// records between them; nil when fewer than two compactions exist or when
+// non-session activity occurred before the latest compaction.
+func PriorInactiveEpochs(st *store.Store, sessionID string) []int {
+	var epochs []int
+	var lastSeq, since int64
+	epoch := 0
 	_, err := st.EachRecordOfKind(sessionID, store.TypeSession, func(line []byte) bool {
 		ev, ok, err := RecordEvent(line)
 		switch {
 		case !ok || err != nil:
 		case ev.Compacted:
-			was, last, between, since = last, ev.Seq, since, 0
+			epoch++
+			if lastSeq > 0 && ev.Seq-lastSeq-1 > since {
+				epochs = nil
+			}
+			epochs = append(epochs, epoch)
+			lastSeq, since = ev.Seq, 0
 		default:
 			since++
 		}
 		return true
 	})
-	return err == nil && was > 0 && last-was-1 > between
+	if err != nil || len(epochs) < 2 {
+		return nil
+	}
+	return epochs[:len(epochs)-1]
+}
+
+func compactionCount(st *store.Store, sessionID string) int {
+	n := 0
+	_, _ = st.EachRecordOfKind(sessionID, store.TypeSession, func(line []byte) bool {
+		if ev, ok, err := RecordEvent(line); ok && err == nil && ev.Compacted {
+			n++
+		}
+		return true
+	})
+	return n
 }
 
 // landedHashMax is the largest file a landed write's hash is kept of
@@ -138,9 +165,10 @@ const landedHashMax = 1 << 20
 
 // LandedStands reports whether anything the session wrote is still in the
 // project at root as it left it: the last landed write of some path is a
-// deletion and nothing is there, or holds a hash and the regular file there
-// has it. A tree cleaned or taken back since holds none. A write with no hash
-// (a file over 1 MiB, or a record from before the hash was kept) says nothing.
+// deletion of a pre-existing file and nothing is there, or holds a hash and
+// the regular file there has it. A file created and deleted within the same
+// session leaves no dirty work behind, and a tree cleaned or taken back since
+// holds none.
 func LandedStands(st *store.Store, sessionID, root string) bool {
 	type write struct {
 		Path string  `json:"path"`
@@ -148,6 +176,7 @@ func LandedStands(st *store.Store, sessionID, root string) bool {
 		Sum  *string `json:"content_sha256"`
 	}
 	last := map[string]write{}
+	created := map[string]bool{}
 	if _, err := st.EachRecordOfKind(sessionID, store.TypeExecution, func(line []byte) bool {
 		var x struct {
 			Landed  []write `json:"landed"`
@@ -159,6 +188,9 @@ func LandedStands(st *store.Store, sessionID, root string) bool {
 		}
 		for _, w := range x.Landed {
 			if rel, ok := inProject(w.Path, x.Project, x.CWD); ok {
+				if _, seen := last[rel]; !seen && w.Op == store.MutCreate {
+					created[rel] = true
+				}
 				last[rel] = w
 			}
 		}
@@ -169,6 +201,9 @@ func LandedStands(st *store.Store, sessionID, root string) bool {
 	for rel, w := range last {
 		path := filepath.Join(root, filepath.FromSlash(rel))
 		if w.Op == store.MutDelete {
+			if created[rel] {
+				continue
+			}
 			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 				return true
 			}

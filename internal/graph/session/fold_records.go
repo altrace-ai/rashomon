@@ -295,7 +295,7 @@ func snapshot(f *Frontier, ev Event) {
 	var rows []ObligationRef
 	for _, o := range f.Obligations {
 		named := slices.ContainsFunc(ev.Obligations, func(q ObligationRef) bool { return q.ID == o.ID })
-		if strings.HasPrefix(o.ID, conflictPrefix) || strings.HasPrefix(o.ID, rulePrefix) && !named {
+		if strings.HasPrefix(o.ID, conflictPrefix) || strings.HasPrefix(o.ID, "rule:guardrail-") && !named {
 			rows = append(rows, o)
 		}
 	}

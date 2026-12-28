@@ -86,6 +86,49 @@ func ClassifyPrompt(prompt string, projectRoot string, installKey []byte, sessio
 	return slices.Insert(p.items, 0, p.item(said, KindIntent, polarityNone))
 }
 
+// ClassifyQueuedPrompts classifies each queued prompt row separately in order,
+// advancing standing directives between rows so a bare revoke in row 2 revokes
+// only row 1 (not an earlier turn's prompt) and an addressed clause in row 1
+// does not discard row 2.
+func ClassifyQueuedPrompts(prompts []string, projectRoot string, installKey []byte, sessionID string, standing []session.DirectiveRef) []store.DirectiveItem {
+	var all []store.DirectiveItem
+	cur := slices.Clone(standing)
+	nextSeq := int64(1)
+	for _, d := range cur {
+		nextSeq = max(nextSeq, d.StatedAt+1)
+	}
+	for _, prompt := range prompts {
+		items := ClassifyPrompt(prompt, projectRoot, installKey, sessionID, cur, false)
+		if len(items) == 0 {
+			continue
+		}
+		all = append(all, items...)
+		for _, it := range items {
+			status := session.ReqSuperseded
+			if it.Op == kindRevoke || it.Kind == kindRevoke {
+				status = session.ReqDropped
+			}
+			for i := range cur {
+				if slices.Contains(it.ReplacesFactIDs, cur[i].FactID) {
+					cur[i].Status = status
+				}
+			}
+			if it.Op == opAdd && it.FactID != "" {
+				ref := session.DirectiveRef{FactID: it.FactID, Kind: it.Kind, Polarity: it.Polarity,
+					SaidDigest: it.SaidDigest, SaidBytes: it.SaidBytes, Status: session.ReqOpen, StatedAt: nextSeq,
+					ScopePaths: it.ScopePaths, ScopePathDigests: it.ScopePathDigests, Programs: it.Programs}
+				if i := slices.IndexFunc(cur, func(q session.DirectiveRef) bool { return q.FactID == ref.FactID }); i >= 0 {
+					cur[i] = ref
+				} else {
+					cur = append(cur, ref)
+				}
+			}
+		}
+		nextSeq++
+	}
+	return all
+}
+
 // state adds the item of one clause, and reports whether it states a
 // directive or a correction.
 func (p *prompter) state(said string, sn sense) bool {
@@ -112,9 +155,13 @@ func (p *prompter) state(said string, sn sense) bool {
 // item is said as a record holds it, replacing nothing yet.
 func (p *prompter) item(said, kind, polarity string) store.DirectiveItem {
 	digest := intent.SaidDigest(p.key, said)
+	progs := programsOf(said)
+	if polarity == polarityNeg {
+		progs = forbiddenProgramsOf(said)
+	}
 	it := store.DirectiveItem{FactID: p.factID(digest, kind), Op: opAdd, Kind: kind, Polarity: polarity,
 		SaidDigest: digest, SaidBytes: len(said), ReplacesFactIDs: []string{}, ScopePaths: scopePaths(p.root, said),
-		ScopePathDigests: []string{}, Programs: programsOf(said)}
+		ScopePathDigests: []string{}, Programs: progs}
 	if kind == kindRevoke {
 		it.Op = kindRevoke
 	}
@@ -280,6 +327,32 @@ func scopePaths(root, said string) []string {
 func programsOf(said string) []string {
 	out := []string{}
 	for _, t := range tokensOf(said) {
+		if closedProgram(t.text) || packageProgram(t.text) {
+			out = append(out, t.text)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// forbiddenProgramsOf is programsOf for a negative directive, excluding
+// negated-omission or continuation clauses ("never skip npm test", "don't stop
+// until git push succeeds", "never commit without running npm test") where the
+// named program is what the person demands rather than forbids.
+func forbiddenProgramsOf(said string) []string {
+	ws := wordsOf(unquoted(said))
+	for _, w := range ws {
+		switch w {
+		case "skip", "skipping", "omit", "omitting", "bypass", "bypassing", "stop", "stopping", "finish", "finishing":
+			return []string{}
+		}
+	}
+	out := []string{}
+	for _, t := range tokensOf(said) {
+		low := strings.ToLower(t.text)
+		if !t.code && (low == "without" || low == "until" || low == "unless") {
+			break
+		}
 		if closedProgram(t.text) || packageProgram(t.text) {
 			out = append(out, t.text)
 		}

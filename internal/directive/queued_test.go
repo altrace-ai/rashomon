@@ -174,3 +174,24 @@ func TestQ2_ReadQueuedFromKeepsTheReadersRefusals(t *testing.T) {
 		}
 	}
 }
+
+// TestQ2_TakePromptScopesByPromptIDAcrossTurns: a "forget that" submitted on
+// Turn 2 must not consume a queued "forget that" on Turn 3, while the same
+// words delivered both ways within Turn 3 deduplicate to one take.
+func TestQ2_TakePromptScopesByPromptIDAcrossTurns(t *testing.T) {
+	var turn runfold.TurnState
+	key := []byte("0123456789abcdef0123456789abcdef")
+	if !TakePrompt(&turn, key, "p2", "forget that") {
+		t.Fatal("Turn 2 prompt was not taken")
+	}
+	if !TakePrompt(&turn, key, "p3", "never edit internal/x.go") {
+		t.Fatal("Turn 3 opening prompt was not taken")
+	}
+	fresh := TakeQueued(&turn, key, "p3", []Typed{{UUID: "q-p3-1", Text: "forget that", Line: 1}})
+	if len(fresh) != 1 {
+		t.Fatalf("Turn 3 queued revocation was swallowed by Turn 2's seenPrompt: %+v", fresh)
+	}
+	if TakePrompt(&turn, key, "p3", "forget that") {
+		t.Error("same-turn UserPromptSubmit after TakeQueued was not deduplicated")
+	}
+}

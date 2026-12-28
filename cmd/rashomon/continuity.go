@@ -191,8 +191,9 @@ func (c *compactStart) stateAlone(cut directive.Boundary, lead, why string) (boo
 	if c.fr.CompactionEpoch > 0 {
 		armNextPrompt(c.st, c.sessionID)
 	}
-	again := c.fr.CompactionEpoch > 1 && givenUnder(c.st, c.sessionID, fmt.Sprintf("compact:%d", c.fr.CompactionEpoch-1)) &&
-		!session.ActiveSinceCompaction(c.st, c.sessionID)
+	again := slices.ContainsFunc(session.PriorInactiveEpochs(c.st, c.sessionID), func(ep int) bool {
+		return givenUnder(c.st, c.sessionID, fmt.Sprintf("compact:%d", ep))
+	})
 	key := c.key(cut)
 	if again || c.open == "" || givenUnder(c.st, c.sessionID, key) {
 		return false, why
@@ -586,7 +587,7 @@ func foldQueuedDirectives(st *store.Store, sessionID, promptID, projectKey, tran
 		said[i] = t.Text
 	}
 	fr := session.LoadFrontier(st, sessionID)
-	items := directive.ClassifyPrompt(strings.Join(said, "\n"), projectKey, st.Key(), sessionID, fr.Directives, false)
+	items := directive.ClassifyQueuedPrompts(said, projectKey, st.Key(), sessionID, fr.Directives)
 	if !appendDirectives(st, sessionID, promptID, items, now) {
 		moveQueued(st, sessionID, transcript, to, from, func(t *fold.TurnState) { t.QueuedSeen = was.QueuedSeen })
 	}

@@ -296,6 +296,15 @@ func TestC5_ProjectRulesForbidsNoMoreThanWasSaid(t *testing.T) {
 		"never edit the page (see app/[id]/page.tsx).":      {"app/[id]/page.tsx"},
 		"never edit (internal/x.go) or [app/[id]/page.tsx]": {"app/[id]/page.tsx", "internal/x.go"},
 		"never run (git) push":                              {"!git"},
+		"rule: in prod, never run git push":                 {"!git"},
+		"from now on, if tests fail, never run git push":    {"!git"},
+		"from now on run npm test, never skip it":           nil,
+		"cannot connect to docker":                          nil,
+		"can't run docker on this machine":                  nil,
+		"never skip npm test":                               nil,
+		"never commit without running npm test":             nil,
+		"don't stop until git push succeeds":                nil,
+		"never run git push without npm test":               {"!git"},
 	} {
 		if got := rulesOf(prompt); !slices.Equal(got, want) {
 			t.Errorf("%q projects %q, want %q", prompt, got, want)
@@ -338,5 +347,22 @@ func TestC5_EveryRuleIDIsASlotRuleID(t *testing.T) {
 		if id := directiveRuleID(fact); slot.RuleID(id).Validate() != nil || strings.Count(id, "-") != 1 {
 			t.Errorf("directiveRuleID(%q) = %s, which the slot refuses", fact, id)
 		}
+	}
+}
+
+// TestC5_ClassifyQueuedPromptsAdvancesRowByRow: two queued rows in one read
+// are separate prompts: a bare revoke in row 2 revokes only row 1 and leaves
+// an earlier turn's standing directive open, and an addressed clause in row 1
+// does not discard row 2.
+func TestC5_ClassifyQueuedPromptsAdvancesRowByRow(t *testing.T) {
+	root := t.TempDir()
+	d0 := c5Ref(c5Classify(root, "never run docker")[0], 1)
+	items := ClassifyQueuedPrompts([]string{"never run psql", "forget that"}, root, c5Key, "s1", []session.DirectiveRef{d0})
+	if len(items) != 2 || items[0].Op != "add" || items[1].Op != "revoke" || !slices.Equal(items[1].ReplacesFactIDs, []string{items[0].FactID}) {
+		t.Fatalf("queued add + bare revoke = %+v; want row 2 revoking only row 1 (%s), leaving d0 (%s) open", items, items[0].FactID, d0.FactID)
+	}
+	items2 := ClassifyQueuedPrompts([]string{"tell the reviewer to wait", "never run kubectl"}, root, c5Key, "s1", []session.DirectiveRef{d0})
+	if len(items2) != 1 || items2[0].Op != "add" || !slices.Equal(items2[0].Programs, []string{"kubectl"}) {
+		t.Errorf("addressed row 1 + directive row 2 = %+v; want row 2 kept", items2)
 	}
 }
