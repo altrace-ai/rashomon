@@ -408,7 +408,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		case !ok:
 			continue
 		}
-		s.contracts, s.tables = contracts(string(b)), sqlTables(string(b))
+		s.contracts, s.tables = contracts(string(b)), append(sqlTables(string(b)), ormTables(string(b))...)
 		kept = append(kept, s)
 	}
 	// The second pass: every file read is in the table before any file's
