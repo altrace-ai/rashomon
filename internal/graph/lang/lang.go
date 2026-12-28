@@ -70,6 +70,34 @@ type InProcessBounded interface {
 	ExtractInProcessBounded(root string, files []string, rev graph.Rev, deadline time.Time) ([]graph.Record, error)
 }
 
+// InProcessStoreBounded is an InProcessBounded that writes what it reads
+// straight into a store, with no list of records made in between:
+// ExtractIntoStoreBounded is ExtractInProcessBounded with each record asserted
+// into s as apply would assert it, and producer the producer of what was
+// written as an index's header names it, "" where nothing was. s is taken to
+// hold no record of the resolver's own files yet; a node another wrote under
+// an id the resolver writes, as a unit the configuration declares, is written
+// over, the last written being the one read. Where the tool's output is there
+// and does not read, a call with a deadline reads the source in its place. The
+// files of focusDir, a slash path under root, are read first, so the ones a
+// deadline comes before are those farthest from what was asked about; "" is
+// files in the order given. A refused file is among the graph.Refusals
+// returned beside what was written.
+type InProcessStoreBounded interface {
+	InProcessBounded
+	ExtractIntoStoreBounded(s *graph.Store, root string, files []string, rev graph.Rev, deadline time.Time, focusDir string) (producer string, err error)
+}
+
+// TestFiles is a Resolver whose reading opens no file that holds a package's
+// tests alone: TestFile reports whether rel, a file it claims, is one. An
+// index built to a budget (index.BuildAutoInMemory) neither counts such a
+// file toward its cap of files nor hands it over, so the files that are never
+// read do not crowd out the ones that are. A resolver that states none has
+// every file it claims counted.
+type TestFiles interface {
+	TestFile(rel string) bool
+}
+
 // Versioned is a Resolver that states the producer of the records it
 // writes, the string index.Build names for its language among an index
 // header's producers: its extractor and version, joined by a slash. A

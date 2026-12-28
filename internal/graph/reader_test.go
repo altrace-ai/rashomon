@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -41,23 +42,43 @@ func readerFixture() (*Store, []Rev) {
 	return s, []Rev{c1, c2, ov, RevOverlay("C1", 3), RevCommit("C0")}
 }
 
-// cloneStore is every version of s in a store of its own, in the order
-// written, so a Hold on it leaves s as it was.
+// cloneStore is every version of s in a store of its own, slot for slot and
+// in the order written, so a Hold on it leaves s as it was and the two are
+// deeply equal until one is written.
 func cloneStore(s *Store) *Store {
-	dst := NewStore()
-	for id, vs := range s.nodes {
-		dst.nodes[id] = slices.Clone(vs)
+	dst := *s
+	dst.nodes, dst.edges = maps.Clone(s.nodes), maps.Clone(s.edges)
+	dst.predAt, dst.metaAt = maps.Clone(s.predAt), maps.Clone(s.metaAt)
+	dst.nodeMetas, dst.edgeMetas, dst.preds = slices.Clone(s.nodeMetas), slices.Clone(s.edgeMetas), slices.Clone(s.preds)
+	dst.attrKV, dst.overlays = slices.Clone(s.attrKV), slices.Clone(s.overlays)
+	dst.nodeSlabs = make([]*[nodeSlab]storedNode, len(s.nodeSlabs))
+	dst.linkSlabs = make([]*[nodeSlab]links, len(s.linkSlabs))
+	for i := range s.nodeSlabs {
+		nodes, ls := *s.nodeSlabs[i], *s.linkSlabs[i]
+		for j := range ls {
+			ls[j] = links{out: slices.Clone(ls[j].out), in: slices.Clone(ls[j].in)}
+		}
+		dst.nodeSlabs[i], dst.linkSlabs[i] = &nodes, &ls
 	}
-	for k, vs := range s.edges {
-		dst.edges[k] = slices.Clone(vs)
+	dst.edgeSlabs = make([]*[edgeSlab]storedEdge, len(s.edgeSlabs))
+	for i, slab := range s.edgeSlabs {
+		c := *slab
+		dst.edgeSlabs[i] = &c
 	}
-	for id, ks := range s.out {
-		dst.out[id] = slices.Clone(ks)
+	dst.nodeMore, dst.edgeMore = cloneLists(s.nodeMore), cloneLists(s.edgeMore)
+	return &dst
+}
+
+// cloneLists is m with a copy of each of its lists, nil for nil.
+func cloneLists[K comparable, V any](m map[K][]V) map[K][]V {
+	if m == nil {
+		return nil
 	}
-	for id, ks := range s.in {
-		dst.in[id] = slices.Clone(ks)
+	out := make(map[K][]V, len(m))
+	for k, vs := range m {
+		out[k] = slices.Clone(vs)
 	}
-	return dst
+	return out
 }
 
 // sameReads fails the test unless got and want answer every read alike, at
@@ -71,6 +92,22 @@ func sameReads(t *testing.T, name string, got, want Reader, base *Store, revs []
 		}
 		if g, w := got.Edges(at), want.Edges(at); !reflect.DeepEqual(g, w) {
 			t.Errorf("%s: Edges(%s) = %+v, want %+v", name, at, g, w)
+		}
+		// One node at a time is the same nodes in the same order, and the
+		// count is of what Nodes and Edges hold.
+		for which, rd := range map[string]Reader{"got": got, "want": want} {
+			each, ok := rd.(interface{ ForEachNode(Rev, func(Node)) })
+			if !ok {
+				t.Fatalf("%s: the %s reader has no ForEachNode", name, which)
+			}
+			one := []Node{}
+			each.ForEachNode(at, func(n Node) { one = append(one, n) })
+			if all := rd.Nodes(at); !reflect.DeepEqual(one, all) {
+				t.Errorf("%s: %s.ForEachNode(%s) = %+v, Nodes %+v", name, which, at, one, all)
+			}
+			if s, ok := rd.(*Store); ok && s.CountRecords(at) != len(rd.Nodes(at))+len(rd.Edges(at)) {
+				t.Errorf("%s: %s.CountRecords(%s) = %d, Nodes and Edges hold %d", name, which, at, s.CountRecords(at), len(rd.Nodes(at))+len(rd.Edges(at)))
+			}
 		}
 		for id := range base.nodes {
 			gn, gok := got.Node(id, at)
@@ -87,11 +124,12 @@ func sameReads(t *testing.T, name string, got, want Reader, base *Store, revs []
 				}
 			}
 		}
-		for _, vs := range base.edges {
-			ge, gok := got.Edge(vs[0].Src, vs[0].Pred, vs[0].Dst, at)
-			we, wok := want.Edge(vs[0].Src, vs[0].Pred, vs[0].Dst, at)
+		for _, slot := range base.edges {
+			k := base.unpackEdge(base.edgeAt(slot))
+			ge, gok := got.Edge(k.Src, k.Pred, k.Dst, at)
+			we, wok := want.Edge(k.Src, k.Pred, k.Dst, at)
 			if gok != wok || !reflect.DeepEqual(ge, we) {
-				t.Errorf("%s: Edge(%s) at %s = %+v %v, want %+v %v", name, vs[0].Key(), at, ge, gok, we, wok)
+				t.Errorf("%s: Edge(%s) at %s = %+v %v, want %+v %v", name, k.Key(), at, ge, gok, we, wok)
 			}
 		}
 	}
@@ -143,9 +181,13 @@ func TestFilteredReader_ReadsAsAHeldCloneAndWritesNothing(t *testing.T) {
 
 	sameReads(t, "no filter", FilteredReader{Store: base}, base, base, revs)
 
-	if !reflect.DeepEqual(base.nodes, before.nodes) || !reflect.DeepEqual(base.edges, before.edges) ||
-		!reflect.DeepEqual(base.out, before.out) || !reflect.DeepEqual(base.in, before.in) {
+	if !reflect.DeepEqual(base, before) {
 		t.Error("a read through the filter wrote the store")
+	}
+	// The control: the comparison sees a write of any part of the store.
+	before.AssertEdge(Edge{Src: "les:kept", Pred: AppliesTo, Dst: "file:b.go", Rev: RevOverlay("C1", 9)})
+	if reflect.DeepEqual(base, before) {
+		t.Error("the comparison does not see a second version of an edge the store holds")
 	}
 }
 

@@ -261,23 +261,26 @@ type corpus struct {
 // scan reads the corpus at rev. A lesson or decision is not in it: it
 // reaches the brief only by applying to code the request's words selected,
 // so its own words cannot vote for it (the B' confound, GRAPH-SLOT1); a
-// unit is not scored but is recorded, since Units resolves to one.
+// unit is not scored but is recorded, since Units resolves to one. A reader
+// that hands its nodes over one at a time (ForEachNode, as the store and its
+// filter do) is read so: the nodes the corpus leaves out are then never held
+// together with the ones it keeps.
 func scan(g graph.Reader, rev graph.Rev) corpus {
 	c := corpus{g: g, rev: rev, index: map[graph.ID]int{}, unitsAt: map[string][]graph.ID{}, df: map[string]int{}, nameDF: map[string]int{},
 		files: map[string]graph.ID{}, bases: map[string][]graph.ID{}, syms: map[string][]graph.ID{}, exts: map[string]bool{}}
-	for _, n := range g.Nodes(rev) {
+	add := func(n graph.Node) {
 		if n.Kind == "unit" {
 			c.addUnit(unitPath(n.ID), n.ID)
-			continue
+			return
 		}
 		if n.Kind == "mod" || IsKnowledge(n.Kind) {
-			continue
+			return
 		}
 		if graph.IsSessionKind(n.Kind) {
-			continue // a session's words are not the code's corpus (W-M2.11, non-interference)
+			return // a session's words are not the code's corpus (W-M2.11, non-interference)
 		}
 		if _, _, foreign := graph.SplitGlobal(n.ID); foreign {
-			continue // another repository's code is reached through what it joins, never by its words
+			return // another repository's code is reached through what it joins, never by its words
 		}
 		f := FieldsOf(n)
 		c.index[n.ID] = len(c.nodes)
@@ -301,6 +304,15 @@ func scan(g graph.Reader, rev graph.Rev) corpus {
 				c.df[t]++
 			}
 		}
+	}
+	if each, ok := g.(interface {
+		ForEachNode(graph.Rev, func(graph.Node))
+	}); ok {
+		each.ForEachNode(rev, add)
+		return c
+	}
+	for _, n := range g.Nodes(rev) {
+		add(n)
 	}
 	return c
 }

@@ -146,8 +146,8 @@ func TestSource_ZeroASTPointersRetainedAfterPass1(t *testing.T) {
 
 // TestSource_BoundedDeadlineEmitsRefusalsAndKeepsParsedEdges (C2 1.3.2): a
 // file the deadline came before is refused by name with the budget as the
-// reason, a test file among them as the index's own cut named it, and is no
-// error that ends the reading; what was read before it keeps every edge it
+// reason, while a test file the source never reads is never refused, and is
+// no error that ends the reading; what was read before it keeps every edge it
 // has, a call into another package among them; and with time to spare the
 // bounded reading is the unbounded one, record for record. Break: return at
 // the deadline with no Pass 2, and the files read before it give no record.
@@ -157,6 +157,12 @@ func TestSource_BoundedDeadlineEmitsRefusalsAndKeepsParsedEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, rev := goFiles(t, root), graph.RevCommit("c1")
+	var nonTest []string
+	for _, f := range files {
+		if !(Resolver{}).TestFile(f) {
+			nonTest = append(nonTest, f)
+		}
+	}
 	whole, err := Resolver{}.ExtractInProcess(root, files, rev)
 	if err != nil || len(whole) == 0 {
 		t.Fatalf("unbounded: %d records, %v", len(whole), err)
@@ -167,12 +173,12 @@ func TestSource_BoundedDeadlineEmitsRefusalsAndKeepsParsedEdges(t *testing.T) {
 
 	recs, err := Resolver{}.ExtractInProcessBounded(root, files, rev, time.Now().Add(-time.Second))
 	var rf graph.Refusals
-	if !errors.As(err, &rf) || len(rf) != len(files) || len(recs) != 0 {
-		t.Fatalf("past the deadline: %d records, %d refusals (%v); want none read and each of the %d files refused", len(recs), len(rf), err, len(files))
+	if !errors.As(err, &rf) || len(rf) != len(nonTest) || len(recs) != 0 {
+		t.Fatalf("past the deadline: %d records, %d refusals (%v); want none read and each of the %d non-test files refused", len(recs), len(rf), err, len(nonTest))
 	}
 	for i, r := range rf {
-		if r.Path != files[i] || r.Reason != budgetReached || r.Line != 0 {
-			t.Errorf("refusal %d = %+v; want %s for %q", i, r, files[i], budgetReached)
+		if r.Path != nonTest[i] || r.Reason != budgetReached || r.Line != 0 {
+			t.Errorf("refusal %d = %+v; want %s for %q", i, r, nonTest[i], budgetReached)
 		}
 	}
 

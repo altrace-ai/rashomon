@@ -27,7 +27,7 @@ import (
 // parseBatch is the files Pass 1 parses between two collections of what the
 // ones before them let go: a parsed file's bytes, syntax and positions are
 // garbage at once, and a whole repository's would stand until the heap doubled.
-const parseBatch = 128
+const parseBatch = 48
 
 // srcProv names the reader of the source as what a record of it is from:
 // neither pgraph's, whose facts are proven, nor the overlay's, which reads
@@ -63,22 +63,11 @@ const budgetReached = "auto-index time budget reached"
 // constraint applied. A sync that is there and does not read is its error. A file that does not read or parse is among
 // the graph.Refusals returned beside the rest.
 func (r Resolver) ExtractInProcess(root string, files []string, rev graph.Rev) ([]graph.Record, error) {
-	return r.ExtractInProcessBounded(root, files, rev, time.Time{})
-}
-
-// ExtractInProcessBounded is ExtractInProcess that reads no file of the
-// source past deadline, the zero one being none (lang.InProcessBounded):
-// each file the deadline came before is among the graph.Refusals, and the
-// records are those of the files read by then, with every call, import and
-// interface among them the source of those files names. All of files are
-// read as one source, so what one file names in a package of another is
-// found wherever both were read.
-func (r Resolver) ExtractInProcessBounded(root string, files []string, rev graph.Rev, deadline time.Time) ([]graph.Record, error) {
 	recs, err := r.Extract(root, files, rev)
 	if !errors.Is(err, platform.ErrNotSynced) {
 		return recs, err
 	}
-	return readSourceBounded(root, files, rev, deadline)
+	return readSourceBounded(root, files, rev, time.Time{})
 }
 
 // srcFile is one file read: its package, the imports it spells until link
@@ -162,6 +151,18 @@ func readSourceBounded(root string, files []string, rev graph.Rev, deadline time
 		return nil, err
 	}
 	defer rt.Close() //nolint:errcheck // the root holds only a directory handle
+	s, refused := lowered(rt, root, files, rev, deadline)
+	if recs := s.records(); len(refused) == 0 {
+		return recs, nil
+	} else {
+		return recs, refused
+	}
+}
+
+// lowered is Pass 1 of files, read through rt, the root at root, until
+// deadline, with every import of what was read linked: the source Pass 2
+// reads, and the files Pass 1 refused.
+func lowered(rt *os.Root, root string, files []string, rev graph.Rev, deadline time.Time) (*source, graph.Refusals) {
 	s := &source{rt: rt, rev: rev, pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: DirUnder(root)}
 	refused := s.parse(files, deadline)
 	s.nameModules()
@@ -170,30 +171,27 @@ func readSourceBounded(root string, files []string, rev graph.Rev, deadline time
 			s.link(f)
 		}
 	}
-	if recs := s.records(); len(refused) == 0 {
-		return recs, nil
-	} else {
-		return recs, refused
-	}
+	return s, refused
 }
 
 // parse is Pass 1: each of files read, parsed with positions of its own and
 // lowered (addParsed), its bytes, its syntax and its positions let go before
-// the next is read. A file that does not read or parse is refused, and so is
-// every file from the first the deadline came before, read or not: the zero
-// deadline is none. What each parseBatch files let go is collected before the
-// next is read, so the most held at once is one batch's and not the tree's.
+// the next is read. A test file, and one in a directory go skips or a vendor
+// directory, is no file of the source: it is passed over before the deadline
+// is looked at, and never refused. A file that does not read or parse is
+// refused, and so is every other file from the first the deadline came
+// before: the zero deadline is none. What each parseBatch files let go is
+// collected before the next is read, so the most held at once is one batch's
+// and not the tree's.
 func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 	var refused graph.Refusals
-	parsed := 0
-	for i, rel := range files {
-		if !deadline.IsZero() && time.Now().After(deadline) {
-			for _, skipped := range files[i:] {
-				refused = append(refused, graph.Refusal{Path: skipped, Reason: budgetReached})
-			}
-			break
-		}
+	parsed, late := 0, false
+	for _, rel := range files {
 		if strings.HasSuffix(rel, "_test.go") || skippedByGo(path.Dir(rel)) || vendored(path.Dir(rel)) {
+			continue
+		}
+		if late = late || (!deadline.IsZero() && time.Now().After(deadline)); late {
+			refused = append(refused, graph.Refusal{Path: rel, Reason: budgetReached})
 			continue
 		}
 		b, err := rootio.ReadRegular(s.rt, filepath.FromSlash(rel), maxSourceBytes)
@@ -533,22 +531,19 @@ func recvParams(e ast.Expr) []string {
 	return out
 }
 
-// srcRecords is the records of a source as they are written: each node
-// once, by the first file that has it, and each edge once. mays is how many
-// calls through an interface it has been asked to write (reach).
-type srcRecords struct {
-	rev   graph.Rev
-	nodes []graph.Record
-	edges []graph.Record
-	seen  map[string]bool
-	mays  int
-}
-
+// node writes the node id of the source, once (srcRecords, sourcestore.go).
 func (w *srcRecords) node(id graph.ID, kind string, attrs map[string]string) {
-	if !w.seen[string(id)] {
-		w.seen[string(id)] = true
-		w.nodes = append(w.nodes, graph.Record{Node: &graph.Node{ID: id, Kind: kind, Tier: graph.Algorithmic, Conf: 1.0, Rev: w.rev, Prov: srcProv, Attrs: attrs}})
+	if w.seenNode(id) {
+		return
 	}
+	n := graph.Node{ID: id, Kind: kind, Tier: graph.Algorithmic, Conf: 1.0, Rev: w.rev, Prov: srcProv, Attrs: attrs}
+	if w.st != nil {
+		w.st.AssertNode(n)
+		w.wrote = true
+		return
+	}
+	kept := n // the one a list holds is on the heap, and no other
+	w.nodes = append(w.nodes, graph.Record{Node: &kept})
 }
 
 func (w *srcRecords) edge(src graph.ID, pred graph.Pred, dst graph.ID, conf float64) {
@@ -560,38 +555,21 @@ func (w *srcRecords) may(src graph.ID, pred graph.Pred, dst graph.ID) {
 	w.put(graph.Edge{Src: src, Pred: pred, Dst: dst, Tier: graph.Inferred, Conf: mayCallConf, Rev: w.rev, Prov: srcProv})
 }
 
-func (w *srcRecords) put(e graph.Edge) {
-	if !w.seen[e.Key()] {
-		w.seen[e.Key()] = true
-		w.edges = append(w.edges, graph.Record{Edge: &e})
-	}
-}
-
 // records is Pass 2, every record of the source: the packages with their
 // files and what each declares, then the edges by key, then the contracts by
 // file.
 func (s *source) records() []graph.Record {
-	w := &srcRecords{rev: s.rev, seen: map[string]bool{}}
-	found, behind := s.matchInterfaces()
-	for _, m := range found {
-		w.may(m.typ.id(), graph.ResolvesTo, m.iface.id())
+	w := &srcRecords{rev: s.rev, seenNodes: map[graph.ID]bool{}, seenEdges: map[srcEdgeKey]bool{}}
+	pkgs := s.sorted()
+	behind := s.interfaces(w)
+	for _, p := range pkgs {
+		s.unit(w, p, behind)
 	}
-	for _, p := range s.sorted() {
-		unit := graph.UnitID(Lang, p.dir)
-		w.node(unit, "unit", map[string]string{"path": p.dir, "pkg": p.path, "lang": Lang})
-		for _, f := range p.files {
-			file := graph.FileID(f.rel)
-			w.node(file, "file", map[string]string{"digest": f.digest, "pkg": p.path, "lang": Lang})
-			w.edge(unit, graph.Contains, file, 1.0)
-			for _, dir := range f.dirs {
-				w.edge(file, graph.Imports, graph.UnitID(Lang, dir), 1.0)
-			}
-			s.symbols(w, f, behind)
-		}
-	}
-	slices.SortStableFunc(w.edges, func(a, b graph.Record) int { return strings.Compare(a.Edge.Key(), b.Edge.Key()) })
+	slices.SortStableFunc(w.edges, func(a, b graph.Record) int {
+		return cmp.Or(cmp.Compare(a.Edge.Src, b.Edge.Src), cmp.Compare(a.Edge.Pred, b.Edge.Pred), cmp.Compare(a.Edge.Dst, b.Edge.Dst))
+	})
 	out := append(w.nodes, w.edges...)
-	for _, p := range s.sorted() {
+	for _, p := range pkgs {
 		for _, f := range p.files {
 			out = append(out, f.contracts...)
 		}
@@ -599,26 +577,55 @@ func (s *source) records() []graph.Record {
 	return out
 }
 
-// symbols writes what f declares, and of each the calls it makes, those it
-// may make by behind, the methods it has and the types it embeds.
-func (s *source) symbols(w *srcRecords, f *srcFile, behind map[graph.ID][]*srcFunc) {
-	for i := range f.decls {
-		d := &f.decls[i]
-		id := graph.SymID(Lang, f.pkg.dir, d.kind, d.qual)
-		attrs := map[string]string{"name": nameOf(d.qual), "symkind": d.kind, "pkg": f.pkg.path, "line": strconv.Itoa(d.line)}
-		if d.doc != "" {
-			attrs["doc"] = d.doc
+// interfaces writes which types may stand behind which interfaces
+// (matchInterfaces), and is the methods behind each interface's method.
+func (s *source) interfaces(w *srcRecords) map[graph.ID][]*srcFunc {
+	found, behind := s.matchInterfaces()
+	for _, m := range found {
+		w.may(m.typ.id(), graph.ResolvesTo, m.iface.id())
+	}
+	return behind
+}
+
+// unit writes the package p: its unit, and each of its files with what the
+// file imports and declares. Written into a store, a file is let go of as
+// soon as it is written (done).
+func (s *source) unit(w *srcRecords, p *srcPkg, behind map[graph.ID][]*srcFunc) {
+	unit := graph.UnitID(Lang, p.dir)
+	w.node(unit, "unit", map[string]string{"path": p.dir, "pkg": p.path, "lang": Lang})
+	for _, f := range p.files {
+		file := graph.FileID(f.rel)
+		w.node(file, "file", map[string]string{"digest": f.digest, "pkg": p.path, "lang": Lang})
+		w.edge(unit, graph.Contains, file, 1.0)
+		for _, dir := range f.dirs {
+			w.edge(file, graph.Imports, graph.UnitID(Lang, dir), 1.0)
 		}
-		w.node(id, "sym", attrs)
-		w.edge(graph.FileID(f.rel), graph.Declares, id, 1.0)
-		if d.made != nil {
-			for _, to := range (texpr{e: d.made.Type, in: f, params: d.made.TypeParams}).embeds() {
-				w.edge(id, graph.References, to.id(), 1.0)
-			}
+		for i := range f.decls {
+			s.symbol(w, f, &f.decls[i], behind)
 		}
-		if d.kind != "func" && d.kind != "method" {
-			continue
+		if w.st != nil {
+			w.done(f)
 		}
+	}
+}
+
+// symbol writes d, which f declares, and of it the calls it makes, those it
+// may make by behind, the methods it has and the types it embeds. Written
+// into a store, its body and its type are let go of once they are read.
+func (s *source) symbol(w *srcRecords, f *srcFile, d *srcDecl, behind map[graph.ID][]*srcFunc) {
+	id := graph.SymID(Lang, f.pkg.dir, d.kind, d.qual)
+	attrs := map[string]string{"name": nameOf(d.qual), "symkind": d.kind, "pkg": f.pkg.path, "line": strconv.Itoa(d.line)}
+	if d.doc != "" {
+		attrs["doc"] = d.doc
+	}
+	w.node(id, "sym", attrs)
+	w.edge(graph.FileID(f.rel), graph.Declares, id, 1.0)
+	if d.made != nil {
+		for _, to := range (texpr{e: d.made.Type, in: f, params: d.made.TypeParams}).embeds() {
+			w.edge(id, graph.References, to.id(), 1.0)
+		}
+	}
+	if d.kind == "func" || d.kind == "method" {
 		if of, _, ok := strings.Cut(d.qual, "."); ok && f.pkg.types[of] != nil {
 			w.edge(graph.SymID(Lang, f.pkg.dir, "type", of), graph.Declares, id, 1.0)
 		}
@@ -630,5 +637,8 @@ func (s *source) symbols(w *srcRecords, f *srcFile, behind map[graph.ID][]*srcFu
 			w.edge(id, graph.Calls, to.id(), srcCallConf)
 			w.reach(id, behind[to.id()])
 		}
+	}
+	if w.st != nil {
+		d.fn, d.made = nil, nil
 	}
 }
