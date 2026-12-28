@@ -95,7 +95,11 @@ var recapTopKeys = []string{"healthy", "last_evaluated_at_unix_ms"}
 // and owedKeys those of its done marks and owed row, omitempty fields
 // included.
 var (
-	turnKeys     = []string{"checked", "continued", "continued_at", "done_evidence", "noted", "owed", "queued_offset", "shown", "spoken", "unverified"}
+	turnKeys = []string{
+		"checked", "continued", "continued_at", "done_evidence", "last_briefed_cut",
+		"noted", "owed", "queued_offset", "queued_seen", "queued_transcript",
+		"shown", "spoken", "unverified",
+	}
 	doneMarkKeys = []string{"delivered", "flagged", "shown"}
 	owedKeys     = []string{"from", "gate", "packages", "seq", "stale"}
 )
