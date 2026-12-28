@@ -88,6 +88,10 @@ const (
 // is the directory whose files a build reads first
 // (BuildAutoInMemoryFocused), so the ones a short budget runs out before are
 // the ones farthest from what was asked about.
+//
+// FullRepo, for OpenCLIOrMCP alone, builds to the full walk cap of a typed
+// verb (BuildFullInMemory) and not to the hook's, with no focus: a hook's
+// opening is never built past its own cap, whatever it sets here.
 type OpenRequest struct {
 	StoreRoot, CWD, SessionID string
 	Mode                      OpenMode
@@ -95,7 +99,7 @@ type OpenRequest struct {
 	OverlayGroups             []graph.OverlayGroup
 	AllowAuto                 func(storeRoot, root string) bool
 	HeadCommit                func(root string) (string, error)
-	ExactRoot                 bool
+	ExactRoot, FullRepo       bool
 	FocusDir                  string
 }
 
@@ -123,7 +127,14 @@ type RepoIndex struct {
 	Auto   bool
 }
 
-type providerKey struct{ root, commit string }
+// providerKey is what an index built is kept under. full is whether it was
+// built to the full walk cap (OpenRequest.FullRepo): one built to the hook's
+// cap is never handed to an opening that asked for the repository whole, nor
+// the larger one to a hook.
+type providerKey struct {
+	root, commit string
+	full         bool
+}
 
 type providerEntry struct {
 	store *graph.Store
@@ -151,19 +162,6 @@ func DefaultProvider() GraphProvider {
 	return defaultProvider.p
 }
 
-// budgetOf is the budget an index is built to for req.
-func budgetOf(req OpenRequest) time.Duration {
-	switch {
-	case req.Budget > 0:
-		return req.Budget
-	case req.Mode == OpenMidTurnFast:
-		return MidTurnBudget
-	case req.Mode == OpenTurnPreflight:
-		return TurnPreflightBudget
-	}
-	return AutoIndexBudget
-}
-
 // Open is the saved index at or above req.CWD, else one built in memory for
 // the repository req.CWD is in, or for req.CWD itself where the request says
 // it is the root (ExactRoot). A hook builds only for a git checkout; a typed
@@ -173,7 +171,8 @@ func budgetOf(req OpenRequest) time.Duration {
 // where it is one any opening would build: not one read with a focus, and not
 // one the budget between two tool calls cut short (a file refused), which a
 // prompt's opening would otherwise be handed in place of the index its own
-// budget reads.
+// budget reads. One built to the full walk cap (FullRepo, of a typed verb or
+// the MCP server alone) is kept apart from one built to the hook's.
 func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 	if req.CWD == "" {
 		return nil, ErrNoRepoIndex
@@ -206,10 +205,17 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 		commit = c
 	}
 	private := len(req.OverlayGroups) > 0
-	if s, h, ok := p.cached(root, commit); ok && !private {
+	full := req.FullRepo && req.Mode == OpenCLIOrMCP
+	if s, h, ok := p.cached(root, commit, full); ok && !private {
 		return &RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(commit), Store: s, Auto: true}, nil
 	}
-	res, err := BuildAutoInMemoryFocused(root, commit, budgetOf(req), req.FocusDir)
+	var res Result
+	var err error
+	if full {
+		res, err = BuildFullInMemory(root, commit, budgetOf(req))
+	} else {
+		res, err = BuildAutoInMemoryFocused(root, commit, budgetOf(req), req.FocusDir)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +223,7 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 	if private {
 		ri.replay(req)
 	} else if req.FocusDir == "" && (req.Mode != OpenMidTurnFast || res.Header.Refused == 0) {
-		p.keep(root, commit, res.Store, res.Header)
+		p.keep(root, commit, full, res.Store, res.Header)
 	}
 	return ri, nil
 }
@@ -237,19 +243,21 @@ func (ri *RepoIndex) replay(req OpenRequest) {
 	ri.Rev = graph.RevOverlay(ri.Header.Rev.Commit, last)
 }
 
-// cached is the index kept for root at commit, while it is fresh.
-func (p *provider) cached(root, commit string) (*graph.Store, graph.Header, bool) {
+// cached is the index kept for root at commit, built to the full walk cap or
+// to the hook's as full says, while it is fresh.
+func (p *provider) cached(root, commit string, full bool) (*graph.Store, graph.Header, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	e, ok := p.cache[providerKey{root, commit}]
+	e, ok := p.cache[providerKey{root, commit, full}]
 	if !ok || time.Since(e.at) >= providerCacheTTL {
 		return nil, graph.Header{}, false
 	}
 	return e.store, headerCopy(e.hdr), true
 }
 
-// keep holds s for root at commit and drops every index gone stale.
-func (p *provider) keep(root, commit string, s *graph.Store, h graph.Header) {
+// keep holds s for root at commit, under the cap it was built to, and drops
+// every index gone stale.
+func (p *provider) keep(root, commit string, full bool, s *graph.Store, h graph.Header) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.cache == nil {
@@ -261,7 +269,7 @@ func (p *provider) keep(root, commit string, s *graph.Store, h graph.Header) {
 			delete(p.cache, k)
 		}
 	}
-	p.cache[providerKey{root, commit}] = providerEntry{store: s, hdr: headerCopy(h), at: now}
+	p.cache[providerKey{root, commit, full}] = providerEntry{store: s, hdr: headerCopy(h), at: now}
 }
 
 // headerCopy is h with maps and lists of its own, so a caller that writes

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -317,6 +318,154 @@ func TestObjects_ReadWhatGitCommitted(t *testing.T) {
 	}
 }
 
+// worktreePair is files committed on main and a work tree of them on feature,
+// alike: the repository's objects, its common git directory and the two work
+// trees as they are named from main.
+func worktreePair(t *testing.T, files map[string]string) (o *Objects, common string, mine, other Worktree) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "main")
+	put(t, dir, files)
+	git(t, dir, "init", "-q")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "base")
+	git(t, dir, "worktree", "add", "-q", "-b", "feature", filepath.Join(filepath.Dir(dir), "side"))
+	common = filepath.Join(dir, ".git")
+	mine = Worktree{Dir: dir}
+	mine.Branch, mine.Commit = Head(common, common)
+	others, gone := Worktrees(common, common)
+	if len(others) != 1 || gone != 0 || others[0].Name() != "feature" {
+		t.Fatalf("premise: %+v, %d gone", others, gone)
+	}
+	o = OpenObjects(common)
+	t.Cleanup(o.Close)
+	return o, common, mine, others[0]
+}
+
+// compared is what the work tree mine meets in other.
+func compared(t *testing.T, o *Objects, mine, other Worktree) Meet {
+	t.Helper()
+	m, err := NewCollider(o, mine).Compare(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// TestCollider_TheSameChangeInBothIsNoChangeApart: a file both work trees
+// have the same bytes of now, as a commit picked into each leaves it, and a
+// file both deleted, are changed in neither: no collision, and in neither
+// list, whether the change is committed in one of them or in none. What one
+// of them changes beyond that is still its own. Break: list every file that
+// is not as the common commit has it, and a.go is in both lists.
+func TestCollider_TheSameChangeInBothIsNoChangeApart(t *testing.T) {
+	const five = "package a\n\n// one\n\n// two\n\n// three\n"
+	o, common, mine, other := worktreePair(t, map[string]string{"a.go": five, "b.go": five, "dropped.go": five})
+	for _, w := range []Worktree{mine, other} {
+		put(t, w.Dir, map[string]string{"a.go": strings.Replace(five, "// two", "// deux", 1), "added.go": "package a\n"})
+		if err := os.Remove(filepath.Join(w.Dir, "dropped.go")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	empty := func(what string, m Meet) {
+		t.Helper()
+		if len(m.Collisions)+len(m.Mine)+len(m.Theirs) != 0 {
+			t.Errorf("%s: %+v, want nothing changed apart", what, m)
+		}
+	}
+	empty("the same edit, the same new file and the same deletion in both", compared(t, o, mine, other))
+	empty("from the other", compared(t, o, other, mine))
+
+	// Committed in one and not in the other, the two still have the same.
+	git(t, other.Dir, "add", "-A")
+	git(t, other.Dir, "commit", "-q", "-m", "picked")
+	others, _ := Worktrees(common, common)
+	if other = others[0]; other.Commit == mine.Commit {
+		t.Fatal("premise: the commit did not move feature")
+	}
+	empty("committed in one alone", compared(t, o, mine, other))
+
+	// One more change here, and one there to the file both changed alike.
+	put(t, mine.Dir, map[string]string{"b.go": strings.Replace(five, "// one", "// un", 1)})
+	if m := compared(t, o, mine, other); len(m.Collisions) != 0 || !slices.Equal(m.Mine, []string{"b.go"}) || len(m.Theirs) != 0 {
+		t.Errorf("with one more file changed here: %+v", m)
+	}
+	put(t, other.Dir, map[string]string{"a.go": strings.Replace(five, "// two", "// zwei", 1), "added.go": "package a\n\n// more\n"})
+	m := compared(t, o, mine, other)
+	want := []Collision{{Path: "a.go", From: 5, To: 5}, {Path: "added.go"}}
+	if !slices.Equal(m.Collisions, want) || !slices.Equal(m.Mine, []string{"a.go", "added.go", "b.go"}) || !slices.Equal(m.Theirs, []string{"a.go", "added.go"}) {
+		t.Errorf("once they part on the file: %+v, want the collisions %+v", m, want)
+	}
+}
+
+// TestCollider_ADeletedFileIsAChange: a file of the common commit that one
+// work tree deleted is among what it changed, and a collision where the other
+// changed it, from either of the two. A file that is still there and is not
+// read, one too long or a folder in its place, is not deleted; and in a
+// sparse checkout no absence is a deletion, by its info/sparse-checkout or by
+// a config that names the setting. Break: read no absence as a change, and
+// the deleted file is in no list; read every absence as one, and the sparse
+// work tree deleted what git holds out of it.
+func TestCollider_ADeletedFileIsAChange(t *testing.T) {
+	const five = "package a\n\n// one\n\n// two\n\n// three\n"
+	files := map[string]string{"gone.go": five, "kept.go": five, "long.go": five, "folder.go": five, "held/out.go": five}
+	remove := func(w Worktree, rel string) {
+		t.Helper()
+		if err := os.Remove(filepath.Join(w.Dir, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, common, mine, other := worktreePair(t, files)
+	remove(mine, "gone.go")
+	put(t, mine.Dir, map[string]string{"long.go": strings.Repeat("// a line of a file a tool wrote\n", maxFile/16)})
+	remove(mine, "folder.go")
+	if err := os.Mkdir(filepath.Join(mine.Dir, "folder.go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if m := compared(t, o, mine, other); len(m.Collisions) != 0 || !slices.Equal(m.Mine, []string{"gone.go"}) || len(m.Theirs) != 0 {
+		t.Errorf("a file deleted here: %+v, want it alone in what this one changed", m)
+	}
+
+	put(t, other.Dir, map[string]string{"gone.go": strings.Replace(five, "// two", "// zwei", 1)})
+	m := compared(t, o, mine, other)
+	if !slices.Equal(m.Collisions, []Collision{{Path: "gone.go"}}) || !slices.Equal(m.Mine, []string{"gone.go"}) || !slices.Equal(m.Theirs, []string{"gone.go"}) {
+		t.Errorf("deleted here and changed there: %+v", m)
+	}
+	if back := compared(t, o, other, mine); !slices.Equal(back.Collisions, m.Collisions) || !slices.Equal(back.Theirs, m.Mine) {
+		t.Errorf("changed here and deleted there: %+v", back)
+	}
+
+	// The other work tree is a sparse one: what is not in its folder, git
+	// holds out of it.
+	remove(other, "held/out.go")
+	put(t, mine.Dir, map[string]string{"kept.go": strings.Replace(five, "// one", "// un", 1)})
+	if m := compared(t, o, mine, other); !slices.Contains(m.Theirs, "held/out.go") {
+		t.Fatalf("premise: before it is sparse the absence is a deletion, %+v", m)
+	}
+	put(t, filepath.Join(common, "worktrees", "side"), map[string]string{"info/sparse-checkout": "/*\n!/held/\n"})
+	if m := compared(t, o, mine, other); !slices.Equal(m.Theirs, []string{"gone.go"}) || !slices.Equal(m.Mine, []string{"gone.go", "kept.go"}) {
+		t.Errorf("against a sparse work tree: %+v, want no absence of it read as a deletion", m)
+	}
+	if back := compared(t, o, other, mine); !slices.Equal(back.Mine, []string{"gone.go"}) {
+		t.Errorf("from the sparse work tree: %+v", back)
+	}
+	// What this one deletes is deleted here though the sparse one does not
+	// hold it either: git may only be holding it out of that folder.
+	remove(mine, "held/out.go")
+	if m := compared(t, o, mine, other); !slices.Equal(m.Mine, []string{"gone.go", "held/out.go", "kept.go"}) || !slices.Equal(m.Theirs, []string{"gone.go"}) {
+		t.Errorf("a file deleted here that a sparse work tree does not hold: %+v", m)
+	}
+
+	// A config that names the setting, in the directory every work tree of
+	// the repository shares, is enough for each of them.
+	if sparse := isSparseCheckout(mine.Dir); sparse {
+		t.Fatal("premise: main is read as sparse before its config says so")
+	}
+	git(t, mine.Dir, "config", "core.sparseCheckout", "true")
+	if m := compared(t, o, mine, other); !slices.Equal(m.Mine, []string{"kept.go"}) {
+		t.Errorf("with the setting in the shared config: %+v, want the deletion here unread", m)
+	}
+}
+
 func TestCollider_FindsWhereTwoWorktreesMeet(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "main")
 	five := "package a\n\n// one\n\n// two\n\n// three\n"
@@ -376,6 +525,28 @@ func TestCollider_FindsWhereTwoWorktreesMeet(t *testing.T) {
 		if found[i] != want[i] {
 			t.Errorf("%d: %+v, want %+v", i, found[i], want[i])
 		}
+	}
+	// Compare is the same collisions, with what each of the two changed since
+	// the commit they share: here on disk alone, there committed.
+	meet, err := NewCollider(o, mine).Compare(others[0])
+	if err != nil || !slices.Equal(meet.Collisions, found) {
+		t.Errorf("Compare found %+v, %v; want With's %+v", meet.Collisions, err, found)
+	}
+	if ours := []string{"alone.go", "far.go", "same.go", "web/user.ts"}; !slices.Equal(meet.Mine, ours) {
+		t.Errorf("this one changed %v, want %v", meet.Mine, ours)
+	}
+	if theirs := []string{"api/user.go", "far.go", "same.go"}; !slices.Equal(meet.Theirs, theirs) {
+		t.Errorf("the other changed %v, want %v", meet.Theirs, theirs)
+	}
+	// From the other one the two lists change places, and a work tree that
+	// changed nothing meets nothing, whatever the other did.
+	theirs := others[0]
+	if back, err := NewCollider(o, theirs).Compare(mine); err != nil || !slices.Equal(back.Mine, meet.Theirs) || !slices.Equal(back.Theirs, meet.Mine) {
+		t.Errorf("from the other: %+v, %v", back, err)
+	}
+	git(t, dir, "checkout", "-q", "--", ".")
+	if clean, err := NewCollider(o, mine).Compare(others[0]); err != nil || len(clean.Collisions)+len(clean.Mine)+len(clean.Theirs) != 0 {
+		t.Errorf("with nothing changed here: %+v, %v", clean, err)
 	}
 	if err := os.RemoveAll(side); err != nil {
 		t.Fatal(err)

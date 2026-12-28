@@ -20,9 +20,11 @@ type (
 	GitObjects = wiregraph.Objects
 	// Worktree is one checkout of a repository, WorktreeCollision a place where
 	// the changes of two meet, and WorktreeCollider what finds them for one.
+	// WorktreeMeet is those places with the files each of the two changed.
 	Worktree          = wiregraph.Worktree
 	WorktreeCollision = wiregraph.Collision
 	WorktreeCollider  = wiregraph.Collider
+	WorktreeMeet      = wiregraph.Meet
 )
 
 // WireConcerns reports a file whose change WireDrift may have something to say
