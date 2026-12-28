@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
@@ -63,6 +64,22 @@ func LandedFiles(cwd string, names []string) []LandedFile {
 		out = append(out, f)
 	}
 	return out
+}
+
+// LandedMutations is the files a call's C1 landed mutations record, falling
+// back to LandedFiles(cwd, names) where none was established.
+func LandedMutations(cwd, root string, names []string, muts []events.LandedMutation) ([]LandedFile, string) {
+	if len(muts) == 0 {
+		return LandedFiles(cwd, names), root
+	}
+	out := make([]LandedFile, len(muts))
+	for i, m := range muts {
+		out[i] = LandedFile{AbsPath: filepath.Join(m.ProjectRoot, filepath.FromSlash(m.RelPath)), Rel: m.RelPath, Deleted: m.Op == store.MutDelete}
+	}
+	if muts[0].ProjectRoot != "" {
+		root = muts[0].ProjectRoot
+	}
+	return out, root
 }
 
 // landedFile is a LandedFile a rule may cover, with its content read once

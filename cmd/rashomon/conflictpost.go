@@ -102,7 +102,7 @@ func factChecks(st *store.Store, p *hook.Post, env hook.SteerEnv) []factCheck {
 	}
 	if call.Tool == "Bash" {
 		targets, complete := shape.WrittenPaths(call.Tool, call.Input)
-		files = r.wrote(targets, complete)
+		files = r.wrote(p.LandedMutations(), targets, complete)
 	}
 	files = slices.DeleteFunc(files, func(rel string) bool {
 		return !slices.ContainsFunc(facts, func(f *spec.DeclaredRule) bool { return f.Rule.Covers(rel) })

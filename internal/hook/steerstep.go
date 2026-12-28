@@ -576,7 +576,7 @@ func (p *Post) ruleCall(run *store.Run) verify.RuleCall {
 	// None at a failure, and none for a line sent to the background, whose
 	// writes may be still to come.
 	if p.scopeV5 && codeRuleDeclared(p.sp) && p.event == string(steer.EventPostToolUse) && !p.backgrounded && (fileTool(p.toolName) || p.toolName == "Bash") {
-		c.Landed, c.Project = verify.LandedFiles(p.cwd, writtenNamed(p.toolName, p.toolInput, p.landedWrite.writeVerb || p.landedWrite.mayWrite)), baseline.Key(p.cwd)
+		c.Landed, c.Project = verify.LandedMutations(p.cwd, baseline.Key(p.cwd), writtenNamed(p.toolName, p.toolInput, p.landedWrite.writeVerb || p.landedWrite.mayWrite), p.LandedMutations())
 	}
 	if path {
 		if fp := shape.DeclaredPath(p.toolName, p.toolInput); fp != nil {

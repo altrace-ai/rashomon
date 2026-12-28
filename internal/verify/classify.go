@@ -692,6 +692,22 @@ func appendWrites(writes []write, unnamed []int64, d *store.Declaration, x *stor
 		} else {
 			named(*file)
 		}
+	case d.ToolName == "Bash" && ar == nil && x != nil && x.LandedComplete != nil:
+		for _, lw := range x.Landed {
+			rel := path.Clean(slashed(lw.Path))
+			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName})
+		}
+		for _, p := range shell {
+			if rel := relativise(p, d.Project, d.CWD); strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
+				named(p)
+			}
+		}
+		if !*x.LandedComplete {
+			if len(x.Landed) == 0 {
+				writes = append(writes, write{Seq: d.Seq, decl: d, Tool: d.ToolName})
+			}
+			unnamed = append(unnamed, d.Seq)
+		}
 	case len(shell) > 0:
 		for _, p := range shell {
 			named(p)

@@ -92,9 +92,9 @@ const srs1mSpec = `{"rashomon_spec": 1,
 
 // TestSRS1m_AProtectPathViolationIsNamedAtStop: a trusted protect_path rule
 // refuses a direct Edit at PreToolUse (with a PreToolUse rule_hit at landed_seq
-// 0), and where a write lands past PreToolUse (as when only PostToolUse sees
-// the file), it fires at the call and is a violation at Stop; the Stop line
-// counts it, in a project where no test or build is known.
+// 0), and where a write lands past PreToolUse, it raises platform-rule at the
+// call and is a violation at Stop; the Stop line counts it, in a project where
+// no test or build is known.
 func TestSRS1m_AProtectPathViolationIsNamedAtStop(t *testing.T) {
 	e := newSteerEnv(t)
 	dir, path := dghProject(t, srs1mSpec)
@@ -105,28 +105,26 @@ func TestSRS1m_AProtectPathViolationIsNamedAtStop(t *testing.T) {
 	if pre.exitCode != 0 || !strings.Contains(pre.stdout, `"permissionDecision":"deny"`) || !strings.Contains(pre.stdout, "gen-owned") {
 		t.Errorf("PreToolUse stdout %q (exit %d), want a deny naming gen-owned", pre.stdout, pre.exitCode)
 	}
-	// If a call lands anyway (declared under another path or indirect Bash,
-	// then posted on the protected path), PostToolUse and Stop both enforce it.
-	other := map[string]any{"file_path": dir + "/internal/a.go", "old_string": "a", "new_string": "b"}
-	e.dghPre(dir, "toolu_e", "Edit", other, envs)
-	more := map[string]any{"cwd": dir, "tool_response": map[string]any{"stdout": "ok\n", "stderr": "", "interrupted": false}}
-	post := e.post(stPayload(t, "PostToolUse", "toolu_e", "Edit", gen, more), envs...)
-	if post.exitCode != 0 || !strings.Contains(post.stdout, "spec rule gen-owned protects") {
-		t.Errorf("post stdout %q (exit %d), want the frozen-path line", post.stdout, post.exitCode)
+	if hits := e.recordsOfType("spec_event"); len(hits) != 1 || hits[0]["event"] != "PreToolUse" || hits[0]["rule_id"] != "gen-owned" || hits[0]["landed_seq"] != float64(0) {
+		t.Errorf("PreToolUse spec_event records %v, want gen-owned hit at landed_seq 0", hits)
 	}
-	// Stop reads the declaration's path; check via indirect Bash write or
-	// direct declaration written before the spec was trusted.
+
+	// Where a write lands past PreToolUse (e.g. declared before the spec was
+	// trusted, or mutated indirectly via Bash), PostToolUse raises
+	// platform-rule and Stop counts the violation.
 	e2 := newSteerEnv(t)
 	dir2, path2 := dghProject(t, srs1mSpec)
-	e2.dghPre(dir2, "toolu_e2", "Edit", map[string]any{"file_path": dir2 + "/internal/gen/x.go", "old_string": "a", "new_string": "b"}, envs)
+	gen2 := map[string]any{"file_path": dir2 + "/internal/gen/x.go", "old_string": "a", "new_string": "b"}
+	e2.dghPre(dir2, "toolu_e2", "Edit", gen2, envs)
 	e2.trust(path2)
-	post2 := e2.post(stPayload(t, "PostToolUse", "toolu_e2", "Edit", map[string]any{"file_path": dir2 + "/internal/gen/x.go", "old_string": "a", "new_string": "b"}, more), envs...)
-	if post2.exitCode != 0 || !strings.Contains(post2.stdout, "spec rule gen-owned protects") {
-		t.Errorf("post2 stdout %q (exit %d), want the frozen-path line", post2.stdout, post2.exitCode)
+	more2 := map[string]any{"cwd": dir2, "tool_response": map[string]any{"stdout": "ok\n", "stderr": "", "interrupted": false}}
+	post2 := e2.post(stPayload(t, "PostToolUse", "toolu_e2", "Edit", gen2, more2), envs...)
+	if post2.exitCode != 0 || !strings.Contains(post2.stdout, "matched spec rule gen-owned") {
+		t.Errorf("post2 stdout %q (exit %d), want platform-rule naming gen-owned", post2.stdout, post2.exitCode)
 	}
 	got := e2.dghStop(dir2)
 	t.Logf("Stop line: %q", got)
-	if !strings.Contains(got, "1 record finding(s)") {
-		t.Errorf("Stop line %q, want it to count the violation: 1 record finding(s)", got)
+	if !strings.Contains(got, "1 record finding(s)") || !strings.Contains(got, "spec rule gen-owned protects") {
+		t.Errorf("Stop line %q, want 1 record finding(s) naming gen-owned", got)
 	}
 }

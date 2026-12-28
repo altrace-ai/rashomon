@@ -216,8 +216,16 @@ func openGuardrails(run *store.Run, c *classified, at int64) []owedCheck {
 }
 
 // hitSettled reports the hit of call, landed at hit, answered by the clean
-// checks (openGuardrails).
+// checks (openGuardrails). A clean check from a call with no named write of
+// its own (a generator or script run at record scope v4, where r.elsewhere
+// verified no changed file in the tree still violates the guardrail) settles
+// the hit too.
 func hitSettled(writes []landedWrite, clean []int64, call, hit int64) bool {
+	if slices.ContainsFunc(clean, func(s int64) bool {
+		return s > hit && !slices.ContainsFunc(writes, func(w landedWrite) bool { return w.exec == s })
+	}) {
+		return true
+	}
 	since := func(rel string) bool {
 		return slices.ContainsFunc(writes, func(w landedWrite) bool {
 			return w.rel == rel && w.exec > hit && slices.Contains(clean, w.exec)

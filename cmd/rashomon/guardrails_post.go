@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
@@ -22,7 +23,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/treestate"
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // The guardrails after a call (contract C4): what a landed write took out of
@@ -287,14 +287,15 @@ func (r *rail) bash() {
 	if !baseline.IsCheckout(r.root) {
 		return
 	}
+	muts := r.p.LandedMutations()
 	targets, complete := shape.WrittenPaths(r.call.Tool, r.call.Input)
-	if len(targets) == 0 && complete {
+	if len(muts) == 0 && len(targets) == 0 && complete {
 		return
 	}
 	if r.headCommit() == "" {
 		return // what a file was before the command is not known
 	}
-	for _, rel := range r.wrote(targets, complete) {
+	for _, rel := range r.wrote(muts, targets, complete) {
 		cur, read, _ := r.current(rel)
 		if !read {
 			r.unread = true
@@ -305,15 +306,24 @@ func (r *rail) bash() {
 	}
 }
 
-// wrote is the project's source, test and settings files a command wrote. Which
-// commands may have written one they do not name is what the Stop reads it by
-// (verify's blindShell): words that write, or a program that runs what no word
-// says, and never a gate's run.
-func (r *rail) wrote(targets []string, complete bool) []string {
+// wrote is the project's files a command wrote: C1's landed mutations where
+// the post established them, else the ones its words name and, where they do
+// not name them all, the project's files changed since it began (record scope
+// v4).
+func (r *rail) wrote(muts []events.LandedMutation, targets []string, complete bool) []string {
+	if len(muts) > 0 {
+		out := make([]string, 0, min(len(muts), maxRailFiles))
+		for _, m := range muts {
+			if m.ProjectRoot == r.root && !slices.Contains(out, m.RelPath) && len(out) < maxRailFiles {
+				out = append(out, m.RelPath)
+			}
+		}
+		return out
+	}
 	var out []string
 	for _, name := range targets {
 		rel, ok := projectRel(r.root, r.call.Cwd, name)
-		if ok && verify.Relevant(verify.ClassOf(rel)) && !slices.Contains(out, rel) {
+		if ok && !slices.Contains(out, rel) {
 			out = append(out, rel)
 		}
 	}

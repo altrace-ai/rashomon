@@ -351,3 +351,39 @@ func TestStopContinue_DetailsFitTheSlot(t *testing.T) {
 		t.Errorf("%q, want the rule named where its sentence has no room", d)
 	}
 }
+
+// TestStopContinue_ExecutionLandedAndGeneratorRepair: a Bash script whose C1
+// Execution.Landed names charge.go holds its guardrail per path (not settled
+// by an Edit of another file), and an unnamed generator run (v4) whose
+// whole-tree scan recorded code_checked settles an earlier named hit.
+func TestStopContinue_ExecutionLandedAndGeneratorRepair(t *testing.T) {
+	complete := true
+	r := earlier(t, unnamedWrite(1), edit(3, "pkg/other.go"), edit(5, "pkg/charge.go"))
+	r.Executions[0].SchemaVersion = 13
+	r.Executions[0].Landed = []store.LandedWrite{{Path: "pkg/charge.go", Op: store.MutModify, Source: store.MutSourceTreeDiff, FactID: "fact:mut:000000000000000000000001"}}
+	r.Executions[0].LandedComplete = &complete
+	r.SpecEvents = []store.SpecEvent{
+		event(store.SpecEventRuleHit, "guardrail-wire-drift", *r.Executions[0].Seq),
+		event(store.SpecEventCodeChecked, "guardrail-wire-drift", *r.Executions[1].Seq),
+	}
+	v := laterStop(r, nil, saidDone)
+	if got := v.ContinueCause(false); got.Kind != ContinueGuardrail {
+		t.Fatalf("clean Edit on other.go settled charge.go's C1 Bash hit: %+v", got)
+	}
+	r.SpecEvents = append(r.SpecEvents, event(store.SpecEventCodeChecked, "guardrail-wire-drift", *r.Executions[2].Seq))
+	v = laterStop(r, nil, saidDone)
+	if got := v.ContinueCause(false); got.Kind != "" {
+		t.Fatalf("clean Edit on charge.go did not settle C1 Bash hit (no gates in run): %+v", got)
+	}
+
+	// v4 unnamed generator run settles a named hit on generated output.
+	r4 := earlier(t, edit(1, "db/queries.sql.go"), unnamedWrite(3), gateCall(5, "go-test", store.ExecOK))
+	r4.SpecEvents = []store.SpecEvent{
+		event(store.SpecEventRuleHit, "guardrail-generated-source", *r4.Executions[0].Seq),
+		event(store.SpecEventCodeChecked, "guardrail-generated-source", *r4.Executions[1].Seq),
+	}
+	v4 := laterStop(r4, nil, saidDone)
+	if got := v4.ContinueCause(false); got.Kind != "" {
+		t.Fatalf("v4 generator clean check did not settle named hit: %+v", got)
+	}
+}
