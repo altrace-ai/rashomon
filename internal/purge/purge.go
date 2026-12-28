@@ -41,6 +41,18 @@ const (
 	InstallKey = store.FileInstallKey
 )
 
+// The live-session peer-edit index (Wave 2, W2-5) and the prefix of the
+// temporary file its atomic write leaves. W2-5 adds store.FileLiveSessions
+// and store.TempLiveSessionsPrefix with these values, in parallel, and has
+// not merged onto this lane: the Trunk Gate swaps these two constants for
+// the store's at Merge Step W2-6, after W2-5, and from then on
+// TestTRU28_PurgeListsEveryNameItsWritersExport holds the name to the
+// store's own.
+const (
+	fileLiveSessions       = "live_sessions.json"
+	tempLiveSessionsPrefix = ".live_sessions.json.rashomon-"
+)
+
 // topFiles are the files rashomon writes directly under the store root, other
 // than the two anchors: the gap log, the forgotten-host digests, the pause
 // marker, the size cap the last hook resolved, the consent log and its
@@ -48,10 +60,13 @@ const (
 // mismatch counts and their lock, recap's state and the one temporary file
 // builds through v1.1.0 wrote it to, the transcript-copy switch, and the
 // spec and knowledge trust bindings and their key, and the lab marker `measure --prepare`
-// writes. The channel-evidence markers
+// writes, and the live-session peer-edit index (live_sessions.json), the
+// bounded list of live sessions a landed write is checked against. The
+// channel-evidence markers
 // (store.IsChannelEvidenceMarker, one per event) are matched by ownName
 // rather than listed. Each name is the writing package's own
-// constant, so a rename there cannot strand the file here.
+// constant, so a rename there cannot strand the file here; the live-session
+// index's is this package's copy of it until W2-5 merges (see above).
 var topFiles = []string{store.FileGaps, store.FileForgottenHosts, store.FileRecordingPaused, store.FileResolvedCap,
 	store.FileConsent, store.FileHarnesses, store.FileHarnessCounts, store.FileHarnessCountsLock,
 	spec.TrustFile,
@@ -59,6 +74,7 @@ var topFiles = []string{store.FileGaps, store.FileForgottenHosts, store.FileReco
 	knowledge.TrustFile,
 	store.FileRecordScope, store.FileSteerDisclosure, store.FileSessionContent,
 	store.FileLab,
+	fileLiveSessions,
 	seed.KeptFile,
 	recap.StateFileName, recap.StateTempName, store.FileBodies, store.FileConfig, store.FileConfigLock}
 
@@ -88,8 +104,9 @@ var runTempPrefixes = []string{fold.TempPrefix, store.TreeStateTempPrefix}
 // steer_disclosure's, session_content's, harnesses.json's,
 // harness_counts.json's, recap.json's, bodies.json's, spec-trust.json's,
 // spec-trust.key's, knowledge-trust.json's and lab's
-// temporary file, left by a process that died between writing and renaming
-// it.
+// temporary file, and the live-session peer-edit index's
+// (.live_sessions.json.rashomon-*, live_sessions.json's), left by a process
+// that died between writing and renaming it.
 var tempPrefixes = []string{"." + InstallMeta + ".tmp-", "." + InstallKey + ".tmp-",
 	"." + store.FileConsent + ".tmp-", "." + store.FileRecordScope + ".tmp-",
 	"." + store.FileSteerDisclosure + ".tmp-", "." + store.FileSessionContent + ".tmp-",
@@ -97,6 +114,7 @@ var tempPrefixes = []string{"." + InstallMeta + ".tmp-", "." + InstallKey + ".tm
 	"." + spec.TrustFile + ".tmp-",
 	"." + spec.TrustKeyFile + ".tmp-",
 	"." + knowledge.TrustFile + ".tmp-",
+	tempLiveSessionsPrefix,
 	"." + seed.KeptFile + ".tmp-",
 	"." + store.FileHarnessCounts + ".rashomon-", recap.StateTempPrefix, "." + store.FileBodies + ".tmp-", "." + store.FileConfig + ".tmp-", "." + store.FileLab + ".tmp-"}
 
