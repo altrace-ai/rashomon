@@ -20,6 +20,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
@@ -27,6 +28,10 @@ const (
 	// AutoIndexBudget is the default wall-clock ceiling for synchronous
 	// zero-flag in-memory indexing and sibling workspace discovery.
 	AutoIndexBudget = 360 * time.Millisecond
+	// TurnPreflightBudget bounds in-memory indexing inside the Turn-1 prompt
+	// hook so building the brief and writing session artifacts beside it stay
+	// well under Condition 4's 450 ms single-process wall-time ceiling.
+	TurnPreflightBudget = 275 * time.Millisecond
 
 	autoMaxSeen          = 2500
 	autoMaxFiles         = 1200
@@ -41,6 +46,11 @@ const (
 	// memory: a build makes far more garbage than it keeps, and at the
 	// default the heap may grow to twice what is live before any is collected.
 	autoGCPercent = 25
+	// autoMemoryLimit bounds the Go runtime's heap and scavenger target while
+	// an in-memory index or large Turn-1 brief is built, so idle spans are
+	// reused in place instead of mapping fresh arenas over Condition 4's
+	// 24.0 MiB single-process RSS ceiling.
+	autoMemoryLimit = 10 << 20
 )
 
 // BuildAutoInMemory builds root's code and sibling-workspace graph purely in
@@ -73,6 +83,7 @@ func BuildAutoInMemoryFocused(root, commit string, budget time.Duration, focusDi
 		rev := graph.RevCommit(commit)
 		joinAutoWorkspace(res.Store, root, res.Header.Repo, rev, deadline)
 	}
+	res.Store.Seal()
 	return res, nil
 }
 
@@ -84,15 +95,26 @@ func BuildAutoInMemoryFocused(root, commit string, budget time.Duration, focusDi
 var autoGC struct {
 	sync.Mutex
 	builds, was int
+	wasLimit    int64
 }
 
-// tightGC holds the collector at autoGCPercent until the function it returns
-// is called, which collects once and, with no other build holding it, puts
-// the setting back.
+// HoldMemory holds the collector at autoGCPercent and autoMemoryLimit while a
+// caller works over a large auto-built index, and returns the release function.
+func (ri *RepoIndex) HoldMemory() func() {
+	if ri != nil && ri.Auto && ri.Store != nil && ri.Store.CountRecords(ri.Rev) > turnBriefGCRecords {
+		return tightGC()
+	}
+	return func() {}
+}
+
+// tightGC holds the collector at autoGCPercent and autoMemoryLimit until the
+// function it returns is called, which collects once and, with no other build
+// holding it, puts both settings back.
 func tightGC() (release func()) {
 	autoGC.Lock()
 	if autoGC.builds++; autoGC.builds == 1 {
 		autoGC.was = debug.SetGCPercent(autoGCPercent)
+		autoGC.wasLimit = debug.SetMemoryLimit(autoMemoryLimit)
 	}
 	autoGC.Unlock()
 	return func() {
@@ -100,6 +122,7 @@ func tightGC() (release func()) {
 		autoGC.Lock()
 		if autoGC.builds--; autoGC.builds == 0 {
 			debug.SetGCPercent(autoGC.was)
+			debug.SetMemoryLimit(autoGC.wasLimit)
 		}
 		autoGC.Unlock()
 	}
@@ -322,9 +345,17 @@ type autoSibling struct {
 	store  *graph.Store
 }
 
+// hasEndEdge is whether s holds, at rev, an edge of a predicate an end is
+// read from (endsOf). Every other predicate is skipped by its slot in the
+// store (Store.EdgesByPred), so no list of the store's edges is made to learn
+// whether a repository exposes or reads an end.
+func hasEndEdge(s *graph.Store, rev graph.Rev) bool {
+	return len(s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes)) > 0
+}
+
 func joinAutoWorkspace(s *graph.Store, root, rid string, rev graph.Rev, deadline time.Time) {
 	absRoot, err := filepath.Abs(root)
-	if err != nil || isTempSeqDir(filepath.Base(absRoot)) || !baseline.IsCheckout(absRoot) {
+	if err != nil || isTempSeqDir(filepath.Base(absRoot)) || !baseline.IsCheckout(absRoot) || !hasEndEdge(s, rev) {
 		return
 	}
 	selfEnds := endsOf(s, rev, &Workspace{}, rid)
@@ -443,4 +474,15 @@ func (j *joiner) siblingMem(rid, commit string, from *graph.Store) {
 
 func isTempSeqDir(name string) bool {
 	return len(name) == 3 && name[0] >= '0' && name[0] <= '9' && name[1] >= '0' && name[1] <= '9' && name[2] >= '0' && name[2] <= '9'
+}
+
+// PackageFacts is the platform graph's view of the Go packages the written
+// paths, relative to ri's root, belong to, read within deadline. With no
+// platform log under the root every package's facts are unknown.
+func (ri *RepoIndex) PackageFacts(writtenRelPaths []string, deadline time.Duration) platform.ReadResult {
+	run := platform.RunView{Root: ri.Root, WrittenPaths: writtenRelPaths, Deadline: deadline}
+	if ri.Root != "" {
+		run.LogPath = platform.LogPath(ri.Root)
+	}
+	return platform.Read(run)
 }

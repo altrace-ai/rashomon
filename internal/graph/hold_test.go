@@ -47,13 +47,13 @@ func TestHold_DeletesInPlace(t *testing.T) {
 	if !keptOK || !twiceOK {
 		t.Fatalf("the kept edge is in the store: %v, the twice-written one: %v; want both", keptOK, twiceOK)
 	}
-	if out, in := s.linksOf("les:a").out, s.linksOf("file:b").in; !slices.Equal(out, []int32{keptAt}) || !slices.Equal(in, []int32{keptAt}) {
+	if out, in := chainSlots(s, s.linksOf("les:a").headOut, true), chainSlots(s, s.linksOf("file:b").headIn, false); !slices.Equal(out, []int32{keptAt}) || !slices.Equal(in, []int32{keptAt}) {
 		t.Errorf("out of les:a = %v, in of file:b = %v, want the kept edge's slot %d alone in each", out, in, keptAt)
 	}
 	if vs := edgeVersions(s, twice); len(vs) != 1 || vs[0].Rev != c1 {
 		t.Errorf("the twice-written edge = %+v, want its C1 version alone", vs)
 	}
-	if !slices.Contains(s.linksOf("file:b").out, twiceAt) || !slices.Contains(s.linksOf("file:c").in, twiceAt) {
+	if !slices.Contains(chainSlots(s, s.linksOf("file:b").headOut, true), twiceAt) || !slices.Contains(chainSlots(s, s.linksOf("file:c").headIn, false), twiceAt) {
 		t.Error("an edge key with a version left lost its out or in entry")
 	}
 	if got := s.Out("les:a", c2, AppliesTo); len(got) != 0 {
@@ -62,6 +62,30 @@ func TestHold_DeletesInPlace(t *testing.T) {
 	if got, want := s.CountRecords(c1), len(s.Nodes(c1))+len(s.Edges(c1)); got != want || got != 3 {
 		t.Errorf("CountRecords = %d after the hold, Nodes and Edges hold %d; want 3 of each: file:b and the two edges left", got, want)
 	}
+}
+
+func chainSlots(s *Store, head int32, outDir bool) []int32 {
+	var out []int32
+	for cur := head; cur != 0; {
+		slot := cur - 1
+		out = append(out, slot)
+		if outDir {
+			cur = s.edgeAt(slot).nextOut
+		} else {
+			cur = s.edgeAt(slot).nextIn
+		}
+	}
+	return out
+}
+
+func liveEdgeKeys(s *Store) int {
+	n := 0
+	for slot := range s.edgeCount {
+		if s.edgeAt(slot).meta >= 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // nodeVersions is every version of id the store holds, in the order written.
@@ -149,8 +173,8 @@ func TestHold_DropsNothingAllocatesNothing(t *testing.T) {
 	if n := testing.AllocsPerRun(20, func() { s.Hold(never, neverEdge) }); n != 0 {
 		t.Errorf("Hold that drops nothing allocated %v times per run, want 0", n)
 	}
-	if len(s.nodes) != 3 || len(s.edges) != 2 {
-		t.Errorf("store = %d nodes, %d edges after a hold that drops nothing, want 3 and 2", len(s.nodes), len(s.edges))
+	if len(s.nodes) != 3 || liveEdgeKeys(s) != 2 {
+		t.Errorf("store = %d nodes, %d edges after a hold that drops nothing, want 3 and 2", len(s.nodes), liveEdgeKeys(s))
 	}
 }
 

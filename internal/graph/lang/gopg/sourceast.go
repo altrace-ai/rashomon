@@ -159,11 +159,78 @@ func (*callExpr) op()  {}
 // lines are read from, each call lowered so far, once however many
 // expressions it is part of, and the walk of the body being lowered. It is
 // let go with the syntax.
+// ident is the one identExpr for name across a source's Pass 1, so every use
+// of a name in types and bodies shares one node and one string.
+func (s *source) ident(name string) *identExpr {
+	if s.idents == nil {
+		s.idents = map[string]*identExpr{}
+	}
+	if x := s.idents[name]; x != nil {
+		return x
+	}
+	x := &identExpr{Name: name}
+	s.idents[name] = x
+	return x
+}
+
+func (s *source) str(name string) string { return s.ident(name).Name }
+
+// fieldNames is every name a field list declares.
+func fieldNames(l *ast.FieldList) []string {
+	var out []string
+	if l != nil {
+		for _, f := range l.List {
+			for _, n := range f.Names {
+				out = append(out, n.Name)
+			}
+		}
+	}
+	return out
+}
+
+// recvParams is the type parameters a receiver names: T of *Box[T].
+func recvParams(e ast.Expr) []string {
+	var out []string
+	ast.Inspect(e, func(n ast.Node) bool {
+		var args []ast.Expr
+		switch x := n.(type) {
+		case *ast.IndexExpr:
+			args = []ast.Expr{x.Index}
+		case *ast.IndexListExpr:
+			args = x.Indices
+		}
+		for _, a := range args {
+			if id, ok := a.(*ast.Ident); ok {
+				out = append(out, id.Name)
+			}
+		}
+		return args == nil
+	})
+	return out
+}
+
 type lowering struct {
-	fset  *token.FileSet
-	calls map[*ast.CallExpr]*callExpr
-	above []ast.Node
-	ops   []bodyOp
+	s       *source
+	fset    *token.FileSet
+	calls   map[*ast.CallExpr]*callExpr
+	above   []ast.Node
+	ops     []bodyOp
+	scopes  []int
+	hasCall bool
+}
+
+func (l *lowering) ident(name string) *identExpr {
+	if l.s != nil {
+		return l.s.ident(name)
+	}
+	return &identExpr{Name: name}
+}
+
+func (l *lowering) str(name string) string {
+	if l.s != nil {
+		return l.s.str(name)
+	}
+	return name
 }
 
 // expr is e lowered.
@@ -172,9 +239,9 @@ func (l *lowering) expr(e ast.Expr) typeNode {
 	case nil:
 		return nil
 	case *ast.Ident:
-		return &identExpr{Name: x.Name}
+		return l.ident(x.Name)
 	case *ast.SelectorExpr:
-		return &selectorExpr{X: l.expr(x.X), Sel: x.Sel.Name}
+		return &selectorExpr{X: l.expr(x.X), Sel: l.str(x.Sel.Name)}
 	case *ast.StarExpr:
 		return &starExpr{X: l.expr(x.X)}
 	case *ast.ParenExpr:
@@ -242,6 +309,7 @@ func (l *lowering) funcType(t *ast.FuncType) *funcType {
 // line of n calls, each made on the last one's result, would else be lowered
 // once for each call after it, the square of its length.
 func (l *lowering) call(c *ast.CallExpr) *callExpr {
+	l.hasCall = true
 	if x := l.calls[c]; x != nil {
 		return x
 	}

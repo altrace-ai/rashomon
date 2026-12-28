@@ -24,10 +24,10 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
-// parseBatch is the files Pass 1 parses between two collections of what the
-// ones before them let go: a parsed file's bytes, syntax and positions are
-// garbage at once, and a whole repository's would stand until the heap doubled.
-const parseBatch = 48
+// parseByteBatch bounds the source bytes Pass 1 parses before collecting when
+// no soft memory limit is active; under autoMemoryLimit the runtime pacer
+// collects in place without scavenging idle spans into new arenas.
+const parseByteBatch = 4 << 20
 
 // srcProv names the reader of the source as what a record of it is from:
 // neither pgraph's, whose facts are proven, nor the overlay's, which reads
@@ -134,12 +134,13 @@ type goModule struct{ path, dir string }
 // no positions: Pass 1 (parse) lowers each file as it is parsed and lets its
 // syntax go, and Pass 2 (records) reads what was lowered of all of them.
 type source struct {
-	rt    *os.Root
-	rev   graph.Rev
-	pkgs  map[string][]*srcPkg // by directory
-	mods  map[string]goModule  // the module a directory lies in, by directory
-	named []goModule           // the modules one directory alone holds, the longest path first
-	isDir func(dir string) bool
+	rt     *os.Root
+	rev    graph.Rev
+	pkgs   map[string][]*srcPkg // by directory
+	mods   map[string]goModule  // the module a directory lies in, by directory
+	named  []goModule           // the modules one directory alone holds, the longest path first
+	isDir  func(dir string) bool
+	idents map[string]*identExpr
 }
 
 // readSourceBounded is the records of files' source in two passes: each file
@@ -171,6 +172,7 @@ func lowered(rt *os.Root, root string, files []string, rev graph.Rev, deadline t
 			s.link(f)
 		}
 	}
+	s.idents = nil
 	return s, refused
 }
 
@@ -185,7 +187,8 @@ func lowered(rt *os.Root, root string, files []string, rev graph.Rev, deadline t
 // and not the tree's.
 func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 	var refused graph.Refusals
-	parsed, late := 0, false
+	parsedBytes, late := 0, false
+	l := &lowering{s: s, calls: map[*ast.CallExpr]*callExpr{}}
 	for _, rel := range files {
 		if strings.HasSuffix(rel, "_test.go") || skippedByGo(path.Dir(rel)) || vendored(path.Dir(rel)) {
 			continue
@@ -205,8 +208,9 @@ func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 			refused = append(refused, unread(rel, err))
 			continue
 		}
-		s.addParsed(fset, syntax, rel, graph.ContentDigest(b))
-		if parsed++; parsed%parseBatch == 0 {
+		s.addParsedWith(l, fset, syntax, rel, graph.ContentDigest(b))
+		if parsedBytes += len(b); parsedBytes >= parseByteBatch {
+			parsedBytes = 0
 			runtime.GC()
 		}
 	}
@@ -238,6 +242,10 @@ func unread(rel string, err error) graph.Refusal {
 // symbol with its line and its doc, the types, the steps of each body, and
 // the contracts. Nothing the file is reached by holds syntax or fset after.
 func (s *source) addParsed(fset *token.FileSet, syntax *ast.File, rel, digest string) *srcFile {
+	return s.addParsedWith(&lowering{s: s, calls: map[*ast.CallExpr]*callExpr{}}, fset, syntax, rel, digest)
+}
+
+func (s *source) addParsedWith(l *lowering, fset *token.FileSet, syntax *ast.File, rel, digest string) *srcFile {
 	f := &srcFile{rel: rel, digest: digest}
 	f.contracts = pass1{source: s, fset: fset}.contracts(parsed{srcFile: f, syntax: syntax})
 	for _, spec := range syntax.Imports {
@@ -247,22 +255,22 @@ func (s *source) addParsed(fset *token.FileSet, syntax *ast.File, rel, digest st
 		}
 		imp := srcImport{Path: p}
 		if spec.Name != nil {
-			imp.Name = &identExpr{Name: spec.Name.Name}
+			imp.Name = s.ident(spec.Name.Name)
 		}
 		f.specs = append(f.specs, imp)
 	}
-	dir, name := path.Dir(rel), syntax.Name.Name
+	dir, name := path.Dir(rel), s.str(syntax.Name.Name)
 	i := slices.IndexFunc(s.pkgs[dir], func(p *srcPkg) bool { return p.name == name })
 	if i < 0 {
 		i = len(s.pkgs[dir])
 		m := s.module(dir)
 		in, _ := filepath.Rel(filepath.FromSlash(m.dir), filepath.FromSlash(dir))
-		s.pkgs[dir] = append(s.pkgs[dir], &srcPkg{dir: dir, name: name, path: path.Join(m.path, filepath.ToSlash(in)),
-			funcs: map[string]*srcFunc{}, types: map[string]*srcType{}, vars: map[string]*srcVar{}, methods: map[string]map[string]*srcFunc{}})
+		s.pkgs[dir] = append(s.pkgs[dir], &srcPkg{dir: dir, name: name, path: s.str(path.Join(m.path, filepath.ToSlash(in)))})
 	}
 	f.pkg = s.pkgs[dir][i]
 	f.pkg.files = append(f.pkg.files, f)
-	l := &lowering{fset: fset, calls: map[*ast.CallExpr]*callExpr{}}
+	l.fset = fset
+	clear(l.calls)
 	for _, d := range syntax.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
@@ -271,6 +279,9 @@ func (s *source) addParsed(fset *token.FileSet, syntax *ast.File, rel, digest st
 			f.declareGen(l, d)
 		}
 	}
+	l.fset = nil
+	clear(l.calls)
+	l.above, l.ops = l.above[:0], l.ops[:0]
 	f.decls = slices.Clone(f.decls)
 	return f
 }
@@ -375,7 +386,6 @@ func (s *source) importedDir(dir, p string) (string, bool) {
 // link fills in what the imports of f end at, and lets go of them as they
 // were spelled: it reads a file once.
 func (s *source) link(f *srcFile) {
-	f.imports = map[string]*srcPkg{}
 	for _, spec := range f.specs {
 		dir, ok := s.importedDir(f.pkg.dir, spec.Path)
 		if !ok || dir == f.pkg.dir {
@@ -385,6 +395,9 @@ func (s *source) link(f *srcFile) {
 			f.dirs = append(f.dirs, dir)
 		}
 		q := importable(s.pkgs[dir])
+		if q != nil && f.imports == nil {
+			f.imports = map[string]*srcPkg{}
+		}
 		switch {
 		case q == nil:
 		case spec.Name != nil:
@@ -434,10 +447,16 @@ func (f *srcFile) declareFunc(l *lowering, d *ast.FuncDecl) {
 	kind, qual := "func", d.Name.Name
 	if d.Recv == nil || len(d.Recv.List) == 0 {
 		if d.Name.Name != "init" && f.pkg.funcs[fn.qual] == nil {
+			if f.pkg.funcs == nil {
+				f.pkg.funcs = map[string]*srcFunc{}
+			}
 			f.pkg.funcs[fn.qual] = fn
 		}
 	} else {
 		of := recvName(d.Recv.List[0].Type)
+		if f.pkg.methods == nil {
+			f.pkg.methods = map[string]map[string]*srcFunc{}
+		}
 		if f.pkg.methods[of] == nil {
 			f.pkg.methods[of] = map[string]*srcFunc{}
 		}
@@ -469,8 +488,11 @@ func (f *srcFile) declareGen(l *lowering, d *ast.GenDecl) {
 	for _, spec := range d.Specs {
 		switch spec := spec.(type) {
 		case *ast.TypeSpec:
-			made := &typeSpec{Name: &identExpr{Name: spec.Name.Name}, TypeParams: fieldNames(spec.TypeParams), Assign: spec.Assign, Type: l.expr(spec.Type)}
+			made := &typeSpec{Name: l.ident(spec.Name.Name), TypeParams: fieldNames(spec.TypeParams), Assign: spec.Assign, Type: l.expr(spec.Type)}
 			if f.pkg.types[spec.Name.Name] == nil {
+				if f.pkg.types == nil {
+					f.pkg.types = map[string]*srcType{}
+				}
 				f.pkg.types[spec.Name.Name] = &srcType{name: spec.Name.Name, pkg: f.pkg, in: f, spec: made, params: made.TypeParams}
 			}
 			if spec.Name.Name == "_" {
@@ -487,6 +509,9 @@ func (f *srcFile) declareGen(l *lowering, d *ast.GenDecl) {
 			}
 			for i, n := range spec.Names {
 				if f.pkg.vars[n.Name] == nil {
+					if f.pkg.vars == nil {
+						f.pkg.vars = map[string]*srcVar{}
+					}
 					f.pkg.vars[n.Name] = &srcVar{in: f, spec: said, i: i}
 				}
 				if n.Name != "_" {
@@ -497,53 +522,23 @@ func (f *srcFile) declareGen(l *lowering, d *ast.GenDecl) {
 	}
 }
 
-// fieldNames is every name a field list declares.
-func fieldNames(l *ast.FieldList) []string {
-	var out []string
-	if l != nil {
-		for _, f := range l.List {
-			for _, n := range f.Names {
-				out = append(out, n.Name)
-			}
-		}
-	}
-	return out
-}
-
-// recvParams is the type parameters a receiver names: T of *Box[T].
-func recvParams(e ast.Expr) []string {
-	var out []string
-	ast.Inspect(e, func(n ast.Node) bool {
-		var args []ast.Expr
-		switch x := n.(type) {
-		case *ast.IndexExpr:
-			args = []ast.Expr{x.Index}
-		case *ast.IndexListExpr:
-			args = x.Indices
-		}
-		for _, a := range args {
-			if id, ok := a.(*ast.Ident); ok {
-				out = append(out, id.Name)
-			}
-		}
-		return args == nil
-	})
-	return out
-}
-
-// node writes the node id of the source, once (srcRecords, sourcestore.go).
-func (w *srcRecords) node(id graph.ID, kind string, attrs map[string]string) {
+// nodeKV writes the node id of the source, once, directly into w.st without
+// allocating an attribute map when w.st is set.
+func (w *srcRecords) nodeKV(id graph.ID, kind string, kv ...string) {
 	if w.seenNode(id) {
 		return
 	}
-	n := graph.Node{ID: id, Kind: kind, Tier: graph.Algorithmic, Conf: 1.0, Rev: w.rev, Prov: srcProv, Attrs: attrs}
+	n := graph.Node{ID: id, Kind: kind, Tier: graph.Algorithmic, Conf: 1.0, Rev: w.rev, Prov: srcProv}
 	if w.st != nil {
-		w.st.AssertNode(n)
+		w.st.AssertNodeKV(n, kv...)
 		w.wrote = true
 		return
 	}
-	kept := n // the one a list holds is on the heap, and no other
-	w.nodes = append(w.nodes, graph.Record{Node: &kept})
+	n.Attrs = make(map[string]string, len(kv)/2)
+	for i := 0; i+1 < len(kv); i += 2 {
+		n.Attrs[kv[i]] = kv[i+1]
+	}
+	w.nodes = append(w.nodes, graph.Record{Node: &n})
 }
 
 func (w *srcRecords) edge(src graph.ID, pred graph.Pred, dst graph.ID, conf float64) {
@@ -592,10 +587,10 @@ func (s *source) interfaces(w *srcRecords) map[graph.ID][]*srcFunc {
 // soon as it is written (done).
 func (s *source) unit(w *srcRecords, p *srcPkg, behind map[graph.ID][]*srcFunc) {
 	unit := graph.UnitID(Lang, p.dir)
-	w.node(unit, "unit", map[string]string{"path": p.dir, "pkg": p.path, "lang": Lang})
+	w.nodeKV(unit, "unit", "path", p.dir, "pkg", p.path, "lang", Lang)
 	for _, f := range p.files {
 		file := graph.FileID(f.rel)
-		w.node(file, "file", map[string]string{"digest": f.digest, "pkg": p.path, "lang": Lang})
+		w.nodeKV(file, "file", "digest", f.digest, "pkg", p.path, "lang", Lang)
 		w.edge(unit, graph.Contains, file, 1.0)
 		for _, dir := range f.dirs {
 			w.edge(file, graph.Imports, graph.UnitID(Lang, dir), 1.0)
@@ -614,11 +609,11 @@ func (s *source) unit(w *srcRecords, p *srcPkg, behind map[graph.ID][]*srcFunc) 
 // into a store, its body and its type are let go of once they are read.
 func (s *source) symbol(w *srcRecords, f *srcFile, d *srcDecl, behind map[graph.ID][]*srcFunc) {
 	id := graph.SymID(Lang, f.pkg.dir, d.kind, d.qual)
-	attrs := map[string]string{"name": nameOf(d.qual), "symkind": d.kind, "pkg": f.pkg.path, "line": strconv.Itoa(d.line)}
 	if d.doc != "" {
-		attrs["doc"] = d.doc
+		w.nodeKV(id, "sym", "name", nameOf(d.qual), "symkind", d.kind, "pkg", f.pkg.path, "line", strconv.Itoa(d.line), "doc", d.doc)
+	} else {
+		w.nodeKV(id, "sym", "name", nameOf(d.qual), "symkind", d.kind, "pkg", f.pkg.path, "line", strconv.Itoa(d.line))
 	}
-	w.node(id, "sym", attrs)
 	w.edge(graph.FileID(f.rel), graph.Declares, id, 1.0)
 	if d.made != nil {
 		for _, to := range (texpr{e: d.made.Type, in: f, params: d.made.TypeParams}).embeds() {
@@ -631,7 +626,7 @@ func (s *source) symbol(w *srcRecords, f *srcFile, d *srcDecl, behind map[graph.
 		}
 		for _, to := range s.calls(f, d.fn) {
 			if to.abstract {
-				w.node(to.id(), "sym", map[string]string{"name": nameOf(to.qual), "symkind": to.kind, "pkg": to.pkg.path})
+				w.nodeKV(to.id(), "sym", "name", nameOf(to.qual), "symkind", to.kind, "pkg", to.pkg.path)
 				w.edge(graph.UnitID(Lang, to.pkg.dir), graph.Declares, to.id(), 1.0)
 			}
 			w.edge(id, graph.Calls, to.id(), srcCallConf)

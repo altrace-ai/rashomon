@@ -90,6 +90,44 @@ func TestProvider_AColdServiceMeetsTheClientBesideItAtTheirRoute(t *testing.T) {
 	}
 }
 
+// The question a build asks before it lists a store's edges for its ends
+// (joinAutoWorkspace) is answered as the list would answer it: a store of
+// calls alone has no end edge and no end, a route served or a table read has
+// both, and a route taken back has neither again. Break: leave graph.Reads
+// out of hasEndEdge's predicates, and the store whose one end is a table it
+// reads is taken to have none, so nothing beside it is ever joined to it.
+func TestHasEndEdge_IsWhetherEndsOfWouldFindAny(t *testing.T) {
+	rev := graph.RevCommit(headOne)
+	route := graph.ContractID("http", graph.UnknownScope, graph.HTTPCanonical("POST", "/charge"))
+	call := graph.Edge{Src: "sym:go:api:func:Handle", Pred: graph.Calls, Dst: "sym:go:charge:func:Charge", Tier: graph.Proven, Conf: 1, Rev: rev}
+	serves := graph.Edge{Src: "sym:go:api:func:Handle", Pred: graph.Exposes, Dst: route, Tier: graph.Inferred, Conf: 0.9, Rev: rev}
+	reads := graph.Edge{Src: "file:app/store.py", Pred: graph.Reads, Dst: "tbl:charges", Tier: graph.Inferred, Conf: 0.9, Rev: rev}
+	for _, c := range []struct {
+		name  string
+		edges []graph.Edge
+		want  bool
+	}{
+		{"calls alone", []graph.Edge{call}, false},
+		{"a route served", []graph.Edge{call, serves}, true},
+		{"a table read", []graph.Edge{call, reads}, true},
+	} {
+		s := graph.NewStore()
+		for _, e := range c.edges {
+			s.AssertEdge(e)
+		}
+		if got, ends := hasEndEdge(s, rev), endsOf(s, rev, &Workspace{}, "host.example/org/billing"); got != c.want || got != (len(ends) > 0) {
+			t.Errorf("%s: hasEndEdge = %v with %d ends, want %v", c.name, got, len(ends), c.want)
+		}
+	}
+	s := graph.NewStore()
+	s.AssertEdge(call)
+	s.AssertEdge(serves)
+	s.RetractEdge(serves.Src, serves.Pred, serves.Dst, rev)
+	if ends := endsOf(s, rev, &Workspace{}, "host.example/org/billing"); hasEndEdge(s, rev) || len(ends) != 0 {
+		t.Errorf("a route taken back: hasEndEdge = %v with %d ends, want neither", hasEndEdge(s, rev), len(ends))
+	}
+}
+
 // headOne and headTwo are two commits, each a word a brief's revision may be.
 const headOne, headTwo = "c0ffee000001", "c0ffee000002"
 
@@ -209,6 +247,9 @@ func TestProvider_HeaderOnlyReadsTheSavedIndexElseTheSessionsHead(t *testing.T) 
 	if _, _, ok := p.HeaderOnly(st, "s2", cwd); ok {
 		t.Error("another session reads this one's head")
 	}
+	if _, at, onDisk, ok := p.SessionHeader(st, "s1", cwd); !ok || onDisk || at != root {
+		t.Errorf("the session's head read at %q, saved %v, %v: want the head, of no saved index", at, onDisk, ok)
+	}
 	for name, text := range map[string]string{
 		"another version": `{"v":2,"repo":"r","commit":"c1","auto":true,"producers":{}}`,
 		"no commit":       `{"v":1,"repo":"r","commit":"","auto":true,"producers":{}}`,
@@ -229,6 +270,140 @@ func TestProvider_HeaderOnlyReadsTheSavedIndexElseTheSessionsHead(t *testing.T) 
 	h, at, ok = p.HeaderOnly(st, "s1", cwd)
 	if !ok || at != root || h.Repo != "saved/rid" || h.Rev.Commit != "c9" {
 		t.Errorf("with an index saved: %+v at %q, %v", h, at, ok)
+	}
+	if h, at, onDisk, ok := p.SessionHeader(st, "s1", cwd); !ok || !onDisk || at != root || h.Rev.Commit != "c9" {
+		t.Errorf("with an index saved, the session's header: %+v at %q, saved %v, %v", h, at, onDisk, ok)
+	}
+}
+
+// The session's index head is a closed object: the five keys its writer
+// leaves, each once, an auto that is a boolean and producers that are
+// strings, in no more bytes than the cap. Break: read the keys that are named
+// and pass over the rest (the reader before this one), and a head with a key
+// of another format, or a producer that is a number, reads as this one.
+func TestScanIndexHead_IsClosed(t *testing.T) {
+	const good = `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{"go":"gosource/v1","cobol":"x"}}`
+	h, auto, ok := ScanIndexHead([]byte(good))
+	if !ok || !auto || h.Repo != "r" || h.Rev.Commit != "c1" || h.Producers["go"] != "gosource/v1" || len(h.Producers) != 1 {
+		t.Fatalf("the head as written: %+v, auto %v, %v", h, auto, ok)
+	}
+	if _, _, ok := ScanIndexHead([]byte(good + "\n")); !ok {
+		t.Error("a head with a newline after it does not read")
+	}
+	if h, auto, ok := ScanIndexHead([]byte(`{"producers":{},"commit":"c1","repo":"r","v":1}`)); !ok || auto || h.Repo != "r" || len(h.Producers) != 0 {
+		t.Errorf("the named keys in another order, with no auto: %+v, auto %v, %v", h, auto, ok)
+	}
+	long := `{"v":1,"repo":"` + strings.Repeat("r", MaxIndexHeadBytes) + `","commit":"c1","auto":true,"producers":{}}`
+	for name, text := range map[string]string{
+		"a key the shape does not name":   `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{},"extra":1}`,
+		"an unnamed key first":            `{"extra":1,"v":1,"repo":"r","commit":"c1","auto":true,"producers":{}}`,
+		"a key named twice":               `{"v":1,"repo":"x","repo":"r","commit":"c1","auto":true,"producers":{}}`,
+		"the version named twice":         `{"v":2,"v":1,"repo":"r","commit":"c1","auto":true,"producers":{}}`,
+		"a key written with an escape":    `{"v":1,"\u0072epo":"r","commit":"c1","auto":true,"producers":{}}`,
+		"an auto that is a string":        `{"v":1,"repo":"r","commit":"c1","auto":"true","producers":{}}`,
+		"an auto that is a number":        `{"v":1,"repo":"r","commit":"c1","auto":1,"producers":{}}`,
+		"an auto that is null":            `{"v":1,"repo":"r","commit":"c1","auto":null,"producers":{}}`,
+		"a producer that is a number":     `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{"go":1}}`,
+		"an unwired producer, a number":   `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{"go":"gosource/v1","cobol":1}}`,
+		"a producer that is an object":    `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{"go":{"v":"gosource/v1"}}}`,
+		"a producer that is null":         `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{"go":null}}`,
+		"producers that are a list":       `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":["go"]}`,
+		"producers that are a string":     `{"v":1,"repo":"r","commit":"c1","auto":true,"producers":"go"}`,
+		"a version that is a string":      `{"v":"1","repo":"r","commit":"c1","auto":true,"producers":{}}`,
+		"a repository that is a number":   `{"v":1,"repo":7,"commit":"c1","auto":true,"producers":{}}`,
+		"a commit that is a list":         `{"v":1,"repo":"r","commit":["c1"],"auto":true,"producers":{}}`,
+		"space between two members":       `{"v":1, "repo":"r","commit":"c1","auto":true,"producers":{}}`,
+		"two heads":                       good + good,
+		"a head over the cap":             long,
+		"nothing":                         ``,
+		"null":                            `null`,
+		"an object with no member at all": `{}`,
+	} {
+		if h, _, ok := ScanIndexHead([]byte(text)); ok {
+			t.Errorf("%s reads as a head (%+v): %.120s", name, h, text)
+		}
+	}
+	// What a producer's string holds is its own: a quote, a brace or a comma
+	// inside one is no member of the object.
+	if h, _, ok := ScanIndexHead([]byte(`{"v":1,"repo":"r","commit":"c1","auto":true,"producers":{"go":"a\"},{\\","cobol":"1,2"}}`)); !ok || h.Producers["go"] != `a"},{\` {
+		t.Errorf("a producer whose string holds quotes and braces: %+v, %v", h, ok)
+	}
+}
+
+// An index the budget between two tool calls cut short is not the one a
+// prompt's opening is handed, and neither is one read with a focus: each
+// builds for itself, to its own budget. Break: keep every index built
+// (Open before this one), and the prompt after a post reads an index with
+// files refused, whose callers it then reports as none.
+func TestProvider_AnIndexCutShortOrFocusedIsNotKeptForTheNextOpening(t *testing.T) {
+	root := chargeRepo(t, t.TempDir())
+	const handle, charge = graph.ID("sym:go:internal/api:func:Handle"), graph.ID("sym:go:internal/charge:func:Charge")
+	p := NewProvider()
+	short, err := p.Open(OpenRequest{CWD: root, Mode: OpenMidTurnFast, Budget: time.Nanosecond, HeadCommit: atCommit(headOne)})
+	if err != nil || short.Header.Refused == 0 {
+		t.Fatalf("an opening with no time to read: %v, refused %d, want every file refused", err, short.Header.Refused)
+	}
+	whole, err := p.Open(OpenRequest{CWD: root, Mode: OpenTurnPreflight, Budget: time.Minute, HeadCommit: atCommit(headOne)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Store == short.Store || whole.Header.Refused != 0 {
+		t.Fatalf("the prompt's opening after one cut short: the same store %v, refused %d", whole.Store == short.Store, whole.Header.Refused)
+	}
+	if _, ok := whole.Store.Edge(handle, graph.Calls, charge, whole.Rev); !ok {
+		t.Error("the prompt's index does not hold the call across packages")
+	}
+	// The whole index is kept, and a post that asks with no focus is handed it.
+	if again, err := p.Open(OpenRequest{CWD: root, Mode: OpenMidTurnFast, Budget: time.Nanosecond, HeadCommit: atCommit(headOne)}); err != nil || again.Store != whole.Store {
+		t.Errorf("a post after the prompt's opening: %v, the prompt's store %v", err, again != nil && again.Store == whole.Store)
+	}
+
+	// A whole index read between two calls with no focus is one any opening
+	// would build, and is kept; one read with a focus is not.
+	p = NewProvider()
+	mid, err := p.Open(OpenRequest{CWD: root, Mode: OpenMidTurnFast, Budget: time.Minute, HeadCommit: atCommit(headOne)})
+	if err != nil || mid.Header.Refused != 0 {
+		t.Fatalf("a post's opening with time to read: %v", err)
+	}
+	if next, err := p.Open(OpenRequest{CWD: root, Mode: OpenTurnPreflight, Budget: time.Minute, HeadCommit: atCommit(headOne)}); err != nil || next.Store != mid.Store {
+		t.Errorf("a whole index built between two calls is not kept: %v", err)
+	}
+	p = NewProvider()
+	focused, err := p.Open(OpenRequest{CWD: root, Mode: OpenMidTurnFast, Budget: time.Minute, FocusDir: "internal/charge", HeadCommit: atCommit(headOne)})
+	if err != nil || focused.Header.Refused != 0 {
+		t.Fatalf("an opening with a focus: %v", err)
+	}
+	if _, ok := focused.Store.Edge(handle, graph.Calls, charge, focused.Rev); !ok {
+		t.Error("an index read with a focus does not hold the call from outside it")
+	}
+	if next, err := p.Open(OpenRequest{CWD: root, Mode: OpenTurnPreflight, Budget: time.Minute, HeadCommit: atCommit(headOne)}); err != nil || next.Store == focused.Store {
+		t.Errorf("an index read with a focus was kept for the next opening: %v", err)
+	}
+}
+
+// An opening that names its root is built for that directory as it is
+// spelled: no saved index is looked for above it and no repository walked up
+// to. Break: look above it all the same, and a caller that has ruled out a
+// saved index is handed one.
+func TestProvider_AnExactRootIsBuiltForAsSpelled(t *testing.T) {
+	top := t.TempDir()
+	root := chargeRepo(t, top)
+	saved(t, top, filepath.Base(root), "saved/rid", "c9", graph.NewStore())
+	p := NewProvider()
+	req := OpenRequest{CWD: root, Mode: OpenCLIOrMCP, HeadCommit: atCommit(headOne)}
+	if ri, err := p.Open(req); err != nil || ri.Auto || ri.Header.Repo != "saved/rid" {
+		t.Fatalf("an opening under a saved index: %v, want the saved one", err)
+	}
+	req.ExactRoot = true
+	ri, err := p.Open(req)
+	if err != nil || !ri.Auto || ri.Root != root || ri.Header.Rev.Commit != headOne {
+		t.Fatalf("an opening that names its root: %v, %+v", err, ri)
+	}
+	// No repository is walked up to: a hook that names a directory inside one
+	// as its root has named no checkout.
+	req.CWD, req.Mode = filepath.Join(root, "internal", "charge"), OpenTurnPreflight
+	if _, err := p.Open(req); !errors.Is(err, ErrNoRepoIndex) {
+		t.Errorf("a hook's opening of a root that is no checkout: %v, want ErrNoRepoIndex", err)
 	}
 }
 
@@ -301,9 +476,9 @@ func TestRepoIndex_SessionArtifactsAndTheUnitBriefOfALandedWrite(t *testing.T) {
 		t.Errorf("a saved index with no unit named kept %v, want its head alone", none)
 	}
 
-	// The landed write: read from the index, then from the kept file.
+	// The landed write: read from the index, the mutation itself carried.
 	hit, ok := ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", RelPath: "internal/charge/charge.go", CWD: root, LandedSeq: 3, ScopeV5: true}, UnitBriefEnv{})
-	if !ok || hit.Stored || hit.Unit != unit || hit.Global != graph.GlobalID(ri.Header.Repo, unit) || hit.Seq != 3 || !hit.ScopeV5 {
+	if !ok || hit.Unit != unit || hit.Global != graph.GlobalID(ri.Header.Repo, unit) || hit.Mut.LandedSeq != 3 || !hit.Mut.ScopeV5 {
 		t.Fatalf("the unit of a landed write, read from the index: %+v, %v", hit, ok)
 	}
 	if text := hit.Brief.Text(); !strings.Contains(text, "internal/api") || hit.Tier == "" {
@@ -322,9 +497,12 @@ func TestRepoIndex_SessionArtifactsAndTheUnitBriefOfALandedWrite(t *testing.T) {
 	if _, ok := cut[name]; ok || !strings.Contains(whole[name], "internal/api") {
 		t.Errorf("against a prompt that named the caller, the built index kept %q and the saved one %q", whole[name], cut[name])
 	}
-	put(t, filepath.Join(graph.UnitBriefDir(st, "s1"), name), kept[name])
-	hit, ok = ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", Actor: events.Actor{AgentID: "a1"}, RelPath: "internal/charge/charge.go", CWD: root, LandedSeq: 4, ScopeV5: false}, UnitBriefEnv{StoreRoot: st})
-	if !ok || !hit.Stored || filepath.Base(hit.File) != name || !hit.Brief.Empty() || hit.AgentID != "a1" {
+	// A brief the session keeps for the unit is not this read's answer: the
+	// caller judges that file (it may be of a commit the checkout has left),
+	// and the unit is read from the index whatever is kept.
+	put(t, filepath.Join(graph.UnitBriefDir(st, "s1"), name), "a brief of another commit")
+	hit, ok = ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", Actor: events.Actor{AgentID: "a1"}, RelPath: "internal/charge/charge.go", CWD: root, LandedSeq: 4, ScopeV5: false}, UnitBriefEnv{})
+	if !ok || !strings.Contains(hit.Brief.Text(), "internal/api") || hit.Mut.Actor.AgentID != "a1" || hit.Mut.LandedSeq != 4 {
 		t.Errorf("the unit of a landed write, with a brief kept: %+v, %v", hit, ok)
 	}
 	if _, ok := ri.UnitCallerBrief(events.LandedMutation{SessionID: "s1", RelPath: "README.md", CWD: root, LandedSeq: 5, ScopeV5: true}, UnitBriefEnv{}); ok {

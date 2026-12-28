@@ -16,7 +16,7 @@ import (
 // storeBatch is the packages Pass 2 writes into a store between two
 // collections of what the ones before them let go: a package written is
 // garbage but for what another may still name of it.
-const storeBatch = 24
+const storeBatch = 16
 
 // TestFile is whether rel is a file of a package's tests, which neither the
 // sync nor the reading of the source holds (lang.TestFiles).
@@ -104,6 +104,20 @@ func focusFirst(files []string, focus string) []string {
 	return out
 }
 
+// parseDeadline reserves time inside a bounded store build's deadline for
+// Pass 2 (interface matching and call resolution), so the whole build
+// answers inside deadline rather than starting Pass 2 after deadline expires.
+func parseDeadline(deadline time.Time) time.Time {
+	if deadline.IsZero() {
+		return deadline
+	}
+	rem := time.Until(deadline)
+	if rem <= 15*time.Millisecond {
+		return deadline
+	}
+	return deadline.Add(-min(rem/4, 55*time.Millisecond))
+}
+
 // readSourceIntoStore is readSourceBounded written into st: Pass 1 of files,
 // those of focusDir first, then every name followed and each record asserted
 // as it is found (recordsInto). It returns the source's producer where it
@@ -114,7 +128,7 @@ func readSourceIntoStore(st *graph.Store, root string, files []string, rev graph
 		return "", err
 	}
 	defer rt.Close() //nolint:errcheck // the root holds only a directory handle
-	s, refused := lowered(rt, root, focusFirst(files, focusDir), rev, deadline)
+	s, refused := lowered(rt, root, focusFirst(files, focusDir), rev, parseDeadline(deadline))
 	runtime.GC() // what Pass 1's last files let go
 	producer := ""
 	if s.recordsInto(st) {
@@ -138,6 +152,7 @@ func (s *source) recordsInto(st *graph.Store) bool {
 	pkgs := s.sorted()
 	w := &srcRecords{rev: s.rev, st: st, over: heldBefore(st, pkgs)}
 	behind := s.interfaces(w)
+	runtime.GC()
 	for i, p := range pkgs {
 		s.unit(w, p, behind)
 		p.files = nil

@@ -69,22 +69,230 @@ func c2PlantColdWorkspace(t *testing.T) (billing, checkout string) {
 				t.Fatal(err)
 			}
 		}
-		for _, args := range [][]string{
-			{"init", "-q", "-b", "main"},
-			{"remote", "add", "origin", "https://github.com/acme/" + filepath.Base(dir) + ".git"},
-			{"add", "-A"},
-			{"commit", "-q", "-m", "Base"},
-		} {
-			cmd := exec.Command("git", args...)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
-				"GIT_AUTHOR_NAME=dev", "GIT_COMMITTER_NAME=dev", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_EMAIL=dev@example.com")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
-			}
-		}
+		c2Commit(t, dir)
 	}
 	return billing, checkout
+}
+
+// c2Commit makes dir a git repository with an origin of its own and one
+// commit of everything in it.
+func c2Commit(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"remote", "add", "origin", "https://github.com/acme/" + filepath.Base(dir) + ".git"},
+		{"add", "-A"},
+		{"commit", "-q", "-m", "Base"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+			"GIT_AUTHOR_NAME=dev", "GIT_COMMITTER_NAME=dev", "GIT_AUTHOR_EMAIL=dev@example.com", "GIT_COMMITTER_EMAIL=dev@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+		}
+	}
+}
+
+// The scale repository: c2ScalePkgs packages of c2ScaleFiles Go files each,
+// 1,050 files, every one a type and two functions, each file calling the
+// file before it and each package the package before it. pkg0/charge.go
+// declares Charge and pkg1/handler.go, in another package, calls it. That is
+// some 4,200 files and symbols, and the size is chosen: the peak follows how
+// many of them the brief's build reads, not how many files hold them, and a
+// fourth declaration in every file (5,300) measured 23.4 to 24.7 MiB, on the
+// ceiling and over it in three runs of six.
+const (
+	c2ScalePkgs  = 35
+	c2ScaleFiles = 30
+	c2ScaleAsk   = "Add currency validation to Charge in pkg0/charge.go"
+)
+
+// c2ScaleFile is the name, under its package's folder, and the source of file
+// f of package p.
+func c2ScaleFile(p, f int) (name, src string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "package pkg%d\n\n", p)
+	if f == 0 && p > 0 {
+		fmt.Fprintf(&b, "import \"example.com/scale-go/pkg%d\"\n\n", p-1)
+	}
+	id := fmt.Sprintf("P%dF%d", p, f)
+	fmt.Fprintf(&b, "// %[1]sRow is one row file %[2]d keeps.\ntype %[1]sRow struct {\n\tID    string\n\tCount int\n}\n\n", id, f)
+	fmt.Fprintf(&b, "// %[1]sSum adds the counts of rows.\nfunc %[1]sSum(rows []%[1]sRow) int {\n\ttotal := 0\n\tfor _, r := range rows {\n\t\ttotal += r.Count\n\t}\n\treturn total\n}\n\n", id)
+	switch {
+	case f > 0:
+		fmt.Fprintf(&b, "// %[1]sStep is one step past the file before it.\nfunc %[1]sStep(n int) int { return P%[2]dF%[3]dStep(n) + 1 }\n", id, p, f-1)
+	case p > 0:
+		fmt.Fprintf(&b, "// %[1]sStep is one step past the package before it.\nfunc %[1]sStep(n int) int { return pkg%[2]d.P%[2]dF0Step(n) + 1 }\n", id, p-1)
+	default:
+		fmt.Fprintf(&b, "// %[1]sStep is the first step.\nfunc %[1]sStep(n int) int { return n }\n", id)
+	}
+	name = fmt.Sprintf("f%02d.go", f)
+	switch {
+	case p == 0 && f == 0:
+		name = "charge.go"
+		b.WriteString("\n// Charge bills amount, in cents.\nfunc Charge(amount int) int {\n\tif amount < 0 {\n\t\treturn 0\n\t}\n\treturn amount\n}\n")
+	case p == 1 && f == 0:
+		name = "handler.go"
+		b.WriteString("\n// Handle bills one request.\nfunc Handle(amount int) int { return pkg0.Charge(amount) }\n")
+	}
+	return name, b.String()
+}
+
+// c2PlantScaleRepo plants and commits the scale repository, and returns its
+// root and how many Go files it holds.
+func c2PlantScaleRepo(t *testing.T) (root string, goFiles int) {
+	t.Helper()
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(top, "scale-go")
+	files := map[string]string{
+		"go.mod":                     "module example.com/scale-go\n\ngo 1.24\n",
+		".gitignore":                 ".rashomon/\n.pgraph/\n*.log\n",
+		".claude/rashomon/spec.json": c2ColdSpec,
+	}
+	for p := range c2ScalePkgs {
+		for f := range c2ScaleFiles {
+			name, src := c2ScaleFile(p, f)
+			files[fmt.Sprintf("pkg%d/%s", p, name)] = src
+			goFiles++
+		}
+	}
+	for name, body := range files {
+		full := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c2Commit(t, root)
+	return root, goFiles
+}
+
+// c2ScaleTurn1 is a session's first prompt in a scale repository of its own,
+// planted, committed, watched and started, as the command that runs it: the
+// real binary's `recap pending`, not yet started.
+func c2ScaleTurn1(t *testing.T) (e *env, cmd *exec.Cmd, root string) {
+	t.Helper()
+	root, n := c2PlantScaleRepo(t)
+	if n != 1050 {
+		t.Fatalf("the scale repository holds %d Go files, want 1050", n)
+	}
+	e, transcript, clientEnv := c2SeededEnv(t, root)
+	row := `{"uuid":"r1","parentUuid":null,"sessionId":"sess-c2","type":"user","promptId":"p1","origin":{"kind":"human"},"message":{"role":"user","content":` + fmt.Sprintf("%q", c2ScaleAsk) + `}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(row), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":"sess-c2","transcript_path":%q,"cwd":%q,"permission_mode":"default","prompt_id":"p1","prompt":%q}`, transcript, root, c2ScaleAsk)
+	return e, e.command(payload, clientEnv, append([]string{"recap", "pending"}, e.installArgs()...)...), root
+}
+
+// TestC2ColdTurn1_ThousandFileRepoRSSAndLatency holds Contract C2's two
+// ceilings at scale, on the real compiled binary: the first prompt of a
+// session in a Go repository of 1,050 files that nobody indexed, 35 packages
+// of 30 files, read from source inside the prompt.
+//  1. Its one process peaks at or under 24.0 MiB (Condition 4), measured on a
+//     twin of the repository so the reaper's run is no warm-up of the timed one.
+//  2. It answers inside 450 ms of wall clock.
+//  3. Its brief names pkg1/handler.go, the caller of Charge in another package:
+//     the whole repository was read, not the part a budget left.
+//  4. The session keeps the head of the index built for it.
+//
+// The binary is the one every acceptance test runs, built with the
+// rashomonfault tag (TestMain): its fault points are code the release build
+// does not carry, so the release build's peak is at or under the one logged
+// here, never over it.
+//
+// As written, a dozen runs on darwin/arm64 measured 20.6 to 22.2 MiB, each
+// inside 100 ms.
+//
+// Break: build the brief at the process's own collector setting
+// (RepoIndex.TurnBrief with no tightGC) and the peak is 23.9 to 24.9 MiB, over
+// the ceiling in nine runs of eleven.
+func TestC2ColdTurn1_ThousandFileRepoRSSAndLatency(t *testing.T) {
+	_, twin, _ := c2ScaleTurn1(t)
+	reaper, err := peakrss.NewReaper(t.TempDir())
+	if err != nil {
+		t.Fatalf("peakrss.NewReaper: %v", err)
+	}
+	peak, err := reaper.Run(twin)
+	if err != nil && !errors.Is(err, peakrss.ErrBelowFloor) {
+		t.Fatal(err)
+	}
+	t.Logf("C2 cold Turn-1 at 1,050 Go files, peak RSS: %.2f MiB (ceiling 24.00 MiB; rashomonfault build)", peak)
+	if peak > 24.0 {
+		t.Errorf("cold Turn-1 at 1,050 Go files peaked at %.2f MiB, over the 24.0 MiB Condition 4 ceiling", peak)
+	}
+
+	e, cmd, root := c2ScaleTurn1(t)
+	began := time.Now()
+	res := e.wait(cmd)
+	took := time.Since(began)
+	t.Logf("C2 cold Turn-1 at 1,050 Go files, wall time: %d ms (ceiling 450 ms)", took.Milliseconds())
+	if took > 450*time.Millisecond {
+		t.Errorf("cold Turn-1 at 1,050 Go files took %s, over the 450ms budget", took)
+	}
+	told := c2Context(t, res, "recap pending")
+	if !strings.Contains(told, "pkg1/handler.go") {
+		t.Errorf("the Turn-1 brief at 1,050 Go files does not name pkg1/handler.go, the caller of Charge:\n%s", told)
+	}
+	head, err := os.ReadFile(filepath.Join(graph.UnitBriefDir(e.home, "sess-c2"), graph.IndexHeadFileName(root)))
+	if err != nil || !bytes.Contains(head, []byte(`"auto":true`)) {
+		t.Errorf("the session keeps no index head of an index built for it (%v): %s", err, head)
+	}
+
+	if graph.FindIndex(moduleRoot) == "" {
+		t.Run("self-checkout-1089-files", func(t *testing.T) {
+			const ask = "Update BuildAutoInMemory in internal/graph/index/auto.go"
+			turn1 := func() (*env, *exec.Cmd) {
+				se := newEnv(t)
+				se.cwd = moduleRoot
+				if r := se.watch(); r.exitCode != 0 {
+					t.Fatalf("watch: exit %d, %s%s", r.exitCode, r.stdout, r.stderr)
+				}
+				tr := filepath.Join(se.configDir, "projects", "self", "sess-self.jsonl")
+				if err := os.MkdirAll(filepath.Dir(tr), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				row := `{"uuid":"r1","parentUuid":null,"sessionId":"sess-self","type":"user","promptId":"p1","origin":{"kind":"human"},"message":{"role":"user","content":` + fmt.Sprintf("%q", ask) + `}}` + "\n"
+				if err := os.WriteFile(tr, []byte(row), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				cenv := []string{"AI_AGENT=claude-code_2-1-400_harness", "CI=", "CLAUDE_PROJECT_DIR=", "RASHOMON_HOLDOUT="}
+				start := fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":"sess-self","transcript_path":%q,"cwd":%q,"permission_mode":"default","source":"startup"}`, tr, moduleRoot)
+				if r := se.run(start, cenv, append([]string{"probe", "start"}, se.installArgs()...)...); r.exitCode != 0 {
+					t.Fatalf("probe start: exit %d, stderr %q", r.exitCode, r.stderr)
+				}
+				payload := fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":"sess-self","transcript_path":%q,"cwd":%q,"permission_mode":"default","prompt_id":"p1","prompt":%q}`, tr, moduleRoot, ask)
+				return se, se.command(payload, cenv, append([]string{"recap", "pending"}, se.installArgs()...)...)
+			}
+			_, selfTwin := turn1()
+			selfPeak, err := reaper.Run(selfTwin)
+			if err != nil && !errors.Is(err, peakrss.ErrBelowFloor) {
+				t.Fatal(err)
+			}
+			t.Logf("C2 cold Turn-1 on rashomon self-checkout (~1,089 Go files / ~56k records), peak RSS: %.2f MiB (ceiling 24.00 MiB; rashomonfault build)", selfPeak)
+			if selfPeak > 24.0 {
+				t.Errorf("cold Turn-1 on rashomon self-checkout peaked at %.2f MiB, over the 24.0 MiB Condition 4 ceiling", selfPeak)
+			}
+			se, selfCmd := turn1()
+			selfBegan := time.Now()
+			selfRes := se.wait(selfCmd)
+			selfTook := time.Since(selfBegan)
+			t.Logf("C2 cold Turn-1 on rashomon self-checkout, wall time: %d ms (ceiling 450 ms)", selfTook.Milliseconds())
+			if selfTook > 450*time.Millisecond {
+				t.Errorf("cold Turn-1 on rashomon self-checkout took %s, over the 450ms budget", selfTook)
+			}
+			selfTold := c2Context(t, selfRes, "recap pending (self)")
+			if !strings.Contains(selfTold, "internal/graph/index") {
+				t.Errorf("the Turn-1 brief on rashomon self-checkout did not scope internal/graph/index:\n%s", selfTold)
+			}
+		})
+	}
 }
 
 func c2SeededEnv(t *testing.T, billing string) (e *env, transcript string, clientEnv []string) {

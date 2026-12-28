@@ -9,7 +9,7 @@ import (
 // body is the steps of the body b, in the order its syntax is walked: what
 // Pass 2 does at each node it would have come to, and nothing of the node.
 func (l *lowering) body(b *ast.BlockStmt) []bodyOp {
-	l.above, l.ops = l.above[:0], l.ops[:0]
+	l.above, l.ops, l.scopes, l.hasCall = l.above[:0], l.ops[:0], l.scopes[:0], false
 	ast.Inspect(b, func(n ast.Node) bool {
 		if n == nil {
 			l.leave()
@@ -18,7 +18,16 @@ func (l *lowering) body(b *ast.BlockStmt) []bodyOp {
 		}
 		return true
 	})
+	if !l.hasCall {
+		return nil
+	}
 	return slices.Clone(l.ops)
+}
+
+func (l *lowering) noteDecl() {
+	if len(l.scopes) > 0 {
+		l.scopes[len(l.scopes)-1] = -1
+	}
 }
 
 // scoped reports whether n holds names of its own.
@@ -41,21 +50,25 @@ func (l *lowering) enter(n ast.Node) {
 	l.above = append(l.above, n)
 	switch x := n.(type) {
 	case *ast.FuncLit:
+		l.noteDecl()
 		l.ops = append(l.ops, &funcLit{Type: l.funcType(x.Type)})
 		return
 	case *ast.CallExpr:
 		l.ops = append(l.ops, l.call(x))
 	case *ast.TypeSpec:
-		l.ops = append(l.ops, localType(x.Name.Name))
+		l.noteDecl()
+		l.ops = append(l.ops, localType(l.str(x.Name.Name)))
 	}
 	if !scoped(n) {
 		return
 	}
+	l.scopes = append(l.scopes, len(l.ops))
 	l.ops = append(l.ops, scopeOpen{})
 	switch x := n.(type) {
 	case *ast.BlockStmt:
 		if r, ok := up.(*ast.RangeStmt); ok && r.Tok == token.DEFINE {
-			l.ops = append(l.ops, &rangeOp{X: l.expr(r.X), Key: identName(r.Key), Value: identName(r.Value)})
+			l.noteDecl()
+			l.ops = append(l.ops, &rangeOp{X: l.expr(r.X), Key: l.str(identName(r.Key)), Value: l.str(identName(r.Value))})
 		}
 	case *ast.CaseClause:
 		l.switched(x)
@@ -73,7 +86,8 @@ func (l *lowering) switched(c *ast.CaseClause) {
 		return
 	}
 	if a, ok := sw.Assign.(*ast.AssignStmt); ok && len(a.Lhs) == 1 && len(c.List) == 1 {
-		l.ops = append(l.ops, &caseOp{Name: identName(a.Lhs[0]), Type: l.expr(c.List[0])})
+		l.noteDecl()
+		l.ops = append(l.ops, &caseOp{Name: l.str(identName(a.Lhs[0])), Type: l.expr(c.List[0])})
 	}
 }
 
@@ -83,6 +97,15 @@ func (l *lowering) leave() {
 	n := l.above[len(l.above)-1]
 	l.above = l.above[:len(l.above)-1]
 	if scoped(n) {
+		if _, lit := n.(*ast.FuncLit); !lit {
+			openIdx := l.scopes[len(l.scopes)-1]
+			l.scopes = l.scopes[:len(l.scopes)-1]
+			if openIdx >= 0 {
+				copy(l.ops[openIdx:], l.ops[openIdx+1:])
+				l.ops = l.ops[:len(l.ops)-1]
+				return
+			}
+		}
 		l.ops = append(l.ops, scopeClose{})
 		return
 	}
@@ -91,11 +114,13 @@ func (l *lowering) leave() {
 		if x.Tok == token.DEFINE {
 			lhs := make([]string, len(x.Lhs))
 			for i, e := range x.Lhs {
-				lhs[i] = identName(e)
+				lhs[i] = l.str(identName(e))
 			}
+			l.noteDecl()
 			l.ops = append(l.ops, &assignOp{Lhs: lhs, Rhs: l.exprs(x.Rhs)})
 		}
 	case *ast.ValueSpec:
+		l.noteDecl()
 		l.ops = append(l.ops, l.valueSpec(x))
 	}
 }

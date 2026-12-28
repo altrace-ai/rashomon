@@ -213,17 +213,16 @@ type storedNode struct {
 	attrPairs uint32
 }
 
-// links is the slots of the edges from and to the id at one slot, in the
-// order written.
-type links struct{ out, in []int32 }
-
 // storedEdge is one edge version as the store holds it: its key, the index
-// of its metadata and its attributes, which few edges have. meta is -1 in a
-// slot Hold emptied.
+// of its metadata, its attributes in the shared attribute table, and its
+// next slots in the source's outgoing and destination's incoming chains.
+// meta is -1 in a slot Hold emptied. It holds no pointers (NOSCAN).
 type storedEdge struct {
 	edgeKey
-	meta  int32
-	Attrs map[string]string
+	meta            int32
+	attrOff         uint32
+	attrPairs       uint32
+	nextOut, nextIn int32
 }
 
 // Store is the in-memory record store: every version of every node and
@@ -235,19 +234,25 @@ type storedEdge struct {
 // once however many edges meet it. A key's first version lies in a slab at
 // the key's slot, and only a key written again has a list of the versions
 // after it (nodeMore, edgeMore): nearly every key of an index is written
-// once. linkSlabs holds, slot for slot beside nodeSlabs, the edges from and
-// to each id, and metaAt finds the metadata a record shares with the ones
-// before it.
+// once. linkSlabs holds, slot for slot beside nodeSlabs, the outgoing and
+// incoming edge chains of each id, and metaAt finds the metadata a record
+// shares with the ones before it.
 type Store struct {
-	nodes     map[ID]int32
-	nodeSlabs []*[nodeSlab]storedNode
-	linkSlabs []*[nodeSlab]links
-	nodeCount int32
-	nodeMore  map[int32][]storedNode
-	nodeMetas []nodeMeta
-	attrKV    []string
+	nodes        map[ID]int32
+	nodeSlabs    []*[nodeSlab]storedNode
+	linkSlabs    []*[nodeSlab]links
+	nodeCount    int32
+	nodeMore     map[int32][]storedNode
+	nodeMetas    []nodeMeta
+	attrKeyNames []string
+	attrKeys     []uint16
+	attrSpans    []uint64
+	attrChunks   []string
+	attrBuf      []byte
+	attrBufChunk uint32
+	attrShort    map[string]uint64
 
-	edges     map[edgeKey]int32
+	bigEdges  map[edgeKey]int32
 	edgeSlabs []*[edgeSlab]storedEdge
 	edgeCount int32
 	edgeMore  map[int32][]storedEdge
@@ -261,7 +266,7 @@ type Store struct {
 
 // NewStore is an empty store.
 func NewStore() *Store {
-	return &Store{nodes: map[ID]int32{}, edges: map[edgeKey]int32{}, predAt: map[Pred]int32{}, metaAt: map[metaKey]int32{}}
+	return &Store{nodes: map[ID]int32{}, predAt: map[Pred]int32{}, metaAt: map[metaKey]int32{}}
 }
 
 func (s *Store) nodeAt(slot int32) *storedNode { return &s.nodeSlabs[slot/nodeSlab][slot%nodeSlab] }
@@ -309,8 +314,7 @@ func (s *Store) edgeSlot(src ID, pred Pred, dst ID) (int32, bool) {
 	if !ok {
 		return 0, false
 	}
-	slot, ok := s.edges[k]
-	return slot, ok
+	return s.findEdgeKey(k)
 }
 
 // linksOf is the edges from and to id, none where the store has not named
@@ -399,13 +403,7 @@ func (s *Store) predOf(p Pred) int32 {
 // node with no attribute has a nil one, and nothing is allocated for it.
 func (s *Store) unpackNode(sn storedNode) Node {
 	n := s.peekNodeNoAttrs(sn)
-	if sn.attrPairs > 0 {
-		n.Attrs = make(map[string]string, sn.attrPairs)
-		kv := s.attrKV[sn.attrOff : sn.attrOff+2*sn.attrPairs]
-		for i := 0; i < len(kv); i += 2 {
-			n.Attrs[kv[i]] = kv[i+1]
-		}
-	}
+	n.Attrs = s.unpackAttrs(sn.attrOff, sn.attrPairs)
 	return n
 }
 
@@ -420,8 +418,9 @@ func (s *Store) peekNodeNoAttrs(sn storedNode) Node {
 // strings their slots hold.
 func (s *Store) unpackEdge(se *storedEdge) Edge {
 	m := &s.edgeMetas[se.meta]
-	return Edge{Src: s.nodeAt(se.src).ID, Pred: s.preds[se.pred], Dst: s.nodeAt(se.dst).ID, Attrs: se.Attrs,
-		Tier: m.Tier, Conf: m.Conf, Status: m.Status, Rev: m.Rev, Prov: m.Prov, Certain: m.Certain}
+	return Edge{Src: s.nodeAt(se.src).ID, Pred: s.preds[se.pred], Dst: s.nodeAt(se.dst).ID,
+		Attrs: s.unpackAttrs(se.attrOff, se.attrPairs),
+		Tier:  m.Tier, Conf: m.Conf, Status: m.Status, Rev: m.Rev, Prov: m.Prov, Certain: m.Certain}
 }
 
 // AssertNode writes a node version at n.Rev. The store keeps the pairs of
@@ -432,10 +431,24 @@ func (s *Store) AssertNode(n Node) {
 	}
 	slot := s.slotOf(n.ID)
 	first := s.nodeAt(slot)
-	sn := storedNode{ID: first.ID, meta: s.nodeMetaOf(&n), attrOff: uint32(len(s.attrKV)), attrPairs: uint32(len(n.Attrs))}
-	for k, v := range n.Attrs {
-		s.attrKV = append(s.attrKV, k, v)
+	off, pairs := s.putAttrsMap(n.Attrs)
+	s.putNodeSlot(slot, first, storedNode{ID: first.ID, meta: s.nodeMetaOf(&n), attrOff: off, attrPairs: pairs})
+}
+
+// AssertNodeKV is AssertNode with the node's attributes given as alternating
+// key and value strings rather than a map, so a writer of many nodes allocates
+// no map per node.
+func (s *Store) AssertNodeKV(n Node, kv ...string) {
+	if n.Status == "" {
+		n.Status = Asserted
 	}
+	slot := s.slotOf(n.ID)
+	first := s.nodeAt(slot)
+	off, pairs := s.putAttrsKV(kv)
+	s.putNodeSlot(slot, first, storedNode{ID: first.ID, meta: s.nodeMetaOf(&n), attrOff: off, attrPairs: pairs})
+}
+
+func (s *Store) putNodeSlot(slot int32, first *storedNode, sn storedNode) {
 	if first.meta < 0 {
 		*first = sn
 		return
@@ -459,8 +472,9 @@ func (s *Store) AssertEdge(e Edge) {
 	}
 	e.Certain = certain(e)
 	k := edgeKey{src: s.slotOf(e.Src), pred: s.predOf(e.Pred), dst: s.slotOf(e.Dst)}
-	se := storedEdge{edgeKey: k, meta: s.edgeMetaOf(&e), Attrs: e.Attrs}
-	if slot, seen := s.edges[k]; seen {
+	off, pairs := s.putAttrsMap(e.Attrs)
+	se := storedEdge{edgeKey: k, meta: s.edgeMetaOf(&e), attrOff: off, attrPairs: pairs}
+	if slot, seen := s.findEdgeKey(k); seen {
 		if s.edgeMore == nil {
 			s.edgeMore = map[int32][]storedEdge{}
 		}
@@ -472,10 +486,7 @@ func (s *Store) AssertEdge(e Edge) {
 		s.edgeSlabs = append(s.edgeSlabs, new([edgeSlab]storedEdge))
 	}
 	*s.edgeAt(slot) = se
-	s.edges[k] = slot
-	from, to := s.linkAt(k.src), s.linkAt(k.dst)
-	from.out = append(from.out, slot)
-	to.in = append(to.in, slot)
+	s.linkEdge(slot, k)
 	s.edgeCount++
 }
 
@@ -555,12 +566,10 @@ func (s *Store) holdEdges(drop func(Edge) bool) {
 		case !dropFirst && len(kept) == len(more):
 			continue
 		case dropFirst && len(kept) == 0:
-			from, to := s.linkAt(first.src), s.linkAt(first.dst)
-			from.out = slices.DeleteFunc(from.out, func(x int32) bool { return x == slot })
-			to.in = slices.DeleteFunc(to.in, func(x int32) bool { return x == slot })
-			delete(s.edges, first.edgeKey)
+			s.unlinkEdge(slot, first.edgeKey)
 			*first = storedEdge{meta: -1}
 		case dropFirst:
+			kept[0].nextOut, kept[0].nextIn = first.nextOut, first.nextIn
 			*first = kept[0]
 			kept = append(kept[:0], kept[1:]...)
 		}

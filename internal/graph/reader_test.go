@@ -47,17 +47,18 @@ func readerFixture() (*Store, []Rev) {
 // deeply equal until one is written.
 func cloneStore(s *Store) *Store {
 	dst := *s
-	dst.nodes, dst.edges = maps.Clone(s.nodes), maps.Clone(s.edges)
+	dst.nodes, dst.bigEdges = maps.Clone(s.nodes), maps.Clone(s.bigEdges)
 	dst.predAt, dst.metaAt = maps.Clone(s.predAt), maps.Clone(s.metaAt)
 	dst.nodeMetas, dst.edgeMetas, dst.preds = slices.Clone(s.nodeMetas), slices.Clone(s.edgeMetas), slices.Clone(s.preds)
-	dst.attrKV, dst.overlays = slices.Clone(s.attrKV), slices.Clone(s.overlays)
+	dst.attrKeyNames = slices.Clone(s.attrKeyNames)
+	dst.attrKeys, dst.attrSpans = slices.Clone(s.attrKeys), slices.Clone(s.attrSpans)
+	dst.attrChunks, dst.attrBuf = slices.Clone(s.attrChunks), slices.Clone(s.attrBuf)
+	dst.attrShort = maps.Clone(s.attrShort)
+	dst.overlays = slices.Clone(s.overlays)
 	dst.nodeSlabs = make([]*[nodeSlab]storedNode, len(s.nodeSlabs))
 	dst.linkSlabs = make([]*[nodeSlab]links, len(s.linkSlabs))
 	for i := range s.nodeSlabs {
 		nodes, ls := *s.nodeSlabs[i], *s.linkSlabs[i]
-		for j := range ls {
-			ls[j] = links{out: slices.Clone(ls[j].out), in: slices.Clone(ls[j].in)}
-		}
 		dst.nodeSlabs[i], dst.linkSlabs[i] = &nodes, &ls
 	}
 	dst.edgeSlabs = make([]*[edgeSlab]storedEdge, len(s.edgeSlabs))
@@ -124,7 +125,10 @@ func sameReads(t *testing.T, name string, got, want Reader, base *Store, revs []
 				}
 			}
 		}
-		for _, slot := range base.edges {
+		for slot := range base.edgeCount {
+			if base.edgeAt(slot).meta < 0 {
+				continue
+			}
 			k := base.unpackEdge(base.edgeAt(slot))
 			ge, gok := got.Edge(k.Src, k.Pred, k.Dst, at)
 			we, wok := want.Edge(k.Src, k.Pred, k.Dst, at)

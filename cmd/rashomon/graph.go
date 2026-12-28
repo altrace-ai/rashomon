@@ -379,7 +379,7 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	opt.Lexicon = terms
 	var rankErr error
 	opt.RankWeights, rankErr = liveRankWeights(root)
-	b := engine.Build(s, rev, prompt, opt)
+	b := turnBrief(&index.RepoIndex{Root: root, Header: h, Rev: rev, Store: base}, s, prompt, opt)
 	fmt.Fprintf(stdout, "load: %d record(s) in %s; pipeline: %s\n\n", h.Records, loaded, b.Elapsed)
 	fmt.Fprintln(stdout, b.Explain())
 	lexiconLine(stdout, stale, lexErr)
@@ -451,25 +451,27 @@ func graphBriefWith(storeRoot, cwd, sessionID, promptID string, prompt []byte, c
 	if cwd == "" || len(prompt) == 0 {
 		return indexBrief{}, false
 	}
-	s, h, root, auto, fail, ok := loadBriefGraph(storeRoot, cwd, sessionID, prompt, cut, false)
+	ri, fail, ok := loadBriefGraph(storeRoot, cwd, sessionID, prompt, cut, false)
 	if !ok {
 		return fail, false
 	}
-	return finishGraphBrief(s, h, root, storeRoot, cwd, sessionID, promptID, prompt, cut, auto, specOf, scopeOf, trust)
+	return finishGraphBrief(ri, storeRoot, cwd, sessionID, promptID, prompt, cut, specOf, scopeOf, trust)
 }
 
-// finishGraphBrief is graphBriefWith over an index already loaded: base, the
-// index's own store, which it reads and never writes, so a store one build
-// made serves every reader of the process and no reader is handed a copy.
-// Every knowledge row the bindings do not trust is held from the view the
-// brief, the lexicon and the unit briefs read (heldView, sessionView). What
-// the session keeps of the index (its head, the unit briefs, the conflict
-// base) is written before the brief is judged, so an index built for the
-// prompt (auto) keeps them whether or not its brief is one to send
-// (autoBriefKeep); the evidence file of such an index is written only for a
-// brief that holds a line.
-func finishGraphBrief(base *graph.Store, h graph.Header, root, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut, auto bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
-	rev := graph.RevCommit(h.Rev.Commit)
+// finishGraphBrief is graphBriefWith over ri, an index the provider opened
+// (index.RepoIndex): base, the index's own store, which it reads and never
+// writes, so a store one build made serves every reader of the process and
+// no reader is handed a copy. Every knowledge row the bindings do not trust
+// is held from the view the brief, the lexicon and the unit briefs read
+// (heldView, sessionView), and the brief is the index's own (turnBrief,
+// RepoIndex.TurnBrief). What the session keeps of the index (its head, the
+// unit briefs, the conflict base) is written before the brief is judged, so
+// an index built for a session's prompt (ri.Auto) keeps them whether or not
+// its brief is one to send (autoBriefKeep); the evidence file of such an
+// index is written only for a brief that holds a line.
+func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
+	defer ri.HoldMemory()()
+	base, h, root, rev, auto := ri.Store, ri.Header, ri.Root, ri.Rev, ri.Auto && storeRoot != "" && sessionID != ""
 	repoKey, unbound := "", false
 	view, kh := heldView(base, rev, func() string {
 		repoKey = baseline.Key(root)
@@ -482,14 +484,14 @@ func finishGraphBrief(base *graph.Store, h graph.Header, root, storeRoot, cwd, s
 		unbound = !ok
 		return b
 	})
-	s := sessionView{FilteredReader: view, hdr: h, auto: auto}
+	s := sessionView{FilteredReader: view, ri: ri}
 	opt := hookScorer()
 	opt.Rel = relTo(cwd, root)
 	opt.PromptCut = cut
 	opt.Refused = h.Refused
 	opt.Lexicon, _, _ = lexicon.Load(root, s, rev) // one that does not read adds no word; graph brief says so
 	opt.RankWeights, _ = liveRankWeights(root)     // weights that do not read rank nothing; graph brief says so
-	b := engine.Build(s, rev, string(prompt), opt)
+	b := turnBrief(ri, view, string(prompt), opt)
 	v5 := storeRoot != "" && scopeOf != nil && scopeOf() == store.RecordScopeV5
 	if !auto || !b.Empty() {
 		writeGraphEvidence(storeRoot, sessionID, promptID, b, v5)

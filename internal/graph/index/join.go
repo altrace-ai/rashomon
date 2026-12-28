@@ -239,7 +239,7 @@ func declaredBy(scope string) string { return WorkspaceFile + "#" + scope }
 // the store's order; one another repository has there is not among them.
 func endsOf(s *graph.Store, rev graph.Rev, w *Workspace, rid string) []end {
 	var out []end
-	for _, e := range s.Edges(rev) {
+	for _, e := range s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes) {
 		if _, _, foreign := graph.SplitGlobal(e.Src); foreign {
 			continue
 		}

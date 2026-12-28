@@ -126,12 +126,16 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	}
 	specOf := onceSpec(st, run, p.CWD)
 	scoped := promptScope{st: st}
-	// A session's first typed request, before any recorded call, keeps the
-	// index head, the conflict base and the unit briefs of a checkout with no
-	// saved index whatever it names (syncColdTurn1), so the post of the turn's
-	// first edit reads them; one that names code keeps them where its brief is
-	// read, below. A request with no store or no session reads nothing here.
-	if storeRoot != "" && p.SessionID != "" && !p.framed && !named && run.LastSeq() == 0 {
+	// A typed request keeps the index head, the conflict base and the unit
+	// briefs of a checkout with no saved index whatever it names
+	// (syncColdTurn1), so the post of the turn's first edit reads them; one
+	// that names code keeps them where its brief is read, below. It is asked
+	// whatever the session has recorded: a session whose first fire held only
+	// host frames and then ran a tool keeps them at its first typed request,
+	// and one whose checkout moved to another commit keeps them again; a
+	// session that holds them at the checkout's commit builds nothing. A
+	// request with no store or no session reads nothing here.
+	if storeRoot != "" && p.SessionID != "" && !p.framed && !named {
 		syncColdTurn1(st, run, p, specOf, scoped.get)
 	}
 	// A fire that holds only host frames (p.framed) reads no graph: it loads

@@ -1,7 +1,7 @@
 package index
 
 import (
-	"os"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,7 +14,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
-	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
@@ -40,6 +39,12 @@ const (
 	IndexHeadVersion = 1
 	// MaxWireTrees is the checkouts one landed change is held against.
 	MaxWireTrees = 8
+
+	// turnBriefGCRecords is the size of an index built for a prompt past which
+	// its brief is built with the collector held tight, and what the build let
+	// go is collected before the session's files are written
+	// (RepoIndex.TurnBrief). A smaller index's brief is built as any other.
+	turnBriefGCRecords = 4000
 
 	providerCacheTTL = 2 * time.Second
 	// noCommitRev keys an index where no caller reads a commit: the one word
@@ -76,6 +81,13 @@ const (
 // alone. AllowAuto, when set, is asked before an index is built, with the
 // root it would be built for; HeadCommit reads that root's commit, and with
 // none the index is keyed at no commit.
+//
+// ExactRoot says CWD is itself the root to build for, as its caller spells
+// it: no saved index is looked for at or above it, which the caller has done,
+// and no repository is walked up to. FocusDir, a slash path under the root,
+// is the directory whose files a build reads first
+// (BuildAutoInMemoryFocused), so the ones a short budget runs out before are
+// the ones farthest from what was asked about.
 type OpenRequest struct {
 	StoreRoot, CWD, SessionID string
 	Mode                      OpenMode
@@ -83,15 +95,19 @@ type OpenRequest struct {
 	OverlayGroups             []graph.OverlayGroup
 	AllowAuto                 func(storeRoot, root string) bool
 	HeadCommit                func(root string) (string, error)
+	ExactRoot                 bool
+	FocusDir                  string
 }
 
-// GraphProvider opens a repository's index. HeaderOnly is the header and
+// GraphProvider opens a repository's index. SessionHeader is the header and
 // the root of the index a session reads from cwd, with no record loaded: the
-// saved index's first line, else the head the session's first prompt kept
-// under graph.IndexHeadFileName for the repository cwd is in.
+// saved index's first line (onDisk), else the head the session's last prompt
+// kept under graph.IndexHeadFileName for the repository cwd is in. HeaderOnly
+// is SessionHeader for a caller that does not ask which of the two it read.
 type GraphProvider interface {
 	Open(req OpenRequest) (*RepoIndex, error)
 	HeaderOnly(storeRoot, sessionID, cwd string) (graph.Header, string, bool)
+	SessionHeader(storeRoot, sessionID, cwd string) (hdr graph.Header, root string, onDisk, ok bool)
 }
 
 // RepoIndex is an index as opened: its root, its header, the revision a
@@ -142,27 +158,39 @@ func budgetOf(req OpenRequest) time.Duration {
 		return req.Budget
 	case req.Mode == OpenMidTurnFast:
 		return MidTurnBudget
+	case req.Mode == OpenTurnPreflight:
+		return TurnPreflightBudget
 	}
 	return AutoIndexBudget
 }
 
 // Open is the saved index at or above req.CWD, else one built in memory for
-// the repository req.CWD is in. A hook builds only for a git checkout; a
-// typed verb or the MCP server for any directory.
+// the repository req.CWD is in, or for req.CWD itself where the request says
+// it is the root (ExactRoot). A hook builds only for a git checkout; a typed
+// verb or the MCP server for any directory.
+//
+// An index built is kept for the next opening of its root and commit only
+// where it is one any opening would build: not one read with a focus, and not
+// one the budget between two tool calls cut short (a file refused), which a
+// prompt's opening would otherwise be handed in place of the index its own
+// budget reads.
 func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 	if req.CWD == "" {
 		return nil, ErrNoRepoIndex
 	}
-	if root := graph.FindIndex(req.CWD); root != "" {
-		s, h, err := graph.LoadFile(root)
-		if err != nil {
-			return nil, err
+	root := req.CWD
+	if !req.ExactRoot {
+		if at := graph.FindIndex(req.CWD); at != "" {
+			s, h, err := graph.LoadFile(at)
+			if err != nil {
+				return nil, err
+			}
+			ri := &RepoIndex{Root: at, Header: h, Rev: graph.RevCommit(h.Rev.Commit), Store: s}
+			ri.replay(req)
+			return ri, nil
 		}
-		ri := &RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(h.Rev.Commit), Store: s}
-		ri.replay(req)
-		return ri, nil
+		root = baseline.Key(req.CWD)
 	}
-	root := baseline.Key(req.CWD)
 	if req.Mode != OpenCLIOrMCP && !baseline.IsCheckout(root) {
 		return nil, ErrNoRepoIndex
 	}
@@ -178,21 +206,19 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 		commit = c
 	}
 	private := len(req.OverlayGroups) > 0
-	if !private {
-		if s, h, ok := p.cached(root, commit); ok {
-			return &RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(commit), Store: s, Auto: true}, nil
-		}
+	if s, h, ok := p.cached(root, commit); ok && !private {
+		return &RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(commit), Store: s, Auto: true}, nil
 	}
-	res, err := BuildAutoInMemory(root, commit, budgetOf(req))
+	res, err := BuildAutoInMemoryFocused(root, commit, budgetOf(req), req.FocusDir)
 	if err != nil {
 		return nil, err
 	}
 	ri := &RepoIndex{Root: root, Header: res.Header, Rev: graph.RevCommit(commit), Store: res.Store, Auto: true}
 	if private {
 		ri.replay(req)
-		return ri, nil
+	} else if req.FocusDir == "" && (req.Mode != OpenMidTurnFast || res.Header.Refused == 0) {
+		p.keep(root, commit, res.Store, res.Header)
 	}
-	p.keep(root, commit, res.Store, res.Header)
 	return ri, nil
 }
 
@@ -241,42 +267,41 @@ func (p *provider) keep(root, commit string, s *graph.Store, h graph.Header) {
 // headerCopy is h with maps and lists of its own, so a caller that writes
 // its header writes no other caller's.
 func headerCopy(h graph.Header) graph.Header {
-	if h.Producers != nil {
-		ps := make(map[string]string, len(h.Producers))
-		for k, v := range h.Producers {
-			ps[k] = v
-		}
-		h.Producers = ps
-	}
+	h.Producers = maps.Clone(h.Producers)
 	h.RefusedFiles = slices.Clone(h.RefusedFiles)
 	h.LeftOutDirs = slices.Clone(h.LeftOutDirs)
 	return h
 }
 
-// HeaderOnly reads the saved index's first line where one is saved at or
-// above cwd; else the session's index head for the git repository cwd is in.
+// HeaderOnly is SessionHeader without which of the two it read.
 func (p *provider) HeaderOnly(storeRoot, sessionID, cwd string) (graph.Header, string, bool) {
-	if cwd == "" {
-		return graph.Header{}, "", false
+	h, root, _, ok := p.SessionHeader(storeRoot, sessionID, cwd)
+	return h, root, ok
+}
+
+// SessionHeader reads the saved index's first line where one is saved at or
+// above cwd (onDisk, and ok where it reads with a commit); else the session's
+// index head for the git repository cwd is in. The head is rashomon's own
+// file under the store root, read at most one byte over its cap and by its
+// spans in its closed shape (ScanIndexHead): one that does not read back, of
+// another version, or naming no repository or commit, is no header.
+func (p *provider) SessionHeader(storeRoot, sessionID, cwd string) (hdr graph.Header, root string, onDisk, ok bool) {
+	if at := graph.FindIndex(cwd); at != "" {
+		h, err := graph.ReadIndexHeader(filepath.Join(at, filepath.FromSlash(graph.GraphFile)))
+		return h, at, true, err == nil && h.Rev.Commit != ""
 	}
-	if root := graph.FindIndex(cwd); root != "" {
-		h, err := graph.ReadIndexHeader(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
-		return h, root, err == nil && h.Rev.Commit != ""
-	}
-	if storeRoot == "" || sessionID == "" {
-		return graph.Header{}, "", false
+	if cwd == "" || storeRoot == "" || sessionID == "" {
+		return graph.Header{}, "", false, false
 	}
 	dir := graph.UnitBriefDir(storeRoot, sessionID)
 	for _, root := range sessionRoots(cwd) {
-		b, err := regfile.ReadCapped(filepath.Join(dir, graph.IndexHeadFileName(root)), MaxIndexHeadBytes)
-		if err != nil {
-			continue
-		}
-		if h, _, ok := ScanIndexHead(b); ok {
-			return h, root, true
+		if b, err := regfile.ReadCapped(filepath.Join(dir, graph.IndexHeadFileName(root)), MaxIndexHeadBytes+1); err == nil {
+			if h, _, ok := ScanIndexHead(b); ok {
+				return h, root, false, true
+			}
 		}
 	}
-	return graph.Header{}, "", false
+	return graph.Header{}, "", false, false
 }
 
 // sessionRoots is the git work tree cwd is in, as cwd spells it and then with
@@ -293,44 +318,83 @@ func sessionRoots(cwd string) []string {
 	return out
 }
 
-// ScanIndexHead reads a session's index head, the closed object its first
-// prompt kept: {"v":1,"repo":R,"commit":C,"auto":B,"producers":{LANG:P}}.
-// It gives the header those name, with the producer of each language this
-// build wires, and whether the index was built for the session. A head of
-// another version, with no repository or no commit, or that is not such an
-// object, is false. The bytes are read by their spans and never decoded.
+// headKeys is the index head's keys, each at its slot, and their KeySet,
+// built on first use and never at init (RES-2).
+var headKeys struct {
+	sync.Once
+	names [5]string
+	v     *jsonscan.KeySet
+}
+
+// ScanIndexHead reads a session's index head, the closed object its prompt
+// kept: {"v":1,"repo":R,"commit":C,"auto":B,"producers":{LANG:P}}. It gives
+// the header those name, with the producer of each language this build
+// wires, and whether the index was built for the session. The shape is
+// closed, and read as its writer leaves it, with no space between its
+// members: a head over MaxIndexHeadBytes, of another version, with no
+// repository or no commit, with a key the shape does not name or one named
+// twice, with an auto that is no boolean, or with producers that is neither
+// null nor an object of strings, is false. The bytes are read by their spans
+// and never decoded.
 func ScanIndexHead(b []byte) (h graph.Header, auto, ok bool) {
+	headKeys.Do(func() {
+		headKeys.names = [5]string{"v", "repo", "commit", "auto", "producers"}
+		headKeys.v = jsonscan.NewKeySet(headKeys.names[:]...)
+	})
 	var sp [5]jsonscan.Span
-	if jsonscan.Top(b, jsonscan.NewKeySet("v", "repo", "commit", "auto", "producers"), sp[:]) != nil {
+	if len(b) > MaxIndexHeadBytes || jsonscan.Top(b, headKeys.v, sp[:]) != nil {
 		return graph.Header{}, false, false
 	}
-	if sp[0].Kind != jsonscan.Number || string(sp[0].Raw(b)) != "1" || sp[1].Kind != jsonscan.String || sp[2].Kind != jsonscan.String {
-		return graph.Header{}, false, false
+	// The object holds its named members and nothing else, each once, where
+	// its length is theirs: the opening brace, then for each its quoted key,
+	// the colon, its value and the comma or the brace that follows it. A key
+	// the shape does not name, the earlier copy of one named twice, an escape
+	// in a key and a space between two members are all bytes over that.
+	size := int32(1)
+	for i, name := range headKeys.names {
+		if sp[i].Present() {
+			size += int32(len(name)) + 4 + sp[i].Len
+		}
 	}
-	repo, err := jsonscan.DecodeString(b, sp[1])
-	if err != nil || repo == "" {
-		return graph.Header{}, false, false
-	}
-	commit, err := jsonscan.DecodeString(b, sp[2])
-	if err != nil || commit == "" {
+	// A value that is no string decodes to none, so a repository or a commit
+	// that is not a string reads as one that is empty.
+	repo, _ := jsonscan.DecodeString(b, sp[1])
+	commit, _ := jsonscan.DecodeString(b, sp[2])
+	if size != jsonscan.ValueSpan(b).Len || string(sp[0].Raw(b)) != "1" || repo == "" || commit == "" ||
+		sp[3].Present() && sp[3].Kind != jsonscan.True && sp[3].Kind != jsonscan.False ||
+		sp[4].Present() && sp[4].Kind != jsonscan.Null && !stringsOnly(sp[4].Raw(b)) {
 		return graph.Header{}, false, false
 	}
 	h = graph.Header{Schema: graph.Schema, Repo: repo, Rev: graph.HeaderRev{Commit: commit}}
-	if sp[4].Kind == jsonscan.Object {
-		for _, l := range Wire().Langs() {
-			v, err := jsonscan.Lookup(b, sp[4], l)
-			if err != nil || v.Kind != jsonscan.String {
-				continue
+	for _, l := range Wire().Langs() {
+		v, _ := jsonscan.Lookup(b, sp[4], l) // producers absent or null names none
+		if name, err := jsonscan.DecodeString(b, v); err == nil {
+			if h.Producers == nil {
+				h.Producers = map[string]string{}
 			}
-			if name, err := jsonscan.DecodeString(b, v); err == nil {
-				if h.Producers == nil {
-					h.Producers = map[string]string{}
-				}
-				h.Producers[l] = name
-			}
+			h.Producers[l] = name
 		}
 	}
 	return h, sp[3].Kind == jsonscan.True, true
+}
+
+// stringsOnly is whether raw, a value in bytes that have passed json.Valid
+// (jsonscan.Top), is an object of strings alone: between its own two braces
+// and outside its strings it holds colons, commas and white space, so no
+// number, word, list or object is a value in it.
+func stringsOnly(raw []byte) bool {
+	quoted := false
+	for i := 1; i < len(raw)-1; i++ {
+		switch c := raw[i]; {
+		case quoted && c == '\\':
+			i++ // the byte an escape carries is no quote of its own
+		case c == '"':
+			quoted = !quoted
+		case !quoted && c != ':' && c != ',' && c > ' ':
+			return false
+		}
+	}
+	return len(raw) > 1 && raw[0] == '{'
 }
 
 // TurnBriefRequest is a prompt and how its brief is built. Held, DropNode
@@ -350,9 +414,20 @@ type TurnBriefResult struct {
 }
 
 // TurnBrief is the brief of req's prompt over ri, read through req's
-// filter, and whether it holds a line.
+// filter, and whether it holds a line. Over an index built for the prompt
+// that holds more than turnBriefGCRecords records, the collector is held as
+// tight as it is while the index is built (tightGC) for as long as the brief
+// is: its build holds a corpus of every record's words beside the index, the
+// most the prompt's process holds at once, and at the process's own setting
+// the heap would pass that by as much again before any of it was collected.
+// What the build let go is collected before it returns, so the session's
+// files are written beside the index and the brief and not beside the
+// reading of them.
 func (ri *RepoIndex) TurnBrief(req TurnBriefRequest) (TurnBriefResult, bool) {
 	rd := graph.FilteredReader{Store: ri.Store, Held: req.Held, DropNode: req.DropNode, DropEdge: req.DropEdge}
+	if ri.Auto && ri.Store.CountRecords(ri.Rev) > turnBriefGCRecords {
+		defer tightGC()()
+	}
 	b := engine.Build(rd, ri.Rev, req.Prompt, req.Options)
 	return TurnBriefResult{Brief: b, Reader: rd}, !b.Empty()
 }
@@ -440,39 +515,33 @@ func FirstUnits(rd graph.Reader, rev graph.Rev, most int) []graph.ID {
 	return out
 }
 
-// UnitBriefEnv is what a landed write's brief is read with: the store root
-// the session's briefs are kept under, the view the index is read through
-// (the store whole when nil), the prompt's brief the unit's is taken against,
-// and the registry whose reader places the file, Wire's when nil.
+// UnitBriefEnv is what a landed write's brief is read with: the view the
+// index is read through (the store whole when nil), the prompt's brief the
+// unit's is taken against, and the registry whose reader places the file,
+// Wire's when nil.
 type UnitBriefEnv struct {
-	StoreRoot string
-	Reader    graph.Reader
-	Prompt    engine.Brief
-	Options   engine.Options
-	Registry  *lang.Registry
+	Reader   graph.Reader
+	Prompt   engine.Brief
+	Options  engine.Options
+	Registry *lang.Registry
 }
 
-// UnitBriefHit is the brief of the unit a landed write is in. Stored says
-// the session keeps one for the unit at File, which the caller reads; else
-// Brief is the one read from the index now, with the tier of its first row.
-// The call's own facts are carried through for the finding.
+// UnitBriefHit is the brief of the unit a landed write is in, read from the
+// index now, with the tier of its first row, and the write itself (Mut, the
+// mutation as it was handed in, no field of it copied out) for the finding.
 type UnitBriefHit struct {
 	Unit, Global graph.ID
-	File         string
-	Stored       bool
 	Brief        engine.Brief
 	Tier         graph.Tier
-	SessionID    string
-	AgentID      string
-	Rel, Cwd     string
-	Seq          int64
-	ScopeV5      bool
+	Mut          events.LandedMutation
 }
 
 // UnitCallerBrief is the brief for a write that landed under ri's root: of
 // the unit the reader that claims mut.RelPath places it in. A file no reader
 // claims, or one in no unit, is false; so is a unit the index has nothing to
-// say of, with the hit naming the unit.
+// say of, with the hit naming the unit. It is always read from the index: a
+// brief the session keeps for the unit is its caller's to read and to judge
+// (it may be of a commit the checkout has left), never this read's answer.
 func (ri *RepoIndex) UnitCallerBrief(mut events.LandedMutation, env UnitBriefEnv) (UnitBriefHit, bool) {
 	reg := env.Registry
 	if reg == nil {
@@ -486,15 +555,7 @@ func (ri *RepoIndex) UnitCallerBrief(mut events.LandedMutation, env UnitBriefEnv
 	if !ok {
 		return UnitBriefHit{}, false
 	}
-	hit := UnitBriefHit{Unit: unit, Global: graph.GlobalID(ri.Header.Repo, unit), SessionID: mut.SessionID,
-		AgentID: mut.Actor.AgentID, Rel: mut.RelPath, Cwd: mut.CWD, Seq: mut.LandedSeq, ScopeV5: mut.ScopeV5}
-	if env.StoreRoot != "" && mut.SessionID != "" {
-		hit.File = filepath.Join(graph.UnitBriefDir(env.StoreRoot, mut.SessionID), graph.UnitBriefFileName(ri.Root, unit))
-		if fi, err := os.Lstat(hit.File); err == nil && fi.Mode().IsRegular() {
-			hit.Stored = true
-			return hit, true
-		}
-	}
+	hit := UnitBriefHit{Unit: unit, Global: graph.GlobalID(ri.Header.Repo, unit), Mut: mut}
 	var rd graph.Reader = ri.Store
 	if env.Reader != nil {
 		rd = env.Reader
@@ -648,15 +709,4 @@ func WireTrees(root string) []lang.WireTree {
 		trees = append(trees, lang.WireTree{Label: filepath.Base(at), Dir: at})
 	}
 	return trees
-}
-
-// PackageFacts is the platform graph's view of the Go packages the written
-// paths, relative to ri's root, belong to, read within deadline. With no
-// platform log under the root every package's facts are unknown.
-func (ri *RepoIndex) PackageFacts(writtenRelPaths []string, deadline time.Duration) platform.ReadResult {
-	run := platform.RunView{Root: ri.Root, WrittenPaths: writtenRelPaths, Deadline: deadline}
-	if ri.Root != "" {
-		run.LogPath = platform.LogPath(ri.Root)
-	}
-	return platform.Read(run)
 }

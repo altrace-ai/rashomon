@@ -89,12 +89,12 @@ func (s *Store) Node(id ID, at Rev) (Node, bool) {
 // preds is empty), each the latest admitted version and not retracted,
 // in a stable order.
 func (s *Store) Out(id ID, at Rev, preds ...Pred) []Edge {
-	return s.pick(s.linksOf(id).out, at, preds, nil)
+	return s.pickChain(s.linksOf(id).headOut, true, at, preds, nil)
 }
 
 // In is the edges into id, as Out.
 func (s *Store) In(id ID, at Rev, preds ...Pred) []Edge {
-	return s.pick(s.linksOf(id).in, at, preds, nil)
+	return s.pickChain(s.linksOf(id).headIn, false, at, preds, nil)
 }
 
 // Edge is the latest admitted version of (src, pred, dst), false when none
@@ -131,6 +131,37 @@ func (s *Store) edgeAtRev(slot int32, at Rev, drop func(Edge) bool) (Edge, bool)
 		return Edge{}, false
 	}
 	return s.unpackEdge(best), true
+}
+
+// pickChain is pick over a 1-based outgoing or incoming intrusive chain on
+// storedEdge.
+func (s *Store) pickChain(head int32, outDir bool, at Rev, preds []Pred, drop func(Edge) bool) []Edge {
+	var out []Edge
+	for cur := head; cur != 0; {
+		slot := cur - 1
+		first := s.edgeAt(slot)
+		if outDir {
+			cur = first.nextOut
+		} else {
+			cur = first.nextIn
+		}
+		if first.meta < 0 || !wanted(s.preds[first.pred], preds) {
+			continue
+		}
+		if e, ok := s.edgeAtRev(slot, at, drop); ok {
+			out = append(out, e)
+		}
+	}
+	slices.SortFunc(out, func(a, b Edge) int {
+		switch {
+		case edgeLess(a, b):
+			return -1
+		case edgeLess(b, a):
+			return 1
+		}
+		return 0
+	})
+	return out
 }
 
 // pick is the admitted, asserted edge at each slot with a wanted predicate,
@@ -215,11 +246,38 @@ func (s *Store) ForEachNode(at Rev, fn func(Node)) {
 // Edges is every edge asserted at rev, ordered by key.
 func (s *Store) Edges(at Rev) []Edge { return s.pick(s.edgeSlots(), at, nil, nil) }
 
+// EdgesByPred is Edges over the keys whose predicate is in preds (all when
+// preds is empty), in the store's key order: every other key is passed over
+// by its predicate slot without unpacking or sorting it.
+func (s *Store) EdgesByPred(at Rev, preds ...Pred) []Edge {
+	if len(preds) == 0 {
+		return s.Edges(at)
+	}
+	keep := make([]bool, len(s.preds))
+	any := false
+	for _, p := range preds {
+		if i, ok := s.predAt[p]; ok {
+			keep[i] = true
+			any = true
+		}
+	}
+	if !any {
+		return nil
+	}
+	var slots []int32
+	for slot := range s.edgeCount {
+		if first := s.edgeAt(slot); first.meta >= 0 && keep[first.pred] {
+			slots = append(slots, slot)
+		}
+	}
+	return s.pick(slots, at, nil, nil)
+}
+
 // edgeSlots is the slot of every edge key the store holds, in the order of
 // the keys: two edges of one source, or of one predicate, are told apart by
 // their numbers before a string is compared.
 func (s *Store) edgeSlots() []int32 {
-	slots := make([]int32, 0, len(s.edges))
+	slots := make([]int32, 0, s.edgeCount)
 	for slot := range s.edgeCount {
 		if s.edgeAt(slot).meta >= 0 {
 			slots = append(slots, slot)
@@ -333,7 +391,7 @@ func (r FilteredReader) Out(id ID, at Rev, preds ...Pred) []Edge {
 	if r.plain() {
 		return r.Store.Out(id, at, preds...)
 	}
-	return r.Store.pick(r.Store.linksOf(id).out, at, preds, r.dropEdge)
+	return r.Store.pickChain(r.Store.linksOf(id).headOut, true, at, preds, r.dropEdge)
 }
 
 // In is Store.In over the versions that are not hidden.
@@ -341,7 +399,7 @@ func (r FilteredReader) In(id ID, at Rev, preds ...Pred) []Edge {
 	if r.plain() {
 		return r.Store.In(id, at, preds...)
 	}
-	return r.Store.pick(r.Store.linksOf(id).in, at, preds, r.dropEdge)
+	return r.Store.pickChain(r.Store.linksOf(id).headIn, false, at, preds, r.dropEdge)
 }
 
 // Edge is Store.Edge over the versions that are not hidden.

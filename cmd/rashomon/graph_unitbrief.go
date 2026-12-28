@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
@@ -398,18 +399,18 @@ func briefUnits(s graph.Reader, rev graph.Rev, b engine.Brief) []graph.ID {
 // the session keeps the index's head (graph.IndexHeadFileName, indexHeadFile)
 // at every prompt, so the post of a write in a checkout with no saved index
 // reads the repository and commit the briefs are of; and an index built for
-// the session (s.auto) whose prompt named no unit keeps the briefs of its
+// the session (s.ri.Auto) whose prompt named no unit keeps the briefs of its
 // first maxUnitBriefs units, so the first edit finds one whatever the prompt
 // was. s is the view the briefs are read through, with what it may not show
-// held. The provider decides which files and reads each brief
-// (index.RepoIndex.SyncSessionArtifacts); their bytes and the write are this
-// file's.
+// held, and the index as the provider opened it (s.ri), which decides which
+// files and reads each brief (index.RepoIndex.SyncSessionArtifacts) with no
+// copy of it made here; their bytes and the write are this file's. root and
+// rev are that index's own.
 func writeUnitBriefs(storeRoot, sessionID, promptID, root, repo string, s sessionView, rev graph.Rev, b engine.Brief, opt engine.Options, v5 bool) {
 	if storeRoot == "" || !v5 || !store.SessionContentMarker(storeRoot) {
 		return
 	}
-	ri := index.RepoIndex{Root: root, Header: s.hdr, Rev: rev, Store: s.Store, Auto: s.auto}
-	ri.SyncSessionArtifacts(index.ArtifactSyncRequest{StoreRoot: storeRoot, SessionID: sessionID, Reader: s, Prompt: b, Options: opt,
+	s.ri.SyncSessionArtifacts(index.ArtifactSyncRequest{StoreRoot: storeRoot, SessionID: sessionID, Reader: s, Prompt: b, Options: opt,
 		Units: briefUnits(s, rev, b), MaxUnits: maxUnitBriefs,
 		EncodeHead: func(h graph.Header, auto bool) ([]byte, error) {
 			return json.Marshal(indexHeadFile{V: index.IndexHeadVersion, Repo: repo, Commit: rev.Commit, Auto: auto, Producers: h.Producers})
@@ -472,51 +473,71 @@ const unitBriefKeyPrefix = "unitbrief:"
 // reach someone, so in a session no one hears it is neither read nor
 // counted, and the unit's first edit with the gate open judges it.
 //
-// A call the overlay writer's gate did not take is read once more, as a
-// write that landed with no saved index above it, or one a shell line made
-// (otherLandedUnit): its header is the session's index head where no index
-// is saved, and its unit's brief is the session's file as above. Where the
-// session keeps none for the unit and no index is saved, the unit's callers
-// are read from an index built at the post, to a budget, behind the same two
-// gates (unitBriefOnDemand); under a saved index an absent file is the absent
-// miss it always was.
+// A call is read for every unit it landed in (allLandedUnits), the one the
+// overlay writer's gate took first and then each other: a write that landed
+// with no saved index above it, or one a shell line made, a file it deleted
+// among them. Each unit is judged as above (landedUnitBrief) and the first that
+// has a brief to say is the call's finding; a unit already given, or with
+// nothing to say, is passed over, so a line that wrote in a unit the session
+// was told of and in one it was not is told of the second.
+//
+// With no saved index the header is the session's index head and the unit's
+// brief the session's file as above, and a file that cannot be said is not
+// the last word: where the session keeps none for the unit, or keeps one
+// that does not read back as the unit's brief, or one at another commit than
+// the head's (a commit made mid-session moved the head; the file is of the
+// one before), the unit's callers are read from an index built at the post,
+// to a budget, behind the same two gates (unitBriefOnDemand). Under a saved
+// index each of those is the miss it always was.
 func unitBriefJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
-	lu, landed, ok := savedIndexUnit(p)
-	if !landed {
-		lu, ok = otherLandedUnit(st, p)
+	var built midTurnIndex
+	for _, lu := range allLandedUnits(st, p) {
+		if found := landedUnitBrief(st, p, env, lu, &built); len(found) > 0 {
+			return found
+		}
 	}
-	if !ok {
-		return nil
-	}
+	return nil
+}
+
+// landedUnitBrief is unitBriefJoin for one unit a call landed in: its
+// finding, nil for a unit already given, one no one would hear of, or one
+// whose miss it has counted.
+func landedUnitBrief(st *store.Store, p *hook.Post, env hook.SteerEnv, lu landedUnit, built *midTurnIndex) []steer.Finding {
+	session := lu.mut.SessionID
 	gid := graph.GlobalID(lu.hdr.Repo, lu.unit)
 	miss := func(reason string) []steer.Finding {
-		_ = st.AppendRecord(lu.session, store.NewUnitBriefMiss(lu.session, lu.seq,
+		_ = st.AppendRecord(session, store.NewUnitBriefMiss(session, lu.mut.LandedSeq,
 			intent.PathDigest(st.Key(), string(gid)), reason, env.Now.UnixMilli()))
 		return nil
 	}
 	prefix := unitBriefKeyPrefix + string(gid) + "@"
-	file := filepath.Join(graph.UnitBriefDir(st.Root(), lu.session), graph.UnitBriefFileName(lu.root, lu.unit))
-	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+	// unsaid is a file the post cannot say: the miss under a saved index, and
+	// with none the unit read again from the checkout as it is now.
+	unsaid := func(reason string) []steer.Finding {
 		if lu.onDisk {
-			return miss(store.UnitBriefAbsent)
+			return miss(reason)
 		}
-		return unitBriefOnDemand(st, p, env, lu, gid, prefix, miss)
+		return unitBriefOnDemand(st, p, env, lu, gid, prefix, built, miss)
+	}
+	file := filepath.Join(graph.UnitBriefDir(st.Root(), session), graph.UnitBriefFileName(lu.root, lu.unit))
+	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+		return unsaid(store.UnitBriefAbsent)
 	} else if err != nil {
 		return miss(store.UnitBriefRefused)
 	}
-	if p.Unheard(env) || unitBriefGiven(st, lu.session, prefix) {
+	if p.Unheard(env) || unitBriefGiven(st, session, prefix) {
 		return nil
 	}
 	sc, data, err := readUnitBrief(file)
 	if err != nil || sc.Unit != gid {
-		return miss(store.UnitBriefRefused)
+		return unsaid(store.UnitBriefRefused)
 	}
 	if sc.Rev != lu.hdr.Rev.Commit {
-		return miss(store.UnitBriefStale)
+		return unsaid(store.UnitBriefStale)
 	}
 	sb, err := sc.brief()
 	if err != nil {
-		return miss(store.UnitBriefRefused)
+		return unsaid(store.UnitBriefRefused)
 	}
 	digest, err := unitBriefDigest(data)
 	if err != nil {
@@ -526,9 +547,10 @@ func unitBriefJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 }
 
 // savedIndexUnit is the call's landed edit as the overlay writer's gate took
-// it (Post.LandedGoEdit), under a saved index: landed is whether the gate
-// took the call at all, and ok whether the reader that claims the file
-// places it in a unit and the index's first line reads with a commit.
+// it (Post.LandedGoEdit), under a saved index, as the mutation it is: landed
+// is whether the gate took the call at all, and ok whether the reader that
+// claims the file places it in a unit and the index's first line reads with a
+// commit.
 func savedIndexUnit(p *hook.Post) (lu landedUnit, landed, ok bool) {
 	e, ok := p.LandedGoEdit()
 	if !ok {
@@ -542,8 +564,9 @@ func savedIndexUnit(p *hook.Post) (lu landedUnit, landed, ok bool) {
 	if err != nil || hdr.Rev.Commit == "" {
 		return landedUnit{}, true, false
 	}
-	return landedUnit{session: e.Session, agentID: e.AgentID, root: e.Root, rel: e.Rel, cwd: e.Cwd, seq: e.Seq,
-		scopeV5: e.ScopeV5, onDisk: true, unit: unit, hdr: hdr}, true, true
+	mut := events.LandedMutation{SessionID: e.Session, Actor: events.Actor{AgentID: e.AgentID}, ProjectRoot: e.Root,
+		RelPath: e.Rel, CWD: e.Cwd, LandedSeq: e.Seq, ScopeV5: e.ScopeV5}
+	return landedUnit{mut: mut, root: e.Root, onDisk: true, unit: unit, hdr: hdr}, true, true
 }
 
 // unitBriefGiven is whether the session's steer log holds a unit brief
@@ -563,15 +586,15 @@ func unitBriefGiven(st *store.Store, session, prefix string) bool {
 // not v5. A brief that does not render under that head is one refused miss.
 func unitBriefSaid(st *store.Store, lu landedUnit, ib indexBrief, key string, miss func(string) []steer.Finding) []steer.Finding {
 	var dg func(string) string
-	if !lu.scopeV5 {
+	if !lu.mut.ScopeV5 {
 		k := st.Key()
 		dg = func(p string) string { return intent.PathDigest(k, p) }
 	}
-	m, rec, ok := ib.UnitSaid(slot.RelPath(relTo(lu.cwd, lu.root)(path.Dir(lu.rel))), dg)
+	m, rec, ok := ib.UnitSaid(slot.RelPath(relTo(lu.mut.CWD, lu.root)(path.Dir(lu.mut.RelPath))), dg)
 	if !ok {
 		return miss(store.UnitBriefRefused)
 	}
-	f := briefFinding(ib, m, rec, key, lu.seq)
-	f.AgentID = lu.agentID
+	f := briefFinding(ib, m, rec, key, lu.mut.LandedSeq)
+	f.AgentID = lu.mut.Actor.AgentID
 	return []steer.Finding{f}
 }

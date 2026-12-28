@@ -3,8 +3,8 @@ package main
 import (
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
-	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
@@ -38,16 +38,15 @@ func stopPlatformRead(root string, written []string) verify.PlatformRead {
 	return platformReadWithin(root, written, stopPlatformGuard)
 }
 
-// platformReadWithin is platform.Read under guard, in the ledger's own types:
-// internal/platform imports no internal/verify, so its states and families
-// are spelled over here, word for word (TestPlatformRead_TheStatesAreTheLedgersWords).
-// Families is never nil, as platform.Read's is not.
+// platformReadWithin is platform.Read under guard, as the repository's index
+// reads it for the written packages (index.RepoIndex.PackageFacts, the one
+// door every caller reads a repository's facts through), in the ledger's own
+// types: internal/platform imports no internal/verify, so its states and
+// families are spelled over here, word for word
+// (TestPlatformRead_TheStatesAreTheLedgersWords). Families is never nil, as
+// platform.Read's is not.
 func platformReadWithin(root string, written []string, guard time.Duration) verify.PlatformRead {
-	run := platform.RunView{Root: root, WrittenPaths: written, Deadline: guard}
-	if root != "" {
-		run.LogPath = platform.LogPath(root)
-	}
-	res := platform.Read(run)
+	res := (&index.RepoIndex{Root: root}).PackageFacts(written, guard)
 	out := verify.PlatformRead{Log: verify.LogState(res.Log), Families: []verify.PlatformFamily{}, More: res.More, TrackedConfigs: res.TrackedConfigs}
 	for _, f := range res.Families {
 		out.Families = append(out.Families, verify.PlatformFamily{Package: f.Package, Dir: f.Dir, ModuleDir: f.ModuleDir,

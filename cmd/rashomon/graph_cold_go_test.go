@@ -85,12 +85,20 @@ func coldGoRepos(t *testing.T, storeRoot string) (billing, checkout string, unto
 // and runs the real post entry on it, returning what the post printed.
 func coldGoEdit(t *testing.T, e *lessonEnv, session, useID string) string {
 	t.Helper()
+	return coldGoEditUnder(t, e, session, "p1", useID)
+}
+
+// coldGoEditUnder is coldGoEdit under the prompt id given: a prompt is told
+// two notes of the graph's and no more, so an edit that is to be told one
+// after its prompt was told two runs under a prompt of its own.
+func coldGoEditUnder(t *testing.T, e *lessonEnv, session, promptID, useID string) string {
+	t.Helper()
 	file := filepath.Join(e.cwd, "internal", "charge", "charge.go")
 	if err := os.WriteFile(file, []byte(coldGoEdited), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	in := benchJSON(t, map[string]any{"session_id": session, "transcript_path": benchTranscript, "cwd": e.cwd, "permission_mode": "default",
-		"hook_event_name": "PostToolUse", "prompt_id": "p1", "tool_name": "Edit", "tool_use_id": useID,
+		"hook_event_name": "PostToolUse", "prompt_id": promptID, "tool_name": "Edit", "tool_use_id": useID,
 		"tool_input":    map[string]any{"file_path": file, "old_string": "{ return amount }", "new_string": "{ ... }"},
 		"tool_response": map[string]any{"stdout": "", "stderr": "", "interrupted": false, "isImage": false}})
 	var out, stderr bytes.Buffer
@@ -223,6 +231,201 @@ func TestColdGoTurn1_SingleAndCrossRepoBriefAndArtifacts(t *testing.T) {
 	has(t, said, "internal/api/handler.go", "Handle")
 	if blast, briefs := coldGoSteer(t, e, "s2"); blast != 0 || len(briefs) != 1 {
 		t.Errorf("the terse session's edits left %d callers notes and the unit briefs %v, want none and one", blast, briefs)
+	}
+}
+
+// coldGoWide plants billing-go as a service of fourteen packages, its spec
+// trusted in the store at storeRoot, and returns its root. Eight of the
+// packages (a0 to a7) sort before every other, so they are the units a prompt
+// that names nothing keeps the briefs of (index.FirstUnits), and a1 calls a0,
+// so a0 has one to keep. Charge is called from internal/api, Post of
+// internal/ledger from internal/settle, and Tax of internal/tax, a package of
+// two files, from internal/quote.
+func coldGoWide(t *testing.T, storeRoot string) string {
+	t.Helper()
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	billing := filepath.Join(top, "billing-go")
+	cfBindSpecText(t, storeRoot, billing, coldGoSpec)
+	const mod = "example.test/billing/internal/"
+	files := map[string]string{
+		"go.mod":                    "module example.test/billing\n\ngo 1.25\n",
+		"internal/charge/charge.go": coldGoCharge,
+		"internal/api/handler.go":   "package api\n\nimport \"" + mod + "charge\"\n\n// Handle charges one request.\nfunc Handle() int { return charge.Charge(100) }\n",
+		"internal/ledger/ledger.go": coldGoLedger,
+		"internal/settle/post.go":   "package settle\n\nimport \"" + mod + "ledger\"\n\n// Settle posts what a day took.\nfunc Settle(total int) int { return ledger.Post(total) }\n",
+		"internal/tax/tax.go":       "package tax\n\n// Tax is the tax on amount.\nfunc Tax(amount int) int { return amount / 10 }\n",
+		"internal/tax/rate.go":      coldGoRate,
+		"internal/quote/quote.go":   "package quote\n\nimport \"" + mod + "tax\"\n\n// Quote is amount with its tax.\nfunc Quote(amount int) int { return amount + tax.Tax(amount) }\n",
+	}
+	for i := range 8 {
+		files[fmt.Sprintf("internal/a%d/a%d.go", i, i)] = fmt.Sprintf("package a%d\n\n// Step%d is one step.\nfunc Step%d() int { return %d }\n", i, i, i, i)
+	}
+	files["internal/a1/a1.go"] = "package a1\n\nimport \"" + mod + "a0\"\n\n// Step1 is the step after Step0.\nfunc Step1() int { return a0.Step0() + 1 }\n"
+	zeroRepo(t, billing, files)
+	return billing
+}
+
+const (
+	coldGoLedger = "package ledger\n\n// Post writes amount to the ledger.\nfunc Post(amount int) int { return amount }\n"
+	coldGoRate   = "package tax\n\n// Rate is the rate, in percent.\nfunc Rate() int { return 10 }\n"
+	// coldGoRefund is the caller of Charge the second commit adds.
+	coldGoRefund = "package refund\n\nimport \"example.test/billing/internal/charge\"\n\n// Refund charges the amount back.\nfunc Refund(amount int) int { return charge.Charge(-amount) }\n"
+)
+
+// coldGoShell runs the two hook entries of one shell line around what the line
+// does to the checkout (do), under a prompt of its own, and returns what its
+// post printed: the call's PreToolUse keeps what the files it names were, so
+// its post knows which of them it changed, made or deleted.
+func coldGoShell(t *testing.T, e *lessonEnv, session, id, line string, do func()) string {
+	t.Helper()
+	body := map[string]any{"session_id": session, "transcript_path": benchTranscript, "cwd": e.cwd, "permission_mode": "default",
+		"hook_event_name": "PreToolUse", "prompt_id": "p_" + id, "tool_name": "Bash", "tool_use_id": "toolu_" + id,
+		"tool_input": map[string]any{"command": line}}
+	var out, stderr bytes.Buffer
+	if code := hookOnly([]string{install.Marker, e.installID}, bytes.NewReader(benchJSON(t, body)), &stderr); code != exitOK {
+		t.Fatalf("hook %s: exit %d, stderr %q", id, code, stderr.String())
+	}
+	do()
+	body["hook_event_name"] = "PostToolUse"
+	body["tool_response"] = map[string]any{"stdout": "", "stderr": "", "interrupted": false, "isImage": false}
+	if code := cmdPost([]string{install.Marker, e.installID}, bytes.NewReader(benchJSON(t, body)), &out, &stderr); code != exitOK || stderr.Len() != 0 {
+		t.Fatalf("post %s: exit %d, stderr %q", id, code, stderr.String())
+	}
+	return out.String()
+}
+
+// coldGoUntil runs post, a call's post by its attempt, until it prints want,
+// at most five times, and returns what the last printed: a read of the
+// checkout the budget between two calls cut short is a miss, and the next
+// call in the unit reads once more.
+func coldGoUntil(want string, post func(attempt int) string) string {
+	said := ""
+	for i := 0; i < 5 && !strings.Contains(said, want); i++ {
+		said = post(i)
+	}
+	return said
+}
+
+// TestColdGoTurn1_StaleAfterCommitMultiUnitDeleteAndFramedStart: three things
+// a session in a Go service with no index is still told.
+//
+// A commit made mid-session: the next request, whatever it names and whatever
+// the session has run, keeps the head at the new commit, and the first edit
+// in a unit whose kept brief is of the commit before is told who calls the
+// unit as the checkout is now, a caller the commit added among them. Break:
+// keep the session's files at its first request alone (preflightNote), or
+// count the old brief as a stale miss (landedUnitBrief), and the edit is told
+// nothing, or what was true a commit ago.
+//
+// A shell line that writes in two units, and one that deletes a file: each
+// unit the line landed in is told once, the second at the line's next run,
+// and a unit that lost a file is a unit written in. Break: read the first
+// unit alone, or pass over a deleted file (otherLandedUnits), and the second
+// unit and the one the file left are never told.
+//
+// A session whose first fire held only a host frame, and which then ran a
+// tool: its first typed request keeps the head, the conflict base and the
+// briefs. Break: keep them only before any recorded call, and the session has
+// none for good.
+func TestColdGoTurn1_StaleAfterCommitMultiUnitDeleteAndFramedStart(t *testing.T) {
+	e := newLessonEnv(t)
+	t.Setenv("AI_AGENT", "claude-code_2-1-310_harness")
+	billing := coldGoWide(t, e.root)
+	e.cwd = billing
+	head, base := graph.IndexHeadFileName(billing), graph.ConflictBaseFileName(billing)
+	unit := graph.UnitBriefFileName(billing, coldGoUnit)
+	one, two := strings.Repeat("c0ffee01", 5), strings.Repeat("c0ffee02", 5)
+	headAt := func(session string) string {
+		t.Helper()
+		raw, _ := coldGoKept(t, e, session, head)
+		h, _, _ := index.ScanIndexHead(raw)
+		return h.Rev.Commit
+	}
+
+	// A commit made mid-session.
+	putFiles(t, billing, map[string]string{".git/refs/heads/main": one + "\n"})
+	e.start("s1")
+	has(t, e.prompt("s1", "p1", coldGoPrompt).context, graphOpens, "internal/api/handler.go")
+	if at := headAt("s1"); at != one[:12] {
+		t.Fatalf("the head after the first prompt is at %q, want %q", at, one[:12])
+	}
+	e.call("s1", "p1", "toolu_s1_ls")
+	putFiles(t, billing, map[string]string{".git/refs/heads/main": two + "\n", "internal/refund/refund.go": coldGoRefund})
+	e.prompt("s1", "p2", coldGoTerse)
+	if at := headAt("s1"); at != two[:12] {
+		t.Errorf("the head after a commit and a request is at %q, want %q", at, two[:12])
+	}
+	if sc, _, err := readUnitBrief(filepath.Join(graph.UnitBriefDir(e.root, "s1"), unit)); err != nil || sc.Rev != one[:12] {
+		t.Fatalf("witness: the brief kept for %s is at %q (%v), want the first commit's, %q", coldGoUnit, sc.Rev, err, one[:12])
+	}
+	said := coldGoUntil("internal/refund/refund.go", func(i int) string {
+		return coldGoEditUnder(t, e, "s1", fmt.Sprintf("p_stale_%d", i), fmt.Sprintf("toolu_stale_%d", i))
+	})
+	has(t, said, "internal/api/handler.go", "Handle", "internal/refund/refund.go", "Refund")
+	if blast, briefs := coldGoSteer(t, e, "s1"); blast != 0 || len(briefs) != 1 {
+		t.Errorf("the edit after the commit left %d callers notes and the unit briefs %v, want none and one", blast, briefs)
+	}
+
+	// A shell line that writes in two units, and one that deletes a file.
+	e.start("s2")
+	e.prompt("s2", "p1", coldGoTerse)
+	if _, kept := coldGoKept(t, e, "s2", unit); kept {
+		t.Fatalf("witness: a prompt that names nothing kept a brief for %s, which is not among the first units", coldGoUnit)
+	}
+	write := func(rel, text string, attempt int) {
+		t.Helper()
+		putFiles(t, billing, map[string]string{rel: text + fmt.Sprintf("\n// written %d times over\n", attempt+1)})
+	}
+	const both = "cp /tmp/charge.go internal/charge/charge.go && cp /tmp/ledger.go internal/ledger/ledger.go"
+	shell := func(tag, line string, do func(attempt int)) func(int) string {
+		return func(i int) string {
+			return coldGoShell(t, e, "s2", fmt.Sprintf("%s_%d", tag, i), line, func() { do(i) })
+		}
+	}
+	said = coldGoUntil("internal/api/handler.go", shell("both", both, func(i int) {
+		write("internal/charge/charge.go", coldGoEdited, i)
+		write("internal/ledger/ledger.go", coldGoLedger, i)
+	}))
+	has(t, said, "internal/api/handler.go", "Handle")
+	said = coldGoUntil("internal/settle/post.go", shell("again", both, func(i int) {
+		write("internal/charge/charge.go", coldGoEdited, 10+i)
+		write("internal/ledger/ledger.go", coldGoLedger, 10+i)
+	}))
+	has(t, said, "internal/settle/post.go", "Settle")
+	if strings.Contains(said, "internal/api/handler.go") {
+		t.Errorf("the line's second run was told of the unit its first was told of: %q", said)
+	}
+	rate := filepath.Join(billing, "internal", "tax", "rate.go")
+	said = coldGoUntil("internal/quote/quote.go", func(i int) string {
+		putFiles(t, billing, map[string]string{"internal/tax/rate.go": coldGoRate})
+		return shell("rm", "rm internal/tax/rate.go && cp /tmp/charge.go internal/charge/charge.go", func(i int) {
+			if err := os.Remove(rate); err != nil {
+				t.Fatal(err)
+			}
+			write("internal/charge/charge.go", coldGoEdited, 20+i)
+		})(i)
+	})
+	has(t, said, "internal/quote/quote.go", "Quote")
+	if blast, briefs := coldGoSteer(t, e, "s2"); blast != 0 || len(briefs) != 3 {
+		t.Errorf("the shell lines left %d callers notes and the unit briefs %v, want none and one for each of three units", blast, briefs)
+	}
+
+	// A first fire that held only a host frame, then a tool, then a request.
+	e.start("s3")
+	e.prompt("s3", "p1", "<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>")
+	if _, kept := coldGoKept(t, e, "s3", head); kept {
+		t.Fatal("witness: a fire that holds only a host frame kept the index head")
+	}
+	e.call("s3", "p1", "toolu_s3_ls")
+	e.prompt("s3", "p2", coldGoTerse)
+	first := graph.UnitBriefFileName(billing, "unit:go:internal/a0")
+	for what, name := range map[string]string{"index head": head, "conflict base": base, "brief of unit:go:internal/a0": first} {
+		if data, ok := coldGoKept(t, e, "s3", name); !ok || len(data) == 0 {
+			t.Errorf("after a host frame, a tool and a typed request the session keeps no %s", what)
+		}
 	}
 }
 

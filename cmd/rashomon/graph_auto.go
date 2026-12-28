@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +38,13 @@ func cloneGraphHeader(h graph.Header) graph.Header {
 	return h
 }
 
+// autoGraphSlot is the MCP server's handoff to the plan check, and nothing
+// else: the index the server built for the directory it serves where a call
+// named one whose project lies outside it (clamped), so the plan check of
+// that call reads the same index (loadPlanGraph) and builds none for the
+// project above. Every index is opened by the provider
+// (index.DefaultProvider), which keeps the built ones; an opening the server
+// was not clamped for empties the slot.
 var autoGraphSlot struct {
 	mu      sync.Mutex
 	root    string
@@ -46,83 +55,108 @@ var autoGraphSlot struct {
 	hdr     graph.Header
 }
 
-func buildCachedAutoGraph(root string, clamped bool) (*graph.Store, graph.Header, error) {
-	commit, err := headCommit(root)
-	if err != nil {
-		return nil, graph.Header{}, err
-	}
-	now := time.Now()
+// handAutoGraph sets the slot to the server's index for root where the
+// server was clamped to it, and empties it where it was not.
+func handAutoGraph(root, commit string, clamped bool, at time.Time, s *graph.Store, h graph.Header) {
 	autoGraphSlot.mu.Lock()
-	if autoGraphSlot.store != nil && autoGraphSlot.root == root && autoGraphSlot.commit == commit && now.Sub(autoGraphSlot.at) < autoGraphCacheTTL {
-		s, h := autoGraphSlot.store, cloneGraphHeader(autoGraphSlot.hdr)
-		autoGraphSlot.mu.Unlock()
-		return s, h, nil
+	defer autoGraphSlot.mu.Unlock()
+	if !clamped {
+		autoGraphSlot.store, autoGraphSlot.clamped = nil, false
+		return
 	}
-	autoGraphSlot.mu.Unlock()
-
-	res, err := index.BuildAutoInMemory(root, commit, index.AutoIndexBudget)
-	if err != nil {
-		return nil, graph.Header{}, err
-	}
-	autoGraphSlot.mu.Lock()
-	autoGraphSlot.root = root
-	autoGraphSlot.commit = commit
-	autoGraphSlot.clamped = clamped
-	autoGraphSlot.at = time.Now()
-	autoGraphSlot.store = res.Store
-	autoGraphSlot.hdr = cloneGraphHeader(res.Header)
-	autoGraphSlot.mu.Unlock()
-	return res.Store, cloneGraphHeader(res.Header), nil
+	autoGraphSlot.root, autoGraphSlot.commit, autoGraphSlot.clamped, autoGraphSlot.at = root, commit, true, at
+	autoGraphSlot.store, autoGraphSlot.hdr = s, cloneGraphHeader(h)
 }
 
-// loadBriefGraph loads the saved .rashomon/graph.jsonl at or above cwd, or
-// builds a bounded in-memory graph when none exists on disk. On the prompt
-// hook path (!direct), a request that names no path or identifier or has no
-// session pays nothing past graph.FindIndex (TestPF1v). A language's own
-// tool having run in the checkout does not stand in the way: with no saved
-// index, the index is built from what is there. The store of a built index
-// is the one the process keeps for the root and commit, shared and never
-// written: its reader holds what it may not see in a view (finishGraphBrief).
-func loadBriefGraph(storeRoot, cwd, sessionID string, prompt []byte, cut, direct bool) (s *graph.Store, h graph.Header, root string, auto bool, fail indexBrief, ok bool) {
-	if root = graph.FindIndex(cwd); root != "" {
-		s, h, err := graph.LoadFile(root)
-		if err != nil {
-			return nil, graph.Header{}, "", false, indexBrief{Unreadable: true, OverCap: errors.Is(err, regfile.ErrOverCap)}, false
+// openAutoGraph is the index the provider builds in memory for root itself,
+// for a typed verb or the MCP server: the one the process keeps for the root
+// and its commit while it is fresh.
+func openAutoGraph(root string) (*index.RepoIndex, error) {
+	return index.DefaultProvider().Open(index.OpenRequest{CWD: root, ExactRoot: true, Mode: index.OpenCLIOrMCP, HeadCommit: headCommit})
+}
+
+// loadBriefGraph opens, through the provider, the saved
+// .rashomon/graph.jsonl at or above cwd, or a bounded in-memory graph when
+// none exists on disk. On the prompt hook path (!direct), a request that
+// names no path or identifier or has no session pays nothing past
+// graph.FindIndex (TestPF1v), and an index is built for a git checkout alone,
+// its root spelled as cwd spells it, and only where the switch lets it
+// (autoGraphSwitchedOff). A language's own tool having run in the checkout
+// does not stand in the way: with no saved index, the index is built from
+// what is there. The store of a built index is the one the provider keeps for
+// the root and commit, shared and never written: its reader holds what it may
+// not see in a view (finishGraphBrief). A saved index that does not load is
+// fail, with no index.
+func loadBriefGraph(storeRoot, cwd, sessionID string, prompt []byte, cut, direct bool) (ri *index.RepoIndex, fail indexBrief, ok bool) {
+	var err error
+	if graph.FindIndex(cwd) != "" {
+		if ri, err = index.DefaultProvider().Open(index.OpenRequest{StoreRoot: storeRoot, CWD: cwd, SessionID: sessionID, Mode: index.OpenTurnPreflight}); err != nil {
+			return nil, indexBrief{Unreadable: true, OverCap: errors.Is(err, regfile.ErrOverCap)}, false
 		}
-		return s, h, root, false, indexBrief{}, true
+		return ri, indexBrief{}, true
 	}
-	if !direct {
-		if storeRoot == "" || sessionID == "" || !intent.Names(prompt, cut) {
-			return nil, graph.Header{}, "", false, indexBrief{}, false
-		}
-		var gitOK bool
-		root, gitOK = gitRootOf(cwd)
-		if !gitOK || autoGraphSwitchedOff(storeRoot, root) {
-			return nil, graph.Header{}, "", false, indexBrief{}, false
-		}
-	} else {
-		var dirOK bool
-		root, dirOK = briefRoot(cwd)
+	if direct {
+		root, dirOK := briefRoot(cwd)
 		if !dirOK {
-			return nil, graph.Header{}, "", false, indexBrief{}, false
+			return nil, indexBrief{}, false
+		}
+		ri, err = openAutoGraph(root)
+	} else {
+		if storeRoot == "" || sessionID == "" || !intent.Names(prompt, cut) {
+			return nil, indexBrief{}, false
+		}
+		root, gitOK := gitRootOf(cwd)
+		if !gitOK {
+			return nil, indexBrief{}, false
+		}
+		ri, err = index.DefaultProvider().Open(index.OpenRequest{StoreRoot: storeRoot, CWD: root, ExactRoot: true, SessionID: sessionID,
+			Mode: index.OpenTurnPreflight, FocusDir: promptFocusDir(root, cwd, prompt), AllowAuto: autoGraphAllowed, HeadCommit: headCommit})
+	}
+	if err != nil {
+		return nil, indexBrief{}, false
+	}
+	return ri, indexBrief{}, true
+}
+
+// promptFocusDir is the first directory under root that a slash-qualified token
+// in prompt names (itself or its parent), "" when none is named, so a bounded
+// Turn-1 build reads the target package before distant directories.
+func promptFocusDir(root, cwd string, prompt []byte) string {
+	for _, field := range strings.FieldsFunc(string(prompt), func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', '"', '\'', '`', ',', ';', ':', '(', ')', '[', ']', '{', '}':
+			return true
+		}
+		return false
+	}) {
+		if !strings.Contains(field, "/") {
+			continue
+		}
+		rel, ok := relUnderRoot(root, cwd, field)
+		if !ok {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil && fi.IsDir() {
+			return rel
+		}
+		if dir := path.Dir(rel); dir != "." {
+			if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err == nil && fi.IsDir() {
+				return dir
+			}
 		}
 	}
-	s, h, err := buildCachedAutoGraph(root, false)
-	if err != nil {
-		return nil, graph.Header{}, "", false, indexBrief{}, false
-	}
-	return s, h, root, true, indexBrief{}, true
+	return ""
 }
 
 func directTaskBrief(dir string, prompt []byte, cut bool) (indexBrief, bool) {
 	if dir == "" || len(prompt) == 0 {
 		return indexBrief{}, false
 	}
-	s, h, root, _, fail, ok := loadBriefGraph("", dir, "", prompt, cut, true)
+	ri, fail, ok := loadBriefGraph("", dir, "", prompt, cut, true)
 	if !ok {
 		return fail, false
 	}
-	return finishGraphBrief(s, h, root, "", dir, "", "", prompt, cut, false, nil, nil, func() (*hook.KnowBindings, bool) {
+	return finishGraphBrief(ri, "", dir, "", "", prompt, cut, nil, nil, func() (*hook.KnowBindings, bool) {
 		return mcpBindings(), true
 	})
 }
@@ -137,7 +171,8 @@ func (m *mcpServer) taskBriefAt(dir, text string) (indexBrief, error) {
 	if cut {
 		prompt = prompt[:intent.MaxPromptBytes]
 	}
-	ib, ok := finishGraphBrief(s, h, root, "", dir, "", "", prompt, cut, false, nil, nil, func() (*hook.KnowBindings, bool) {
+	ri := &index.RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(h.Rev.Commit), Store: s}
+	ib, ok := finishGraphBrief(ri, "", dir, "", "", prompt, cut, nil, nil, func() (*hook.KnowBindings, bool) {
 		return mcpBindings(), true
 	})
 	if !ok {
@@ -158,6 +193,10 @@ func autoGraphSwitchedOff(storeRoot, root string) bool {
 	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(index.ConfigFile)))
 	return errors.Is(err, fs.ErrNotExist)
 }
+
+// autoGraphAllowed is what the provider asks before a hook's index is built
+// for root (index.OpenRequest.AllowAuto): whether the switch is not off.
+func autoGraphAllowed(storeRoot, root string) bool { return !autoGraphSwitchedOff(storeRoot, root) }
 
 // autoBriefKeep is whether the brief of an index built for the prompt is one
 // to send: any that holds a line a typed verb asked for, and in a hook one
@@ -214,14 +253,20 @@ func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
 	if !ok {
 		return nil, graph.Header{}, "", false
 	}
-	s, h, err := buildCachedAutoGraph(root, false)
+	ri, err := openAutoGraph(root)
 	if err != nil {
 		return nil, graph.Header{}, "", false
 	}
-	s, h, ok = planStore(s, h, root)
+	s, h, ok := planStore(ri.Store, ri.Header, root)
 	return s, h, root, ok
 }
 
+// loadAutoGraph is the index the server reads for dir where none is saved:
+// the provider's, for the project dir is in or, where that lies outside what
+// the server serves, for the directory served (clamped). The server keeps
+// the one it last opened while it is fresh, so the calls of one exchange read
+// one store whatever the provider has since let go; a clamped one is handed
+// to the plan check (handAutoGraph).
 func (m *mcpServer) loadAutoGraph(dir string) (*graph.Store, graph.Header, string, error) {
 	projRoot, ok := briefRoot(dir)
 	if !ok {
@@ -239,22 +284,20 @@ func (m *mcpServer) loadAutoGraph(dir string) (*graph.Store, graph.Header, strin
 	now := time.Now()
 	if m.autoStore != nil && m.autoRoot == projRoot && m.autoCommit == commit && now.Sub(m.autoAt) < mcpAutoGraphTTL {
 		if clamped {
-			autoGraphSlot.mu.Lock()
-			autoGraphSlot.root, autoGraphSlot.commit, autoGraphSlot.clamped, autoGraphSlot.at = projRoot, commit, true, m.autoAt
-			autoGraphSlot.store, autoGraphSlot.hdr = m.autoStore, cloneGraphHeader(m.autoHdr)
-			autoGraphSlot.mu.Unlock()
+			handAutoGraph(projRoot, commit, true, m.autoAt, m.autoStore, m.autoHdr)
 		}
 		return m.autoStore, cloneGraphHeader(m.autoHdr), projRoot, nil
 	}
-	s, h, err := buildCachedAutoGraph(projRoot, clamped)
+	ri, err := openAutoGraph(projRoot)
 	if err != nil {
 		if errors.Is(err, index.ErrNoConfig) {
 			return nil, graph.Header{}, "", errors.New(mcpNoIndex)
 		}
 		return nil, graph.Header{}, "", err
 	}
-	m.autoRoot, m.autoCommit, m.autoAt, m.autoStore, m.autoHdr = projRoot, commit, now, s, cloneGraphHeader(h)
-	return s, h, projRoot, nil
+	m.autoRoot, m.autoCommit, m.autoAt, m.autoStore, m.autoHdr = projRoot, ri.Header.Rev.Commit, now, ri.Store, cloneGraphHeader(ri.Header)
+	handAutoGraph(projRoot, m.autoCommit, clamped, now, ri.Store, ri.Header)
+	return ri.Store, ri.Header, projRoot, nil
 }
 
 func (m *mcpServer) loadGraph(dir string) (*graph.Store, graph.Header, string, error) {
