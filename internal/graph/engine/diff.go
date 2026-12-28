@@ -144,6 +144,13 @@ type Rule = spec.Rule
 
 func RuleTrust(t spec.Trust) bool { return spec.RuleTrust(t) }
 
-func RulesFor(sp *spec.Compiled, _ []knowledge.Row, g Reader, rid string, rev graph.Rev) []spec.Rule {
-	return SpecRulesFor(sp, g, rid, rev)
+func RulesFor(sp *spec.Compiled, rows []knowledge.Row, g Reader, rid string, rev graph.Rev) []spec.Rule {
+	out := SpecRulesFor(sp, g, rid, rev)
+	rs, _ := knowledge.Rules(rows)
+	for _, r := range rs {
+		if !slices.ContainsFunc(out, func(x spec.Rule) bool { return x.ID == r.ID }) {
+			out = append(out, resolved(r, g, rid, rev))
+		}
+	}
+	return out
 }

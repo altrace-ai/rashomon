@@ -177,15 +177,28 @@ type specBacktestDoc struct {
 	Passed        bool `json:"passed"`
 }
 
-// cmdSpecBacktest is `rashomon spec backtest [--json] [PATH]`: the promotion
-// gate (Q1) over this project's transcript copies. It writes nothing outside
-// the replay's scratch stores.
+// cmdSpecBacktest is `rashomon spec backtest [--json] [--failure-session ID] [PATH]`:
+// the promotion gate (Q1) over this project's transcript copies. It writes
+// nothing outside the replay's scratch stores.
 func cmdSpecBacktest(args []string, stdout io.Writer) error {
 	asJSON := false
-	args = slices.DeleteFunc(slices.Clone(args), func(a string) bool {
-		asJSON = asJSON || a == "--json"
-		return a == "--json"
-	})
+	var failures []string
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--json":
+			asJSON = true
+		case "--failure-session":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return errors.New("--failure-session requires a session ID")
+			}
+			i++
+			failures = append(failures, args[i])
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	args = rest
 	if len(args) > 1 {
 		return errors.New("spec backtest takes at most one PATH")
 	}
@@ -210,7 +223,12 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	score, ok, err := backtest.VerifyPromotion(gateOrigin(path, f, len(sessions)), *f, root, scope, sessions)
+	for i := range sessions {
+		if slices.Contains(failures, sessions[i].ID) {
+			sessions[i].TargetFailure = true
+		}
+	}
+	score, ok, err := backtest.VerifyPromotion(gateOrigin(path, f), *f, root, scope, sessions)
 	if err != nil {
 		return err
 	}
@@ -249,11 +267,11 @@ func readSpecFile(path string) (*spec.File, error) {
 }
 
 // gateOrigin is the origin the spec at path is held to: the first mined one
-// among its gates and rules, which must hit its failure, where there are
-// sessions to hit it in. A person's own spec, a pack's and the local spec,
-// which a pack's rules are merged into, need only stop no clean session.
-func gateOrigin(path string, f *spec.File, sessions int) *spec.RuleOrigin {
-	if sessions > 0 && !spec.IsLocalPath(path) {
+// among its gates and rules, which must hit its target failure (Q1: TrueHits >= 1,
+// so 0 sessions fails). A proactive author-declared spec, a team pack's and the
+// local spec need only stop no clean session (FalseBlocks == 0).
+func gateOrigin(path string, f *spec.File) *spec.RuleOrigin {
+	if !spec.IsLocalPath(path) {
 		for _, g := range f.Gates {
 			if g.Origin.Mined() {
 				return g.Origin

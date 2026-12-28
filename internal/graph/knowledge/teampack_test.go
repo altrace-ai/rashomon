@@ -276,7 +276,9 @@ func TestTeamPack_SpecRefuses(t *testing.T) {
 		"no origin":          {packSpec("", strings.Replace(a, `,"origin":`+o, "", 1)), "rule 1 has no origin"},
 		"a gate of none":     {packSpec(strings.Replace(gate, `,"origin":`+o, "", 1), a), "gate 1 has no origin"},
 		"no end":             {packSpec("", a+","+specRule("no-print-b", `{"source_kind":"teampack"}`)), "rule 2: invalid_at"},
-		"no beginning":       {packSpec("", specRule("no-print-a", `{"source_kind":"teampack","invalid_at":"`+end+`"}`)), ""},
+		"no beginning":       {packSpec("", specRule("no-print-a", `{"source_kind":"teampack","invalid_at":"`+end+`"}`)), "rule 1: valid_from"},
+		"starts 5m from now": {packSpec("", specRule("no-print-a", specOrigin(at(5*time.Minute), end))), ""},
+		"starts 6m from now": {packSpec("", specRule("no-print-a", specOrigin(at(6*time.Minute), end))), "rule 1 is not valid until"},
 		"backwards":          {packSpec("", specRule("no-print-a", specOrigin(end, end))), "rule 1 ends before"},
 		"over 90 days":       {packSpec("", specRule("no-print-a", specOrigin(at(-85*day-time.Second), end))), "rule 1 is approved for more"},
 		"ends later":         {packSpec("", specRule("no-print-a", specOrigin(at(-day), at(9*day)))), "not the earliest"},
@@ -332,6 +334,18 @@ func TestTeamPack_SpecSecrets(t *testing.T) {
 		if !errors.Is(err, slot.ErrSecretShaped) || strings.Contains(err.Error(), key) {
 			t.Errorf("a key in place of %q: %v", old, err)
 		}
+	}
+
+	// Script paths in Gate.Argv and pronounceable snake_case identifiers pass
+	// Rashomon's screen just as they pass Altrace's.
+	scriptGate := `{"id":"gate-allowlist-owner","kind":"custom","argv":["sh","scripts/guard-allowlist-owner.sh"],"origin":` + o + `}`
+	snakeRule := strings.Replace(specRule("no-legacy-discount-0a1b2c3d", o), `fmt\\.Print`, `legacy_discount_tier`, 1)
+	if _, f, err := ParseTeamPackSpec(sealPack(t, specBody(end, "", packSpec(scriptGate, snakeRule))), packNow); err != nil || f == nil {
+		t.Errorf("script path + snake_case rule refused: %v", err)
+	}
+	badGate := `{"id":"gate-allowlist-owner","kind":"custom","argv":["sh","--token=` + key + `"],"origin":` + o + `}`
+	if _, _, err := ParseTeamPackSpec(sealPack(t, specBody(end, "", packSpec(badGate, ""))), packNow); !errors.Is(err, slot.ErrSecretShaped) {
+		t.Errorf("secret in argv flag: %v", err)
 	}
 }
 

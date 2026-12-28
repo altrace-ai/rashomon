@@ -55,10 +55,13 @@ const packRow = `{"schema":1,"id":"no-print","kind":"lesson","title":"No print",
 
 // packEnd is when every approval of a test pack ends: one time for the whole
 // run, since a pack expires when the first of its approvals does.
-var packEnd = sync.OnceValue(func() string { return time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339) })
+var (
+	packStart = sync.OnceValue(func() string { return time.Now().UTC().Add(-time.Hour).Format(time.RFC3339) })
+	packEnd   = sync.OnceValue(func() string { return time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339) })
+)
 
 func packOrigin() string {
-	return `"origin":{"source_kind":"correction","invalid_at":"` + packEnd() + `"}`
+	return `"origin":{"source_kind":"correction","valid_from":"` + packStart() + `","invalid_at":"` + packEnd() + `"}`
 }
 
 func packGate() string {
@@ -216,9 +219,9 @@ func TestSpecCompile_Refuses(t *testing.T) {
 }
 
 // TestSpecBacktest_StopsNoCleanSession (Pre-Freeze Q1): with nothing recorded
-// a spec passes, a mined one too; one that would have stopped a clean session
-// fails and says how many; one that stops none passes, unless it was mined
-// from sessions and hits none of them. Break: return nil when the gate fails.
+// a proactive spec passes while a mined one fails (TrueHits == 0 < 1); one that
+// would have stopped a clean session fails and says how many; a mined one
+// passes only when it hits a named --failure-session without stopping clean ones.
 func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 	root, _ := freshProject(t)
 	file := func(paths, origin string) string {
@@ -229,9 +232,10 @@ func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 		}
 		return p
 	}
-	check := func(name, path string, want specBacktestDoc) {
+	check := func(name string, want specBacktestDoc, extra ...string) {
 		t.Helper()
-		code, stdout, stderr := specRun(t, "", "backtest", "--json", path)
+		args := append([]string{"backtest", "--json"}, extra...)
+		code, stdout, stderr := specRun(t, "", args...)
 		var got specBacktestDoc
 		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
 			t.Fatalf("%s: %v: stdout %q, stderr %q", name, err, stdout, stderr)
@@ -241,8 +245,8 @@ func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 		}
 	}
 	const mined = `,"origin":{"source_kind":"correction"}`
-	check("no store", file("web/**", ""), specBacktestDoc{Passed: true})
-	check("no store, mined", file("web/**", mined), specBacktestDoc{Passed: true})
+	check("no store", specBacktestDoc{Passed: true}, file("web/**", ""))
+	check("no store, mined", specBacktestDoc{Passed: false}, file("web/**", mined))
 	if _, err := os.Stat(root); err == nil {
 		t.Error("a backtest made the store")
 	}
@@ -250,9 +254,10 @@ func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanCopy(t, "web/a.go")
-	check("stops a clean session", file("web/**", ""), specBacktestDoc{FalseBlocks: 1, CleanSessions: 1})
-	check("stops none", file("db/**", ""), specBacktestDoc{CleanSessions: 1, Passed: true})
-	check("mined, hits none", file("db/**", mined), specBacktestDoc{CleanSessions: 1})
+	check("stops a clean session", specBacktestDoc{FalseBlocks: 1, CleanSessions: 1}, file("web/**", ""))
+	check("stops none", specBacktestDoc{CleanSessions: 1, Passed: true}, file("db/**", ""))
+	check("mined, hits none", specBacktestDoc{CleanSessions: 1}, file("db/**", mined))
+	check("mined, hits target failure", specBacktestDoc{TrueHits: 1, Passed: true}, "--failure-session", "s-clean", file("web/**", mined))
 	if code, stdout, _ := specRun(t, "", "backtest", file("db/**", "")); code != 0 || strings.Count(stdout, "\n") != 1 {
 		t.Errorf("the summary: exit %d, stdout %q; want one line", code, stdout)
 	}

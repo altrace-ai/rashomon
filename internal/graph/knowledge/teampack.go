@@ -215,7 +215,7 @@ func (p teamPack) current(now time.Time) error {
 	case exp.Sub(now) > MaxPackTTL+packSkew:
 		return fmt.Errorf("team pack: it expires at %s, more than 90 days from now", exp.UTC().Format(time.RFC3339))
 	}
-	end, err := p.rowsEnd()
+	end, err := p.rowsEnd(now)
 	if err != nil {
 		return err
 	}
@@ -227,18 +227,18 @@ func (p teamPack) current(now time.Time) error {
 
 // rowsEnd is the earliest time an approval in the pack ends, over its rows and
 // its spec's gates and rules, zero for a pack of none.
-func (p teamPack) rowsEnd() (time.Time, error) {
+func (p teamPack) rowsEnd(now time.Time) (time.Time, error) {
 	var first time.Time
 	some := false
-	see := func(what string, i int, from, until string) error {
-		end, err := approvalEnd(what, i, from, until)
+	see := func(what string, i int, from, until string, needFrom bool) error {
+		end, err := approvalEnd(now, what, i, from, until, needFrom)
 		if err == nil && (!some || end.Before(first)) {
 			first, some = end, true
 		}
 		return err
 	}
 	for i, r := range p.Rows {
-		if err := see("row", i, r.ValidFrom, r.InvalidAt); err != nil {
+		if err := see("row", i, r.ValidFrom, r.InvalidAt, false); err != nil {
 			return first, err
 		}
 	}
@@ -249,7 +249,7 @@ func (p teamPack) rowsEnd() (time.Time, error) {
 		if o == nil {
 			return fmt.Errorf("team pack: %s %d has no origin, which says when its approval ends", what, i+1)
 		}
-		return see(what, i, o.ValidFrom, o.InvalidAt)
+		return see(what, i, o.ValidFrom, o.InvalidAt, true)
 	}
 	for i, g := range p.Spec.Gates {
 		if err := origin("gate", i, g.Origin); err != nil {
@@ -265,13 +265,17 @@ func (p teamPack) rowsEnd() (time.Time, error) {
 }
 
 // approvalEnd is when one approval ends. Each says when, and one that also says
-// when it began ends after that and within MaxPackTTL of it.
-func approvalEnd(what string, i int, validFrom, invalidAt string) (time.Time, error) {
+// when it began (always required on spec gates and rules) ends after that,
+// within MaxPackTTL of it, and starts no later than now + packSkew.
+func approvalEnd(now time.Time, what string, i int, validFrom, invalidAt string, needFrom bool) (time.Time, error) {
 	end, err := time.Parse(time.RFC3339, invalidAt)
 	if err != nil {
 		return end, fmt.Errorf("team pack: %s %d: invalid_at is not an RFC 3339 time", what, i+1)
 	}
 	if validFrom == "" {
+		if needFrom {
+			return end, fmt.Errorf("team pack: %s %d: valid_from is required", what, i+1)
+		}
 		return end, nil
 	}
 	from, err := time.Parse(time.RFC3339, validFrom)
@@ -282,6 +286,8 @@ func approvalEnd(what string, i int, validFrom, invalidAt string) (time.Time, er
 		return end, fmt.Errorf("team pack: %s %d ends before it begins", what, i+1)
 	case end.Sub(from) > MaxPackTTL:
 		return end, fmt.Errorf("team pack: %s %d is approved for more than 90 days", what, i+1)
+	case from.Sub(now) > packSkew:
+		return end, fmt.Errorf("team pack: %s %d is not valid until %s", what, i+1, validFrom)
 	}
 	return end, nil
 }
@@ -303,7 +309,7 @@ func secretRow(r Row) bool {
 		digest = ""
 	}
 	text := slices.Concat([]string{id, r.Kind, r.Title, r.Clause, CutCommitSHAs(r.Text), r.Source.File, commit, digest, r.Status, r.Tier, r.ValidFrom, r.InvalidAt},
-		r.AppliesTo, r.Scope.Paths, r.Scope.Languages, r.Supersedes, r.Contradicts)
+		r.AppliesTo, r.Scope.Languages, r.Supersedes, r.Contradicts)
 	for _, s := range r.Evidence {
 		text = append(text, CutCommitSHAs(s))
 	}
@@ -316,7 +322,7 @@ func secretRow(r Row) bool {
 	for _, v := range r.Predicates {
 		text = append(text, v.Kind, v.Arg)
 	}
-	return slices.ContainsFunc(text, secretshape.Secretish)
+	return slices.ContainsFunc(text, secretText) || slices.ContainsFunc(r.Scope.Paths, secretPath)
 }
 
 // GeneratedID is the digest digits that end an id a tool made, and whether id
@@ -400,26 +406,36 @@ func secretSpec(f *spec.File) bool {
 	if f == nil {
 		return false
 	}
-	var text []string
+	var text, paths []string
 	for _, g := range f.Gates {
-		text = slices.Concat(text, unmade(g.ID), []string{g.Kind, g.Match, g.Dir}, g.Argv, slices.Concat(g.Aliases...), g.AppliesTo,
+		text = slices.Concat(text, unmade(g.ID), []string{g.Kind, g.Match},
 			g.PartialFlags, g.SuccessLine, g.FailureLine, g.EmptyRunLine, slices.Collect(maps.Keys(g.ExitCodes)),
 			slices.Collect(maps.Values(g.ExitCodes)), g.Supplies, originText(g.Origin))
+		paths = slices.Concat(paths, []string{g.Dir}, g.Argv, slices.Concat(g.Aliases...), g.AppliesTo)
 	}
 	for _, r := range f.Rules {
 		text = slices.Concat(text, unmade(r.ID, r.Gate, r.AfterGate), unmade(r.Evidence...),
 			[]string{r.Kind, r.Why, r.HardControl, r.Alternative, r.Pattern, r.Predicate, r.Source, r.Clause},
-			r.Languages, r.Paths, r.ExcludePaths, r.Modes, r.At, r.SameRunKey, r.InvalidatedBy, r.From, r.To, r.AppliesTo, r.DocumentedIn,
+			r.Languages, r.Modes, r.At, r.SameRunKey,
 			commandText(r.Command), commandText(r.Before), commandText(r.Then), commandText(r.After), originText(r.Origin))
+		paths = slices.Concat(paths, r.Paths, r.ExcludePaths, r.InvalidatedBy, r.From, r.To, r.AppliesTo, r.DocumentedIn,
+			commandPaths(r.Command), commandPaths(r.Before), commandPaths(r.Then), commandPaths(r.After))
 	}
-	return slices.ContainsFunc(text, secretshape.Secretish)
+	return slices.ContainsFunc(text, secretText) || slices.ContainsFunc(paths, secretPath)
+}
+
+func commandPaths(c *spec.CommandMatch) []string {
+	if c == nil {
+		return nil
+	}
+	return c.Argv
 }
 
 func commandText(c *spec.CommandMatch) []string {
 	if c == nil {
 		return nil
 	}
-	out := slices.Concat(c.Argv, c.Flags, c.RequireFlags, c.SQL)
+	out := slices.Concat(c.Flags, c.RequireFlags, c.SQL)
 	for flag, values := range c.FlagValues {
 		out = append(append(out, flag), values...)
 	}
@@ -447,40 +463,58 @@ func originText(o *spec.RuleOrigin) []string {
 // unmade is ids without those madeID passes.
 func unmade(ids ...string) []string { return slices.DeleteFunc(slices.Clone(ids), madeID) }
 
-// madeID is whether a spec's id is made of plain words, or is one a tool ended
-// in too few digits of a digest to be a key. It is altrace's madeID
-// (teampack/spec.go): the two must pass the same ids, or a pack that one writes
-// is one the other refuses. A key's own prefix inside an id is a key's.
-func madeID(id string) bool {
-	for _, p := range [...]string{"-sk-", "-glpat-", "-xox"} {
-		if strings.Contains(id, p) {
-			return false
-		}
-	}
-	if h, ok := strings.CutPrefix(id, "diagnose-"); ok && len(h) == 12 && lowerHex(h) {
-		return true
-	}
-	slug := strings.TrimPrefix(id, "altrace-")
-	if i := len(slug) - 9; i >= 2 && slug[i] == '-' && lowerHex(slug[i+1:]) && plainWords(slug[:i], 1) {
-		return true
-	}
-	return plainWords(id, 2)
+func madeID(id string) bool { return spec.MadeID(id) }
+
+func secretText(s string) bool {
+	return secretshape.Secretish(s) && secretshape.Secretish(spec.WithoutSnakeWords(s))
 }
 
-// plainWords is whether s is at least least plain words joined by - and _, with
-// neither doubled or at an end, and does not start as a key does.
-func plainWords(s string, least int) bool {
-	for _, p := range [...]string{"sk-", "rk-", "glpat-", "xox", "key-", "pmak-", "dop_", "shp", "atatt", "xapp-", "akia", "asia", "abia", "acca", "npm_", "hvs", "dapi"} {
-		if strings.HasPrefix(s, p) {
-			return false
-		}
-	}
-	if strings.Trim(s, "-_") != s || strings.Contains(s, "--") || strings.Contains(s, "__") {
+func secretPath(p string) bool {
+	if !secretText(p) {
 		return false
 	}
-	words := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == '_' })
-	return len(words) >= least && !slices.ContainsFunc(words, func(w string) bool { return !plainWord(w) })
+	if strings.ContainsAny(p, ":@=+") || spec.HasMixedKey40(p) {
+		return true
+	}
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	for i, seg := range segs {
+		if secretText(seg) && !spec.AllowedPathSegment(segs, i, seg) {
+			return true
+		}
+	}
+	return false
 }
 
-// SHIM-DELETE-AT-LANE6: cross-lane forwarding shim for internal/gad/join/graph.go:220.
-func Rules(_ []Row) ([]spec.Rule, []struct{ RowID, Reason string }) { return nil, nil }
+// SHIM-DELETE-AT-LANE6: cross-lane decision-row compiler shim for internal/gad/join/graph.go:220 and cmd/rashomon/plan.go.
+type Refusal struct{ Row, Predicate, Reason string }
+
+const ReasonRowKind = "row kind not compiled"
+
+func Rules(rows []Row) ([]spec.Rule, []Refusal) {
+	var out []spec.Rule
+	var refused []Refusal
+	taken := map[string]bool{}
+	for _, row := range rows {
+		if row.Status != StatusApproved || row.Tier != TierDeclared || len(row.Predicates) == 0 || expiredNow(row) {
+			continue
+		}
+		if row.Kind != KindDecision {
+			for _, p := range row.Predicates {
+				if slices.Contains(spec.RulePredicates, p.Kind) {
+					refused = append(refused, Refusal{Row: row.ID, Predicate: p.Kind, Reason: ReasonRowKind})
+				}
+			}
+			continue
+		}
+		preds := make([][2]string, len(row.Predicates))
+		for i, p := range row.Predicates {
+			preds[i] = [2]string{p.Kind, p.Arg}
+		}
+		rs, refs := spec.ShimCompileDecisionRow(row.ID, row.Clause, row.Title, row.Source.File, row.Source.Row, row.AppliesTo, preds, taken)
+		out = append(out, rs...)
+		for _, ref := range refs {
+			refused = append(refused, Refusal{Row: row.ID, Predicate: ref[0], Reason: ref[1]})
+		}
+	}
+	return out, refused
+}

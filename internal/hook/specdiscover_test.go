@@ -393,3 +393,49 @@ func TestSR1ab_NoSpecDiscoveryIsLean(t *testing.T) {
 		t.Error("a git root with a spec found none")
 	}
 }
+
+// TestC3_TwoPhaseLocalSpecDiscovery: rules-only PostToolUse and PreToolUse
+// sites discover under TrustedRoot{} before paying for a run read; with only a
+// local spec on disk, DiscoverSpecIn loads it as Untrusted, BoundSource sees
+// bindings keyed by either SpecProject(local) or baseline.Key(cwd), and
+// re-discovery under NoRun/TrustRoot promotes it to Trusted.
+func TestC3_TwoPhaseLocalSpecDiscovery(t *testing.T) {
+	s := newSpecTree(t)
+	s.mkdir(".git")
+	cwd := s.mkdir("sub")
+	key := baseline.Key(cwd)
+	root := t.TempDir()
+	local := LocalSpecPath(root, key)
+	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte(specOneGate), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !SpecFileIn(cwd, key, "", "", root) {
+		t.Fatal("SpecFileIn missed local-only spec")
+	}
+	untrusted := DiscoverSpecIn(cwd, key, "", "", root, TrustedRoot{})
+	if untrusted == nil || untrusted.Trust != spec.Untrusted || len(untrusted.Sources) != 1 || untrusted.Sources[0].Path != local {
+		t.Fatalf("untrusted phase: %+v", untrusted)
+	}
+	if BoundSource(untrusted, root, key) {
+		t.Fatal("BoundSource true with no bindings")
+	}
+	_, digest, err := spec.Parse([]byte(specOneGate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, project := range []string{key, SpecProject(local)} {
+		if err := WriteSpecBindings(root, &spec.Bindings{Bindings: []spec.Binding{{ProjectRoot: project, SpecPath: local, SpecDigest: digest, BoundAtMS: 1}}}); err != nil {
+			t.Fatal(err)
+		}
+		if !BoundSource(untrusted, root, key) {
+			t.Errorf("BoundSource missed binding under %q", project)
+		}
+		trusted := DiscoverSpecIn(cwd, key, "", "", root, NoRun(root))
+		if trusted == nil || trusted.Trust != spec.Trusted {
+			t.Errorf("trusted phase under %q: %+v", project, trusted)
+		}
+	}
+}

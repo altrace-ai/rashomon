@@ -43,13 +43,28 @@ func DiscoverSpecAt(cwd, key, projectDir, managedDir string, root TrustedRoot) *
 	return discoverSpecAt(cwd, key, projectDir, managedDir, root)
 }
 
+// DiscoverSpecIn is DiscoverSpecAt with storeRoot named apart from root:
+// the project's local spec under storeRoot is read even when root is the zero
+// TrustedRoot (so it loads as spec.Untrusted before a run read), while trust
+// bindings are checked only under root.
+func DiscoverSpecIn(cwd, key, projectDir, managedDir, storeRoot string, root TrustedRoot) *spec.Compiled {
+	return discoverSpecIn(cwd, key, projectDir, managedDir, storeRoot, root)
+}
+
 // discoverSpecAt is DiscoverSpec given cwd's project key, baseline.Key(cwd),
 // which the post's judge also reads the project index under: it walks the
 // key once for both (card STALE-NUDGE1), where a second walk was most of the
 // step the index read added to a judged post.
 func discoverSpecAt(cwd, key, projectDir, managedDir string, root TrustedRoot) *spec.Compiled {
+	return discoverSpecIn(cwd, key, projectDir, managedDir, root.root, root)
+}
+
+func discoverSpecIn(cwd, key, projectDir, managedDir, storeRoot string, root TrustedRoot) *spec.Compiled {
 	if cwd == "" {
 		return spec.Unreadable(errNoCWD)
+	}
+	if storeRoot == "" {
+		storeRoot = root.root
 	}
 	managed := ""
 	if managedDir != "" {
@@ -65,12 +80,39 @@ func discoverSpecAt(cwd, key, projectDir, managedDir string, root TrustedRoot) *
 		}
 		return err == nil && b.Holds(SpecProject(path), path, digest)
 	}
-	locs := append(specLocationsAt(cwd, key, projectDir), localSpecsAt(root.root, key)...)
+	locs := append(specLocationsAt(cwd, key, projectDir), localSpecsAt(storeRoot, key)...)
 	sp, err := spec.DiscoverBound(spec.OSFS{}, locs, managed, bound)
 	if err != nil {
 		return spec.Unreadable(err.Error())
 	}
 	return sp
+}
+
+// BoundSource reports whether the bindings file under storeRoot holds an
+// untrusted source of sp, bound under SpecProject(s.Path) or, for a local spec,
+// cwd's project key. Callers that discover under TrustedRoot{} first check
+// BoundSource before reading the session's run for TrustRoot (D173).
+func BoundSource(sp *spec.Compiled, storeRoot, key string) bool {
+	if sp == nil || storeRoot == "" {
+		return false
+	}
+	var b *spec.Bindings
+	for _, s := range sp.Sources {
+		if s.Trust != spec.Untrusted {
+			continue
+		}
+		if b == nil {
+			var err error
+			if b, err = spec.ReadBindings(spec.OSFS{}, storeRoot); err != nil {
+				return false
+			}
+		}
+		if b.Holds(SpecProject(s.Path), s.Path, s.Digest) ||
+			(key != "" && spec.IsLocalPath(s.Path) && b.Holds(key, s.Path, s.Digest)) {
+			return true
+		}
+	}
+	return false
 }
 
 // TrustedRoot is the store root DiscoverSpec reads trust bindings under,
@@ -217,6 +259,12 @@ func localSpecsAt(storeRoot, key string) []string {
 // does.
 func specFileAt(cwd, key, projectDir, managedDir string) bool {
 	return specFileIn(cwd, key, projectDir, managedDir, "")
+}
+
+// SpecFileIn reports whether a spec file exists at any repo, local (under
+// storeRoot), or managed location for cwd without reading or parsing it.
+func SpecFileIn(cwd, key, projectDir, managedDir, storeRoot string) bool {
+	return specFileIn(cwd, key, projectDir, managedDir, storeRoot)
 }
 
 // specFileIn is specFileAt that also looks for the project's local spec under
