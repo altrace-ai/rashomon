@@ -198,7 +198,7 @@ func RemovedPaths(run *store.Run) []string {
 			add(shellPaths(d))
 		}
 		if x := picked[d.ToolUseID]; x != nil {
-			deleted, _ := landedDeletes(d, x)
+			deleted, _ := landedDeletes(x)
 			add(deleted)
 		}
 	}
@@ -214,7 +214,7 @@ func isPureDeleteCall(d *store.Declaration, x *store.Execution) (deleted []strin
 		return nil, false
 	}
 	if x.LandedComplete != nil && *x.LandedComplete && (len(x.Landed) > 0 || x.LandedDeleted != nil && *x.LandedDeleted > 0) {
-		gone, all := landedDeletes(d, x)
+		gone, all := landedDeletes(x)
 		if !all {
 			return nil, false
 		}
@@ -230,15 +230,16 @@ func isPureDeleteCall(d *store.Declaration, x *store.Execution) (deleted []strin
 }
 
 // landedDeletes is the project's files x's landed list says were deleted, and
-// whether the list holds nothing else.
-func landedDeletes(d *store.Declaration, x *store.Execution) (deleted []string, all bool) {
+// whether the list holds nothing else. A landed path is relative to the
+// project already, whatever folder the call ran in (store.LandedWrite).
+func landedDeletes(x *store.Execution) (deleted []string, all bool) {
 	all = true
 	for _, w := range x.Landed {
 		if w.Op != store.MutDelete {
 			all = false
 			continue
 		}
-		if rel, inside := projectPath(relativise(w.Path, d.Project, d.CWD)); inside {
+		if rel, inside := projectPath(w.Path); inside {
 			deleted = append(deleted, rel)
 		}
 	}

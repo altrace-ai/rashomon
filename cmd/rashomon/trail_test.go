@@ -281,7 +281,12 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 		{"a server that exited", func(s *trailSession) { s.bash("./bin/server", 1) }, ""},
 		{"a linter that named a script", func(s *trailSession) { s.bash("shellcheck scripts/check.sh", 1) }, ""},
 		{"the same words in a folder below", func(s *trailSession) {
-			putFiles(s.t, s.dir, map[string]string{"sub/notes.md": "notes\n"})
+			if err := os.MkdirAll(s.at("sub"), 0o755); err != nil {
+				s.t.Fatal(err)
+			}
+			if err := os.WriteFile(s.at("sub/notes.md"), []byte("notes\n"), 0o644); err != nil {
+				s.t.Fatal(err)
+			}
 			root := s.dir
 			s.dir = s.at("sub")
 			s.bash(prCheck, 1)
@@ -370,6 +375,16 @@ func TestFailFix_WhatIsTriedAsACheck(t *testing.T) {
 			if got := name(program, digest, below); got != "" {
 				t.Errorf("%q in a folder below is a run of %q", line, got)
 			}
+		}
+	}
+	for line, want := range map[string]string{"./scripts/a.py": "scripts/a.py", "scripts/a.py": "scripts/a.py", "./tools/run": "tools/run",
+		"cd " + root + " && ./tools/run": "tools/run", "./check.sh": "check.sh", "./bin/server": ""} {
+		s := shape.Derive("Bash", benchJSON(t, map[string]any{"command": line}), key)
+		if s.Program == nil {
+			t.Fatalf("%q names no program", line)
+		}
+		if got := name(*s.Program, s.Digest, at); got != want {
+			t.Errorf("%q is a run of %q, want %q", line, got, want)
 		}
 	}
 	for _, file := range []string{"scripts/data.json", "scripts/README.md"} {

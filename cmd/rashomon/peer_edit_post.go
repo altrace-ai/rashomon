@@ -34,30 +34,14 @@ const (
 	peerEditPerPrompt = 1
 	// peerEditDeadline is how long the join may take: past it, it says nothing.
 	peerEditDeadline = 10 * time.Millisecond
-	// peerEditTTL is how old another session's write may be and be told.
-	peerEditTTL = 30 * time.Minute
-	// peerEditMaxPaths is how many of a call's files are recorded and asked for.
-	peerEditMaxPaths = 16
 )
 
-// peerLiveSession is one live session's last landed write: where, when, and
-// the files by their paths in the worktree. It mirrors the store's
-// LiveSessionEntry, which the two hooks below are bound to once W2-5 merges
-// (store.TouchLiveSession, store.LivePeers).
-type peerLiveSession struct {
-	Session, CommonDir, Worktree string
-	UpdatedUnixMS, LastMutUnixMS int64
-	Paths                        []string
-}
-
-// The registry's two ends, which do nothing until they are bound, and the
-// clock the deadline is read from.
+// The registry's two ends and the clock the deadline is read from, which a
+// test replaces. store.LivePeers holds the deadline to the real clock.
 var (
-	touchLiveSessionHook = func(root string, entry peerLiveSession, now time.Time) error { return nil }
-	livePeersHook        = func(root, commonDir, excludeSession string, paths []string, now, deadline time.Time) []peerLiveSession {
-		return nil
-	}
-	peerDeadlineNow = time.Now
+	touchLiveSessionHook = store.TouchLiveSession
+	livePeersHook        = store.LivePeers
+	peerDeadlineNow      = time.Now
 )
 
 // peerEditJoin records what the call changed for the repository's other
@@ -66,7 +50,8 @@ var (
 // subagent's among them, and that of a call that failed after it wrote, which
 // is told nothing itself. The other sessions are asked for only where the
 // policy would send the note (peerEditHeard), so a call whose note reaches no
-// one reads nothing of them.
+// one reads nothing of them. A write outside a repository has no peers, and is
+// not recorded, as such a session's start is not (hook.RunProbe).
 func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hookio.Payload) []steer.Finding {
 	call, ok := p.Call()
 	if !ok || !p.ScopeV5() {
@@ -78,47 +63,48 @@ func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hoo
 		return nil
 	}
 	deadline := peerDeadlineNow().Add(peerEditDeadline)
-	late := func() bool { return !peerDeadlineNow().Before(deadline) }
 	worktree := muts[0].ProjectRoot
 	commonDir := peerCommonDir(worktree)
-	if late() {
+	if commonDir == "" || peerLate(deadline) {
 		return nil
 	}
 	nowMS := env.Now.UnixMilli()
 	// A write that is not recorded is one a peer is not told of, and no more.
-	_ = touchLiveSessionHook(st.Root(), peerLiveSession{Session: call.Session, CommonDir: commonDir, Worktree: worktree,
+	_ = touchLiveSessionHook(st.Root(), store.LiveSessionEntry{Session: call.Session, CommonDir: commonDir, Worktree: worktree,
 		UpdatedUnixMS: nowMS, LastMutUnixMS: nowMS, Paths: paths}, env.Now)
-	if call.Failed || call.Interrupted || !peerEditHeard(p, env, payload, call, string(muts[0].FactID)) || late() {
+	if call.Failed || call.Interrupted || !peerEditHeard(p, env, payload, call, string(muts[0].FactID)) || peerLate(deadline) {
 		return nil
 	}
-	ask := func(files []string) []peerLiveSession {
-		return livePeersHook(st.Root(), commonDir, call.Session, files, env.Now, deadline)
-	}
-	peers := ask(paths)
-	if len(peers) == 0 || late() {
+	peers := livePeersHook(st.Root(), commonDir, call.Session, paths, env.Now, deadline)
+	if len(peers) == 0 || peerLate(deadline) {
 		return nil
 	}
-	return peerEditFinding(st, call, payload, worktree, peerWrites(paths, peers, ask, late), late, env.Now)
+	writes := peerWrites(st.Root(), commonDir, call.Session, paths, peers, env.Now, deadline)
+	return peerEditFinding(st, call, payload, worktree, writes, env.Now, deadline)
 }
+
+// peerLate reports whether the join's deadline has passed. It is no closure of
+// peerEditJoin's: one that held env would move it to the heap at every call.
+func peerLate(deadline time.Time) bool { return !peerDeadlineNow().Before(deadline) }
 
 // peerWrite is another session's write of one file, at by.LastMutUnixMS.
 type peerWrite struct {
 	file string
-	by   peerLiveSession
+	by   store.LiveSessionEntry
 }
 
 // peerWrites is each write of paths by one of peers, the sessions that wrote
 // any of them. A session's time is that of the newest file it was asked for
 // by, so where there are more files than one each is asked for alone, and none
 // is told with another's time. nil once late.
-func peerWrites(paths []string, peers []peerLiveSession, ask func(files []string) []peerLiveSession, late func() bool) []peerWrite {
+func peerWrites(root, commonDir, session string, paths []string, peers []store.LiveSessionEntry, now, deadline time.Time) []peerWrite {
 	var out []peerWrite
-	for _, file := range paths {
+	for i, file := range paths {
 		if len(paths) > 1 {
-			if late() {
+			if peerLate(deadline) {
 				return nil
 			}
-			peers = ask([]string{file})
+			peers = livePeersHook(root, commonDir, session, paths[i:i+1:i+1], now, deadline)
 		}
 		for _, peer := range peers {
 			if slices.Contains(peer.Paths, file) {
@@ -146,27 +132,32 @@ func peerEditHeard(p *hook.Post, env hook.SteerEnv, payload *hookio.Payload, cal
 }
 
 // peerCommonDir is the git directory every worktree of the repository shares,
-// worktree itself where it is no repository.
+// "" where it is no repository. Only one a commondir file names is resolved:
+// the registry cleans what it is given, and takes two names of one directory
+// as the same (store.LivePeers).
 func peerCommonDir(worktree string) string {
-	_, common, ok := baseline.GitDirs(worktree)
-	switch {
-	case !ok:
-		return worktree
-	case common != filepath.Join(worktree, ".git"):
-		return baseline.Resolve(common)
+	gitDir, common, ok := baseline.GitDirs(worktree)
+	if !ok {
+		return ""
+	}
+	if common != gitDir {
+		return baseline.Resolve(filepath.Clean(common))
 	}
 	return common
 }
 
-// peerPaths is the first peerEditMaxPaths distinct files muts wrote: a file
-// that was removed was not written.
+// peerPaths is the first store.MaxLiveSessionPaths distinct files muts wrote:
+// a file that was removed was not written.
 func peerPaths(muts []events.LandedMutation) []string {
 	var out []string
 	for _, m := range muts {
-		if len(out) == peerEditMaxPaths {
+		if len(out) == store.MaxLiveSessionPaths {
 			break
 		}
 		if m.Op != store.MutDelete && m.RelPath != "" && !slices.Contains(out, m.RelPath) {
+			if out == nil {
+				out = make([]string, 0, min(len(muts), store.MaxLiveSessionPaths))
+			}
 			out = append(out, m.RelPath)
 		}
 	}
@@ -178,13 +169,13 @@ func peerPaths(muts []events.LandedMutation) []string {
 // and none once late. A write in the same checkout is told before one in
 // another worktree, and the newest first.
 func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Payload, worktree string, writes []peerWrite,
-	late func() bool, now time.Time) []steer.Finding {
+	now, deadline time.Time) []steer.Finding {
 	if len(writes) == 0 {
 		return nil
 	}
 	prompt, _ := payload.Str(hookio.PromptID)
 	lines, _, _ := st.ReadSteer(call.Session)
-	if late() || len(peerEditGiven(peerPromptLines(lines, prompt))) >= peerEditPerPrompt {
+	if peerLate(deadline) || len(peerEditGiven(peerPromptLines(lines, prompt))) >= peerEditPerPrompt {
 		return nil
 	}
 	ever, key := peerEditGiven(lines), st.Key()
@@ -193,7 +184,7 @@ func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Paylo
 	bestSame := false
 	for _, w := range writes {
 		at := w.by.LastMutUnixMS
-		if w.by.Session == "" || w.by.Session == call.Session || at <= 0 || now.Sub(time.UnixMilli(at)) > peerEditTTL {
+		if w.by.Session == "" || w.by.Session == call.Session || at <= 0 || now.Sub(time.UnixMilli(at)) > store.LiveSessionTTL {
 			continue
 		}
 		same := peerSameCheckout(w.by.Worktree, worktree)

@@ -144,6 +144,22 @@ func TestFailFix_RemovedPaths(t *testing.T) {
 	}
 }
 
+// TestFailFix_ALandedRemovalIsReadFromTheProject: a script a shell line run in
+// a folder below is recorded to have deleted is the project's script, not one
+// of that folder. Break: join the landed path to the call's cwd.
+func TestFailFix_ALandedRemovalIsReadFromTheProject(t *testing.T) {
+	r := openRun(t, "fl")
+	shellLanded(r, 1, store.MutDelete, openScript)
+	r.Declarations[1].Project, r.Declarations[1].CWD = ptr("/repo"), ptr("/repo/sub")
+	if got := RemovedPaths(r); !slices.Equal(got, []string{openScript}) {
+		t.Errorf("removed: %q", got)
+	}
+	got := OpenChecks(r, nil, lastSeqOf(r), openNamed)
+	if len(got) != 1 || got[0].Deleted != r.Declarations[1].Seq || got[0].Edited {
+		t.Errorf("open: %+v, want one, deleted at call %d", got, r.Declarations[1].Seq)
+	}
+}
+
 // TestFailFix_AHiddenGateRunLeavesTheFailureOpen: a gate that failed and then
 // ran through a pipe is open at the failed run; a pass in view closes it.
 func TestFailFix_AHiddenGateRunLeavesTheFailureOpen(t *testing.T) {

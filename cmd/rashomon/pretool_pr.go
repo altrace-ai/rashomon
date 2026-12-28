@@ -351,8 +351,8 @@ func isPlainRun(root string, key []byte, program, file, digest string) bool {
 }
 
 // isPlainCheckRun is isPlainRun for a command that can be a check: the file
-// itself or what runs a script (mayRunScript), on a line read as a launch.
-// Another program, such as a linter, `cat` or `rm`, only names the file, and
+// itself, whatever its extension, or what runs a script (mayRunScript) on a
+// line read as a launch. Another program, such as a linter, `cat` or `rm`, only names the file, and
 // no digest is made for it.
 func isPlainCheckRun(root string, key []byte, program, file, digest string) bool {
 	base := path.Base(program)
@@ -360,7 +360,7 @@ func isPlainCheckRun(root string, key []byte, program, file, digest string) bool
 		return false
 	}
 	s, ok := plainRunShape(root, key, program, file, digest)
-	return ok && (s.HookLaunch() || base == "node" || base == "perl")
+	return ok && (s.HookLaunch() || base == path.Base(file) || base == "node" || base == "perl")
 }
 
 // mayRunScript reports a program that runs the file its first word names.

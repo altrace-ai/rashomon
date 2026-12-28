@@ -2,6 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,138 +13,135 @@ import (
 	"testing"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// liveRegistry is the live-session registry in memory, as the store's is
-// specified: an entry per session, dropped at the TTL and at the session's
-// end, at most 32 of them and 16 files in each, every file with the time of
-// its own last write.
-type liveRegistry struct {
-	entries []liveEntry
-	// asked is how many times the other sessions were asked for.
-	asked int
+// liveFile is the store's live_sessions.json as it is on disk.
+type liveFile struct {
+	V        int       `json:"v"`
+	Sessions []liveRow `json:"sessions"`
 }
 
-// liveEntry is a session's entry with the time each of its Paths was written.
-type liveEntry struct {
-	peerLiveSession
-	wrote map[string]int64
+// liveRow is one session's entry in it, with the time of each of its Paths.
+type liveRow struct {
+	store.LiveSessionEntry
+	PathMutMS []int64 `json:"path_mut_ms,omitempty"`
 }
 
-const (
-	liveMaxSessions = 32
-	liveMaxPaths    = 16
-)
-
-func (l *liveRegistry) touch(_ string, e peerLiveSession, now time.Time) error {
-	mine := liveEntry{e, map[string]int64{}}
-	mine.Paths = slices.Clone(e.Paths[:min(len(e.Paths), liveMaxPaths)])
-	for _, p := range mine.Paths {
-		mine.wrote[p] = e.LastMutUnixMS
-	}
-	var kept []liveEntry
-	for _, x := range l.entries {
-		switch {
-		case now.Sub(time.UnixMilli(x.UpdatedUnixMS)) > peerEditTTL:
-		case x.Session != e.Session:
-			kept = append(kept, x)
-		default: // the session's earlier files keep their own times
-			for _, p := range x.Paths {
-				if _, again := mine.wrote[p]; !again && len(mine.Paths) < liveMaxPaths {
-					mine.Paths, mine.wrote[p] = append(mine.Paths, p), x.wrote[p]
-				}
-			}
-		}
-	}
-	kept = append(kept, mine)
-	slices.SortStableFunc(kept, func(a, b liveEntry) int { return int(b.UpdatedUnixMS - a.UpdatedUnixMS) })
-	l.entries = kept[:min(len(kept), liveMaxSessions)]
-	return nil
-}
-
-// peers is the other sessions that wrote one of paths, each with the time of
-// its newest write among them.
-func (l *liveRegistry) peers(_, commonDir, exclude string, paths []string, now, deadline time.Time) []peerLiveSession {
-	l.asked++
-	if peerDeadlineNow().After(deadline) {
-		return nil
-	}
-	var out []peerLiveSession
-	for _, x := range l.entries {
-		var newest int64
-		for _, p := range paths {
-			newest = max(newest, x.wrote[p])
-		}
-		if x.Session != exclude && newest > 0 && sameLiveDir(x.CommonDir, commonDir) && now.Sub(time.UnixMilli(x.UpdatedUnixMS)) <= peerEditTTL {
-			peer := x.peerLiveSession
-			peer.LastMutUnixMS = newest
-			out = append(out, peer)
-		}
-	}
-	return out
-}
-
-func sameLiveDir(a, b string) bool {
-	if a == b {
-		return true
-	}
-	x, errX := os.Stat(a)
-	y, errY := os.Stat(b)
-	return errX == nil && errY == nil && os.SameFile(x, y)
-}
-
-// end is the session's SessionEnd.
-func (l *liveRegistry) end(session string) {
-	l.entries = slices.DeleteFunc(l.entries, func(x liveEntry) bool { return x.Session == session })
-}
-
-// of is the session's entry, nil for none.
-func (l *liveRegistry) of(session string) *liveEntry {
-	for i := range l.entries {
-		if l.entries[i].Session == session {
-			return &l.entries[i]
-		}
-	}
-	return nil
-}
-
-// peerRig is a session whose project other sessions work in too.
+// peerRig is a session whose project other sessions work in too, all of them
+// in the store's own live_sessions.json.
 type peerRig struct {
 	*trailSession
-	live *liveRegistry
 }
 
 func newPeerRig(t *testing.T, scope string) *peerRig {
 	t.Helper()
-	r := &peerRig{trailSession: newTrailSession(t, scope), live: &liveRegistry{}}
-	touch, peers, clock := touchLiveSessionHook, livePeersHook, peerDeadlineNow
-	t.Cleanup(func() { touchLiveSessionHook, livePeersHook, peerDeadlineNow = touch, peers, clock })
-	touchLiveSessionHook, livePeersHook = r.live.touch, r.live.peers
-	// The clock stands still, so a slow machine is no expired deadline.
-	at := time.Now()
+	r := &peerRig{newTrailSession(t, scope)}
+	clock := peerDeadlineNow
+	t.Cleanup(func() { peerDeadlineNow = clock })
+	// The clock stands still, so a slow machine is no expired deadline, and
+	// stands ahead, since store.LivePeers holds the deadline to the real one.
+	at := time.Now().Add(time.Hour)
 	peerDeadlineNow = func() time.Time { return at }
 	return r
 }
 
-// as runs act as another session in dir, whose write it then dates ago.
-func (r *peerRig) as(session, dir string, ago time.Duration, act func()) {
+// live is the registry on disk, with no sessions where there is no file.
+func (r *peerRig) live() liveFile {
+	r.t.Helper()
+	var f liveFile
+	b, err := os.ReadFile(filepath.Join(r.root, store.FileLiveSessions))
+	if errors.Is(err, fs.ErrNotExist) {
+		return f
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		r.t.Fatalf("the registry holds %q: %v", b, err)
+	}
+	return f
+}
+
+// of is the session's entry on disk, nil for none.
+func (r *peerRig) of(session string) *liveRow {
+	r.t.Helper()
+	rows := r.live().Sessions
+	if i := slices.IndexFunc(rows, func(x liveRow) bool { return x.Session == session }); i >= 0 {
+		return &rows[i]
+	}
+	return nil
+}
+
+// forget takes the session out of the registry.
+func (r *peerRig) forget(session string) {
+	r.t.Helper()
+	if err := store.RemoveLiveSession(r.root, session, time.Now()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// countAsks counts, from here on, how often the other sessions are asked for.
+// The store still answers.
+func (r *peerRig) countAsks() *int {
+	n, was := new(int), livePeersHook
+	r.t.Cleanup(func() { livePeersHook = was })
+	livePeersHook = func(root, commonDir, exclude string, paths []string, now, deadline time.Time) []store.LiveSessionEntry {
+		*n++
+		return store.LivePeers(root, commonDir, exclude, paths, now, deadline)
+	}
+	return n
+}
+
+// probe is the session's SessionStart (store.PhaseStart) or SessionEnd
+// (store.PhaseEnd).
+func (r *peerRig) probe(phase string) {
+	r.t.Helper()
+	in := map[string]any{"session_id": r.session, "transcript_path": benchTranscript, "cwd": r.dir, "permission_mode": "default"}
+	if phase == store.PhaseStart {
+		in["hook_event_name"], in["source"] = "SessionStart", "startup"
+	} else {
+		in["hook_event_name"], in["reason"] = "SessionEnd", "other"
+	}
+	var errOut bytes.Buffer
+	if code := cmdProbe([]string{phase, install.Marker, r.id}, bytes.NewReader(benchJSON(r.t, in)), io.Discard, &errOut); code != exitOK || errOut.Len() != 0 {
+		r.t.Fatalf("probe %s exited %d, stderr %q", phase, code, errOut.String())
+	}
+}
+
+// acting runs act as another session in dir.
+func (r *peerRig) acting(session, dir string, act func()) {
 	r.t.Helper()
 	was := *r.trailSession
 	r.session, r.dir, r.agent, r.prompt = session, dir, "", "peer-prompt"
 	act()
 	r.session, r.dir, r.agent, r.prompt = was.session, was.dir, was.agent, was.prompt
-	e := r.live.of(session)
-	if e == nil {
-		r.t.Fatalf("the write of %s was not recorded", session)
+}
+
+// as is acting where act writes, and that write is then dated ago in the file.
+func (r *peerRig) as(session, dir string, ago time.Duration, act func()) {
+	r.t.Helper()
+	r.acting(session, dir, act)
+	f := r.live()
+	i := slices.IndexFunc(f.Sessions, func(x liveRow) bool { return x.Session == session })
+	if i < 0 || len(f.Sessions[i].Paths) == 0 || len(f.Sessions[i].PathMutMS) != len(f.Sessions[i].Paths) {
+		r.t.Fatalf("the write of %s was not recorded: %+v", session, f)
 	}
-	for p, at := range e.wrote {
+	e := &f.Sessions[i]
+	for j, at := range e.PathMutMS {
 		if at == e.LastMutUnixMS { // written by act, not before it
-			e.wrote[p] = at - ago.Milliseconds()
+			e.PathMutMS[j] = at - ago.Milliseconds()
 		}
 	}
 	e.LastMutUnixMS -= ago.Milliseconds()
 	e.UpdatedUnixMS -= ago.Milliseconds()
+	if err := os.WriteFile(filepath.Join(r.root, store.FileLiveSessions), benchJSON(r.t, f), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // peer is another session's landed edit of rel in the same checkout.
@@ -256,22 +257,25 @@ func TestPeerEdit_TheNote(t *testing.T) {
 // call is still recorded for the other sessions.
 func TestPeerEdit_Silent(t *testing.T) {
 	for name, act := range map[string]func(r *peerRig){
-		"no other session":  func(*peerRig) {},
-		"another file":      func(r *peerRig) { r.peer("peer", "api/other.txt", time.Minute) },
-		"31 minutes ago":    func(r *peerRig) { r.peer("peer", peerFile, 31*time.Minute) },
-		"an ended session":  func(r *peerRig) { r.peer("peer", peerFile, time.Minute); r.live.end("peer") },
+		"no other session": func(*peerRig) {},
+		"another file":     func(r *peerRig) { r.peer("peer", "api/other.txt", time.Minute) },
+		"31 minutes ago":   func(r *peerRig) { r.peer("peer", peerFile, 31*time.Minute) },
+		"an ended session": func(r *peerRig) {
+			r.peer("peer", peerFile, time.Minute)
+			r.acting("peer", r.project, func() { r.probe(store.PhaseEnd) })
+		},
 		"its own subagent":  func(r *peerRig) { r.agent = "sub-1"; r.edit(peerFile); r.agent = "" },
 		"a subagent's call": func(r *peerRig) { r.peer("peer", peerFile, time.Minute); r.agent = "sub-1" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newPeerRig(t, store.RecordScopeV5)
 			act(r)
-			r.live.end(benchSessionID)
+			r.forget(benchSessionID)
 			if got := r.edit(peerFile).Specific.Context; got != "" {
 				t.Errorf("told %q", got)
 			}
 			nothingOf(t, "the log", r.log(), "agent-interference")
-			if e := r.live.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{peerFile}) || e.Worktree != r.project {
+			if e := r.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{peerFile}) || e.Worktree != r.project {
 				t.Errorf("the call was recorded as %+v", e)
 			}
 		})
@@ -300,9 +304,10 @@ func TestPeerEdit_NoReadWhereNoNoteCouldGo(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPeerRig(t, c.scope)
 			c.set(t, r)
+			asked := r.countAsks()
 			r.edit(peerFile)
-			if r.live.asked != c.asked || (r.live.of(benchSessionID) != nil) != c.recorded {
-				t.Errorf("asked %d times, recorded %t; want %d, %t", r.live.asked, r.live.of(benchSessionID) != nil, c.asked, c.recorded)
+			if e := r.of(benchSessionID); *asked != c.asked || (e != nil) != c.recorded {
+				t.Errorf("asked %d times, recorded %+v; want %d, recorded %t", *asked, e, c.asked, c.recorded)
 			}
 		})
 	}
@@ -361,10 +366,10 @@ func TestPeerEdit_AFailedCallThatWroteIsRecorded(t *testing.T) {
 
 	r = newPeerRig(t, store.RecordScopeV5)
 	r.peer("peer", peerFile, time.Minute)
-	asked := r.live.asked
+	asked := r.countAsks()
 	nothingOf(t, "the failed call", failed(r).Specific.Context, "another session")
-	if e := r.live.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{peerFile}) || r.live.asked != asked {
-		t.Errorf("the failed call was recorded as %+v, and asked for the others %d times", e, r.live.asked-asked)
+	if e := r.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{peerFile}) || *asked != 0 {
+		t.Errorf("the failed call was recorded as %+v, and asked for the others %d times", e, *asked)
 	}
 }
 
@@ -378,8 +383,8 @@ func TestPeerEdit_ARemovalIsNoWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if strings.Contains(n.Specific.Context, "another session") || r.live.of(benchSessionID) != nil {
-		t.Errorf("told %q, recorded %+v", n.Specific.Context, r.live.of(benchSessionID))
+	if strings.Contains(n.Specific.Context, "another session") || r.of(benchSessionID) != nil {
+		t.Errorf("told %q, recorded %+v", n.Specific.Context, r.of(benchSessionID))
 	}
 }
 
@@ -408,11 +413,11 @@ func TestPeerEdit_PastItsDeadlineItSaysNothing(t *testing.T) {
 		inTime   int // the reads of the clock before the deadline passes
 		recorded bool
 		asked    int
-	}{{"before the record", 1, false, 0}, {"after the record", 2, true, 0}, {"at the steer log", 5, true, 1}} {
+	}{{"before the record", 1, false, 0}, {"after the record", 2, true, 0}, {"at the steer log", 4, true, 1}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPeerRig(t, store.RecordScopeV5)
 			r.peer("peer", peerFile, time.Minute)
-			asked, reads, at := r.live.asked, 0, time.Now()
+			asked, reads, at := r.countAsks(), 0, time.Now().Add(time.Hour) // ahead, as newPeerRig's
 			peerDeadlineNow = func() time.Time {
 				if reads++; reads > c.inTime {
 					return at.Add(peerEditDeadline)
@@ -422,10 +427,95 @@ func TestPeerEdit_PastItsDeadlineItSaysNothing(t *testing.T) {
 			if got := r.edit(peerFile).Specific.Context; got != "" {
 				t.Errorf("told %q", got)
 			}
-			if r.live.asked != asked+c.asked || (r.live.of(benchSessionID) != nil) != c.recorded || reads != c.inTime+1 {
-				t.Errorf("asked %d times more, recorded %t, the clock read %d times", r.live.asked-asked, r.live.of(benchSessionID) != nil, reads)
+			if e := r.of(benchSessionID); *asked != c.asked || (e != nil) != c.recorded || reads != c.inTime+1 {
+				t.Errorf("asked %d times, recorded %+v, the clock read %d times", *asked, e, reads)
 			}
 		})
+	}
+}
+
+// TestPeerEdit_TwoSessionsFromStartToEnd: two sessions that start, edit and
+// end through the hooks' own entries, one of them in this checkout or in a
+// linked worktree. Each start enters its session in the registry, a write is
+// told while the session that made it is live, and its end takes it out, so a
+// write it made before is told no more. Break: leave the hooks unbound, or keep
+// an ended session.
+func TestPeerEdit_TwoSessionsFromStartToEnd(t *testing.T) {
+	const other, next = "session-a", "api/next.txt"
+	for _, c := range []struct {
+		name   string
+		linked bool
+		ended  bool
+		where  string
+	}{
+		{"the same checkout, live", false, false, "the same checkout"},
+		{"the same checkout, ended", false, true, "the same checkout"},
+		{"a linked worktree, live", true, false, "another worktree"},
+		{"a linked worktree, ended", true, true, "another worktree"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newPeerRig(t, store.RecordScopeV5)
+			// A start sets the markers from the consent on file, and the bench
+			// install's is to no notes.
+			if err := consent.Append(r.root, consent.Record{
+				V: consent.RecordVersion, ScopeVersion: disclose.ScopeVersion, RecordScope: consent.RecordScopeV5,
+				SteerDisclosure: steer.DisclosureVersion, Steer: consent.SteerOn, Via: consent.ViaWatchYes, At: 1760000000001,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			dir := r.project
+			if c.linked {
+				dir = r.worktree()
+			}
+			r.acting(other, dir, func() { r.probe(store.PhaseStart) })
+			r.probe(store.PhaseStart)
+			for session, worktree := range map[string]string{other: dir, benchSessionID: r.project} {
+				e := r.of(session)
+				if e == nil || e.CommonDir != filepath.Join(r.project, ".git") || e.Worktree != worktree || len(e.Paths) != 0 {
+					t.Fatalf("%s started as %+v, want it in %s with no path", session, e, worktree)
+				}
+			}
+
+			r.acting(other, dir, func() { r.edit(peerFile) })
+			if got, want := r.edit(peerFile).Specific.Context, peerNote(peerFile, "less than a minute ago", c.where); got != want {
+				t.Fatalf("with both live: told %q, want %q", got, want)
+			}
+
+			r.acting(other, dir, func() {
+				r.edit(next)
+				if c.ended {
+					r.probe(store.PhaseEnd)
+				}
+			})
+			if e := r.of(other); (e == nil) != c.ended || r.of(benchSessionID) == nil {
+				t.Fatalf("ended %t: the registry holds %+v", c.ended, r.live())
+			}
+			// Of another prompt, so that the first note's is not what keeps it.
+			r.prompt = "prompt-2"
+			want, notes := "", strings.Count(r.log(), `"pattern":"agent-interference"`)
+			if !c.ended {
+				want = peerNote(next, "less than a minute ago", c.where)
+			}
+			if got := r.edit(next).Specific.Context; got != want {
+				t.Errorf("ended %t: told %q, want %q", c.ended, got, want)
+			}
+			// A note held back would have left its line.
+			if more := strings.Count(r.log(), `"pattern":"agent-interference"`) - notes; (more == 0) != c.ended {
+				t.Errorf("ended %t: the steer log has %d lines more of the note", c.ended, more)
+			}
+		})
+	}
+}
+
+// TestPeerEdit_TheRepositorysDirectory: a checkout and a worktree of it have
+// one common directory, and a folder in no repository has none.
+func TestPeerEdit_TheRepositorysDirectory(t *testing.T) {
+	r := newPeerRig(t, store.RecordScopeV5)
+	git := filepath.Join(r.project, ".git")
+	for dir, want := range map[string]string{r.project: git, r.worktree(): git, t.TempDir(): ""} {
+		if got := peerCommonDir(dir); got != want {
+			t.Errorf("the common directory of %s is %q, want %q", dir, got, want)
+		}
 	}
 }
 
