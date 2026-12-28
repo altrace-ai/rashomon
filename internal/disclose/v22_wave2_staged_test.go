@@ -23,8 +23,9 @@ import (
 // Default, UpdateEntries and their pins to, so that the fold at Merge Step
 // W2-6 is a copy: TestScopeText_PinnedToItsVersion, TestUPD1 to TestUPD5,
 // TestLearn21, TestLRN17k, TestTRU_PF1b and TestCW1 pass on the folded tree
-// because their staged twins pass here. The Trunk Gate removes this file with
-// the staging.
+// because their staged twins pass here, and TestPC1e once README.md's quote
+// of the STORED paragraph takes the sentence TestW2S10 holds. The Trunk Gate
+// removes this file with the staging.
 
 // The pins scopepin_test.go and updateblock_test.go hold for screen 22 at
 // this lane's base (28bb27fd). The staged pins replace them at the fold; here
@@ -341,6 +342,50 @@ func TestW2S5_EachStagedItemNewSinceScreen9HasAnEntry(t *testing.T) {
 	}
 }
 
+// stagedLiveSentence is the sentence Wave 2 appends to the STORED paragraph
+// (paragraphs.go:75) and, with it, to README.md's quote of that paragraph.
+const stagedLiveSentence = " At record scope v5, in live_sessions.json, up to 32 active sessions seen in the last 30 minutes, each with its session id, git common directory, worktree directory, timestamps and up to 16 relative paths it wrote (pruned after 30 minutes and removed when the session ends or by `rashomon purge`), read after a write to tell the agent and you when another live session of the repository edited the same file."
+
+// stagedReadmeHeading is the README section the plugin's description ends
+// with (#what-it-records-and-what-it-never-stores), whose "> " quote TestPC1e
+// holds to the STORED paragraph word for word.
+const stagedReadmeHeading = "## What it records, and what it never stores"
+
+// stagedReadmeQuotes is TestPC1e's read of README.md: each run of "> " lines
+// in the section under stagedReadmeHeading, joined with one space, the way
+// Markdown reads a wrapped quote.
+func stagedReadmeQuotes(t *testing.T) []string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(body), "\n")
+	at := slices.Index(lines, stagedReadmeHeading)
+	if at < 0 || slices.Contains(lines[at+1:], stagedReadmeHeading) {
+		t.Fatalf("premise: README.md does not hold the heading %q once", stagedReadmeHeading)
+	}
+	var out, run []string
+	flush := func() {
+		if len(run) > 0 {
+			out = append(out, strings.Join(run, " "))
+			run = nil
+		}
+	}
+	for _, l := range lines[at+1:] {
+		if strings.HasPrefix(l, "## ") {
+			break
+		}
+		if q, ok := strings.CutPrefix(l, "> "); ok {
+			run = append(run, q)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return out
+}
+
 // stagedChangedParagraphs are the four paragraphs Wave 2 changes, by owner,
 // section and opening words, in screen order.
 var stagedChangedParagraphs = []struct{ owner, cite, opens string }{
@@ -397,9 +442,8 @@ func TestW2S6_OnlyTheFourParagraphsChangeAndEachAsRuled(t *testing.T) {
 		c := stagedChangedParagraphs[i]
 		return stagedParagraph(t, inv, c.owner, c.cite, c.opens)
 	}
-	const liveSentence = " At record scope v5, in live_sessions.json, up to 32 active sessions seen in the last 30 minutes, each with its session id, git common directory, worktree directory, timestamps and up to 16 relative paths it wrote (pruned after 30 minutes and removed when the session ends or by `rashomon purge`), read after a write to tell the agent and you when another live session of the repository edited the same file."
-	if got := text(staged, 0); got != text(trunk, 0)+liveSentence {
-		t.Errorf("the STORED paragraph is not the trunk's with the live-session sentence appended; it ends %q", got[max(0, len(got)-len(liveSentence)):])
+	if got := text(staged, 0); got != text(trunk, 0)+stagedLiveSentence {
+		t.Errorf("the STORED paragraph is not the trunk's with the live-session sentence appended; it ends %q", got[max(0, len(got)-len(stagedLiveSentence)):])
 	}
 	const peerExample = " another live session of the repository that wrote the edited file in the last 30 minutes, at record scope v5;"
 	notes := text(staged, 1)
@@ -418,20 +462,22 @@ func TestW2S6_OnlyTheFourParagraphsChangeAndEachAsRuled(t *testing.T) {
 	}
 }
 
-// TestW2S7_OnlyTheFourLearnRowsChangeAndTwoRowsJoin: the staged files are the
-// trunk's, in the trunk's order, with four learn rows reworded where they
+// TestW2S7_OnlyTheFiveLearnRowsChangeAndTwoRowsJoin: the staged files are the
+// trunk's, in the trunk's order, with five learn rows reworded where they
 // stand and the two live-session rows after the last. A reworded row keeps
 // its place, mode, purpose, owner and what it never holds; only what it
 // holds changes, and for an answer who removes it. The words Wave 2 rules
-// are in the row they are ruled for.
-func TestW2S7_OnlyTheFourLearnRowsChangeAndTwoRowsJoin(t *testing.T) {
+// are in the row they are ruled for: lessons.json and active.json hold the
+// same learn.Lesson rows, so both name text_source (Wave 2 review finding
+// 159). Break: leave active.json's row as the trunk's, and this fails.
+func TestW2S7_OnlyTheFiveLearnRowsChangeAndTwoRowsJoin(t *testing.T) {
 	staged, trunk := stagedInventory(t), trunkInventory(t)
 	live := disclose.StagedWave2LiveSessionsFiles()
 	n := len(trunk.Files)
 	if len(staged.Files) != n+len(live) || !slices.Equal(staged.Files[n:], live) || len(live) != 2 {
 		t.Fatalf("the staged files are %d rows, the trunk's %d; want the trunk's and then the two live-session rows", len(staged.Files), n)
 	}
-	lessons, marks := "*/"+learn.FileLessons, "*/"+learn.FileMarks
+	lessons, active, marks := "*/"+learn.FileLessons, "*/"+learn.FileActive, "*/"+learn.FileMarks
 	requests, responses := "*/"+learn.DirRequests+"/*.json", "*/"+learn.DirResponses+"/*.json"
 	var changed []string
 	for i, was := range trunk.Files {
@@ -449,7 +495,7 @@ func TestW2S7_OnlyTheFourLearnRowsChangeAndTwoRowsJoin(t *testing.T) {
 			t.Errorf("%s/%s changes more than what it holds (and, for an answer, who removes it):\n%+v\nwas\n%+v", was.Base, was.Pattern, now, was)
 		}
 	}
-	want := []string{learn.DirLearn + "/" + lessons, learn.DirLearn + "/" + marks, learn.DirLearn + "/" + requests, learn.DirLearn + "/" + responses}
+	want := []string{learn.DirLearn + "/" + lessons, learn.DirLearn + "/" + active, learn.DirLearn + "/" + marks, learn.DirLearn + "/" + requests, learn.DirLearn + "/" + responses}
 	if !slices.Equal(changed, want) {
 		t.Errorf("the rows that change are %q, want %q", changed, want)
 	}
@@ -460,6 +506,7 @@ func TestW2S7_OnlyTheFourLearnRowsChangeAndTwoRowsJoin(t *testing.T) {
 
 	for _, c := range []struct{ pattern, field, got, want string }{
 		{lessons, "holds", stagedRow(t, staged, learn.DirLearn, lessons).Holds, "each lesson's id, tier, text, whether a model wrote its words, when it entered and when it was last approved, and when the lessons were last quarantined"},
+		{active, "holds", stagedRow(t, staged, learn.DirLearn, active).Holds, "each approved lesson's id, tier, text, whether a model wrote its words, when it entered and when it was approved, and whether the lessons are quarantined"},
 		{marks, "holds", stagedRow(t, staged, learn.DirLearn, marks).Holds, "each transcript's path, size, modification time and offset"},
 		{requests, "holds", stagedRow(t, staged, learn.DirLearn, requests).Holds, "the lesson's episodes and the words of its template, checked for the shape of a secret, and a keyed digest of what is asked"},
 		{responses, "holds", stagedRow(t, staged, learn.DirLearn, responses).Holds, "the words proposed for one lesson and the request's keyed digest"},
@@ -470,6 +517,8 @@ func TestW2S7_OnlyTheFourLearnRowsChangeAndTwoRowsJoin(t *testing.T) {
 		}
 	}
 	for _, c := range []struct{ where, text, say string }{
+		{"lessons.json's row", stagedRow(t, staged, learn.DirLearn, lessons).Holds, "whether a model wrote its words"},
+		{"active.json's row", stagedRow(t, staged, learn.DirLearn, active).Holds, "whether a model wrote its words"},
 		{"marks.json's row", stagedRow(t, staged, learn.DirLearn, marks).Holds, "modification time"},
 		{"a request's row", stagedRow(t, staged, learn.DirLearn, requests).Holds, "keyed digest"},
 		{"an answer's row", stagedRow(t, staged, learn.DirLearn, responses).Holds, "keyed digest"},
@@ -642,5 +691,37 @@ func TestW2S9_TheTrunksScreenTestsHoldOnTheStagedInventory(t *testing.T) {
 	}
 	if records := stagedRow(t, inv, store.DirRuns+"/<session>", store.FileRecords); !strings.Contains(records.Holds, "beside each of the words "+list+", 0 for a word it did not print") {
 		t.Errorf("records.ndjson's Holds does not name the words %q", list)
+	}
+}
+
+// TestW2S10_TheReadmeQuoteTakesTheLiveSessionSentence: README.md's
+// #what-it-records-and-what-it-never-stores quotes the STORED paragraph
+// (paragraphs.go:75) word for word in a "> " blockquote, and TestPC1e holds
+// it there. Here that quote is the trunk's paragraph, and the staged
+// paragraph is the quote with the live-session sentence appended and nothing
+// else changed. So the fold appends that one sentence to the end of the
+// blockquote with paragraphs.go:75, and TestPC1e passes on the folded tree.
+// The sentence wraps as "> " lines: it opens with the one space that joins
+// it to the quote and holds no line break and no second space in a row.
+// Break: reword the staged sentence, or change the STORED paragraph anywhere
+// but at its end, and this fails.
+func TestW2S10_TheReadmeQuoteTakesTheLiveSessionSentence(t *testing.T) {
+	c := stagedChangedParagraphs[0]
+	was := stagedParagraph(t, trunkInventory(t), c.owner, c.cite, c.opens)
+	now := stagedParagraph(t, stagedInventory(t), c.owner, c.cite, c.opens)
+	var quote []string
+	for _, q := range stagedReadmeQuotes(t) {
+		if strings.HasPrefix(q, c.opens) {
+			quote = append(quote, q)
+		}
+	}
+	if len(quote) != 1 || quote[0] != was {
+		t.Fatalf("premise: README.md's section does not quote the trunk's STORED paragraph once, word for word (TestPC1e):\n%q\nwant\n%q", quote, was)
+	}
+	if now != quote[0]+stagedLiveSentence {
+		t.Errorf("the staged STORED paragraph is not README.md's quote with the live-session sentence appended; it ends %q", now[max(0, len(now)-len(stagedLiveSentence)):])
+	}
+	if words := strings.Join(strings.Fields(stagedLiveSentence), " "); stagedLiveSentence != " "+words {
+		t.Errorf("the live-session sentence does not wrap as \"> \" lines joined by one space: %q", stagedLiveSentence)
 	}
 }

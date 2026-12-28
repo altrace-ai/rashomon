@@ -9,12 +9,21 @@ package disclose
 // test files (this package's and internal/consent's):
 //
 //	StagedWave2LiveSessionsFiles -> a liveSessionsFiles() line in Default's Files (disclose.go)
-//	StagedWave2LearnFiles        -> learnFiles (learn.go:26, :44, :50, :60 and :62)
-//	StagedWave2Paragraphs        -> defaultParagraphs (paragraphs.go:74, :85, :90 and :91)
+//	StagedWave2LearnFiles        -> learnFiles (learn.go:26, :32, :44, :50, :60 and :62)
+//	StagedWave2Paragraphs        -> defaultParagraphs (paragraphs.go:75, :85, :90 and :91)
+//	stagedStoredLiveSessions     -> also the end of README.md's quote of paragraphs.go:75 (README.md:153-214)
 //	StagedWave2LineEnforce22     -> lineEnforce22 (updateblock.go:97)
 //	StagedWave2UpdateEntries     -> updateEntries (updateblock.go:135, and the table's end)
 //	StagedWave2ScopeTextPin22    -> scopeTextPins[22] (scopepin_test.go)
 //	StagedWave2UpdateBlockPin22  -> updateBlockPins[22] (updateblock_test.go)
+//
+// README.md's #what-it-records-and-what-it-never-stores quotes the STORED
+// paragraph (paragraphs.go:75) word for word in its "> " blockquote
+// (README.md:153-214), and TestPC1e holds the quote to the paragraph. So the
+// fold that appends stagedStoredLiveSessions to paragraphs.go:75 appends the
+// same sentence to the end of that blockquote, or TestPC1e fails on the
+// folded tree (TestW2S10 holds the quote and the sentence to each other
+// here).
 //
 // Constants and functions only: nothing here runs at init and the file
 // declares no package-level variable (RES-2).
@@ -69,20 +78,23 @@ func StagedWave2LiveSessionsFiles() []FileRule {
 	}
 }
 
-// What Wave 2's learn rows hold, and who removes an answer: lessons.json
-// names text_source (#478), marks.json the modification time marks schema 2
-// keeps (#477), and a request and its answer the request's keyed digest
-// (#478); `rashomon learn ingest` removes an answer once it has taken it.
+// What Wave 2's learn rows hold, and who removes an answer: lessons.json and
+// active.json, whose rows are the same learn.Lesson, name text_source (#478),
+// marks.json the modification time marks schema 2 keeps (#477), and a request
+// and its answer the request's keyed digest (#478); `rashomon learn ingest`
+// removes an answer once it has taken it.
 const (
 	stagedLessonsHolds       = "each lesson's id, tier, text, whether a model wrote its words, when it entered and when it was last approved, and when the lessons were last quarantined"
+	stagedActiveHolds        = "each approved lesson's id, tier, text, whether a model wrote its words, when it entered and when it was approved, and whether the lessons are quarantined"
 	stagedMarksHolds         = "each transcript's path, size, modification time and offset"
 	stagedRequestsHolds      = "the lesson's episodes and the words of its template, checked for the shape of a secret, and a keyed digest of what is asked"
 	stagedResponsesHolds     = "the words proposed for one lesson and the request's keyed digest"
 	stagedResponsesRemovedBy = "rashomon learn ingest, once taken; purge"
 )
 
-// StagedWave2LearnFiles is learnFiles with Wave 2's words: four rows change
-// (lessons.json, marks.json, a request and an answer) and none is added.
+// StagedWave2LearnFiles is learnFiles with Wave 2's words: five rows change
+// (lessons.json, active.json, marks.json, a request and an answer) and none
+// is added.
 //
 // #474's .rashomon/rank.json, the five weights and an intercept that
 // `rashomon learn brief-fit` writes, has no row: it lives in the repository,
@@ -99,6 +111,8 @@ func StagedWave2LearnFiles() []FileRule {
 		switch rules[i].Pattern {
 		case "*/" + learn.FileLessons:
 			rules[i].Holds = stagedLessonsHolds
+		case "*/" + learn.FileActive:
+			rules[i].Holds = stagedActiveHolds
 		case "*/" + learn.FileMarks:
 			rules[i].Holds = stagedMarksHolds
 		case "*/" + learn.DirRequests + "/*.json":
@@ -214,7 +228,7 @@ func StagedWave2UpdateLines(onFile int) []string {
 // change that no longer finds its row or its words changes fewer, and
 // StagedWave2Inventory refuses rather than pin a screen that lacks it.
 const (
-	stagedLearnRowsChanged  = 4
+	stagedLearnRowsChanged  = 5
 	stagedParagraphsChanged = 4
 )
 
