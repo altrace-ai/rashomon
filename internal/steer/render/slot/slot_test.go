@@ -15,8 +15,8 @@ import (
 // bound into a message.
 var _ = []Value{
 	Program(""), Gate(""), Path(""), PathList{}, FactValue{}, Mechanism(""),
-	Approved(""), Count(0), Exit(0), Minutes(0), TaskID(""), AgentType(""),
-	RuleID(""), Enum{}, Model(""), USD(0), Date(""),
+	Approved(""), Count(0), Exit(0), Minutes(0), Age(0), TaskID(""), AgentType(""),
+	RuleID(""), Enum{}, Model(""), USD(0), Date(""), Calls{1},
 }
 
 // checkSlot asserts that every good value passes its check and every bad
@@ -43,6 +43,22 @@ func TestSTR11b_ProgramCharset(t *testing.T) {
 	checkSlot(t,
 		[]Program{"aws", "go", "npm", "python3", "g++", "x.y_z-1", Program(strings.Repeat("x", 64))},
 		[]Program{"", Program(strings.Repeat("a", 65)), "has space", "a/b", "a:b", "it's", "café"})
+}
+
+// TestFailFix_ProgramRuleIsItsPattern: the byte loop Program is checked with
+// and the pattern its refusal names are one rule, over every byte alone and
+// inside a word, both length bounds, newlines and UTF-8.
+func TestFailFix_ProgramRuleIsItsPattern(t *testing.T) {
+	words := []string{"", strings.Repeat("a", 64), strings.Repeat("a", 65), "go\n", "\ngo", "g\no", "caf\u00e9", "\u202e", "go test", "g++"}
+	for b := 0; b < 256; b++ {
+		c := string([]byte{byte(b)})
+		words = append(words, c, "a"+c, c+"a", "a"+c+"b")
+	}
+	for _, w := range words {
+		if got, want := programBytes(w), programRE.get().MatchString(w); got != want {
+			t.Errorf("programBytes(%q) = %t, the pattern says %t", w, got, want)
+		}
+	}
 }
 
 func TestSTR11b_GateIsOneOrTwoWordsNeverArguments(t *testing.T) {
@@ -122,6 +138,15 @@ func TestSTR11b_ExitRange(t *testing.T) {
 
 func TestSTR11b_MinutesRange(t *testing.T) {
 	checkSlot(t, []Minutes{0, 6, 1441, 10_080}, []Minutes{-1, 10_081})
+}
+
+func TestLAN2l_AgeIsSaidInWords(t *testing.T) {
+	checkSlot(t, []Age{0, 1, 10_080}, []Age{-1, 10_081})
+	for age, want := range map[Age]string{0: "less than a minute ago", 1: "1 minute ago", 2: "2 minutes ago"} {
+		if got := age.Text(); got != want {
+			t.Errorf("Age(%d) = %q, want %q", int(age), got, want)
+		}
+	}
 }
 
 func TestSTR11b_TaskIDCharset(t *testing.T) {

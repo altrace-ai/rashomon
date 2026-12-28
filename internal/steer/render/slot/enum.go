@@ -43,6 +43,9 @@ const (
 	// EnumBoundary is the call a boundary note stands before: a commit, a
 	// push, or a pull request, whose own text may claim the checks pass.
 	EnumBoundary
+	// EnumCheckout is where another session wrote a file this session then
+	// wrote (agent-interference): this checkout, or another of the repository.
+	EnumCheckout
 )
 
 // enumTables is every Enum table. Nothing writes to it after this
@@ -69,6 +72,7 @@ var enumTables = map[EnumTable][]string{
 		"edits a file a rule protects",
 	},
 	EnumBoundary: {"this commit", "this push", "this pull request", "this pull request, whose text claims a pass"},
+	EnumCheckout: {"the same checkout", "another worktree"},
 }
 
 // Enum is one value of a closed table. It renders unquoted, so only a

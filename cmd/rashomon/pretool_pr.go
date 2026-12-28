@@ -289,32 +289,125 @@ func startsCommand(line, words string) bool {
 // of which has its digest. The record holds no command line, and the digest is
 // keyed, so the name is proven by making it again from the program the record
 // does hold: a run with arguments has another digest and is not named. The
-// files are listed once, at the first command asked for.
+// files are listed once, at the first command asked for, and each command is
+// answered once.
 func provenScripts(root string, key []byte) func(program, digest string) string {
+	return provenBy(root, key, func() []string { return checkScripts(root) }, isPlainRun)
+}
+
+// provenCheckScripts is provenScripts for the checks a turn ends with open,
+// which it must not guess at: the files are scripts alone (repoCheckScripts),
+// and a command that reads or writes files is a run of none (isPlainCheckRun).
+// gone is files the record says were removed: one that was a check still names
+// the run of it.
+func provenCheckScripts(root string, key []byte, gone ...string) func(program, digest string) string {
+	return provenBy(root, key, func() []string { return repoCheckScripts(root, gone) }, isPlainCheckRun)
+}
+
+// provenBy is the answer both give: the first file of list, asked for once and
+// only when a command is, that ran says the command is a plain run of. Nothing
+// is read where no command is asked for.
+func provenBy(root string, key []byte, list func() []string, ran func(root string, key []byte, program, file, digest string) bool) func(program, digest string) string {
 	var files []string
-	listed := false
+	var memo map[string]string
 	return func(program, digest string) string {
 		if root == "" {
 			return ""
 		}
-		if !listed {
-			files, listed = checkScripts(root), true
+		if memo == nil {
+			files, memo = list(), map[string]string{}
 		}
-		for _, file := range files {
-			for _, line := range plainRuns(program, file) {
-				for _, l := range []string{line, "cd " + root + " && " + line} {
-					in, err := json.Marshal(map[string]string{"command": l})
-					if err == nil && shape.Derive("Bash", in, key).Digest == digest {
-						return file
-					}
-				}
+		asked := program + "\x00" + digest
+		name, ok := memo[asked]
+		if !ok {
+			if i := slices.IndexFunc(files, func(file string) bool {
+				return ran(root, key, program, file, digest)
+			}); i >= 0 {
+				name = files[i]
 			}
+			memo[asked] = name
 		}
-		return ""
+		return name
 	}
 }
 
-// checkScriptsMax bounds the files provenScripts digests.
+// isPlainRun reports digest as that of program running file with no arguments,
+// from the project's folder or from anywhere after a cd to it.
+func isPlainRun(root string, key []byte, program, file, digest string) bool {
+	_, ok := plainRunShape(root, key, program, file, digest)
+	return ok
+}
+
+// isPlainCheckRun is isPlainRun for a command that can be a check: not one
+// whose program reads or writes files, such as `cat x` and `rm x`, which fail
+// on a missing file and run nothing.
+func isPlainCheckRun(root string, key []byte, program, file, digest string) bool {
+	s, ok := plainRunShape(root, key, program, file, digest)
+	return ok && s.VerbClass != shape.VerbRead && s.VerbClass != shape.VerbWrite
+}
+
+// plainRunShape is the shape of the plain run of file by program that has
+// digest, false for none.
+func plainRunShape(root string, key []byte, program, file, digest string) (shape.Shape, bool) {
+	for _, line := range plainRuns(program, file) {
+		for _, l := range []string{line, "cd " + root + " && " + line} {
+			in, err := json.Marshal(map[string]string{"command": l})
+			if err != nil {
+				continue
+			}
+			if s := shape.Derive("Bash", in, key); s.Digest == digest {
+				return s, true
+			}
+		}
+	}
+	return shape.Shape{}, false
+}
+
+// repoCheckScripts is the script files in the places a project keeps its
+// checks, and those of gone that were in a folder of scripts. A file in such a
+// folder is a script by having an extension or by its first two bytes; one in
+// the project's own folder by its first two bytes alone, since anything may
+// stand there. bin is not among the places: what it holds is built, or is the
+// program itself.
+func repoCheckScripts(root string, gone []string) []string {
+	var out []string
+	dirs := []string{"scripts", "script", "tools", "ci"}
+	for _, dir := range slices.Concat(dirs, []string{"."}) {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if len(out) == checkScriptsMax {
+				return out
+			}
+			file := path.Join(dir, e.Name())
+			if e.Type().IsRegular() && (dir != "." && path.Ext(e.Name()) != "" || hasShebang(filepath.Join(root, file))) {
+				out = append(out, file)
+			}
+		}
+	}
+	for _, file := range gone {
+		if len(out) < checkScriptsMax && slices.Contains(dirs, path.Dir(file)) && !slices.Contains(out, file) {
+			out = append(out, file)
+		}
+	}
+	return out
+}
+
+// hasShebang reports a file whose first two bytes name an interpreter.
+func hasShebang(name string) bool {
+	f, err := regfile.Open(name)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	var head [2]byte
+	_, err = io.ReadFull(f, head[:])
+	return err == nil && string(head[:]) == "#!"
+}
+
+// checkScriptsMax bounds the files provenScripts and provenCheckScripts digest.
 const checkScriptsMax = 64
 
 // checkScripts is the files in the places a project keeps its checks.

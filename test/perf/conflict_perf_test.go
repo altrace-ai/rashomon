@@ -140,12 +140,16 @@ func (r *rig) conflictPost(t *testing.T, size int) (mk func(i int) []byte, contr
 		}
 		return b
 	}
-	held := true
+	held, last := true, ""
 	mk = func(i int) []byte {
 		if !held {
 			i += 0x40
 		}
 		sid, id := session(i), fmt.Sprintf("toolu_cf_%03d", i)
+		if last != "" {
+			r.end(t, last, mod)
+		}
+		last = sid
 		run([]string{"recap", "pending"}, prompt(sid))
 		if _, err := os.Stat(base(sid)); err != nil {
 			t.Fatalf("the prompt left no conflict base: %v", err)

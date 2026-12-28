@@ -69,10 +69,11 @@ const (
 // already in the window (the repeat reserve, budget_repeat). The
 // cap is spent in delivery order across calls, where priority orders only
 // the notes of one call, so a context note given early could otherwise take
-// the slot a later correction needs. blast-radius reserves one; every other
-// id none, so its budget is the cap.
+// the slot a later correction needs. blast-radius and agent-interference, each
+// a note of context, reserve one; every other id none, so its budget is the
+// cap.
 func Reserve(id ID) int {
-	if id == BlastRadius {
+	if id == BlastRadius || id == AgentInterference {
 		return 1
 	}
 	return 0

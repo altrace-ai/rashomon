@@ -182,15 +182,15 @@ func TestPF1p_TaskPreflightIsAnIDWithNoKinds(t *testing.T) {
 	}
 }
 
-// TestAI1_BlastRadiusReservesOneNote: blast-radius is the one id with a
-// reserve, 1, so its note leaves the prompt's last slot to a correction
-// (card ARCH-INLINE1, A8); every other id reserves nothing, so their budget
-// is the cap as before. Break: give blast-radius no reserve, or give
+// TestAI1_BlastRadiusReservesOneNote: blast-radius and agent-interference are
+// the ids with a reserve, 1, so a note of either leaves the prompt's last slot
+// to a correction (card ARCH-INLINE1, A8); every other id reserves nothing, so
+// their budget is the cap as before. Break: give either no reserve, or give
 // another id one, and this fails.
 func TestAI1_BlastRadiusReservesOneNote(t *testing.T) {
 	for _, id := range frozenOrder {
 		want := 0
-		if id == "blast-radius" {
+		if id == "blast-radius" || id == "agent-interference" {
 			want = 1
 		}
 		if got := Reserve(id); got != want {

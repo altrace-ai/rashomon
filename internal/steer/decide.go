@@ -510,9 +510,23 @@ func pairOff(plans []plan, have counts) {
 	}
 }
 
+// PassesWindow reports a note a full window does not hold: a pre-push or
+// pre-PR warning, an irreversible external handoff, and a check's third, fifth
+// or ninth failure, which comes late in a prompt whose window earlier notes
+// have filled. Each is still told once per key and one per hook batch, and
+// counts in the window for the notes after it.
+func PassesWindow(p pattern.ID, kind Kind) bool {
+	return p == pattern.SubtaskGate && (kind == "pr" || kind == "push") ||
+		p == pattern.DeclaredFact && kind == KindFailedAgain
+}
+
+// handoffBoundary is PassesWindow for a finding.
+func handoffBoundary(f Finding) bool { return PassesWindow(f.Pattern, f.Kind) }
+
 // charge is the budget's two passes over the plans still to decide, in rank
 // order (card 2.2 R6): a note whose key the prompt already delivered is
-// budget_pattern, a direct note (the briefing, outside the prompt budget)
+// budget_pattern, a direct note (the briefing, outside the prompt budget),
+// one a full window does not hold (PassesWindow)
 // or else the first note the window can afford delivers, and a later one
 // in the same call is superseded (budget_batch). The window is the
 // prompt's notes with after_seq above the note's own less windowSeqs
@@ -523,13 +537,6 @@ func pairOff(plans []plan, have counts) {
 // note did, one per call under the prompt's cap, and every other flag is
 // a candidate for the turn-end line. It returns the indexes that print, -1
 // for none.
-// handoffBoundary reports a pre-push or pre-PR warning, an irreversible
-// external handoff boundary that must not be starved by earlier prompt notes
-// while still deduplicating once per key and one note per hook batch.
-func handoffBoundary(f Finding) bool {
-	return f.Pattern == pattern.SubtaskGate && (f.Kind == "pr" || f.Kind == "push")
-}
-
 func charge(plans []plan, have counts) (note, flag int) {
 	note, flag = -1, -1
 	for i := range plans {
