@@ -203,7 +203,7 @@ say("guidekpi", all(".kpis .kpi strong")[1].textContent + ":" + all(".kpis .kpi 
 const gadText = all(".gad3 .card").map(n => n.textContent).join(" || ");
 say("gad", [
   gadText.includes("Project knowledge was not read here."),
-  gadText.includes("AutoSteer guidance record was not read"),
+  gadText.includes("Rashomon guidance record was not read"),
   gadText.includes("Contradictions: not read here."),
   gadText.includes("Last Stop: not recorded or not read."),
   !gadText.includes("Zero rule or claim contradictions"),
@@ -216,7 +216,7 @@ say("gad", [
 		`unread="1"`,
 		`failkpi="final message not read"`,
 		`testkpi="–:not measured"`,
-		`guidekpi="–:AutoSteer record not read"`,
+		`guidekpi="–:Rashomon record not read"`,
 		`gad="true,true,true,true,true,true,true"`,
 	)
 	if strings.Contains(html, "all accounted for") {

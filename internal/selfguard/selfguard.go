@@ -2,8 +2,9 @@
 // agent session, so an expansion -- watch, consent -- is never accepted on
 // the agent's behalf (Technical spec 7.2.4).
 //
-// The commands that refuse an agent session: watch and consent (an
-// expansion, and consent <unit> off), spec trust and untrust, graph
+// The commands that refuse an agent session: watch (including
+// watch --upgrade-plugin) and consent (an expansion, and consent <unit> off),
+// spec trust and untrust, graph
 // knowledge trust (with ids or --all) and untrust, steer on and off, learn
 // on and off, learn approve, learn withdraw, learn import, learn label,
 // learn promote, learn share, learn report --apply, summary on and off,

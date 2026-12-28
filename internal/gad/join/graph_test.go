@@ -97,9 +97,8 @@ func TestGraph_KnowledgeRows(t *testing.T) {
 	if got := known(t, g, "les:B1"); got.Tier != gad.Inferred || !reflect.DeepEqual(got.Paths, []string{"a.txt", "lib"}) {
 		t.Errorf("candidate row = %+v, want INFERRED and this repository's paths", got)
 	}
-	// The names records give a row: its node id, the ledger's folded form,
-	// and the id of the rule compiled from it.
-	for _, name := range []string{"dec:D161", "dec:d161", "k-d161-0"} {
+	// The names records give a row: its node id and the ledger's folded form.
+	for _, name := range []string{"dec:D161", "dec:d161"} {
 		if id, ok := g.Resolve(name); !ok || id != "dec:D161" {
 			t.Errorf("Resolve(%q) = %q, %v; want dec:D161", name, id, ok)
 		}

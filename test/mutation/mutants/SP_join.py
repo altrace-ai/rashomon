@@ -30,7 +30,7 @@ m("SP a workflow's subagent transcripts two levels down are not read", "internal
   "\t\tif ok, _ := filepath.Match(\"agent-*.jsonl\", d.Name()); !ok {",
   "\t\tif ok, _ := filepath.Match(\"agent-*.jsonl\", d.Name()); !ok || filepath.Dir(p) != dir {", "TestAgent_")
 m("SP any trailing hyphenated word is read as a dated suffix", "internal/spend/price.go",
-  "\tif i < 0 || !isDate(model[i+1:]) {", "\tif i < 0 {", "TestPriceKey_")
+  "\tif i < 0 || !isDate(id[i+1:]) {", "\tif i < 0 {", "TestPriceKey_")
 m("SP a seven-digit suffix passes as a date", "internal/spend/price.go",
   "\tif len(s) != 8 {", "\tif len(s) < 7 {", "TestPriceKey_")
 m("SP a 5m cache write is priced at the input rate", "internal/spend/price.go",

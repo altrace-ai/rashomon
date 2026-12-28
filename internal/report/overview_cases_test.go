@@ -44,10 +44,10 @@ func TestRPT1e_FindingsMixAndOpenGate(t *testing.T) {
 	ovHas(t, "mixed", out,
 		"\nOutcome verified           !  1 of 4 resolved by a green run of its gate; 2 open: no green run\n"+
 			"                              settled them; 1 names no gate, so no run settles it.\n",
-		"\n    AutoSteer recorded 4 findings. 3 were not resolved: 1 names no gate, so no run settles it; 2\n"+
-			"    name a gate that no green run settled.\n",
+		"\n    Rashomon recorded 4 findings. 3 were not resolved: 1 names no gate, so no run settles it; 2 name\n"+
+			"    a gate that no green run settled.\n",
 		"\n    Evidence         Calls #112, #260, #334\n",
-		"\nRecorded the whole session, and AutoSteer sent the agent 5 notes: 4 record checks and 1 preflight. 3\n"+
+		"\nRecorded the whole session, and Rashomon sent the agent 5 notes: 4 record checks and 1 preflight. 3\n"+
 			"of the 4 findings were not resolved.\n",
 	)
 	ovLacks(t, "mixed", out, "None of the 4 findings")
@@ -211,9 +211,9 @@ func TestRPT1j_SourcesNotRead(t *testing.T) {
 	out := ovRender(t, rep)
 	ovHas(t, "autosteer", ovBoxText(out), "? LAST STOP NOT READ The last Stop was not read here, so no gate state is shown.")
 	ovHas(t, "autosteer", out,
-		"\nRecorded the whole session; AutoSteer's record of it was not read here.\n",
+		"\nRecorded the whole session; Rashomon's record of it was not read here.\n",
 		"\n1   Seven tool calls failed\n",
-		"\nAutoSteer's findings were not read here, so none is listed.\n\nPROJECT KNOWLEDGE & LEARNING\n",
+		"\nRashomon's findings were not read here, so none is listed.\n\nPROJECT KNOWLEDGE & LEARNING\n",
 		"\nLessons            Not read here.\n",
 		"\nObserved           The last Stop was not read here.\n")
 	ovLacks(t, "autosteer", out, "None sent.", "0 of ", "0 mistakes", "Task verification is incomplete")
@@ -227,8 +227,8 @@ func TestRPT1j_SourcesNotRead(t *testing.T) {
 	out = ovRender(t, rep)
 	ovHas(t, "stop", ovBoxText(out), "? NO STOP RECORDED No Stop was recorded for this session, so no gate state was read.")
 	ovHas(t, "stop", out,
-		"\nRecorded the whole session; no Stop was recorded, so AutoSteer's record of it was not read.\n",
-		"\nNo Stop was recorded, so AutoSteer's findings were not read and none is listed.\n\nPROJECT KNOWLEDGE & LEARNING\n",
+		"\nRecorded the whole session; no Stop was recorded, so Rashomon's record of it was not read.\n",
+		"\nNo Stop was recorded, so Rashomon's findings were not read and none is listed.\n\nPROJECT KNOWLEDGE & LEARNING\n",
 		"\nLessons            Not read here.\n",
 		"\nObserved           No Stop was recorded for this session.\n")
 	ovLacks(t, "stop", out, "None sent.", "0 of ", "0 mistakes", "nothing to settle")

@@ -18,7 +18,7 @@ func TestMCP_ANamedPipeAsTheDirectoryDoesNotStopTheServer(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	call := mcpCall(t, "autosteer_brief", map[string]any{"dir": "pipe"})
+	call := mcpCall(t, "rashomon_brief", map[string]any{"dir": "pipe"})
 	done := make(chan []mcpReply, 1)
 	go func() { done <- mcpTalk(t, root, call, `{"jsonrpc":"2.0","id":8,"method":"ping"}`) }()
 	select {
@@ -33,7 +33,7 @@ func TestMCP_ANamedPipeAsTheDirectoryDoesNotStopTheServer(t *testing.T) {
 
 // TestMCP_AnArgumentIsQuotedInItsRefusal: a line break in dir ends no line.
 func TestMCP_AnArgumentIsQuotedInItsRefusal(t *testing.T) {
-	if got, isErr := mcpText(t, t.TempDir(), "autosteer_brief", map[string]any{"dir": "a\nb\x1b"}); !isErr || strings.ContainsAny(got, "\n\x1b") {
+	if got, isErr := mcpText(t, t.TempDir(), "rashomon_brief", map[string]any{"dir": "a\nb\x1b"}); !isErr || strings.ContainsAny(got, "\n\x1b") {
 		t.Errorf("%v %q, want the argument quoted", isErr, got)
 	}
 }

@@ -61,4 +61,9 @@ const watchUsage = `  rashomon watch [--yes] [--show] [--full] [--index]
                                recorded; all is every agent found here,
                                claude (Claude Code) is what watch alone does,
                                gemini is Antigravity
+  rashomon watch --upgrade-plugin
+                               replace the installed Claude Code plugin's
+                               recorder binary for this platform with this
+                               binary and sync its launchers, hooks and
+                               manifest; refused from an agent session
 `

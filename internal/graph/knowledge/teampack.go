@@ -484,37 +484,3 @@ func secretPath(p string) bool {
 	}
 	return false
 }
-
-// SHIM-DELETE-AT-LANE6: cross-lane decision-row compiler shim for internal/gad/join/graph.go:220 and cmd/rashomon/plan.go.
-type Refusal struct{ Row, Predicate, Reason string }
-
-const ReasonRowKind = "row kind not compiled"
-
-func Rules(rows []Row) ([]spec.Rule, []Refusal) {
-	var out []spec.Rule
-	var refused []Refusal
-	taken := map[string]bool{}
-	for _, row := range rows {
-		if row.Status != StatusApproved || row.Tier != TierDeclared || len(row.Predicates) == 0 || expiredNow(row) {
-			continue
-		}
-		if row.Kind != KindDecision {
-			for _, p := range row.Predicates {
-				if slices.Contains(spec.RulePredicates, p.Kind) {
-					refused = append(refused, Refusal{Row: row.ID, Predicate: p.Kind, Reason: ReasonRowKind})
-				}
-			}
-			continue
-		}
-		preds := make([][2]string, len(row.Predicates))
-		for i, p := range row.Predicates {
-			preds[i] = [2]string{p.Kind, p.Arg}
-		}
-		rs, refs := spec.ShimCompileDecisionRow(row.ID, row.Clause, row.Title, row.Source.File, row.Source.Row, row.AppliesTo, preds, taken)
-		out = append(out, rs...)
-		for _, ref := range refs {
-			refused = append(refused, Refusal{Row: row.ID, Predicate: ref[0], Reason: ref[1]})
-		}
-	}
-	return out, refused
-}

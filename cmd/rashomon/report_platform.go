@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
-	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
@@ -55,10 +54,6 @@ func platformReadWithin(root string, written []string, guard time.Duration) veri
 	}
 	return out
 }
-
-// blastPort is the step's port for the deleted blast-radius read.
-// SHIM-DELETE-AT-LANE6
-func blastPort() hook.BlastPort { return hook.BlastPort{} }
 
 // platformWarning is the ledger's warning under platformHeader for each
 // package with a written file no tracked build configuration compiles

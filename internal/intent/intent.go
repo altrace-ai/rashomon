@@ -76,10 +76,8 @@ type Project struct {
 	// Lstat looks up a root-relative slash path; nil confines lookups to Root.
 	Lstat func(rel string) (fs.FileInfo, error)
 	// Symbols is asked the names a request named, at most MaxSymbolNames of
-	// them, and its answer is dropped: the prompt's read of the platform graph
-	// is deleted (Rule 6), and cmd's plan check still wires this for its own
-	// count of the units a plan names. nil asks nothing.
-	// SHIM-DELETE-AT-LANE6
+	// them, so cmd's plan check can resolve the units a plan's symbols belong
+	// to. nil asks nothing.
 	Symbols func(names []string) []Symbol
 	// Inferred is the name of the test command read from the project's own
 	// files where no spec declares a test gate (verify.InferredName): a row
@@ -139,8 +137,7 @@ func DoneGates(p Project) slot.GateRefs {
 const MaxSymbolNames = 4
 
 // Symbol is what Project.Symbols answers of a name: its spelling, the
-// directory that declares it and its direct callers. No note carries one.
-// SHIM-DELETE-AT-LANE6
+// directory that declares it and its direct callers.
 type Symbol struct {
 	Name, Dir string
 	Callers   int
@@ -189,10 +186,6 @@ type Intent struct {
 	Truncated bool
 	// Named says the request named a path or an identifier, found or not.
 	Named bool
-	// Symbols is set by no Resolve and read by no note: cmd's report still
-	// clears it.
-	// SHIM-DELETE-AT-LANE6
-	Symbols []Symbol
 	// Opening is Project.Opening for a request that named nothing, the one
 	// request it changes: a request that named something is resolved as it
 	// always was.
@@ -252,7 +245,7 @@ func Resolve(prompt []byte, cut bool, p Project) Intent {
 	in.Opening = p.Opening && !in.Named
 	in.Paths = resolvePaths(named, p)
 	if len(idents) > 0 && p.Symbols != nil {
-		_ = p.Symbols(idents) // SHIM-DELETE-AT-LANE6
+		_ = p.Symbols(idents)
 	}
 
 	sp := p.Spec

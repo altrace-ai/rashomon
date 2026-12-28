@@ -54,9 +54,6 @@ type SteerEnv struct {
 	Now                time.Time
 	ProjectDir         string
 	ManagedDir         string
-	// Blast is the blast-radius read's port (card ARCH-INLINE1), which cmd
-	// still fills and no step reads.
-	Blast BlastPort
 	// Plan is the plan-check read's port (W-M2.6), cmd's PlanFacts; the zero
 	// port reads nothing.
 	Plan PlanPort

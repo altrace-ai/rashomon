@@ -299,15 +299,24 @@ func vocab[T ~string](all []T) []string {
 	return out
 }
 
+// legacyExposureTools are the names the four tools were served by before 2.0.
+// No build serves them now (steer.ExposureTools); a steer log an earlier build
+// wrote still holds them, and its lines go on being named. This reader is the
+// one place that knows them.
+func legacyExposureTools() []string {
+	return []string{"autosteer_brief", "autosteer_impact", "autosteer_check_conflicts", "autosteer_audit"}
+}
+
 // rowOf is a decoded line as the verbs show it. A line's null reason and
 // delivery read as "-". An exposure line, of the MCP server or of another
-// agent's hook, has its own event and a tool where a note's line has a pattern.
+// agent's hook, has its own event and a tool where a note's line has a pattern:
+// the name the tool has now, or the one an earlier build logged it by.
 func rowOf(l steer.Line) steerRow {
 	r := steerRow{AtUnixMS: l.AtUnixMS, Session: safeText(l.SessionID), SuppressedBy: "-", Delivery: "-"}
 	r.Event, r.Pattern = closed(l.Event, vocab(steer.AllEvents())), "?"
 	switch {
 	case l.Event == string(steer.EventMCPCall), l.Event == string(steer.EventAgentHook):
-		r.Event, r.Pattern = l.Event, closed(l.Pattern, steer.ExposureTools())
+		r.Event, r.Pattern = l.Event, closed(l.Pattern, append(steer.ExposureTools(), legacyExposureTools()...))
 	case pattern.Valid(pattern.ID(l.Pattern)):
 		r.Pattern = l.Pattern
 	}

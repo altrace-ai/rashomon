@@ -71,7 +71,7 @@ var topFiles = []string{store.FileGaps, store.FileForgottenHosts, store.FileReco
 // evidence files, each at its top level, and the unit briefs and the
 // first-run records in its unitbrief and firstrun folders; "clear" holds
 // the /clear rendezvous's folders, one per working directory.
-var topDirs = []string{store.DirRuns, baseline.DirName, verify.DirName, store.DirBodies, learn.DirLearn, learn.DirSources, graph.StoreDir, store.DirClear}
+var topDirs = []string{store.DirRuns, baseline.DirName, verify.DirName, store.DirBodies, learn.DirLearn, learn.DirSources, graph.StoreDir, store.DirClear, spec.DirRules}
 
 // runFiles are the files rashomon writes in a run directory, runs/<session>,
 // and runTempPrefixes the temporary names its atomic writes leave.
@@ -329,6 +329,8 @@ func ownTreeDir(top, parent, name string, level int) bool {
 		return level == 0 && !strings.HasPrefix(name, ".") || level == 1 && learn.OwnsDir(name)
 	case learn.DirSources:
 		return level > 0 || !strings.HasPrefix(name, ".")
+	case spec.DirRules:
+		return level == 0 && !strings.HasPrefix(name, ".")
 	case graph.StoreDir:
 		return level == 0 && (name == graph.UnitBriefSubdir || name == graph.FirstRunSubdir) ||
 			level == 1 && parent == graph.UnitBriefSubdir && graph.IsUnitBriefSessionDir(name)
@@ -372,6 +374,9 @@ func treeFile(top, parent, name string, level int) bool {
 	}
 	if top == learn.DirSources {
 		return level > 0
+	}
+	if top == spec.DirRules {
+		return level == 1 && (name == spec.LocalSpecFile || strings.HasPrefix(name, "."+spec.LocalSpecFile+".tmp-"))
 	}
 	if top == store.DirBodies {
 		return level == 1 && (strings.HasSuffix(name, ".jsonl") || strings.HasPrefix(name, store.BodiesTempPrefix))

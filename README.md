@@ -15,7 +15,7 @@
 
 - **It checks.** Your agent says the tests pass; rashomon says whether they ran after the last edit, and how they ended.
 - **It briefs.** Before an edit, the agent is told which files call the code it is about to change, from a graph of your repository in 9 languages.
-- **It stays out of the way.** It never blocks the agent unless you turn on `rashomon shield`, the record stays on your machine, and it makes zero network connections.
+- **It stays out of the way.** Trusted hard-control spec rules and `rashomon shield` (off until you turn it on) refuse blocked tool calls before they run, open checks hold `Stop` for one continuation turn, the record stays on your machine, and it makes zero network connections.
 
 ## Install
 
@@ -103,7 +103,7 @@ These are what rashomon prints for example events we wrote in Claude Code's form
 | `rashomon xray` | Read local agent sessions (Claude Code, Codex, Cursor, Antigravity) and code into interactive `rashomon-xray.html` and `rashomon-graph.html`; no setup |
 | `rashomon diagnose` | Summarize repeated failures and missed gates into JSON or draft packs (`--out-pack`) for review; 0 tokens |
 | `rashomon audit` | Count what you corrected your agent for in your last 14 days of sessions; no tokens, nothing sent or stored |
-| `rashomon watch` | Show what installing does, and install it once you answer `y` (`--agent all` answers Codex, Cursor, and Antigravity hooks) |
+| `rashomon watch` | Show what installing does, and install it once you answer `y` (`--agent all` answers Codex, Cursor, and Antigravity hooks; `--upgrade-plugin` syncs an installed Claude Code plugin to this binary) |
 | `rashomon graph index` / `rashomon graph view` / `rashomon graph impact` | Index the polyglot dependency graph, write interactive `rashomon-graph.html`, or trace 3-hop impact |
 | `rashomon graph workspace [--write]` | List the repositories beside this one and the routes, tables, events and packages they share; `--write` declares them in `.rashomon/workspace.json` |
 | `rashomon learn mine` | Mine repeated mistakes from local sessions (`--agent all\|claude-code\|codex\|cursor\|gemini`); 0 tokens, proposed until approved |

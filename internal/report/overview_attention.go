@@ -181,10 +181,10 @@ func (v *ovView) attention(s *Session) {
 	switch {
 	case a == nil:
 		v.blank()
-		v.para("AutoSteer's findings were not read here, so none is listed.")
+		v.para("Rashomon's findings were not read here, so none is listed.")
 	case a.Stop == nil:
 		v.blank()
-		v.para("No Stop was recorded, so AutoSteer's findings were not read and none is listed.")
+		v.para("No Stop was recorded, so Rashomon's findings were not read and none is listed.")
 	}
 }
 
@@ -291,7 +291,7 @@ func ovFindingsItem(a *Autosteer) (ovItem, bool) {
 	}
 	it := ovItem{title: "Task verification is incomplete",
 		why: "Rashomon cannot determine whether these findings were addressed in the final code."}
-	body := fmt.Sprintf("AutoSteer recorded %d finding%s. ", f.n, plural(f.n))
+	body := fmt.Sprintf("Rashomon recorded %d finding%s. ", f.n, plural(f.n))
 	switch {
 	case f.n == 1 && f.unchecked == 1:
 		body += "It was not resolved: it names no gate, so no run settles it."

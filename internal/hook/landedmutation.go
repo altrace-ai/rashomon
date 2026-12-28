@@ -629,8 +629,8 @@ func (p *Post) writeMutationOverlays() {
 // pays the switch's read, not the read, decode and render the join drops.
 func (p *Post) Unheard(env SteerEnv) bool { return unheard(p.heard(env)) }
 
-// SHIM-DELETE-AT-LANE6: LandedGoEdit and its three readers below serve cmd's
-// unit brief and conflict check until they read LandedMutations.
+// LandedGoEdit and its three readers below serve cmd's unit brief and
+// conflict check.
 
 // LandedGoEdit is a success event's landed edit of a file a reader of the
 // language registry claims, as cmd's unit-brief read (and conflict check)

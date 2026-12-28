@@ -169,6 +169,50 @@ func TestText_GroupsByBucketAndSaysThePreview(t *testing.T) {
 	}
 }
 
+// TestText_PartnerSpendDisclosure (Ruling 5): a Bedrock or Vertex response is
+// priced at Anthropic's API list rates, which is not what the partner bills,
+// so the Spend line says how many there were. With none the line, and the
+// JSON, are byte for byte what they were. Break: drop spend.PartnerClause from
+// the Spend line, or print it for a count of 0.
+func TestText_PartnerSpendDisclosure(t *testing.T) {
+	report := func(partner int) Report {
+		return Report{SessionsScanned: 3, WindowDays: 14, TotalSpendNanos: 4_000_000_000,
+			WastedSpendNanos: 40_000_000, WastedTurns: 2, PartnerResponses: partner}
+	}
+	spendLine := func(partner int) string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := Text(&b, report(partner)); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range strings.SplitAfter(b.String(), "\n") {
+			if strings.HasPrefix(l, "Spend: ") {
+				return l
+			}
+		}
+		t.Fatalf("no Spend line in\n%s", b.String())
+		return ""
+	}
+	const plain = "Spend: $4.00 estimated at API list prices; at least $0.04 of it on repeated failures, in 2 turns"
+	for partner, want := range map[int]string{
+		0: plain + "\n",
+		1: plain + " · 1 Bedrock/Vertex response priced at Anthropic API list rates\n",
+		2: plain + " · 2 Bedrock/Vertex responses priced at Anthropic API list rates\n",
+	} {
+		if got := spendLine(partner); got != want {
+			t.Errorf("with %d partner response(s) the Spend line is\n%q, want\n%q", partner, got, want)
+		}
+	}
+	none, err := json.Marshal(report(0))
+	if err != nil || strings.Contains(string(none), "partner_responses") {
+		t.Errorf("a report with no partner response names the count in its JSON (%v): %s", err, none)
+	}
+	some, err := json.Marshal(report(2))
+	if err != nil || !strings.Contains(string(some), `"partner_responses":2`) {
+		t.Errorf("a report with 2 partner responses lacks the count in its JSON (%v): %s", err, some)
+	}
+}
+
 // Every correction is counted by its kind, one made once too, and the text
 // says so in one line. A "no" that answers the agent's question is none.
 func TestCorrections_AreCountedByKindAndSaidInOneLine(t *testing.T) {

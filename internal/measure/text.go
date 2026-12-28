@@ -40,7 +40,7 @@ func armTitle(arm string) string {
 	case "off":
 		return "arm off (nothing sent)"
 	case "steer":
-		return "arm steer (AutoSteer)"
+		return "arm steer (rashomon)"
 	}
 	return ""
 }

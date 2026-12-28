@@ -35,7 +35,7 @@ const (
 // 263 to 194 when card STALE-NUDGE1 moved its run segment to
 // runSegmentFiles, as the stale marker joined it.
 var overLimit = map[string]int{
-	"internal/spend/spend.go:Build":              177,
+	"internal/spend/spend.go:Build":              168,
 	"internal/spend/join.go:Summary.Join":        111,
 	"internal/disclose/disclose.go:defaultFiles": 194,
 }
@@ -79,8 +79,7 @@ var overLimit = map[string]int{
 // and the install record's read (loadMeta) went to regular_open.go, where
 // each reads through regfile.
 var filesOverLimit = map[string]int{
-	"cmd/rashomon/main.go":  817,
-	"cmd/rashomon/watch.go": 526,
+	"cmd/rashomon/main.go": 771,
 }
 
 // codeLines counts the lines strictly between lbrace and rbrace (1-indexed,

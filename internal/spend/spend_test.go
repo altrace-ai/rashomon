@@ -935,12 +935,15 @@ func TestAgent_SharesDoNotOverflow(t *testing.T) {
 func TestPricing_TheTableIsTheDesignsTable(t *testing.T) {
 	type row struct{ in, out, read float64 }
 	want := map[string]row{
+		"claude-fable-5-2":  {8, 40, 0.20},
 		"claude-fable-5-1":  {10, 50, 0.25},
+		"claude-opus-5-6":   {4, 20, 0.20},
 		"claude-opus-5-5":   {4, 20, 0.20},
 		"claude-opus-5":     {5, 25, 0.5},
 		"claude-opus-4-8":   {5, 25, 0.5},
 		"claude-opus-4-7":   {5, 25, 0.5},
 		"claude-opus-4-6":   {5, 25, 0.5},
+		"claude-sonnet-5-6": {2, 10, 0.10},
 		"claude-sonnet-5-5": {2, 10, 0.20},
 		"claude-sonnet-5":   {2, 10, 0.20},
 		"claude-sonnet-4-6": {3, 15, 0.3},
@@ -955,9 +958,9 @@ func TestPricing_TheTableIsTheDesignsTable(t *testing.T) {
 		"claude-opus-4":     {15, 75, 1.5},
 		"claude-sonnet-4":   {3, 15, 0.3},
 		"claude-3-5-haiku":  {0.8, 4, 0.08},
-		// The two Mythos models, at their Fable twins' rates -- and so with
-		// different cache reads: one row for both would price one model's
-		// cache reads 4x off.
+		// The Mythos models, at their Fable twins' rates -- and so with
+		// different cache reads: one row for all would price cache reads off.
+		"claude-mythos-5-2": {8, 40, 0.20},
 		"claude-mythos-5-1": {10, 50, 0.25},
 		"claude-mythos-5":   {10, 50, 1},
 	}
@@ -1010,10 +1013,14 @@ func TestPriceKey_MatchesConservatively(t *testing.T) {
 		"claude-opus-4-5-20251101":   "claude-opus-4-5",
 		"claude-3-5-haiku-20241022":  "claude-3-5-haiku",
 		"claude-opus-5-5-preview":    "",
-		"claude-opus-5-5[1m]":        "",
+		"claude-opus-5-5[1m]":        "claude-opus-5-5",
+		"claude-opus-5-6[1m]":        "claude-opus-5-6",
 		"claude-opus-5-5-2026010":    "",
 		"claude-opus-5-5-2026010x":   "",
-		"us.anthropic.claude-opus-5": "",
+		"us.anthropic.claude-opus-5": "claude-opus-5",
+		"claude-opus-5-6-preview":    "",
+		"us.claude-opus-5":           "",
+		"claude-opus-5@2026010":      "",
 		"claude-opus-9":              "",
 		"<synthetic>":                "",
 		"":                           "",
@@ -1022,6 +1029,74 @@ func TestPriceKey_MatchesConservatively(t *testing.T) {
 		if got != want || ok != (want != "") {
 			t.Errorf("PriceKey(%q) = %q, %v; want %q", model, got, ok, want)
 		}
+	}
+}
+
+// TestPriceKey_Dec2026Rows pins Ruling 5's rows, the snapshot date, and the
+// partner shapes that reach a row: each is counted as partner-priced, and an
+// API id, dated or "[1m]", is not.
+func TestPriceKey_Dec2026Rows(t *testing.T) {
+	if PriceSnapshot != "2026-12-27" {
+		t.Errorf("PriceSnapshot = %q, want 2026-12-27", PriceSnapshot)
+	}
+	for key, want := range map[string]Rates{
+		"claude-opus-5-6":   {Input: 4000, Output: 20000, CacheRead: 200},
+		"claude-sonnet-5-6": {Input: 2000, Output: 10000, CacheRead: 100},
+		"claude-fable-5-2":  {Input: 8000, Output: 40000, CacheRead: 200},
+		"claude-mythos-5-2": {Input: 8000, Output: 40000, CacheRead: 200},
+	} {
+		if got, ok := RatesFor(key); !ok || got != want {
+			t.Errorf("RatesFor(%q) = %+v, %v; want %+v", key, got, ok, want)
+		}
+	}
+	for model, want := range map[string]string{
+		"us.anthropic.claude-opus-5-6-v1:0":             "claude-opus-5-6",
+		"eu.anthropic.claude-sonnet-5-6-v1:0":           "claude-sonnet-5-6",
+		"apac.anthropic.claude-haiku-4-5-20251001-v1:0": "claude-haiku-4-5",
+		"ap.anthropic.claude-opus-5-5-v2:0":             "claude-opus-5-5",
+		"global.anthropic.claude-fable-5-2-v1:0":        "claude-fable-5-2",
+		"anthropic.claude-3-5-haiku-20241022-v1:0":      "claude-3-5-haiku",
+		"anthropic.claude-mythos-5-2:0":                 "claude-mythos-5-2",
+		"claude-opus-5-6@20261201":                      "claude-opus-5-6",
+		"claude-sonnet-4-5@20250929":                    "claude-sonnet-4-5",
+	} {
+		got, ok := PriceKey(model)
+		if got != want || !ok || !PartnerPriced(model) {
+			t.Errorf("PriceKey(%q) = %q, %v (partner %v); want %q, partner", model, got, ok, PartnerPriced(model), want)
+		}
+	}
+	for _, model := range []string{"claude-opus-5-6", "claude-opus-5-6[1m]", "claude-haiku-4-5-20251001", "anthropic.claude-opus-9-v1:0", "claude-opus-9@20261201"} {
+		if PartnerPriced(model) {
+			t.Errorf("PartnerPriced(%q) = true, want false", model)
+		}
+	}
+}
+
+// TestText_PartnerClause: the SPEND line names the Bedrock/Vertex count, and
+// is byte-for-byte the old line when there are none.
+func TestText_PartnerClause(t *testing.T) {
+	if got := PartnerClause(0); got != "" {
+		t.Errorf("PartnerClause(0) = %q, want empty", got)
+	}
+	if got, want := PartnerClause(1), " · 1 Bedrock/Vertex response priced at Anthropic API list rates"; got != want {
+		t.Errorf("PartnerClause(1) = %q, want %q", got, want)
+	}
+	c := newConfig(t)
+	c.write("proj/sess-a.jsonl",
+		resp{id: "p1", model: "us.anthropic.claude-opus-5-6-v1:0", at: now.Add(-time.Hour), in: 10, out: 10, stop: "end_turn"}.line("text"),
+		resp{id: "p2", model: "claude-opus-5-6@20261201", at: now.Add(-time.Hour), in: 10, out: 10, stop: "end_turn"}.line("text"),
+		resp{id: "p3", model: "claude-opus-5-6", at: now.Add(-time.Hour), in: 10, out: 10, stop: "end_turn"}.line("text"))
+	s := c.summary(30)
+	if s.PartnerResponses != 2 {
+		t.Fatalf("PartnerResponses = %d, want 2", s.PartnerResponses)
+	}
+	var b strings.Builder
+	if err := Text(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(b.String(), "\n")
+	if !strings.HasPrefix(first, "SPEND ") || !strings.HasSuffix(first, " · 2 Bedrock/Vertex responses priced at Anthropic API list rates") {
+		t.Errorf("SPEND line = %q, want the partner clause on it", first)
 	}
 }
 
@@ -2179,12 +2254,12 @@ func TestOutput_StatesTheBasisOfEveryFigure(t *testing.T) {
 	c := newConfig(t)
 	c.write("proj/sess-a.jsonl", resp{id: "r", model: "claude-opus-5-5", at: now.Add(-time.Hour), in: 1e6, stop: "end_turn"}.line("text"))
 	txt, js := render(t, c.summary(30))
-	for _, want := range []string{"est. $4.00 at API list prices (2026-09-30)", "not billed per token", "not what was charged"} {
+	for _, want := range []string{"est. $4.00 at API list prices (2026-12-27)", "not billed per token", "not what was charged"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("text lacks %q:\n%s", want, txt)
 		}
 	}
-	if !strings.Contains(js, `"snapshot":"2026-09-30"`) || !strings.Contains(js, "not billed per token") {
+	if !strings.Contains(js, `"snapshot":"2026-12-27"`) || !strings.Contains(js, "not billed per token") {
 		t.Errorf("json lacks the snapshot or the plan note:\n%s", js)
 	}
 }

@@ -6,11 +6,11 @@ m("TRU-1 a watch whose record failed keeps its settings edit", "cmd/rashomon/wat
   "\t\treturn installID, nil, w.fail(stepRecord, err)\n",
   "\t\treturn installID, nil, err\n",
   "TestTRU1_")
-m("TRU-1 the rollback writes watch's edit again", "cmd/rashomon/watch.go",
+m("TRU-1 the rollback writes watch's edit again", "cmd/rashomon/watch_undo.go",
   "\t\treturn settings.Write(path, res.after, res.before)\n",
   "\t\treturn settings.Write(path, res.after, res.after)\n",
   "TestTRU1_")
-m("TRU-1 the rollback leaves a settings.json watch created", "cmd/rashomon/watch.go",
+m("TRU-1 the rollback leaves a settings.json watch created", "cmd/rashomon/watch_undo.go",
   "\t\t\tif err := settings.Remove(path, res.after); err != nil {\n",
   "\t\t\tif err := error(nil); err != nil {\n",
   "TestTRU1_")

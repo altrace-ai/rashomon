@@ -7,30 +7,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
-	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/report"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/reportview"
 )
 
-const (
-	defaultReportHTML     = "rashomon-report.html"
-	unknownNoPlatformSyms = "symbols not matched, no platform graph log"
-)
-
-func withoutGraphSymbols(in intent.Intent, graphNote bool) *intent.Intent {
-	if graphNote {
-		in.Symbols = nil
-		in.Unknown = slices.DeleteFunc(slices.Clone(in.Unknown), func(u string) bool {
-			return u == unknownNoPlatformSyms
-		})
-	}
-	return &in
-}
+const defaultReportHTML = "rashomon-report.html"
 
 func takeHTMLArg(args []string, i int) (string, int, bool, error) {
 	if len(args[i]) >= 7 && args[i][:7] == "--html=" {

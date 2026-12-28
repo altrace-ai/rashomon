@@ -37,4 +37,4 @@ HOOK = "TestWrapPreCommit_TheHookIsGivenBackAsItWas"
 m("WRAPCLI-1 a hook's mode is changed", C, "mode, text = fi.Mode().Perm(), string(b)", "_, text = fi.Mode().Perm(), string(b)", HOOK)
 m("WRAPCLI-1 a hook of the check alone is left empty", C, "\tcase now == \"\":\n", "\tcase false && now == \"\":\n", HOOK)
 m("WRAPCLI-1 --enforce adds a check that stops nothing", C, "wrap.AddPreCommit(text, exe, enforce)", "wrap.AddPreCommit(text, exe, false)", "TestWrap_TheCommitHookStopsABrokenRuleAlone")
-m("WRAPCLI-1 the usage screen names no wrap", "cmd/rashomon/verbs.go", "\txrayUsage +\n\twrapUsage +\n", "\txrayUsage +\n", "TestWrap_TheUsageScreenNamesIt")
+m("WRAPCLI-1 the usage screen names no wrap", "cmd/rashomon/verbs.go", "const tier3AgentUsage = mcpUsage +\n\twrapUsage +\n", "const tier3AgentUsage = mcpUsage +\n", "TestWrap_TheUsageScreenNamesIt")

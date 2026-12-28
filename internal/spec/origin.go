@@ -1,13 +1,9 @@
 package spec
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // The kinds of RuleOrigin.SourceKind (C3, Pre-Freeze Q1). The first three are
@@ -237,84 +233,4 @@ func HasMixedKey40(s string) bool {
 		start = i + 1
 	}
 	return false
-}
-
-// SHIM-DELETE-AT-LANE6: pure helper used by knowledge.Rules shim until Merge Step 6.
-func ShimCompileDecisionRow(rowID, clause, title, srcFile, srcRow string, appliesTo []string, preds [][2]string, taken map[string]bool) ([]Rule, [][2]string) {
-	clean := func(s string) string {
-		return strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return -1
-			}
-			return r
-		}, s))
-	}
-	clip := func(s string, runes int) string {
-		for i := range s {
-			if runes == 0 {
-				return strings.TrimSpace(s[:i])
-			}
-			runes--
-		}
-		return strings.TrimSpace(s)
-	}
-	ruleID := func(id, tag string, i int) string {
-		suffix := "-" + strconv.Itoa(i)
-		if tag != "" {
-			suffix = "-" + tag + suffix
-		}
-		b := []byte("k-")
-		for _, c := range []byte(strings.ToLower(id)) {
-			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' {
-				b = append(b, c)
-			} else {
-				b = append(b, '-')
-			}
-		}
-		if max := MaxIDBytes - len(suffix); len(b) > max {
-			b = b[:max]
-		}
-		return string(b) + suffix
-	}
-	why := clean(clause)
-	if why == "" {
-		why = clean(title)
-	}
-	why = clip(why, MaxWhyRunes)
-	var rs []Rule
-	var idx []int
-	var refused [][2]string
-	for i, p := range preds {
-		switch {
-		case !slices.Contains(RulePredicates, p[0]):
-			refused = append(refused, [2]string{p[0], "predicate is not in spec.RulePredicates"})
-		case why == "":
-			refused = append(refused, [2]string{p[0], "row has no statement (clause and title are empty)"})
-		default:
-			r := Rule{
-				ID: ruleID(rowID, "", i), Kind: string(Decision), Why: why,
-				HardControl: "rashomon compiled this rule from approved knowledge row " + clip(clean(rowID), 60) + "; it is a nudge and blocks nothing",
-				Predicate:   p[0], AppliesTo: slices.Clone(appliesTo), Source: rowID,
-			}
-			if p[0] == PredicatePathsUntouched && p[1] != "" {
-				r.Paths = []string{p[1]}
-			}
-			rs, idx = append(rs, r), append(idx, i)
-		}
-	}
-	for n := 0; slices.ContainsFunc(rs, func(r Rule) bool { return taken[r.ID] }); n++ {
-		s := rowID + "\x00" + srcFile + "\x00" + srcRow
-		if n > 0 {
-			s += "\x00" + strconv.Itoa(n)
-		}
-		sum := sha256.Sum256([]byte(s))
-		tag := hex.EncodeToString(sum[:4])
-		for j := range rs {
-			rs[j].ID = ruleID(rowID, tag, idx[j])
-		}
-	}
-	for _, r := range rs {
-		taken[r.ID] = true
-	}
-	return rs, refused
 }

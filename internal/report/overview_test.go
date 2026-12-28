@@ -225,7 +225,7 @@ project a78e7325 · 118 tool calls across 13 prompts · no subagents
 
 WHAT RASHOMON DID
 
-Recorded the whole session, and AutoSteer sent the agent 5 notes: 4 record checks and 1 preflight.
+Recorded the whole session, and Rashomon sent the agent 5 notes: 4 record checks and 1 preflight.
 None of the 4 findings was resolved.
 
 Guidance delivered         ✓  5 notes: 4 record checks and 1 preflight.
@@ -247,7 +247,7 @@ NEEDS ATTENTION
     Next step        Run the project's tests or build on the current code yourself.
 
 2   Task verification is incomplete
-    AutoSteer recorded 4 findings. None was resolved: each names no gate, so no run settles it.
+    Rashomon recorded 4 findings. None was resolved: each names no gate, so no run settles it.
     Why it matters   Rashomon cannot determine whether these findings were addressed in the final
                      code.
     Next step        Run the project's tests or build on the current code yourself; a finding that
@@ -326,7 +326,7 @@ project b2c3d4e5 · 3 tool calls across 1 prompt · no subagents
 
 WHAT RASHOMON DID
 
-Recorded the whole session, and AutoSteer sent the agent no notes.
+Recorded the whole session, and Rashomon sent the agent no notes.
 
 Guidance delivered         –  None sent.
 Outcome verified           –  No finding was recorded, so there was nothing to settle.
@@ -388,7 +388,7 @@ project d4e5f6a7 · 40 tool calls across 2 prompts · no subagents
 
 WHAT RASHOMON DID
 
-Recorded the whole session, and AutoSteer sent the agent 1 note: 1 record check. The 1 finding was
+Recorded the whole session, and Rashomon sent the agent 1 note: 1 record check. The 1 finding was
 resolved.
 
 Guidance delivered         ✓  1 note: 1 record check.
@@ -454,7 +454,7 @@ project e5f6a7b8 · 12 tool calls across 1 prompt · no subagents
 
 WHAT RASHOMON DID
 
-Recorded 12 calls, and AutoSteer sent the agent no notes.
+Recorded 12 calls, and Rashomon sent the agent no notes.
 
 Guidance delivered         –  None sent.
 Outcome verified           –  No finding was recorded, so there was nothing to settle.

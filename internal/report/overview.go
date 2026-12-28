@@ -515,10 +515,10 @@ func (v *ovView) whatDid(s *Session, complete bool) {
 	a := s.Autosteer
 	switch {
 	case a == nil:
-		v.para(start + "; AutoSteer's record of it was not read here.")
+		v.para(start + "; Rashomon's record of it was not read here.")
 		return
 	case a.Stop == nil:
-		v.para(start + "; no Stop was recorded, so AutoSteer's record of it was not read.")
+		v.para(start + "; no Stop was recorded, so Rashomon's record of it was not read.")
 		return
 	}
 	f := ovCountFindings(a.Findings)
@@ -526,7 +526,7 @@ func (v *ovView) whatDid(s *Session, complete bool) {
 	if len(a.Delivered) == 0 {
 		notes = "no notes"
 	}
-	v.para(start + ", and AutoSteer sent the agent " + notes + "." + f.lead())
+	v.para(start + ", and Rashomon sent the agent " + notes + "." + f.lead())
 	v.blank()
 	if len(a.Delivered) == 0 {
 		v.row("Guidance delivered", "–", "None sent.")

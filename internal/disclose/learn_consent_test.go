@@ -107,13 +107,12 @@ func TestLearn21_TheNeverStoredLinesNameTheException(t *testing.T) {
 }
 
 // TestLearn21_ARecordOfScope20SeesTheLearningLines: a store whose highest
-// screen on file is 20 is shown the block with exactly the lines of the
-// learning release, each within 80 columns and each once; one at 21 is shown
-// none. The plugin's notice is a notice, not a yes: the version a yes was
-// given at is below this build's, so consent asks again (ScopeCoveredBy).
+// screen on file is 20 is shown the block with the lines of the learning
+// release followed by later screens' lines, each within 80 columns and each
+// once; one at 21 sees screen 22's line, and one at ScopeVersion sees none.
 func TestLearn21_ARecordOfScope20SeesTheLearningLines(t *testing.T) {
 	got := UpdateLines(20)
-	want := []string{UpdateHeader, lineLearnReads, lineLearnKeeps, lineLearnModelStep, lineLearnSources, lineLearnHooks}
+	want := []string{UpdateHeader, lineLearnReads, lineLearnKeeps, lineLearnModelStep, lineLearnSources, lineLearnHooks, lineEnforce22}
 	if !slices.Equal(got, want) {
 		t.Errorf("a store on screen 20 is shown\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -122,7 +121,10 @@ func TestLearn21_ARecordOfScope20SeesTheLearningLines(t *testing.T) {
 			t.Errorf("%d columns: %q", n, l)
 		}
 	}
-	if UpdateLines(21) != nil {
-		t.Error("a store on screen 21 is shown a block")
+	if !slices.Equal(UpdateLines(21), []string{UpdateHeader, lineEnforce22}) {
+		t.Errorf("a store on screen 21 is shown %q, want screen 22's line", UpdateLines(21))
+	}
+	if UpdateLines(ScopeVersion) != nil {
+		t.Errorf("a store on screen %d is shown a block", ScopeVersion)
 	}
 }

@@ -23,6 +23,9 @@ var updateBlockPins = map[int]string{
 	// 21 adds the learning release's lines: what a learn command reads and
 	// keeps, the model step's folders, sources, and the count of other hooks.
 	21: "207bcd7a6487fa74842c297daf486466b5806d36d565000838865121ca6f4b0a",
+	// 22 adds the PreToolUse refusal in subagents/-p and Stop continuation
+	// hold line (rulings 2B and 3A; C4, C6).
+	22: "a73649236c97edee3b3c6c00fa11e7fd9f1e7e4954561c195634c694e881d0ec",
 }
 
 func TestUPD1_TheBlockShownAtScreen9IsPinned(t *testing.T) {

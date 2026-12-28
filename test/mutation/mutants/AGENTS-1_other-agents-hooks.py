@@ -30,7 +30,7 @@ m("AGENTS-1 an edit that met no rule is answered", H, "!newRules(st, m.run, a.ru
 m("AGENTS-1 a compaction does not start the rules over", H, "\t\t\tclear(told)\n", "", RULE)
 m("AGENTS-1 a prompt's brief starts the rules over", H, "l.Pattern == steer.ToolBrief && l.Slots.Fresh", "l.Pattern == steer.ToolBrief", RULE)
 m("AGENTS-1 an edit that did not land is answered", H, "e.Kind == events.ActLanded && b.Call != nil", "(e.Kind == events.ActLanded || e.Kind == events.ActFailed) && b.Call != nil", RULE)
-m("AGENTS-1 a project's rules are not looked for", "cmd/rashomon/mcp_tools.go", "(k == spec.Boundary || k == spec.ProtectPath) && engine.RuleTrust(sp.TrustOf(d.Source))\n\t}) {", "k == spec.Boundary && engine.RuleTrust(sp.TrustOf(d.Source))\n\t}) {", RULE)
+m("AGENTS-1 a project's rules are not looked for", "cmd/rashomon/mcp_tools.go", "(k == spec.Boundary || k == spec.ProtectPath) && spec.RuleTrust(sp.TrustOf(d.Source))\n\t}) {", "k == spec.Boundary && spec.RuleTrust(sp.TrustOf(d.Source))\n\t}) {", RULE)
 OFF = "TestHookAgent_ThePersonsSwitchesHold"
 m("AGENTS-1 the notes' switch does not hold here", H, "|| c.SteerOffUser() ||", "||", OFF)
 m("AGENTS-1 a project's switch does not hold here", H, "|| len(c.SteerProjects) > 0 && c.SteerOffFor(baseline.Key(dir)) ||", "|| false && c.SteerOffFor(baseline.Key(dir)) ||", OFF)

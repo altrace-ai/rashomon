@@ -88,6 +88,12 @@ var scopeTextPins = map[int]string{
 	// never-stored paragraph and the short screen's line have that one
 	// exception.
 	21: "d6141c3d669e34578d9daf24ec486e793b9d7b00e09d938e52a00bbae79fa265",
+	// 22 states that PreToolUse refuses a call where a trusted hard-control
+	// spec rule blocks it or where `rashomon shield on` names it as
+	// destructive, across the main agent, subagents and claude -p, and that
+	// Stop asks for one continuation turn when open checks remain unmet
+	// (rulings 2B and 3A; C4, C6).
+	22: "34dfd15d161bad225517d0deb4f8068b87ae244e3787521c7f498b0ec4f881d2",
 }
 
 // scopeTextDigest is the sha256 of every screen paragraph and unit

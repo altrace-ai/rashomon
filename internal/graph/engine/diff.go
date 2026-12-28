@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
@@ -137,20 +136,4 @@ func resolved(r spec.Rule, g Reader, rid string, rev graph.Rev) spec.Rule {
 // path, and no pattern of r.ExcludePaths does (case-exact: spec.MatchExclude).
 func underPaths(r spec.Rule, rel string) bool {
 	return slices.ContainsFunc(r.Paths, func(p string) bool { return spec.MatchPath(p, rel) }) && !slices.ContainsFunc(r.ExcludePaths, func(p string) bool { return spec.MatchExclude(p, rel) })
-}
-
-// SHIM-DELETE-AT-LANE6: cross-lane forwarding shims for Lanes 1/4/6 callers.
-type Rule = spec.Rule
-
-func RuleTrust(t spec.Trust) bool { return spec.RuleTrust(t) }
-
-func RulesFor(sp *spec.Compiled, rows []knowledge.Row, g Reader, rid string, rev graph.Rev) []spec.Rule {
-	out := SpecRulesFor(sp, g, rid, rev)
-	rs, _ := knowledge.Rules(rows)
-	for _, r := range rs {
-		if !slices.ContainsFunc(out, func(x spec.Rule) bool { return x.ID == r.ID }) {
-			out = append(out, resolved(r, g, rid, rev))
-		}
-	}
-	return out
 }

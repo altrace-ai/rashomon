@@ -18,7 +18,9 @@ type money struct {
 	days     int
 	total    int64
 	unpriced int
-	scans    map[*session]*spend.Scan
+	// partner counts the Bedrock/Vertex responses priced at API list rates.
+	partner int
+	scans   map[*session]*spend.Scan
 	// main are a session's main-agent responses, by when they began.
 	main map[*session][]*spend.Response
 }
@@ -50,8 +52,10 @@ func joinSpend(home string, ss []*session, now time.Time, days int) *money {
 			return seen
 		})
 		m.scans[s] = sc
-		sum := spend.Build(sc, now, days).Total
+		built := spend.Build(sc, now, days)
+		sum := built.Total
 		m.total += sum.Nano
+		m.partner += built.PartnerResponses
 		if sum.WhollyUnpriced() {
 			m.unpriced++
 		}

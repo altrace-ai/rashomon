@@ -59,7 +59,6 @@ func steerEnvFrom(id harness.Identity, now time.Time, root string, proj promptPr
 		Now:          now,
 		ProjectDir:   projectDir,
 		ManagedDir:   managedDir,
-		Blast:        blastPort(),
 		Plan:         planPort(),
 	}
 }

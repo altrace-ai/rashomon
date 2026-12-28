@@ -94,6 +94,7 @@ const (
 	lineLearnModelStep = "- keeps up to 4 MiB of what a model step is asked and your agent answers"
 	lineLearnSources   = "- reads review, ticket and wiki text you put under sources/, up to 64 MiB"
 	lineLearnHooks     = "- keeps how many other hooks run for each event and a digest of each command"
+	lineEnforce22      = "- refuses blocked PreToolUse calls in subagents/-p; holds Stop on open checks"
 )
 
 // updateEntries is the table, in the block's order. Entries that are not a
@@ -131,6 +132,7 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindFile, Key: "learn/*/responses/.*.json.tmp-*", First: 21, Class: UpdateLine, Line: lineLearnModelStep, Cite: "screen 21: an answer's temporary file"},
 	{Kind: KindFile, Key: "sources/*/*", First: 21, Class: UpdateLine, Line: lineLearnSources, Cite: "screen 21"},
 	{Kind: KindAct, Key: "learn-hook-count", First: 21, Class: UpdateLine, Line: lineLearnHooks, Cite: "screen 21: the covariate, kept in the session's record"},
+	{Kind: KindAct, Key: "enforce-subagents-and-stop-22", First: 22, Class: UpdateLine, Line: lineEnforce22, Cite: "screen 22: Ruling 2B/3A PreToolUse refusal in subagents/-p and C4 Stop hold"},
 
 	{Kind: KindField, Key: "Checkpoint.gates.project_root", First: 10, Class: UpdateCovered, Cite: `ruling 56; screen 5's "the working directory, the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Checkpoint.gates.tree", First: 19, Class: UpdateCovered, Cite: `rulings 214 item 4 and 217 item 5 (words table A8: no screen word moves); "At each turn end: the state of each test or build check"`},
@@ -152,9 +154,11 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindFile, Key: "runs/<session>/notice-knowledge-wrote", First: 20, Class: UpdateOwnState, Cite: "ruling 56's class: a marker that a line printed, holding nothing"},
 	{Kind: KindFile, Key: "runs/<session>/notice-no-start", First: 21, Class: UpdateOwnState, Cite: "ruling 56's class: a marker that a line printed, holding nothing"},
 	{Kind: KindFile, Key: "runs/<session>/notice-outside-*", First: 11, Class: UpdateOwnState, Cite: "ruling 56's class: a marker that a line printed, holding nothing"},
-	{Kind: KindFile, Key: "runs/<session>/fold.json", First: 21, Class: UpdateOwnState, Cite: "C5: per-session fold cursor, frontier cache and recap turn state"},
-	{Kind: KindFile, Key: "runs/<session>/.fold.json.rashomon-*", First: 21, Class: UpdateOwnState, Cite: "C5: fold.json's temporary file"},
-	{Kind: KindFile, Key: "runs/<session>/subagent-*", First: 21, Class: UpdateOwnState, Cite: "C5: empty marker that a subagent was seen"},
+	{Kind: KindFile, Key: "runs/<session>/fold.json", First: 22, Class: UpdateOwnState, Cite: "C5: per-session fold cursor, frontier cache and recap turn state"},
+	{Kind: KindFile, Key: "runs/<session>/.fold.json.rashomon-*", First: 22, Class: UpdateOwnState, Cite: "C5: fold.json's temporary file"},
+	{Kind: KindFile, Key: "runs/<session>/subagent-*", First: 22, Class: UpdateOwnState, Cite: "C5: empty marker that a subagent was seen"},
+	{Kind: KindFile, Key: "rules/*/spec.local.json", First: 22, Class: UpdateCovered, Cite: "C3: personal or imported team-pack spec rules under rules/<project>/spec.local.json, trusted in spec-trust.json (screens 5 and 20)"},
+	{Kind: KindFile, Key: "rules/*/.spec.local.json.tmp-*", First: 22, Class: UpdateOwnState, Cite: "C3: spec.local.json's temporary file"},
 	{Kind: KindFile, Key: "learn/*/.lock", First: 21, Class: UpdateOwnState, Cite: "ruling 56's class: an empty file kept for the lock a learn command takes on it, holding nothing; as the temporary files of a learn write, it is there for the write and says nothing of a session"},
 }
 

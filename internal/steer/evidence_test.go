@@ -653,3 +653,32 @@ func TestCE1f_ASeenNoteInTheSameStopClearsTheCount(t *testing.T) {
 		t.Error("a Stop that saw a note of the event counted as an absent reading")
 	}
 }
+
+// TestW94_ACallersNoteNeverReadsAbsent: a note delivered by name and recorded
+// in its record form does not hold the text the agent got on its steer line.
+// Two Stops reading the transcript judge nothing: no evidence line, and no
+// marker, which would shadow every later session's notes on a channel that
+// works. Break: judge a line that carries record_form.
+func TestW94_ACallersNoteNeverReadsAbsent(t *testing.T) {
+	ctx := routerContext(t)
+	f := regressionNote(t, "go test", 5, "a", LevelNudge)
+	f.Record = regressionNote(t, "go vet", 5, "a", LevelNudge).Message
+	out := Route(ctx, []Finding{f})
+	if out.AdditionalContext != f.Message.Text() {
+		t.Fatalf("premise: Route delivered %q, want %q", out.AdditionalContext, f.Message.Text())
+	}
+	l := lastLines(t, ctx, 1)[0]
+	if !l.RecordForm || l.ModelText != f.Record.Text() {
+		t.Errorf("the line's record_form is %v over %q, want true over %q", l.RecordForm, l.ModelText, f.Record.Text())
+	}
+	transcript := writeTranscript(t, userLine, attachmentLine(t, "hook_additional_context", []string{f.Message.Text()}))
+	for stop := 1; stop <= 2; stop++ {
+		now := evNow(ctx).Add(time.Duration(stop) * time.Hour)
+		if got := CheckEvidence(ctx.Store, ctx.SessionID, transcript, now, bigLimits(now)); len(got) != 0 {
+			t.Errorf("Stop %d judged the record-form note: %+v", stop, got)
+		}
+	}
+	if v, shadowed := ctx.Store.ChannelEvidence("PostToolUse"); shadowed {
+		t.Errorf("PostToolUse is shadowed (version %q) by a note the transcript shows", v)
+	}
+}

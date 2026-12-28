@@ -14,7 +14,6 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/gad"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
@@ -120,14 +119,14 @@ func (g *Graph) rule(name string) (row string, held bool) {
 	return id, false
 }
 
-// AddSpec adds the rules and gates of sp whose source binds (engine.RuleTrust).
+// AddSpec adds the rules and gates of sp whose source binds (spec.RuleTrust).
 func (g *Graph) AddSpec(sp *spec.Compiled) {
 	if sp == nil {
 		return
 	}
 	g.spec = sp
 	binds := func(src int) (string, bool) {
-		if src < 0 || src >= len(sp.Sources) || !engine.RuleTrust(sp.TrustOf(src)) {
+		if src < 0 || src >= len(sp.Sources) || !spec.RuleTrust(sp.TrustOf(src)) {
 			return "", false
 		}
 		return "spec " + sp.Sources[src].Path, true
@@ -186,8 +185,8 @@ func follows(kind spec.RuleKind, predicate string) gad.Follow {
 }
 
 // AddRows adds the knowledge rows the index holds (knowledge.Indexed), each at
-// its own tier. A row no person approved is INFERRED whatever tier it claims,
-// as the compiler treats it (knowledge.Rules): no check may come from it.
+// its own tier. A row no person approved is INFERRED whatever tier it claims:
+// no check may come from it.
 func (g *Graph) AddRows(rows []knowledge.Row) {
 	for _, r := range rows {
 		if !knowledge.Indexed(r) {
@@ -216,12 +215,6 @@ func (g *Graph) AddRows(rows []knowledge.Row) {
 		k.Paths = slices.Concat(s.rule.Paths, s.files, s.dirs)
 		g.Add(k)
 		g.subjects = append(g.subjects, s)
-	}
-	compiled, _ := knowledge.Rules(rows)
-	for _, r := range compiled {
-		if row, ok := g.Resolve(string(knowledge.NodeID(knowledge.KindDecision, r.Source))); ok {
-			name(g.names, r.ID, row)
-		}
 	}
 }
 

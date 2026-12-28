@@ -184,8 +184,18 @@ import (
 // each value passes and that `rashomon purge` removes it; the never-stored
 // paragraph and the short screen's line name that as their one exception;
 // and an update of the plugin prints the lines of the update block for it.
+// 22 changes the words (contract C4, C6 section 2.1; rulings 2B and 3A): the
+// hook entries' paragraph (section 1), the sentence on blocking in the notes'
+// paragraph (section 3), the short screen's notes paragraph and the plugin's
+// description state that PreToolUse refuses a call where a trusted
+// hard-control spec rule blocks it and, once `rashomon shield on` has been
+// run (the shield ships off), where the shield names it as destructive, in the
+// main agent, in subagents and in claude -p alike, and that Stop asks for one
+// continuation turn when open gates, rules, conflicts or deterministic
+// guardrails remain unmet; and an update of the plugin prints the update
+// block's line for it.
 // Pinned by TRU-8.
-const ScopeVersion = 21
+const ScopeVersion = 22
 
 // ErrNotImplemented is returned by stubs that a later PR fills.
 var ErrNotImplemented = errors.New("disclose: not implemented in this build")

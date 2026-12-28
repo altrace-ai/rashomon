@@ -20,9 +20,8 @@ const shieldUsage = `  rashomon shield [on|off] [--user]
                                boundary off is refused before it runs, or set
                                it for you, in every project (off unless set
                                on: the agent is told, and the call goes
-                               ahead); on, it holds where notes reach your
-                               agent, so not in a subagent, nor in claude -p
-                               without steer_headless
+                               ahead); on, PreToolUse refuses it in the main
+                               agent, in subagents and in claude -p alike
 
 `
 

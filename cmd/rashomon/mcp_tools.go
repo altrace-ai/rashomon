@@ -14,7 +14,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/brief"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/seed"
@@ -360,7 +359,7 @@ func hasRules(dir string) bool {
 	}
 	if sp := specHere(dir); sp != nil && slices.ContainsFunc(sp.Rules, func(d spec.DeclaredRule) bool {
 		k := spec.RuleKind(d.Rule.Kind)
-		return (k == spec.Boundary || k == spec.ProtectPath) && engine.RuleTrust(sp.TrustOf(d.Source))
+		return (k == spec.Boundary || k == spec.ProtectPath) && spec.RuleTrust(sp.TrustOf(d.Source))
 	}) {
 		return true
 	}
@@ -369,7 +368,7 @@ func hasRules(dir string) bool {
 
 // withheldRules is how many path and boundary rules of the project's spec no
 // check reads because the person has not trusted the file that declares them
-// (engine.RulesFor drops them without a word).
+// (engine.SpecRulesFor drops them without a word).
 func withheldRules(sp *spec.Compiled) int {
 	if sp == nil {
 		return 0
@@ -377,7 +376,7 @@ func withheldRules(sp *spec.Compiled) int {
 	n := 0
 	for _, d := range sp.Rules {
 		k := spec.RuleKind(d.Rule.Kind)
-		if (k == spec.Boundary || k == spec.ProtectPath) && !engine.RuleTrust(sp.TrustOf(d.Source)) {
+		if (k == spec.Boundary || k == spec.ProtectPath) && !spec.RuleTrust(sp.TrustOf(d.Source)) {
 			n++
 		}
 	}

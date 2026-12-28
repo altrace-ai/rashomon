@@ -9,10 +9,10 @@ import (
 // The tools `rashomon mcp` serves, by the name an agent calls and an
 // exposure line's pattern key holds.
 const (
-	ToolBrief     = "autosteer_brief"
-	ToolImpact    = "autosteer_impact"
-	ToolConflicts = "autosteer_check_conflicts"
-	ToolAudit     = "autosteer_audit"
+	ToolBrief     = "rashomon_brief"
+	ToolImpact    = "rashomon_impact"
+	ToolConflicts = "rashomon_check_conflicts"
+	ToolAudit     = "rashomon_audit"
 )
 
 // ExposureTools is the closed list of tool names, in the order the server

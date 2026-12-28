@@ -49,6 +49,7 @@ fast_mode.pricing: string
 fast_mode.responses: int
 from_unix_ms: int64
 generated_at_unix_ms: int64
+partner_responses: int
 per_session[].coverage: string
 per_session[].main.unpriced_responses: number
 per_session[].main.unpriced_tokens: number

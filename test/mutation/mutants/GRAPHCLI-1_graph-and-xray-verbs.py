@@ -40,4 +40,4 @@ REF = "TestGraphEnrich_RefusesWhatItCannotDo"
 m("GRAPHCLI-1 a request is made with no index", E, "\tif root == \"\" {\n\t\treturn graph.ErrNoGraph\n", "\tif false && root == \"\" {\n\t\treturn graph.ErrNoGraph\n", REF)
 m("GRAPHCLI-1 an answer is read as if it asked for knowledge", E, "case a.answer != \"\" && a.opt", "case false && a.answer != \"\" && a.opt", REF)
 m("GRAPHCLI-1 the usage screen names no graph page", "cmd/rashomon/main.go", "graphUsage+graphViewsUsage+", "graphUsage+", "TestUsage_NamesTheGraphVerbsAndXray")
-m("GRAPHCLI-1 the usage screen names no xray", "cmd/rashomon/verbs.go", "\tmcpUsage +\n\txrayUsage +\n", "\tmcpUsage +\n", "TestUsage_NamesTheGraphVerbsAndXray")
+m("GRAPHCLI-1 the usage screen names no xray", "cmd/rashomon/verbs.go", "const tier2Usage = reportUsage +\n\txrayUsage +\n", "const tier2Usage = reportUsage +\n", "TestUsage_NamesTheGraphVerbsAndXray")

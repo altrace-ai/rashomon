@@ -25,7 +25,7 @@ func configFiles() []FileRule {
 				"The shield names a command that empties a database over a connection that is not this machine's, deletes live infrastructure or approves or merges a pull request past its reviews, and an edit of a lockfile or one that switches a module boundary off. " +
 				"To judge such a call before it runs, it reads in memory the .env files the command would load, for whether DATABASE_URL names another host or is SHADOW_DATABASE_URL's own value; a terraform.tfstate beside the command, for its serial, its lineage and the type of its backend; and the file a Write replaces. " +
 				"Nothing those files hold is kept or told to the agent, only the rule, the command's fixed words, a file's name, and a state's serial and backend type. " +
-				"With shield set to on the call is refused, in a session where a note can reach the agent; set to anything else, or absent, the agent is told and the call goes ahead. " +
+				"With shield set to on the call is refused before it runs, in the main agent, in subagents and in claude -p alike; set to anything else, or absent, the agent is told and the call goes ahead, and it is told only in a session where a note can reach it. " +
 				"Absent, every switch is at its default: the line, the notes and the learner are on, and the edit marks are off, so no mark is kept, and notes in a session nobody watches are off, and the shield refuses nothing; where this file does not read, none is kept either, and nothing is refused",
 			Holds:      "each switch's name and its on or off value; for a project's switch, the project's directory, as the person's working directory named it",
 			NeverHolds: "a prompt, a session id, or anything about a call",

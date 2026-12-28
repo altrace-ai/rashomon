@@ -31,7 +31,12 @@ const PluginDescription = "Records each Claude Code tool call on this machine, i
 	"temporary files a write cut short leaves. In a repository indexed with rashomon graph index, it also keeps what each edit of a file in a language its index reads " +
 	"declares (names and their lines, doc lines, calls and imports) in its store until purged. Adds short factual notes " +
 	"to the agent's context, such as a test that passed earlier and fails now; you see each one, and they go " +
-	"to your model provider with the conversation. Never stores your prompts, command text, tool output beyond a test summary's counts, " +
+	"to your model provider with the conversation. " +
+	"PreToolUse refuses a call before it runs where a trusted hard-control spec rule blocks it and, once you run " +
+	"rashomon shield on (the shield ships off), where the shield names it as destructive, in the main agent, in subagents " +
+	"and in claude -p alike; Stop asks for one continuation turn when open gates, rules, conflicts or deterministic " +
+	"guardrails remain unmet. " +
+	"Never stores your prompts, command text, tool output beyond a test summary's counts, " +
 	"file contents or a spec file's text (of a spec, only its digest and its rules' ids, and, where " +
 	"edits are kept, the paths, patterns and symbols named by the rules each edit is checked against), and sends nothing " +
 	"itself. Ships disabled: enabling it is your consent to the above, and " +

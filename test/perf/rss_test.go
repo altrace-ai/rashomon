@@ -604,10 +604,6 @@ func TestRES28_MaxRSSFollowsThePayloadBudget(t *testing.T) {
 					r.seed(t, Seed{Calls: pendingSeedCalls})
 					command = []string{"recap", "pending"}
 					mk, control = r.graphPrompt(t, c.PayloadBytes)
-				case pgraphPromptCase:
-					// SHIM-DELETE-AT-LANE6: retired Rule 6 prompt symbol read row pending budgets.json fold.
-					ran[CaseGate(c.ID)] = true
-					t.Skip("SHIM-DELETE-AT-LANE6: prompt platform symbol read deleted (Rule 6)")
 				case pgraphCase:
 					// The Stop's platform read (PW1b-ON-230 step 2): a
 					// started session and one edit in a module whose .pgraph
@@ -623,11 +619,6 @@ func TestRES28_MaxRSSFollowsThePayloadBudget(t *testing.T) {
 					r.seed(t, Seed{Calls: recapSeedCalls})
 					mk = r.scanStop(t, c.PayloadBytes)
 				}
-			}
-			if c.ID == blastCase {
-				// SHIM-DELETE-AT-LANE6: retired Rule 6 blast-radius row pending budgets.json fold.
-				ran[CaseGate(c.ID)] = true
-				t.Skip("SHIM-DELETE-AT-LANE6: post blast-radius read deleted (Rule 6)")
 			}
 			if c.ID == overlayCase {
 				// The PreToolUse overlay writer (W-M2.5c, 5c-2): an Edit of a
@@ -838,14 +829,11 @@ func scanTranscript(size int, sessionID string, at time.Time) []byte {
 	return out
 }
 
-// pgraphCase is the Stop's platform read case (PW1b-ON-230 step 2),
-// pgraphPromptCase the prompt's symbol read case (step 3), and pgraphModule
-// the module their logs describe.
+// pgraphCase is the Stop's platform read case (PW1b-ON-230 step 2), and
+// pgraphModule the module its log describes.
 const (
-	pgraphCase       = "recap.stop.pgraph3MiB"
-	pgraphPromptCase = "recap.pending.pgraph3MiB" // SHIM-DELETE-AT-LANE6
-	blastCase        = "post.edit.pgraph3MiB"     // SHIM-DELETE-AT-LANE6
-	pgraphModule     = "example.com/perf/m"
+	pgraphCase   = "recap.stop.pgraph3MiB"
+	pgraphModule = "example.com/perf/m"
 )
 
 // blastEnv is what a session steering speaks to carries (test/acceptance's

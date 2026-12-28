@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/altrace-ai/rashomon/v2/internal/intent"
 )
 
 func TestReportHTML_WritesRedactedStandalonePageAndRefusesInvalidCombos(t *testing.T) {
@@ -56,13 +53,5 @@ func TestReportHTML_WritesRedactedStandalonePageAndRefusesInvalidCombos(t *testi
 		if err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("cmdReport(%v): err=%v, want %q", bad.args, err, bad.want)
 		}
-	}
-
-	got := withoutGraphSymbols(intent.Intent{
-		Symbols: []intent.Symbol{{Name: "Foo"}},
-		Unknown: []string{"no spec", unknownNoPlatformSyms},
-	}, true)
-	if len(got.Symbols) != 0 || slices.Contains(got.Unknown, unknownNoPlatformSyms) || !slices.Contains(got.Unknown, "no spec") {
-		t.Errorf("withoutGraphSymbols leaked platform unknown or dropped other unknown: %+v", got)
 	}
 }

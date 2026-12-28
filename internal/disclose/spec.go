@@ -48,5 +48,25 @@ func specFiles() []FileRule {
 			RemovedBy:  "the write that made it (renamed over spec-trust.key); purge",
 			Owner:      "spec",
 		},
+		{
+			Base:       spec.DirRules,
+			Pattern:    "*/" + spec.LocalSpecFile,
+			Mode:       "0600",
+			Purpose:    "one project's personal or imported team-pack spec rules, read beside the repository's spec once trusted in spec-trust.json",
+			Holds:      "declared gates and rules promoted or imported for this project, with each rule's origin metadata",
+			NeverHolds: "file contents, prompts, command text or anything about a session",
+			RemovedBy:  "purge",
+			Owner:      "spec",
+		},
+		{
+			Base:       spec.DirRules,
+			Pattern:    "*/." + spec.LocalSpecFile + ".tmp-*",
+			Mode:       "0600",
+			Purpose:    "a project's spec.local.json replacement; present only for the instant between the write and the rename, or after a crash in between",
+			Holds:      "what spec.local.json is about to hold",
+			NeverHolds: "file contents, prompts, command text or anything about a session",
+			RemovedBy:  "the write that made it (renamed over spec.local.json); purge",
+			Owner:      "spec",
+		},
 	}
 }
