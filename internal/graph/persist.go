@@ -47,6 +47,16 @@ type Header struct {
 	// byte-equal to one written before them.
 	LeftOut     int       `json:"left_out,omitempty"`
 	LeftOutDirs []LeftDir `json:"left_out_dirs,omitempty"`
+	// Unclaimed counts tracked source files whose extension has no registered
+	// reader, sorted by Files descending then Ext ascending. Left out when
+	// empty so headers without unclaimed files stay byte-equal to before.
+	Unclaimed []UnclaimedLang `json:"unclaimed,omitempty"`
+}
+
+// UnclaimedLang counts tracked source files of an extension no reader claimed.
+type UnclaimedLang struct {
+	Ext   string `json:"ext"`
+	Files int    `json:"files"`
 }
 
 // MaxRefusedNamed is how many refused files a header names, so its line

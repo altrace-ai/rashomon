@@ -238,7 +238,8 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, cut aut
 	h := graph.Header{Schema: graph.Schema, Repo: rid, Rev: graph.HeaderRev{Commit: commit}, Producers: maps.Clone(wrote),
 		Records: s.CountRecords(rev),
 		Refused: len(refused), RefusedFiles: slices.Clone(refused[:min(len(refused), graph.MaxRefusedNamed)]),
-		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)])}
+		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)]),
+		Unclaimed: sortUnclaimed(w.unclaimed.by)}
 	return Result{Store: s, Header: h, Files: w.total, Refused: refused, Left: w.left, Skipped: w.skipped}, nil
 }
 
@@ -357,6 +358,7 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 			if !e.Type().IsRegular() {
 				continue
 			}
+			w.unclaimed.see(root, at, e.Type())
 			if i, ok := cl.producer(root, at); ok {
 				// A file its reader never opens is no file of the index: counted,
 				// it would take the place under the cap of one that is read.

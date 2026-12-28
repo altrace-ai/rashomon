@@ -365,6 +365,10 @@ func partOf(a, of engine.Gap) bool {
 }
 
 func gapWords(g engine.Gap) string {
+	if g.Why == engine.Unclaimed { // Named is the files' extension, not some of the files
+		return fmt.Sprintf("%s with unindexed extension %s (%s)", counted(g.Files, "file"),
+			shown(strings.Join(g.Named, ", ")), strings.ReplaceAll(string(g.Pred), "_", " "))
+	}
 	why := map[engine.Cause]string{
 		engine.Refused: "the reader refused",
 		engine.Edited:  "edited since the index",

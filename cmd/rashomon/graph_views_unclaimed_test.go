@@ -1,0 +1,87 @@
+package main
+
+import (
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+)
+
+const rowDir = "common/unsafe/src/main/java/org/apache/spark/"
+
+// rowFiles is one unit of a language that has a reader, with a method nothing
+// in it calls and one that two methods call.
+var rowFiles = map[string]string{
+	"common/unsafe/pom.xml": "<project/>\n",
+	rowDir + "UnsafeRow.java": "package org.apache.spark;\n\npublic class UnsafeRow {\n" +
+		"  public static UnsafeRow createFromByteArray(int n) {\n    return null;\n  }\n" +
+		"  public static int width(int n) {\n    return n;\n  }\n}\n",
+	rowDir + "Reader.java": "package org.apache.spark;\n\npublic class Reader {\n" +
+		"  int one() {\n    return UnsafeRow.width(1);\n  }\n  int two() {\n    return UnsafeRow.width(2);\n  }\n}\n",
+}
+
+// impactOf is what graph impact prints of name in dir.
+func impactOf(t *testing.T, name, dir string) string {
+	t.Helper()
+	out, errs, code := said(t, "graph", "impact", name, dir)
+	if code != exitOK {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	return out
+}
+
+// TestGraphImpact_AnUnindexedPeerIsNeverAZero (PF-PL11): the callers of a
+// method are in files no reader claims. With none of those beside it the
+// count is a zero, for every file was read; with one it is unknown, from the
+// source and from the index alike, and the extension and its files are said.
+func TestGraphImpact_AnUnindexedPeerIsNeverAZero(t *testing.T) {
+	dir := t.TempDir()
+	putFiles(t, dir, rowFiles)
+	has(t, impactOf(t, "createFromByteArray", dir), "used directly by: unknown proven, 0 with possible uses\n")
+
+	putFiles(t, dir, map[string]string{"sql/core/src/main/scala/Exec.scala": "object Exec { UnsafeRow.createFromByteArray(1) }\n"})
+	has(t, impactOf(t, "createFromByteArray", dir), "used directly by: unknown proven, unknown with possible uses\n",
+		"  1 file with unindexed extension .scala (calls)\n")
+	if err := graphIndex([]string{dir}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	s, h, err := graph.LoadFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Unclaimed[0].Files = 6825
+	if err := graph.SaveFile(dir, s, h); err != nil {
+		t.Fatal(err)
+	}
+
+	out := impactOf(t, "createFromByteArray", dir)
+	has(t, out, "UnsafeRow.createFromByteArray (method)",
+		"used directly by: unknown proven, unknown with possible uses\n",
+		"reached in up to 3 steps: unknown proven, unknown with possible uses\n",
+		"not read, so a use there is in no count:\n  6825 files with unindexed extension .scala (calls)\nfrom the index")
+	for line := range strings.Lines(out) {
+		// What the method calls is in its own file, which was read.
+		if !strings.HasPrefix(line, "  calls: ") && strings.Contains(line, "0 with possible uses") {
+			t.Errorf("a count that was not read is a zero:\n%s", out)
+		}
+	}
+	if strings.Contains(out, " more") {
+		t.Errorf("the files are said to be more than the extension named:\n%s", out)
+	}
+
+	has(t, impactOf(t, "width", dir), "used directly by: unknown proven, at least 2 with possible uses\n",
+		"  6825 files with unindexed extension .scala (calls)\n")
+}
+
+func TestGapWords_AnUnindexedExtension(t *testing.T) {
+	for want, g := range map[string]engine.Gap{
+		"6825 files with unindexed extension .scala (calls)": {Pred: graph.Calls, Why: engine.Unclaimed, Files: 6825, Named: []string{".scala"}},
+		"1 file with unindexed extension .kt (may call)":     {Pred: graph.MayCall, Why: engine.Unclaimed, Files: 1, Named: []string{".kt"}},
+	} {
+		if got := gapWords(g); got != want {
+			t.Errorf("gapWords(%+v) = %q, want %q", g, got, want)
+		}
+	}
+}

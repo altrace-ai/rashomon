@@ -366,6 +366,7 @@ func (w *blastWalk) figure(proven, inclusive int, needs []need, unproven, cut bo
 	blind := false
 	for _, n := range needs {
 		gaps, proves := w.cover.gaps(n)
+		gaps = append(gaps, unclaimedGaps(w.cover.h, n)...)
 		for _, g := range gaps {
 			w.note(n.pred, g)
 		}

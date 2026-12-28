@@ -278,6 +278,7 @@ func headerCopy(h graph.Header) graph.Header {
 	h.Producers = maps.Clone(h.Producers)
 	h.RefusedFiles = slices.Clone(h.RefusedFiles)
 	h.LeftOutDirs = slices.Clone(h.LeftOutDirs)
+	h.Unclaimed = slices.Clone(h.Unclaimed)
 	return h
 }
 
