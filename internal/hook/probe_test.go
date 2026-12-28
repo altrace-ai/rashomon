@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -102,5 +104,62 @@ func TestC5_AnOversizeStartKeyIsWithheld(t *testing.T) {
 		return true
 	}); n != 0 {
 		t.Errorf("%d lines skipped", n)
+	}
+}
+
+// TestW2_ProbeTouchesAndRemovesLiveSession: a start in a repository enters the
+// session under its common directory and worktree, links resolved, and its end
+// takes it out. A start outside a repository, and one below record scope v5,
+// enter nothing. Break: enter it whatever the scope, or leave it at the end.
+func TestW2_ProbeTouchesAndRemovesLiveSession(t *testing.T) {
+	repo, plain := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const at = 1_760_000_000_000 // sessionRecordsAfter's clock
+	for _, tc := range []struct {
+		name, scope, cwd string
+		live             bool
+	}{{"v5", store.RecordScopeV5, sub, true}, {"v4", store.RecordScopeV4, sub, false}, {"no repository", store.RecordScopeV5, plain, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := sessionRecordsAfter(t, tc.scope, startPayload("startup", tc.cwd, ""))
+			file := filepath.Join(st.Root(), store.FileLiveSessions)
+			b, err := os.ReadFile(file)
+			if !tc.live {
+				if !os.IsNotExist(err) {
+					t.Fatalf("the start left %q, %v; want no file", b, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Sessions []store.LiveSessionEntry `json:"sessions"`
+			}
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			wt := baseline.Key(tc.cwd)
+			want := []store.LiveSessionEntry{{Session: "s1", CommonDir: filepath.Join(wt, ".git"), Worktree: wt, UpdatedUnixMS: at}}
+			if wt != baseline.Resolve(repo) || !reflect.DeepEqual(got.Sessions, want) {
+				t.Errorf("the start entered %+v, want %+v", got.Sessions, want)
+			}
+			p, err := hookio.IntakeBytes([]byte(`{"session_id":"s1","hook_event_name":"SessionEnd","cwd":"` + tc.cwd + `"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := func() time.Time { return time.UnixMilli(at) }
+			if err := RunProbeFromPayload(&Signals{ch: make(chan os.Signal, 1)}, store.PhaseEnd, p, st, now); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(file); !os.IsNotExist(err) {
+				t.Errorf("the end left %q, %v; want no file", b, err)
+			}
+		})
 	}
 }

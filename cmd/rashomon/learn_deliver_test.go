@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,7 +12,11 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/arm"
+	"github.com/altrace-ai/rashomon/v2/internal/directive"
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -55,7 +60,7 @@ func (e *lessonEnv) post(session, transcript, useID string, failed bool) string 
 	e.t.Helper()
 	event := "PostToolUse"
 	body := map[string]any{"session_id": session, "transcript_path": transcript, "cwd": e.cwd, "permission_mode": "default",
-		"hook_event_name": event, "prompt_id": "prompt-1", "tool_name": "Bash", "tool_use_id": useID,
+		"hook_event_name": event, "prompt_id": cmp.Or(e.promptID, "prompt-1"), "tool_name": "Bash", "tool_use_id": useID,
 		"tool_input": map[string]any{"command": trigCmd}, "tool_response": map[string]any{"stdout": "", "stderr": "", "interrupted": false}}
 	if failed {
 		body["hook_event_name"], body["error"], body["is_interrupt"] = "PostToolUseFailure", trigErr, false
@@ -246,33 +251,215 @@ func TestLRNT_ProposedAndKeylessLessonsAreNeverTriggered(t *testing.T) {
 	}
 }
 
-// TestLRNT_CompactionReadIsBounded: the compaction mark is read from the
-// transcript's last directive.TailBytes only. A transcript far over the old
-// whole-file cap still gives the mark at its end, and a boundary left behind
-// by more than the tail gives none, so the read cost does not grow with the
-// transcript.
-func TestLRNT_CompactionReadIsBounded(t *testing.T) {
-	const size = 64 << 20
-	boundary := `{"type":"system","subtype":"compact_boundary","uuid":"0a1b2c3d-4e5f-6789-abcd-ef0123456789"}` + "\n"
-	path := filepath.Join(t.TempDir(), "t.jsonl")
-	f, err := os.Create(path)
+// boundaryLine is the record Claude Code writes at a compaction.
+func boundaryLine(uuid string) string {
+	return `{"type":"system","subtype":"compact_boundary","uuid":"` + uuid + `"}` + "\n"
+}
+
+// recordsOf is n bytes or a little more of records that are no boundary.
+func recordsOf(n int) string {
+	const line = `{"type":"user","uuid":"u1"}` + "\n"
+	return strings.Repeat(line, n/len(line)+1)
+}
+
+// appendTo appends s to the file at path, made where there is none.
+func appendTo(t *testing.T, path, s string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if _, err := f.WriteString(boundary); err != nil {
+	if _, err := f.WriteString(s); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(size); err != nil {
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := compactEpoch(path); got != "" {
-		t.Errorf("a boundary %d MiB back gave %q, want none", size>>20, got)
+}
+
+// epochWithin sets the read back's budget for the test: a long one where the
+// row is about what is read, so that a slow disk is not what it reports.
+func epochWithin(t *testing.T, d time.Duration) {
+	t.Helper()
+	t.Cleanup(func() { epochBudget = epochReadBudget })
+	epochBudget = d
+}
+
+// TestLRNT_CompactionReadIsBounded: the transcript is read back for the
+// compaction mark over its last maxEpochBack bytes only. A boundary within them
+// gives the mark, one further back gives none, so the read cost stops growing
+// with the transcript, and a later one at the end is the one given. Only a
+// Claude Code transcript is read at all. Break: look at the tail alone, or
+// raise the cap.
+func TestLRNT_CompactionReadIsBounded(t *testing.T) {
+	epochWithin(t, time.Second)
+	epoch := func(harnessID harness.ID, path string) string { return compactEpoch(nil, "", string(harnessID), path) }
+	boundary := boundaryLine("0a1b2c3d-4e5f-6789-abcd-ef0123456789")
+	for _, tc := range []struct {
+		back int64 // the boundary's first byte, counted from the file's end
+		want string
+	}{{4 << 20, "0a1b2c3d-4e5"}, {64 << 20, "0a1b2c3d-4e5"}, {maxEpochBack + 1<<20, ""}} {
+		path := filepath.Join(t.TempDir(), "t.jsonl")
+		head := `{"type":"user"}` + "\n"
+		appendTo(t, path, head+boundary)
+		if err := os.Truncate(path, int64(len(head))+tc.back); err != nil { // what follows is a hole
+			t.Fatal(err)
+		}
+		if got := epoch(harness.ClaudeCode, path); got != tc.want {
+			t.Errorf("a boundary %d MiB back gave %q, want %q", tc.back>>20, got, tc.want)
+		}
+		appendTo(t, path, "\n"+boundaryLine("9f8e7d6c-4e5f-6789-abcd-ef0123456789"))
+		for _, id := range []harness.ID{harness.ClaudeCode, harness.ClaudeCodePresumed} {
+			if got := epoch(id, path); got != "9f8e7d6c-4e5" {
+				t.Errorf("%s: a later boundary at the end gave %q", id, got)
+			}
+		}
+		for _, id := range []harness.ID{"codex", "cursor", "unknown"} {
+			if got := epoch(id, path); got != "" {
+				t.Errorf("%s: a transcript that is not Claude Code's gave %q", id, got)
+			}
+		}
 	}
-	if _, err := f.WriteAt([]byte("\n"+boundary), size-int64(len(boundary))-1); err != nil {
+}
+
+// TestLRNT_ACompactionFarBehindTheTailGivesTheLessonAgainOnce: a compaction
+// that the session wrote far more than a tail after still re-arms a lesson, in
+// the arm it had and once, whether or not the session was resumed since.
+// Break: read the tail alone.
+func TestLRNT_ACompactionFarBehindTheTailGivesTheLessonAgainOnce(t *testing.T) {
+	epochWithin(t, time.Second)
+	for _, back := range []int{3 * directive.TailBytes, 4 << 20} {
+		for _, held := range []bool{false, true} {
+			for _, resume := range []bool{false, true} {
+				e := trigEnv(t)
+				t.Setenv("RASHOMON_HOLDOUT", "on")
+				s := e.sessionIn(held)
+				e.start(s)
+				e.keyedLesson(learn.ModePreventive, trigKey)
+				transcript := filepath.Join(t.TempDir(), "t.jsonl")
+				appendTo(t, transcript, recordsOf(1))
+				e.post(s, transcript, "toolu_1", false)
+				appendTo(t, transcript, boundaryLine("aaaaaaaa-1111")+recordsOf(back))
+				if resume {
+					e.startFrom(s, transcript, "resume")
+				}
+				e.promptID = "prompt-2"
+				out := e.post(s, transcript, "toolu_2", false)
+				lines := e.lessonLines(s)
+				if len(lines) != 2 || lines[0].Key != trigID || lines[1].Key != trigID+"#aaaaaaaa-111" {
+					t.Fatalf("%d back, held %v, resume %v: lines %v, want a second keyed with the compaction", back, held, resume, e.lessonSummary(s))
+				}
+				if held == strings.Contains(out, trigText) || lines[0].State != lines[1].State {
+					t.Errorf("%d back, held %v, resume %v: stdout %q, lines %v", back, held, resume, out, e.lessonSummary(s))
+				}
+				e.promptID = "prompt-3"
+				if again := e.post(s, transcript, "toolu_3", false); again != "" || len(e.lessonLines(s)) != 2 {
+					t.Errorf("%d back, held %v, resume %v: a third trigger gave %q, lines %v", back, held, resume, again, e.lessonSummary(s))
+				}
+			}
+		}
+	}
+}
+
+// TestLRNT_ACompactionIsReadWithNoStartHook: with no SessionStart hook no
+// record counts a compaction, and the transcript is what tells of it.
+func TestLRNT_ACompactionIsReadWithNoStartHook(t *testing.T) {
+	epochWithin(t, time.Second)
+	e := trigEnv(t)
+	s := sessionIn(t, false)
+	e.keyedLesson(learn.ModePreventive, trigKey)
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, transcript, recordsOf(1))
+	if out := e.post(s, transcript, "toolu_1", false); !strings.Contains(out, trigText) {
+		t.Fatalf("premise: the first trigger gave %q, lines %v", out, e.lessonSummary(s))
+	}
+	appendTo(t, transcript, boundaryLine("aaaaaaaa-1111")+recordsOf(3*directive.TailBytes))
+	e.promptID = "prompt-2"
+	out := e.post(s, transcript, "toolu_2", false)
+	if lines := e.lessonLines(s); !strings.Contains(out, trigText) || len(lines) != 2 || lines[1].Key != trigID+"#aaaaaaaa-111" {
+		t.Errorf("after the compaction: stdout %q, lines %v", out, e.lessonSummary(s))
+	}
+}
+
+// TestLRNT_SessionCompactionEpochSkipsTranscriptScan: a compaction its start
+// hook recorded re-arms a lesson by the session's own count, on a transcript
+// that is not there to be read. Break: take the mark from the transcript alone.
+func TestLRNT_SessionCompactionEpochSkipsTranscriptScan(t *testing.T) {
+	e := trigEnv(t)
+	s := sessionIn(t, false)
+	missing := filepath.Join(t.TempDir(), "missing.jsonl")
+	e.startFrom(s, missing, "startup")
+	e.keyedLesson(learn.ModePreventive, trigKey)
+	st, err := store.Open(e.root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := compactEpoch(path); got != "0a1b2c3d-4e5" {
-		t.Errorf("a boundary at the end of a %d MiB transcript gave %q", size>>20, got)
+	for n, key := range []string{trigID, trigID + "#compact:1", trigID + "#compact:2"} {
+		if n > 0 {
+			e.startFrom(s, missing, "compact")
+		}
+		if got := session.LoadFrontier(st, s).CompactionEpoch; got != n {
+			t.Fatalf("premise: after %d compactions the session counts %d", n, got)
+		}
+		e.promptID = "prompt-" + strconv.Itoa(n+1)
+		out := e.post(s, missing, "toolu_"+strconv.Itoa(2*n), false)
+		if lines := e.lessonLines(s); !strings.Contains(out, trigText) || len(lines) != n+1 || lines[n].Key != key {
+			t.Fatalf("after %d compactions: stdout %q, lines %v; want one more keyed %s", n, out, e.lessonSummary(s), key)
+		}
+		if again := e.post(s, missing, "toolu_"+strconv.Itoa(2*n+1), false); again != "" || len(e.lessonLines(s)) != n+1 {
+			t.Errorf("after %d compactions a second trigger gave %q, lines %v", n, again, e.lessonSummary(s))
+		}
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("premise: the transcript is not there: %v", err)
+	}
+}
+
+// TestLRNT_EpochReadStopsAtItsDeadline: a read back that runs out of time gives
+// no mark, and no mark re-arms nothing (HD6-1): the lesson given before is not
+// given again, and no line is written. The next trigger with time to read gives
+// it under the compaction's key. Break: read on past the deadline.
+func TestLRNT_EpochReadStopsAtItsDeadline(t *testing.T) {
+	e := trigEnv(t)
+	s := sessionIn(t, false)
+	e.start(s)
+	e.keyedLesson(learn.ModePreventive, trigKey)
+	transcript := filepath.Join(t.TempDir(), "t.jsonl")
+	appendTo(t, transcript, recordsOf(1))
+	if out := e.post(s, transcript, "toolu_1", false); !strings.Contains(out, trigText) {
+		t.Fatalf("premise: the first trigger gave %q, lines %v", out, e.lessonSummary(s))
+	}
+	appendTo(t, transcript, boundaryLine("aaaaaaaa-1111")+recordsOf(3*directive.TailBytes))
+	epochWithin(t, -time.Nanosecond)
+	e.promptID = "prompt-2"
+	if out := e.post(s, transcript, "toolu_2", false); out != "" || len(e.lessonLines(s)) != 1 {
+		t.Fatalf("with no time to read back: stdout %q, lines %v; want nothing given", out, e.lessonSummary(s))
+	}
+	epochBudget = epochReadBudget
+	e.promptID = "prompt-3"
+	out := e.post(s, transcript, "toolu_3", false)
+	if lines := e.lessonLines(s); !strings.Contains(out, trigText) || len(lines) != 2 || lines[1].Key != trigID+"#aaaaaaaa-111" {
+		t.Errorf("with time again: stdout %q, lines %v", out, e.lessonSummary(s))
+	}
+}
+
+// TestLRNT_ExternalToolFailureSkipsClaudeToolError: an external tool's error
+// is its server's text, so one that opens as a Claude Code error does is still
+// no Claude Code error (#477), while a built-in tool's is read. Break: read
+// every failure's text.
+func TestLRNT_ExternalToolFailureSkipsClaudeToolError(t *testing.T) {
+	const head = "<tool_use_error>String to replace not found in file."
+	for _, tc := range []struct {
+		tool  string
+		class trace.ActClass
+		want  trace.ToolError
+	}{{"mcp__srv__query", trace.ActExternal, trace.ErrorNone}, {"Bash", trace.ActExec, trace.ErrorEditNotFound}} {
+		steps := learnSteps(hook.CallFacts{Session: "s1", Tool: tc.tool, Input: json.RawMessage(`{"command":"ls"}`), Cwd: t.TempDir(), Failed: true, ErrorHead: head}, "")
+		if len(steps) != 2 || steps[0].Call == nil || steps[0].Call.Class != tc.class || steps[1].Result == nil {
+			t.Fatalf("%s: steps %+v", tc.tool, steps)
+		}
+		if r := steps[1].Result; !r.Failed || r.Text != head || r.Error != tc.want {
+			t.Errorf("%s: failed %v, text %q, error %d; want the text and error %d", tc.tool, r.Failed, r.Text, r.Error, tc.want)
+		}
 	}
 }

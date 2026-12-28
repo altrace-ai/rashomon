@@ -32,10 +32,11 @@ func atOnce(t *testing.T, name string, read func() error) error {
 // readers are the package's reads of a transcript path, each by its error.
 func readers(path string) map[string]func() error {
 	return map[string]func() error{
-		"LastBoundary":     func() error { _, _, err := LastBoundary(path, ctx1Cap); return err },
-		"LastBoundaryTail": func() error { _, _, err := LastBoundaryTail(path); return err },
-		"ReadAt":           func() error { _, err := ReadAt(path, ctx1Cap); return err },
-		"ReadTyped":        func() error { _, _, err := ReadTyped(path, ctx1Cap); return err },
+		"LastBoundary":       func() error { _, _, err := LastBoundary(path, ctx1Cap); return err },
+		"LastBoundaryTail":   func() error { _, _, err := LastBoundaryTail(path); return err },
+		"LastBoundaryWithin": func() error { _, _, err := LastBoundaryWithin(path, ctx1Cap, time.Second); return err },
+		"ReadAt":             func() error { _, err := ReadAt(path, ctx1Cap); return err },
+		"ReadTyped":          func() error { _, _, err := ReadTyped(path, ctx1Cap); return err },
 	}
 }
 

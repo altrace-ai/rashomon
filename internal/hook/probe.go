@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -99,6 +100,7 @@ func runProbeFromPayload(sig *Signals, phase string, payload *hookio.Payload, in
 			// After the scope is set, since the record is cut to it. Its loss
 			// is a compaction no epoch counts, never a probe that did not run.
 			_ = safe.Guard(func() error { return recordSessionStart(st, payload, sessionID, cwd, now()) })
+			_ = safe.Guard(func() error { return touchLiveSessionStart(st.Root(), sessionID, cwd, now()) })
 			return nil
 		case store.PhaseEnd:
 			// Read here alone, and a path that is not a string is no copy:
@@ -128,6 +130,12 @@ func runProbeFromPayload(sig *Signals, phase string, payload *hookio.Payload, in
 	_ = safe.Guard(func() error {
 		return st.AppendCoverage(BuildCoverage(st, sessionID, phase, reason, cwd, now()))
 	})
+
+	// An ended session is no peer. One not removed is, until its time is up
+	// (store.LiveSessionTTL).
+	if phase == store.PhaseEnd && sessionID != store.UnattributedSession {
+		_ = safe.Guard(func() error { return store.RemoveLiveSession(st.Root(), sessionID, now()) })
+	}
 
 	// The transcript copy (card 4.1, D111 as amended) runs after the end
 	// record, so that the record neither waits on it nor is lost to it, in a
@@ -228,4 +236,25 @@ func recordSessionStart(st *store.Store, payload *hookio.Payload, sessionID, cwd
 		}
 	}
 	return st.AppendRecord(sessionID, rec)
+}
+
+// touchLiveSessionStart enters a starting session among the store's live ones,
+// under the common directory of the repository it is in, so that a peer in
+// another worktree of it is found by the same directory. A start outside a
+// repository has no peers and enters nothing, and below record scope v5 no
+// path may be kept.
+func touchLiveSessionStart(root, sessionID, cwd string, now time.Time) error {
+	if sessionID == "" || sessionID == store.UnattributedSession || cwd == "" {
+		return nil
+	}
+	if scope, _ := store.RecordScopeMarker(root); scope != store.RecordScopeV5 {
+		return nil
+	}
+	wt := baseline.Key(cwd)
+	_, common, ok := baseline.GitDirs(wt)
+	if !ok {
+		return nil
+	}
+	common = baseline.Resolve(filepath.Clean(common))
+	return store.TouchLiveSession(root, store.LiveSessionEntry{Session: sessionID, CommonDir: common, Worktree: wt, UpdatedUnixMS: now.UnixMilli()}, now)
 }

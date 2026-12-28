@@ -3,10 +3,13 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"time"
 	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/directive"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -38,7 +41,7 @@ const maxLearnCommand = 8 << 10
 // active.json, then the match in memory over at most learn.MaxProbation
 // probation rows and the proven ones. Only a call that fires a lesson reads
 // config.json, whose learn switch off gives none (learnOff), then the
-// session's steer log and the transcript's compaction mark. One lesson
+// session's steer log and its compaction mark (compactEpoch). One lesson
 // at most is given for a call, proven before probation, the order OnTrial
 // gives; a lesson that fires and was given in this epoch (learn.Armed) is
 // passed over for the next.
@@ -83,7 +86,7 @@ func learnJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, transcript stri
 		return nil
 	}
 	given := learn.Delivered(lines)
-	epoch := compactEpoch(transcript)
+	epoch := compactEpoch(st, c.Session, env.HarnessID, transcript)
 	for _, ls := range fired {
 		if !learn.Armed(given, ls.ID, epoch) {
 			continue
@@ -99,7 +102,9 @@ func learnJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, transcript stri
 // call, and its result when the event says it ended badly. Only what the
 // payload names is set: the class from the tool, a command's line and a
 // file tool's path from the input as the shape reader reads them (no new
-// decode of the payload), and a failure's error text for its fingerprint.
+// decode of the payload), and a failure's error text for its fingerprint. An
+// external tool's error is its server's words and none of Claude Code's, so it
+// is given no kind, as the transcript's reader gives it none.
 // The window is the one call, so a command's unanchored words are admitted
 // by that call alone.
 func learnSteps(c hook.CallFacts, root string) []trace.Step {
@@ -121,7 +126,9 @@ func learnSteps(c hook.CallFacts, root string) []trace.Step {
 	res := &trace.ResultStep{CallID: call.ID}
 	if c.Failed {
 		res.Failed, res.Text, res.Output = true, c.ErrorHead, c.ErrorHead
-		res.Error = claudecode.ToolError(c.ErrorHead)
+		if call.Class != trace.ActExternal {
+			res.Error = claudecode.ToolError(c.ErrorHead)
+		}
 		if c.Interrupted {
 			res.Denied = trace.DeniedByPerson
 		}
@@ -129,22 +136,51 @@ func learnSteps(c hook.CallFacts, root string) []trace.Step {
 	return append(steps, trace.Step{Kind: trace.Result, Session: c.Session, Cwd: cwd, Result: res})
 }
 
-// compactEpoch is the mark of the session's last compaction, "" for none:
-// the first twelve bytes of its compact_boundary's uuid (epochOf), read from the
-// transcript the payload names, from its tail only (a bounded read, whatever the
-// transcript's size). A compaction (events.Boundary, form compact)
-// re-arms every lesson given before it (learn.Armed), and a lesson given
-// again carries the mark in its key (learn.DeliveryKey). A transcript that
-// is missing or holds no boundary in its last directive.TailBytes gives "".
-func compactEpoch(transcript string) string {
-	if transcript == "" {
+// The bounds of the read back for a compaction the transcript's tail does not
+// hold: how much of its end is read, and how long that may take of a hook.
+const (
+	maxEpochBack    = 64 << 20
+	epochReadBudget = 10 * time.Millisecond
+)
+
+// epochBudget is epochReadBudget, which a test changes.
+var epochBudget = epochReadBudget
+
+// compactEpoch is the mark of the session's last compaction, "" for none. A
+// compaction (events.Boundary, form compact) re-arms every lesson given before
+// it (learn.Armed), and a lesson given again carries the mark in its key
+// (learn.DeliveryKey).
+//
+// The session's own records say it first: its frontier counts each start at
+// source compact (compactKey), and no transcript is opened. Where it counts
+// none, a compaction may have gone unrecorded, its start hook not installed or
+// not run, so the transcript is read for the first twelve bytes of its last
+// compact_boundary's uuid (epochOf): its tail, then back from its end within
+// maxEpochBack and epochBudget. Only Claude Code writes that record, so no
+// other harness's transcript is read. A transcript that is missing, and a
+// boundary not reached, give "", which re-arms nothing (HD6-1).
+func compactEpoch(st *store.Store, sessionID, harnessID, transcript string) string {
+	if st != nil && sessionID != "" {
+		if k := compactKey(session.LoadFrontier(st, sessionID)); k != "" {
+			return k
+		}
+	}
+	if !claudeHarness(harnessID) || transcript == "" {
 		return ""
 	}
 	b, ok, err := directive.LastBoundaryTail(transcript)
+	if err == nil && !ok {
+		b, ok, err = directive.LastBoundaryWithin(transcript, maxEpochBack, epochBudget)
+	}
 	if err != nil || !ok {
 		return ""
 	}
 	return epochOf(b.UUID)
+}
+
+// claudeHarness reports a harness id that is Claude Code's, named or presumed.
+func claudeHarness(id string) bool {
+	return harness.ID(id) == harness.ClaudeCode || harness.ID(id) == harness.ClaudeCodePresumed
 }
 
 // epochOf is the mark a boundary's uuid gives: its first twelve bytes, cut
