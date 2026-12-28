@@ -12,6 +12,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -112,18 +113,18 @@ func TestK7_ConflictBaseOnTheRepoIndex(t *testing.T) {
 		total += files[u]
 	}
 	t.Logf("index at %s: %d Go units, %d files under them", h.Rev.Commit, len(units), total)
-	all := engine.Rule{ID: "k7a", Kind: "boundary", From: every, To: every}
-	into := engine.Rule{ID: "k7g", Kind: "boundary", From: every, To: []string{"unit:go:internal/graph"}}
-	keep := engine.Rule{ID: "k7p", Kind: "protect_path", AppliesTo: units}
+	all := spec.Rule{ID: "k7a", Kind: "boundary", From: every, To: every}
+	into := spec.Rule{ID: "k7g", Kind: "boundary", From: every, To: []string{"unit:go:internal/graph"}}
+	keep := spec.Rule{ID: "k7p", Kind: "protect_path", AppliesTo: every}
 	head := conflictBaseHead{V: conflictBaseVersion, Commit: h.Rev.Commit, Repo: h.Repo, RulesDigest: strings.Repeat("0", 32)}
 	for _, c := range []struct {
 		name  string
-		rules []engine.Rule
+		rules []spec.Rule
 	}{
-		{"boundary, every Go unit to every Go unit, and protect_path over every Go unit (the most)", []engine.Rule{all, keep}},
-		{"boundary, every Go unit to every Go unit", []engine.Rule{all}},
-		{"protect_path over every Go unit", []engine.Rule{keep}},
-		{"boundary, every Go unit into internal/graph", []engine.Rule{into}},
+		{"boundary, every Go unit to every Go unit, and protect_path over every Go unit (the most)", []spec.Rule{all, keep}},
+		{"boundary, every Go unit to every Go unit", []spec.Rule{all}},
+		{"protect_path over every Go unit", []spec.Rule{keep}},
+		{"boundary, every Go unit into internal/graph", []spec.Rule{into}},
 	} {
 		cb := engine.ConflictBaseOf(g, rev, c.rules)
 		data, err := encodeConflictBase(head, storedRules(c.rules), cb)

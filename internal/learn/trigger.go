@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
+	"os"
 	"slices"
 	"strings"
 
@@ -14,9 +15,10 @@ import (
 )
 
 // Delivery at a trigger (docs/autosteer/LEARNING.md, sections 6.1 and 7.1).
-// Everything here is a pure function of its arguments: the clock, the files
-// and the transcript are the caller's, which is the command, since the hook
-// links no learner (TestP6_HookAndStoreImportNoLearner).
+// Everything here is a pure function of its arguments and, for the arm alone
+// (HeldBack), the holdout's opt-in: the clock, the files and the transcript
+// are the caller's, which is the command, since the hook links no learner
+// (TestP6_HookAndStoreImportNoLearner).
 
 // Event is the call a hook has just seen, as the lesson rules read it: the
 // call's step, and its result's when the call ended, in the agent-neutral
@@ -92,28 +94,45 @@ func modeOf(ls Lesson) string {
 }
 
 // The holdout shares of section 8.1, in percent of the (lesson, session)
-// pairs of a tier: equal arms on probation, one in ten of proven, all of a
-// lesson that is not given (parked and demoted, which active.json does not
-// hold, are here for a caller that asks).
+// pairs of a tier. By default no pair of a lesson that is given is held back
+// (Ruling 1A), and all of one that is not are (parked and demoted, which
+// active.json does not hold, are here for a caller that asks).
 const (
-	holdoutProbation = 50
-	holdoutProven    = 10
+	holdoutProbation = 0
+	holdoutProven    = 0
 )
 
+// The shares of a lab that measures lessons against a held-out arm: equal
+// arms on probation, one in ten of proven. Only envHoldout "on" asks for them.
+const (
+	optInHoldoutProbation = 50
+	optInHoldoutProven    = 10
+)
+
+// envHoldout is the hook's own switch for the field holdout (hook.EnvHoldout),
+// named again here since the hook and the learner do not import each other.
+const envHoldout = "RASHOMON_HOLDOUT"
+
 // HeldBack is the per-pair arm (section 8.1): whether the pair of ls and
-// session is in the arm that is not given the note. It is a function of the
+// session is in the arm that is not given the note. With no opt-in it is
+// false for every lesson that is given. With one it is a function of the
 // lesson's id, the session and the lesson's tier alone, so it is fixed for
 // the session (a lesson changes tier between sessions, when a person runs
 // the learn verbs, not within one) and needs no source of randomness: the
 // hash of the pair is the draw. A re-delivery after a compaction asks the
-// same question and gets the same answer (section 6.1).
+// same question and gets the same answer (section 6.1). The opt-in is the
+// word "on" exactly: any other value is none.
 func HeldBack(ls Lesson, session string) bool {
+	probation, proven := holdoutProbation, holdoutProven
+	if os.Getenv(envHoldout) == "on" {
+		probation, proven = optInHoldoutProbation, optInHoldoutProven
+	}
 	share := 100
 	switch ls.Tier {
 	case TierProbation:
-		share = holdoutProbation
+		share = probation
 	case TierProven:
-		share = holdoutProven
+		share = proven
 	}
 	h := sha256.Sum256([]byte("learn-arm/1\x00" + ls.ID + "\x00" + session))
 	return int(binary.BigEndian.Uint32(h[:4])%100) < share

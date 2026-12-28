@@ -8,6 +8,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // importCrossTree is the M2 tip's module layout in small: the root module,
@@ -31,7 +32,7 @@ const importCrossCommit = "c-imports"
 
 // importCrossRules are the two S1 rules: internal or cmd into pgraph, and
 // pgraph into internal or cmd.
-var importCrossRules = []Rule{
+var importCrossRules = []spec.Rule{
 	{ID: "to-pgraph", Kind: "boundary", From: []string{"unit:go:internal", "unit:go:cmd"}, To: []string{"unit:go:pgraph"}},
 	{ID: "from-pgraph", Kind: "boundary", From: []string{"unit:go:pgraph"}, To: []string{"unit:go:internal", "unit:go:cmd"}},
 }
@@ -218,7 +219,7 @@ func TestConflicts_ImportCrossBuildExcludedRefires(t *testing.T) {
 // it, makes no edge and no conflict even under a rule naming its directory.
 func TestConflicts_ImportCrossTestdataModuleMapsNothing(t *testing.T) {
 	_, m, s := importCrossFixture(t, importCrossTree)
-	rules := []Rule{{ID: "td", Kind: "boundary", From: []string{"unit:go:internal"}, To: []string{"unit:go:pgraph"}}}
+	rules := []spec.Rule{{ID: "td", Kind: "boundary", From: []string{"unit:go:internal"}, To: []string{"unit:go:pgraph"}}}
 	src := "package hook\n\nimport _ \"example.test/mod/sub\"\n"
 	r := gopg.Resolver{Imports: m}
 	recs, err := r.Overlay("internal/hook/hook.go", []byte(src), graph.RevCommit(importCrossCommit), 1)

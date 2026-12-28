@@ -9,12 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
-	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/spec/compile"
 )
 
 // The files of a pack. Each is a draft under a name no reader loads: nothing
@@ -36,7 +35,7 @@ var ErrPackExists = errors.New("diagnose: the directory already holds a pack's f
 // it where it is not there. Every file is encoded and checked, its size too,
 // before the first is written, and each is put in place whole.
 func WritePack(dir string, rep Report) error {
-	draft, err := draftSpec(rep)
+	draft, err := compile.BuildSpec(specCandidates(rep))
 	if err != nil {
 		return err
 	}
@@ -83,32 +82,31 @@ func WritePack(dir string, rep Report) error {
 	return nil
 }
 
-// draftSpec is the gates and rules worth adding: each once, and only one that
-// would have stopped no clean session. A gate the spec already has is not a
-// draft of anything.
-func draftSpec(rep Report) (spec.File, error) {
-	f := spec.File{RashomonSpec: 1}
-	var ids []string
-	fresh := func(id string) bool {
-		if slices.Contains(ids, id) {
-			return false
-		}
-		ids = append(ids, id)
-		return true
-	}
+// specCandidates is the gates and rules worth adding, for compile.BuildSpec to
+// draft: only one that would have stopped no clean session, and none that
+// redaction took a word out of. A gate the spec already has is not a draft of
+// anything.
+func specCandidates(rep Report) []compile.Candidate {
+	var out []compile.Candidate
 	for i := range rep.Clusters {
 		c := &rep.Clusters[i]
-		if c.Preview == nil || c.Preview.FalseBlocks > 0 {
+		if c.Preview == nil {
 			continue
 		}
-		if c.Gate != nil && !c.Basis.G && !gone(c.Gate.Argv) && len(f.Gates) < spec.MaxGates && fresh(c.Gate.ID) {
-			f.Gates = append(f.Gates, *c.Gate)
+		cand := compile.Candidate{
+			Origin: spec.RuleOrigin{SourceKind: spec.OriginDiagnose, SourceRef: c.ID},
+			Score: &compile.ReplayScore{TrueHits: c.Preview.MatchedFailures, FalseBlocks: c.Preview.FalseBlocks,
+				CleanSessions: c.Preview.CleanSessions},
 		}
-		if c.Rule != nil && !gone(matched(c.Rule)) && len(f.Rules) < spec.MaxRules && fresh(c.Rule.ID) {
-			f.Rules = append(f.Rules, *c.Rule)
+		if c.Gate != nil && !c.Basis.G && !gone(c.Gate.Argv) && c.Gate.ID != "" {
+			cand.Gate = c.Gate
 		}
+		if c.Rule != nil && !gone(matched(c.Rule)) && c.Rule.ID != "" {
+			cand.Rule = c.Rule
+		}
+		out = append(out, cand)
 	}
-	return f, nil
+	return out
 }
 
 // matched is the paths and command words a rule matches.
@@ -123,9 +121,7 @@ func matched(r *spec.Rule) []string {
 // gone is whether redaction took a word out of what a gate or rule matches: it
 // would match nothing, and one that holds nothing is worse than none.
 func gone(words []string) bool {
-	return slices.ContainsFunc(words, func(w string) bool {
-		return strings.Contains(w, gonePath) || strings.Contains(w, goneEmail) || strings.Contains(w, goneLink) || strings.Contains(w, secretshape.Redacted)
-	})
+	return compile.Gone(words, gonePath, goneEmail, goneLink)
 }
 
 // candidates is the lessons as knowledge rows a person has yet to approve.

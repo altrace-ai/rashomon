@@ -462,7 +462,7 @@ func TestNoEcosystemWords(t *testing.T) {
 // the pushback lexicon alone (DefaultPushback, StartsNo). The brief links seed
 // into a hook, but calls neither there, and this package builds nothing at
 // start-up, so the link costs a hook process nothing.
-var replayImporters = []string{"internal/learn", "cmd/rashomon", "internal/gad/join", "internal/xray", "internal/seed"}
+var replayImporters = []string{"internal/learn", "internal/spec/compile", "cmd/rashomon", "internal/gad/join", "internal/xray", "internal/seed"}
 
 // TestNothingImportsEpisode: no package's non-test code imports this one but
 // replayImporters, so no hook comes to run a detector unseen.

@@ -37,6 +37,13 @@ type Fire struct {
 // it returns. The holdout is off, so every session is treatment; a held-out
 // call's line is written all the same, so fires do not depend on the draw.
 func Replay(session, scope string, calls []Call) ([]Fire, error) {
+	return replayIn(session, scope, calls, nil, nil)
+}
+
+// replayIn is Replay with the scratch store shown to before, ahead of the
+// first call, and to after, once the last one is recorded; nil for neither.
+// An error of either ends the replay.
+func replayIn(session, scope string, calls []Call, before, after func(*store.Store) error) ([]Fire, error) {
 	if len(calls) == 0 {
 		return nil, nil
 	}
@@ -61,6 +68,11 @@ func Replay(session, scope string, calls []Call) ([]Fire, error) {
 		RecordedAtMS: calls[0].At.UnixMilli(), SessionID: session, Phase: store.PhasePost, State: store.StateVerified,
 		HookEntry: store.EntryPresentSettings, Probe: store.ProbeFresh}); err != nil {
 		return nil, err
+	}
+	if before != nil {
+		if err := before(st); err != nil {
+			return nil, err
+		}
 	}
 	sig := hook.WatchSignals()
 	defer sig.Stop()
@@ -103,6 +115,11 @@ func Replay(session, scope string, calls []Call) ([]Fire, error) {
 			return nil, fmt.Errorf("backtest: flush after %s: %w", c.ToolUseID, err)
 		}
 		p.Steer(hook.SteerEnv{HoldoutOff: true, Now: c.DoneAt})
+	}
+	if after != nil {
+		if err := after(st); err != nil {
+			return nil, err
+		}
 	}
 	return scratchFires(st, session)
 }

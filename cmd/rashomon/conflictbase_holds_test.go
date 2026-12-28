@@ -12,7 +12,6 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
@@ -64,18 +63,60 @@ func cbLeaves(typ reflect.Type, prefix string) []string {
 // cbHolds is the Holds words for each leaf of the base file, "" for a leaf
 // the base keeps empty (cbEmpty).
 var cbHolds = map[string]string{
-	"v":                    "its format's version",
-	"commit":               "the index's commit and repository",
-	"repo":                 "the index's commit and repository",
-	"rules_digest":         "a digest of the rules",
-	"rules.ID":             "each rule's id and kind",
-	"rules.Kind":           "each rule's id and kind",
-	"rules.From":           "the unit prefixes a boundary runs from and into",
-	"rules.To":             "the unit prefixes a boundary runs from and into",
-	"rules.Predicate":      "for a recorded decision, which of its two checks it makes",
-	"rules.Paths":          "its path patterns",
-	"rules.AppliesTo":      "the ids of the files, units and symbols it applies to",
-	"rules.Source":         "",
+	"v":                   "its format's version",
+	"commit":              "the index's commit and repository",
+	"repo":                "the index's commit and repository",
+	"rules_digest":        "a digest of the rules",
+	"rules.id":            "each rule's id and kind",
+	"rules.kind":          "each rule's id and kind",
+	"rules.from":          "the unit prefixes a boundary runs from and into",
+	"rules.to":            "the unit prefixes a boundary runs from and into",
+	"rules.predicate":     "for a recorded decision, which of its two checks it makes",
+	"rules.paths":         "its path patterns",
+	"rules.exclude_paths": "its path patterns",
+	"rules.applies_to":    "the ids of the files, units and symbols it applies to",
+
+	// The rest of a spec rule, which storedRules leaves out.
+	"rules.why":                   "",
+	"rules.hard_control":          "",
+	"rules.alternative":           "",
+	"rules.pattern":               "",
+	"rules.languages":             "",
+	"rules.command.argv":          "",
+	"rules.command.flags":         "",
+	"rules.command.require_flags": "",
+	"rules.command.flag_values":   "",
+	"rules.command.sql":           "",
+	"rules.modes":                 "",
+	"rules.at":                    "",
+	"rules.before.argv":           "",
+	"rules.before.flags":          "",
+	"rules.before.require_flags":  "",
+	"rules.before.flag_values":    "",
+	"rules.before.sql":            "",
+	"rules.evidence":              "",
+	"rules.then.argv":             "",
+	"rules.then.flags":            "",
+	"rules.then.require_flags":    "",
+	"rules.then.flag_values":      "",
+	"rules.then.sql":              "",
+	"rules.after.argv":            "",
+	"rules.after.flags":           "",
+	"rules.after.require_flags":   "",
+	"rules.after.flag_values":     "",
+	"rules.after.sql":             "",
+	"rules.after_gate":            "",
+	"rules.same_run_key":          "",
+	"rules.invalidated_by":        "",
+	"rules.source":                "",
+	"rules.gate":                  "",
+	"rules.clause":                "",
+	"rules.documented_in":         "",
+	"rules.origin.source_kind":    "",
+	"rules.origin.source_ref":     "",
+	"rules.origin.valid_from":     "",
+	"rules.origin.invalid_at":     "",
+
 	"records.Node.ID":      "with the symbols and files they run through, each by its ids",
 	"records.Node.Kind":    "its kind or predicate",
 	"records.Node.Attrs":   "",
@@ -98,10 +139,21 @@ var cbHolds = map[string]string{
 }
 
 // cbEmpty is the leaves the base keeps empty, sorted: what an index keeps
-// of a record beyond its identity and standing, and a rule's source.
+// of a record beyond its identity and standing, and what a spec rule says that
+// no reader of the base reads: every word its author wrote.
 var cbEmpty = []string{
 	"records.Edge.Attrs", "records.Edge.Certain", "records.Edge.Prov",
-	"records.Node.Attrs", "records.Node.Prov", "rules.Source",
+	"records.Node.Attrs", "records.Node.Prov",
+	"rules.after.argv", "rules.after.flag_values", "rules.after.flags", "rules.after.require_flags", "rules.after.sql",
+	"rules.after_gate", "rules.alternative", "rules.at",
+	"rules.before.argv", "rules.before.flag_values", "rules.before.flags", "rules.before.require_flags", "rules.before.sql",
+	"rules.clause",
+	"rules.command.argv", "rules.command.flag_values", "rules.command.flags", "rules.command.require_flags", "rules.command.sql",
+	"rules.documented_in", "rules.evidence", "rules.gate", "rules.hard_control", "rules.invalidated_by", "rules.languages", "rules.modes",
+	"rules.origin.invalid_at", "rules.origin.source_kind", "rules.origin.source_ref", "rules.origin.valid_from",
+	"rules.pattern", "rules.same_run_key", "rules.source",
+	"rules.then.argv", "rules.then.flag_values", "rules.then.flags", "rules.then.require_flags", "rules.then.sql",
+	"rules.why",
 }
 
 // cbHoldsText is the unit-brief row's Holds from "the conflict base holds"
@@ -151,7 +203,7 @@ type cbWitnessBase struct {
 }
 
 // TestConflictBase_HoldsNamesEachStoredField: every leaf of the base file
-// (conflictBaseHead, conflictBaseBody, engine.Rule, graph.Record's Node and
+// (conflictBaseHead, conflictBaseBody, spec.Rule, graph.Record's Node and
 // Edge, with Rev, Prov and each map taken whole) has its words in the
 // unit-brief row's Holds, or is one the base keeps empty. Witnesses: with
 // no Holds text every named leaf faults, and one field more gives exactly
@@ -190,25 +242,48 @@ func TestConflictBase_HoldsNamesEachStoredField(t *testing.T) {
 	}
 }
 
-// TestConflictBase_StoredRulesKeepADecisionsCheck: storedRules drops every
-// rule's Source and every Predicate but a decision rule's closed one, and
-// leaves the rules it is given as they were.
+// TestConflictBase_StoredRulesKeepADecisionsCheck: storedRules keeps what a
+// reader of the base reads (ids, kinds, patterns, units and a decision rule's
+// closed predicate), drops every other field of a rule, set here by reflection
+// so one added to spec.Rule is dropped too, and leaves the rules it is given as
+// they were.
 func TestConflictBase_StoredRulesKeepADecisionsCheck(t *testing.T) {
-	mk := func() []engine.Rule {
-		return []engine.Rule{
-			{ID: "d1", Kind: string(spec.Decision), Predicate: spec.PredicatePathsUntouched, Paths: []string{"keep/*.go"}, Source: "kn-d1"},
-			{ID: "d2", Kind: string(spec.Decision), Predicate: "free words of a decision", Source: "kn-d2"},
-			{ID: "b1", Kind: string(spec.Boundary), Predicate: spec.PredicateSymbolPresent,
-				From: []string{"unit:go:a"}, To: []string{"unit:go:b"}, Source: "words of a spec"},
+	kept := []spec.Rule{
+		{ID: "d1", Kind: string(spec.Decision), Predicate: spec.PredicatePathsUntouched, Paths: []string{"keep/*.go"},
+			ExcludePaths: []string{"keep/gen.go"}, AppliesTo: []string{"file:a.go"}},
+		{ID: "d2", Kind: string(spec.Decision), Predicate: "free words of a decision"},
+		{ID: "b1", Kind: string(spec.Boundary), Predicate: spec.PredicateSymbolPresent, From: []string{"unit:go:a"}, To: []string{"unit:go:b"}},
+	}
+	mk := func() []spec.Rule {
+		out := slices.Clone(kept)
+		for i := range out {
+			v := reflect.ValueOf(&out[i]).Elem()
+			for j := range v.NumField() {
+				name := v.Type().Field(j).Name
+				if slices.Contains([]string{"ID", "Kind", "Predicate", "Paths", "ExcludePaths", "AppliesTo", "From", "To"}, name) {
+					continue
+				}
+				switch f := v.Field(j); f.Kind() {
+				case reflect.String:
+					f.SetString("words of a spec")
+				case reflect.Slice:
+					f.Set(reflect.ValueOf([]string{"words of a spec"}))
+				case reflect.Pointer:
+					f.Set(reflect.New(f.Type().Elem()))
+				default:
+					t.Fatalf("a rule's %s is a %s, which this test does not set", name, f.Kind())
+				}
+			}
 		}
+		return out
 	}
 	in := mk()
 	got := storedRules(in)
-	want := mk()
-	for i := range want {
-		want[i].Source = ""
-	}
+	want := slices.Clone(kept)
 	want[1].Predicate, want[2].Predicate = "", ""
+	if in[0].Why == "" || in[0].Origin == nil {
+		t.Fatal("premise: the rules given hold no word to drop")
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("stored rules %+v, want %+v", got, want)
 	}
@@ -278,8 +353,9 @@ func TestConflictBase_WrittenBaseKeepsNoTextOfARule(t *testing.T) {
 	} {
 		s.AssertEdge(e)
 	}
-	rule := spec.Rule{ID: "b1", Kind: string(spec.Boundary), Why: "w", HardControl: "h",
-		From: []string{string(ua)}, To: []string{string(ub)}, Predicate: "cbw predicate words", Source: "cbw source words"}
+	rule := spec.Rule{ID: "b1", Kind: string(spec.Boundary), Why: "cbw why words", HardControl: "cbw control words", Clause: "cbw clause words",
+		From: []string{string(ua)}, To: []string{string(ub)}, Predicate: "cbw predicate words", Source: "cbw source words",
+		Paths: []string{"svc/**"}, ExcludePaths: []string{"svc/gen/**"}, AppliesTo: []string{string(ua)}}
 	sp := spec1(spec.Trusted, rule)
 	writeConflictBase(root, "s1", project, planRID, s, rev, func() *spec.Compiled { return sp }, nil, true)
 
@@ -288,7 +364,8 @@ func TestConflictBase_WrittenBaseKeepsNoTextOfARule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the writer stored no base: %v", err)
 	}
-	for _, w := range []string{"cbw_sig_word", "cbw-kw-word", "cbw-evidence-word", "cbw predicate words", "cbw source words", "pylite"} {
+	for _, w := range []string{"cbw_sig_word", "cbw-kw-word", "cbw-evidence-word", "cbw predicate words", "cbw source words",
+		"cbw why words", "cbw control words", "cbw clause words", "pylite"} {
 		if bytes.Contains(data, []byte(w)) {
 			t.Errorf("the base holds %q", w)
 		}

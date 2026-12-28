@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
@@ -21,8 +22,11 @@ const errNoCWD = "spec: the payload names no cwd"
 // names, and the managed spec at managedDir/rashomon/spec.json ("" for none).
 // The repository spec is trusted when the bindings file under root names its
 // project, path and digest (card SPEC-TRUST1); that file is read only when a
-// repository spec was, and an unreadable or unsigned one (D173), or a root
-// that is "", binds nothing. It is nil when nothing applies. An empty cwd or
+// repository or a local spec was, and an unreadable or unsigned one (D173), or
+// a root that is "", binds nothing. The project's local spec under root
+// (LocalSpecLocations, C3) is read beside the repository's, and with a root
+// that is "" not at all. It is trusted by a binding of its path and digest
+// that names either its directory (SpecProject) or cwd's project key. It is nil when nothing applies. An empty cwd or
 // an I/O error is no spec and one flag, spec.Unreadable. The root is a
 // TrustedRoot, which only TrustRoot and NoRun make (card SPEC-TRUST2), so a
 // caller cannot hand it a raw store path.
@@ -39,13 +43,28 @@ func DiscoverSpecAt(cwd, key, projectDir, managedDir string, root TrustedRoot) *
 	return discoverSpecAt(cwd, key, projectDir, managedDir, root)
 }
 
+// DiscoverSpecIn is DiscoverSpecAt with storeRoot named apart from root:
+// the project's local spec under storeRoot is read even when root is the zero
+// TrustedRoot (so it loads as spec.Untrusted before a run read), while trust
+// bindings are checked only under root.
+func DiscoverSpecIn(cwd, key, projectDir, managedDir, storeRoot string, root TrustedRoot) *spec.Compiled {
+	return discoverSpecIn(cwd, key, projectDir, managedDir, storeRoot, root)
+}
+
 // discoverSpecAt is DiscoverSpec given cwd's project key, baseline.Key(cwd),
 // which the post's judge also reads the project index under: it walks the
 // key once for both (card STALE-NUDGE1), where a second walk was most of the
 // step the index read added to a judged post.
 func discoverSpecAt(cwd, key, projectDir, managedDir string, root TrustedRoot) *spec.Compiled {
+	return discoverSpecIn(cwd, key, projectDir, managedDir, root.root, root)
+}
+
+func discoverSpecIn(cwd, key, projectDir, managedDir, storeRoot string, root TrustedRoot) *spec.Compiled {
 	if cwd == "" {
 		return spec.Unreadable(errNoCWD)
+	}
+	if storeRoot == "" {
+		storeRoot = root.root
 	}
 	managed := ""
 	if managedDir != "" {
@@ -56,13 +75,44 @@ func discoverSpecAt(cwd, key, projectDir, managedDir string, root TrustedRoot) *
 			return false
 		}
 		b, err := spec.ReadBindings(spec.OSFS{}, root.root)
+		if err == nil && key != "" && spec.IsLocalPath(path) && b.Holds(key, path, digest) {
+			return true
+		}
 		return err == nil && b.Holds(SpecProject(path), path, digest)
 	}
-	sp, err := spec.DiscoverBound(spec.OSFS{}, specLocationsAt(cwd, key, projectDir), managed, bound)
+	locs := append(specLocationsAt(cwd, key, projectDir), localSpecsAt(storeRoot, key)...)
+	sp, err := spec.DiscoverBound(spec.OSFS{}, locs, managed, bound)
 	if err != nil {
 		return spec.Unreadable(err.Error())
 	}
 	return sp
+}
+
+// BoundSource reports whether the bindings file under storeRoot holds an
+// untrusted source of sp, bound under SpecProject(s.Path) or, for a local spec,
+// cwd's project key. Callers that discover under TrustedRoot{} first check
+// BoundSource before reading the session's run for TrustRoot (D173).
+func BoundSource(sp *spec.Compiled, storeRoot, key string) bool {
+	if sp == nil || storeRoot == "" {
+		return false
+	}
+	var b *spec.Bindings
+	for _, s := range sp.Sources {
+		if s.Trust != spec.Untrusted {
+			continue
+		}
+		if b == nil {
+			var err error
+			if b, err = spec.ReadBindings(spec.OSFS{}, storeRoot); err != nil {
+				return false
+			}
+		}
+		if b.Holds(SpecProject(s.Path), s.Path, s.Digest) ||
+			(key != "" && spec.IsLocalPath(s.Path) && b.Holds(key, s.Path, s.Digest)) {
+			return true
+		}
+	}
+	return false
 }
 
 // TrustedRoot is the store root DiscoverSpec reads trust bindings under,
@@ -148,11 +198,78 @@ func specLocationsAt(cwd, key, projectDir string) []string {
 	return spec.Locations(cwd, spec.WalkRoot(cwd, git, resolved(projectDir)))
 }
 
+// LocalSpecLocations is the local spec candidates of the project with key,
+// baseline.Key of its cwd, under storeRoot (C3): one path,
+// <storeRoot>/rules/<project>/spec.local.json, or none when either is "".
+// <project> is named as learn names a project's directory (its
+// ProjectDirForKey, which the hook does not import): the repository's origin,
+// so two clones share one file, and the checkout where there is no origin or
+// only the checkout's directory is there. It reads the project's git config
+// and writes nothing.
+func LocalSpecLocations(storeRoot, key string) []string {
+	if storeRoot == "" || key == "" {
+		return nil
+	}
+	name := func(k string) string { return strings.TrimSuffix(baseline.FileName(k), baseline.FileExt) }
+	project := name(key)
+	if rid, ephemeral := baseline.RepoIDOfKey(key); !ephemeral && rid != "" {
+		there := func(project string) bool {
+			_, err := os.Lstat(filepath.Join(storeRoot, spec.DirRules, project))
+			return err == nil
+		}
+		if origin := name(rid); there(origin) || !there(project) {
+			project = origin
+		}
+	}
+	return []string{spec.LocalPath(storeRoot, project)}
+}
+
+// LocalSpecPath is the local spec of cwd's project under storeRoot, whether or
+// not it is there: the file a promotion writes and DiscoverSpec reads. It is
+// "" with no store root or no cwd.
+func LocalSpecPath(storeRoot, cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	if locs := LocalSpecLocations(storeRoot, baseline.Key(cwd)); len(locs) > 0 {
+		return locs[0]
+	}
+	return ""
+}
+
+// localSpecsAt is LocalSpecLocations where storeRoot holds a rules directory,
+// else none: a store no rule was promoted in costs a hook call one Lstat, not
+// a read of the git config.
+func localSpecsAt(storeRoot, key string) []string {
+	if storeRoot == "" {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(storeRoot, spec.DirRules)); err != nil {
+		return nil
+	}
+	return LocalSpecLocations(storeRoot, key)
+}
+
 // specFileAt reports whether a spec file is where discoverSpecAt looks for one
 // (specLocationsAt, then managedDir/rashomon/spec.json): an Lstat each, no read
 // and no parse. A location that cannot be checked reads as present, so the
 // caller reads the spec as it did before (card STALE-NOINDEX1).
+//
+// It is given no store root, so it does not look for a local spec: specFileIn
+// does.
 func specFileAt(cwd, key, projectDir, managedDir string) bool {
+	return specFileIn(cwd, key, projectDir, managedDir, "")
+}
+
+// SpecFileIn reports whether a spec file exists at any repo, local (under
+// storeRoot), or managed location for cwd without reading or parsing it.
+func SpecFileIn(cwd, key, projectDir, managedDir, storeRoot string) bool {
+	return specFileIn(cwd, key, projectDir, managedDir, storeRoot)
+}
+
+// specFileIn is specFileAt that also looks for the project's local spec under
+// storeRoot, "" for none.
+func specFileIn(cwd, key, projectDir, managedDir, storeRoot string) bool {
 	if cwd == "" {
 		return false
 	}
@@ -160,7 +277,7 @@ func specFileAt(cwd, key, projectDir, managedDir string) bool {
 		_, err := os.Lstat(p)
 		return err == nil || !errors.Is(err, fs.ErrNotExist)
 	}
-	for _, p := range specLocationsAt(cwd, key, projectDir) {
+	for _, p := range append(specLocationsAt(cwd, key, projectDir), localSpecsAt(storeRoot, key)...) {
 		if present(p) {
 			return true
 		}
@@ -172,7 +289,12 @@ func specFileAt(cwd, key, projectDir, managedDir string) bool {
 // ProjectRoot of its trust binding: baseline.Key of the directory that holds
 // .claude/rashomon. It is read from the path alone, so the hook, where
 // CLAUDE_PROJECT_DIR is set, and a terminal, where it is not, name one root.
+// A local spec's (spec.IsLocalPath) is the name of the directory it is in,
+// which stands for the project under the store root.
 func SpecProject(path string) string {
+	if spec.IsLocalPath(path) {
+		return filepath.Base(filepath.Dir(path))
+	}
 	return baseline.Key(filepath.Dir(filepath.Dir(filepath.Dir(path))))
 }
 

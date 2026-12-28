@@ -8,7 +8,6 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/gad"
 	"github.com/altrace-ai/rashomon/v2/internal/gad/join"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
@@ -42,7 +41,7 @@ func newWatch(o Options, rev string) *watch {
 		return w
 	}
 	sp := o.Spec
-	binds := func(src int) bool { return src >= 0 && src < len(sp.Sources) && engine.RuleTrust(sp.TrustOf(src)) }
+	binds := func(src int) bool { return src >= 0 && src < len(sp.Sources) && spec.RuleTrust(sp.TrustOf(src)) }
 	w.calls = &spec.Compiled{Sources: sp.Sources, Trust: sp.Trust}
 	for _, d := range sp.Rules {
 		if !binds(d.Source) {

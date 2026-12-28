@@ -10,7 +10,7 @@ import (
 
 // decisionConflicts is a decision rule's conflicts by its predicate; an
 // unknown predicate raises none.
-func decisionConflicts(g Reader, d Diff, r Rule) []Conflict {
+func decisionConflicts(g Reader, d Diff, r spec.Rule) []Conflict {
 	switch r.Predicate {
 	case spec.PredicatePathsUntouched:
 		return pathsTouched(g, d, r)
@@ -24,9 +24,10 @@ func decisionConflicts(g Reader, d Diff, r Rule) []Conflict {
 // rule applies to that the diff touches, a file in Files or a unit in
 // Touched, and one per file in Files that a pattern of the rule's Paths
 // matches and AppliesTo did not already name.
-func pathsTouched(g Reader, d Diff, r Rule) []Conflict {
+func pathsTouched(g Reader, d Diff, r spec.Rule) []Conflict {
 	var out []Conflict
-	for _, id := range r.AppliesTo {
+	for _, a := range r.AppliesTo {
+		id := graph.ID(a)
 		if slices.Contains(d.Files, id) || slices.Contains(d.Touched, id) {
 			out = append(out, ruleConflict(g, d, r, ConflictDecisionContradicted, id))
 		}
@@ -45,15 +46,15 @@ func pathsTouched(g Reader, d Diff, r Rule) []Conflict {
 // ruling 1: a callable whose record at d.Rev is an overlay's raises none,
 // since its out-edges are unknown, not absent (the Go overlay carries
 // Declares alone), so the predicate fires at commit revisions only.
-func symbolsAbsent(g Reader, d Diff, r Rule) []Conflict {
+func symbolsAbsent(g Reader, d Diff, r spec.Rule) []Conflict {
 	var need []graph.ID
 	var scope []string
 	for _, id := range r.AppliesTo {
 		switch {
-		case strings.HasPrefix(string(id), "sym:"):
-			need = append(need, id)
-		case strings.HasPrefix(string(id), "unit:"):
-			scope = append(scope, string(id))
+		case strings.HasPrefix(id, "sym:"):
+			need = append(need, graph.ID(id))
+		case strings.HasPrefix(id, "unit:"):
+			scope = append(scope, id)
 		}
 	}
 	if len(need) == 0 {

@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
@@ -420,11 +419,12 @@ func byAge(a, b Lesson) int {
 	return cmp.Or(cmp.Compare(a.SinceUnixMS, b.SinceUnixMS), strings.Compare(a.ID, b.ID))
 }
 
-// Import adds the lessons of a shared file (the lessons.json shape, or a team
-// pack that is good at now: teamPackLessons) at proposed, whatever tier each
-// names (PF-HD5: a shared lesson is approved here or not at all). A row whose id is taken, malformed or whose text is
-// empty or over store.MaxSteerTextBytes is skipped. A row whose id is
-// secret-shaped (the screens a lesson id runs when it renders: a deny-list
+// Import adds the lessons of a shared file (the lessons.json shape) at
+// proposed, whatever tier each names (PF-HD5: a shared lesson is approved here
+// or not at all). A team pack is not one (C3) and is refused as any other
+// file is: its rows are knowledge and rules, not lessons. A row whose id is
+// taken, malformed or whose text is empty or over store.MaxSteerTextBytes is
+// skipped. A row whose id is secret-shaped (the screens a lesson id runs when it renders: a deny-list
 // shape, a high-entropy run) refuses the whole file with slot.ErrSecretShaped
 // and adds nothing: an id is stored and printed by the verbs, so an import
 // never carries a token in as one, and the error names the row, not its
@@ -434,20 +434,16 @@ func byAge(a, b Lesson) int {
 // (secretshape, the check every kept value passes) refuses the whole file the
 // same way, the error naming the row and never the text. A row keeps its taint
 // and never its claim that a person cleared it, nor its scope: both were
-// decided on another machine. rid is the id of the repository the ledger is of
-// (baseline.RepoID), which a team pack is held to: one of another repository is
-// refused unless it is an organisation's. The caller saves.
-func (l *Ledger) Import(r io.Reader, now time.Time, rid string) (added, skipped int, err error) {
+// decided on another machine. The last argument is the id of the repository
+// the ledger is of (baseline.RepoID); a lessons file names no repository, so
+// nothing reads it. The caller saves.
+func (l *Ledger) Import(r io.Reader, now time.Time, _ string) (added, skipped int, err error) {
 	b, err := io.ReadAll(io.LimitReader(r, ImportMaxBytes))
 	if err != nil {
 		return 0, 0, err
 	}
 	var in lessonsFile
-	if knowledge.IsTeamPack(b) {
-		if in.Lessons, err = teamPackLessons(b, now, rid); err != nil {
-			return 0, 0, err
-		}
-	} else if err := decode(b, &in); err != nil {
+	if err := decode(b, &in); err != nil {
 		return 0, 0, fmt.Errorf("learn: the import file is not a lessons file: %w", err)
 	}
 	for i, ls := range in.Lessons {

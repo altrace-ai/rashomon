@@ -345,7 +345,9 @@ func TestMS5j_ManagedHoldoutWins(t *testing.T) {
 		{"both", on, off, false, Holdout{RateBP: 500}},
 		{"both, the repository trusted", on, off, true, Holdout{RateBP: 500}},
 		{"the managed one only", on, top(""), false, Holdout{RateBP: 500}},
-		{"the repository's only, trusted", top(""), off, true, Holdout{Off: true, RateBP: DefaultHoldoutBP}},
+		{"the managed one off, the repository's trusted", off, on, true, Holdout{Off: true, RateBP: MinHoldoutBP}},
+		{"the managed one empty, the repository's trusted", withHoldout(`{}`), on, true, Holdout{RateBP: 500}},
+		{"the repository's only, trusted", top(""), off, true, Holdout{Off: true, RateBP: MinHoldoutBP}},
 		{"the repository's only, untrusted", top(""), off, false, Holdout{}},
 		{"neither", top(""), top(""), true, Holdout{}},
 	} {
@@ -357,6 +359,143 @@ func TestMS5j_ManagedHoldoutWins(t *testing.T) {
 		if c.Holdout != tc.want {
 			t.Errorf("%s: holdout %+v, want %+v", tc.name, c.Holdout, tc.want)
 		}
+	}
+}
+
+// localAt is the project's local spec in the map FS tests.
+var localAt = LocalPath("/store", "shop-0123456789ab")
+
+// withLocal is DiscoverBound over the candidates of cwd /r/a with the local
+// spec's after them, bound at the paths and digests of held.
+func withLocal(t *testing.T, m mapFS, held map[string]string) *Compiled {
+	t.Helper()
+	c, err := DiscoverBound(m, append(Locations("/r/a", "/r"), localAt), managedAt,
+		func(path, digest string) bool { return held[path] == digest })
+	if err != nil || c == nil {
+		t.Fatalf("DiscoverBound = %+v, %v; want a Compiled", c, err)
+	}
+	return c
+}
+
+// TestC3_IsLocalPath: LocalPath's shape is a local spec's and no candidate of
+// a repository has it, one under a directory called rules among them.
+func TestC3_IsLocalPath(t *testing.T) {
+	if want := "/store/rules/shop-0123456789ab/spec.local.json"; filepath.ToSlash(localAt) != want {
+		t.Errorf("LocalPath = %s, want %s", localAt, want)
+	}
+	for path, want := range map[string]bool{
+		localAt: true, repoAt("/r"): false, repoAt("/rules"): false, managedAt: false, "": false,
+		"/store/rules/spec.local.json": false, "/store/rules/shop/spec.json": false, "/store/learn/shop/spec.local.json": false,
+	} {
+		if got := IsLocalPath(path); got != want {
+			t.Errorf("IsLocalPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// TestC3_LocalSpecIsReadBesideTheOthers: the local spec comes after the managed
+// and the repository spec and adds to them; an id either declares is dropped
+// from it, its ci_commands have ids of their own, and with no other spec it
+// applies alone.
+func TestC3_LocalSpecIsReadBesideTheOthers(t *testing.T) {
+	doc := top(`"gates": [` + gate() + `, ` + gate(kv{"id", `"local"`}) + `], "ci_commands": [["make", "local"]], "rules": [` + rule(kv{"why", `"local"`}) + `]`)
+	m := newFS().managed(docA).repo("/r", top(`"ci_commands": [["make"]], "rules": [`+rule()+`]`))
+	m.files[localAt] = doc
+	c := withLocal(t, m, nil)
+	if want := []string{managedAt, repoAt("/r"), localAt}; !slices.Equal(paths(c), want) {
+		t.Fatalf("sources %v, want %v", paths(c), want)
+	}
+	if want := []string{"spec:unit", "ci:0", "spec:local", "ci:local:0"}; !slices.Equal(gateIDs(c), want) {
+		t.Errorf("gates %v, want %v", gateIDs(c), want)
+	}
+	if len(c.Rules) != 1 || c.Rules[0].Source != 1 || c.Rules[0].Rule.Why != "w" {
+		t.Errorf("rules %+v, want the repository's alone", c.Rules)
+	}
+	d := digestOf(t, doc)
+	if want := []Dropped{{"spec:unit", d}, {"spec:r1", d}}; !slices.Equal(c.Dropped, want) {
+		t.Errorf("dropped %v, want %v", c.Dropped, want)
+	}
+	alone := newFS()
+	alone.files[localAt] = doc
+	if c := withLocal(t, alone, nil); !slices.Equal(paths(c), []string{localAt}) || len(c.Gates) != 3 || len(c.Rules) != 1 {
+		t.Errorf("the local spec alone: %+v", c)
+	}
+}
+
+// TestC3_LocalSpecTrust: the local spec is trusted by a binding of its own path
+// and digest and by no other, and one edited since is untrusted; the
+// repository's trust is its own.
+func TestC3_LocalSpecTrust(t *testing.T) {
+	m := newFS().repo("/r", docA)
+	m.files[localAt] = docB
+	a, b := digestOf(t, docA), digestOf(t, docB)
+	for name, c := range map[string]struct {
+		held        map[string]string
+		repo, local Trust
+	}{
+		"neither bound":         {nil, Untrusted, Untrusted},
+		"the local one":         {map[string]string{localAt: b}, Untrusted, Trusted},
+		"the repository's":      {map[string]string{repoAt("/r"): a}, Trusted, Untrusted},
+		"both":                  {map[string]string{repoAt("/r"): a, localAt: b}, Trusted, Trusted},
+		"edited since":          {map[string]string{localAt: a}, Untrusted, Untrusted},
+		"bound at another path": {map[string]string{repoAt("/r"): b}, Untrusted, Untrusted},
+	} {
+		got := withLocal(t, m, c.held)
+		if len(got.Sources) != 2 || got.Sources[0].Trust != c.repo || got.Sources[1].Trust != c.local {
+			t.Errorf("%s: %+v; want %s and %s", name, got.Sources, c.repo, c.local)
+		}
+	}
+	if c, err := DiscoverBound(m, []string{localAt}, "", nil); err != nil || c.Sources[0].Trust != Untrusted {
+		t.Errorf("with no bindings: %+v, %v; want it untrusted", c, err)
+	}
+}
+
+// TestC3_LocalSpecHoldout: a trusted local spec's holdout object is read last.
+func TestC3_LocalSpecHoldout(t *testing.T) {
+	local, repo := withHoldout(`{"rate_bp": 700}`), withHoldout(`{"rate_bp": 500}`)
+	held := map[string]string{localAt: digestOf(t, local), repoAt("/r"): digestOf(t, repo)}
+	m := newFS()
+	m.files[localAt] = local
+	if c := withLocal(t, m, held); c.Holdout != (Holdout{RateBP: 700}) {
+		t.Errorf("the local spec's alone: %+v", c.Holdout)
+	}
+	if c := withLocal(t, m, nil); c.Holdout != (Holdout{}) {
+		t.Errorf("an untrusted local spec's: %+v", c.Holdout)
+	}
+	if c := withLocal(t, m.repo("/r", repo), held); c.Holdout != (Holdout{RateBP: 500}) {
+		t.Errorf("beside the repository's: %+v", c.Holdout)
+	}
+}
+
+// TestC3_LocalSpecCostsTheOthersNothing: one that cannot be read or parsed is
+// an Errors line and the repository spec still applies; the task file is the
+// one beside the repository's candidates, never beside the local spec; and a
+// broken repository spec leaves the local one to apply.
+func TestC3_LocalSpecCostsTheOthersNothing(t *testing.T) {
+	m := newFS().repo("/r", docA)
+	m.errs[localAt] = fs.ErrPermission
+	c := withLocal(t, m, nil)
+	if want := []string{localAt + ": local spec not read: " + fs.ErrPermission.Error()}; !slices.Equal(paths(c), []string{repoAt("/r")}) || !slices.Equal(c.Errors, want) {
+		t.Errorf("unreadable: sources %v, errors %q; want %q", paths(c), c.Errors, want)
+	}
+	m = newFS().repo("/r", docA)
+	m.files[localAt] = broken
+	if c := withLocal(t, m, nil); !slices.Equal(paths(c), []string{repoAt("/r")}) || len(c.Errors) != 1 || !strings.HasPrefix(c.Errors[0], localAt+": ") {
+		t.Errorf("refused: sources %v, errors %q", paths(c), c.Errors)
+	}
+	m = newFS().repo("/r", broken)
+	m.files[localAt] = docB
+	if c := withLocal(t, m, map[string]string{localAt: digestOf(t, docB)}); !slices.Equal(paths(c), []string{localAt}) || c.Sources[0].Trust != Trusted {
+		t.Errorf("beside a refused repository spec: %+v", c.Sources)
+	}
+	m = newFS().task("/r", taskDoc())
+	m.files[localAt] = docB
+	m.files[filepath.Join(filepath.Dir(localAt), TaskFile)] = taskDoc(kv{"id", `"elsewhere"`})
+	if c := withLocal(t, m, nil); c.Task == nil || c.Task.ID == "elsewhere" {
+		t.Errorf("task %+v, want the one under the project root", c.Task)
+	}
+	if c, err := DiscoverBound(m, []string{localAt}, "", nil); err != nil || c.Task != nil {
+		t.Errorf("the local spec alone gave the task %+v, %v", c, err)
 	}
 }
 

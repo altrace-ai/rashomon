@@ -250,10 +250,11 @@ const (
 	kindKeepEdit  = "package keep\n\nfunc K() { panic(\"k\") }\n"
 	kindGraphFunc = "package graph\n\nfunc G() {}\n"
 
-	kindBoundaryRule  = `{"id": "k1", "kind": "boundary", "from": ["unit:go:internal/graph"], "to": ["unit:go:internal/hookio"], "why": "w", "hard_control": "h"}`
-	kindUntouchedRule = `{"id": "k1", "kind": "decision", "predicate": "paths_untouched", "paths": ["keep/*.go"], "why": "w", "hard_control": "h"}`
-	kindProtectKeep   = `{"id": "c1", "kind": "protect_path", "paths": ["keep/*.go"], "why": "w", "hard_control": "h"}`
-	kindProtectGraph  = `{"id": "c1", "kind": "protect_path", "paths": ["internal/graph/*.go"], "why": "w", "hard_control": "h"}`
+	kindBoundaryRule      = `{"id": "k1", "kind": "boundary", "from": ["unit:go:internal/graph"], "to": ["unit:go:internal/hookio"], "why": "w", "hard_control": "h"}`
+	kindUntouchedRule     = `{"id": "k1", "kind": "decision", "predicate": "paths_untouched", "paths": ["keep/*.go"], "why": "w", "hard_control": "h"}`
+	kindSymbolPresentRule = `{"id": "k1", "kind": "decision", "predicate": "symbol_present", "applies_to": ["sym:go:internal/hookio:func:H", "unit:go:internal/graph"], "why": "w", "hard_control": "h"}`
+	kindProtectKeep       = `{"id": "c1", "kind": "protect_path", "paths": ["keep/*.go"], "why": "w", "hard_control": "h"}`
+	kindProtectGraph      = `{"id": "c1", "kind": "protect_path", "paths": ["internal/graph/*.go"], "why": "w", "hard_control": "h"}`
 
 	// kindInertBoundary scopes an edit in internal/graph for the conflict
 	// check and is crossed by no edit here: G imports and calls nothing.
@@ -277,12 +278,6 @@ func kindLandKeepStop(s *planSession) string {
 func kindCrossGraph(s *planSession) string { return s.land("toolu_k1", cfGraph, cfCross) }
 
 func kindLandGraphFunc(s *planSession) string { return s.land("toolu_k1", cfGraph, kindGraphFunc) }
-
-// kindSymbolPresentRow is a symbol_present decision over internal/graph
-// naming a symbol G does not reach.
-func kindSymbolPresentRow() *knowledge.Row {
-	return kindDecisionRow(spec.PredicateSymbolPresent, "", "sym:go:internal/hookio:func:H", "unit:go:internal/graph")
-}
 
 // kindBaseHoldsSymbolPresent shows the conflict base holds the
 // symbol_present rule, so the row's silence is not the rule's absence.
@@ -321,29 +316,12 @@ var kindRows = []kindRow{
 		}},
 	{name: "spec boundary", kind: spec.Boundary, scope: store.RecordScopeV5,
 		rule: kindBoundaryRule, finding: `"kind":"boundary_cross"`, prompt: kindFixGraph, act: kindCrossGraph},
+	{name: "spec decision", kind: spec.Decision, scope: store.RecordScopeV5,
+		rule: kindUntouchedRule, finding: `"kind":"decision_contradicted"`, prompt: kindFixKeep, act: kindLandKeep},
 	{name: "spec declared_fact", kind: spec.FactRule, scope: store.RecordScopeV5,
 		rule:    `{"id": "k1", "kind": "declared_fact", "paths": ["keep/*.txt"], "clause": "an entry repeats the whole line", "why": "w", "hard_control": "h"}`,
 		finding: `states 'an entry repeats the whole line'`,
 		act:     func(s *planSession) string { return s.land("toolu_k1", "keep/approved.txt", "x\n") }},
-}
-
-// kindKnowledgeRows are the decisions knowledge.Rules compiles from a
-// knowledge row, which engine.RulesFor admits where it admits no spec
-// file's decision rule.
-var kindKnowledgeRows = []kindRow{
-	{name: "knowledge row paths_untouched at v5 on a landed edit", kind: spec.Decision, scope: store.RecordScopeV5,
-		row:     kindDecisionRow(spec.PredicatePathsUntouched, "keep/*.go"),
-		finding: `"kind":"decision_contradicted"`, prompt: kindFixKeep, act: kindLandKeep},
-	{name: "knowledge row paths_untouched at v4 on a plan", kind: spec.Decision, scope: store.RecordScopeV4,
-		row:     kindDecisionRow(spec.PredicatePathsUntouched, "keep/*.go"),
-		finding: `"rule_ids":["k-d1-0"]`, act: kindPlanKeep},
-}
-
-// kindPlanKeep is an accepted plan that names the keep file, declared and
-// then posted.
-func kindPlanKeep(s *planSession) string {
-	text := "# Plan\nChange " + cfKeep + " so K returns early."
-	return s.plan(false, "toolu_p1", text) + s.plan(true, "toolu_p1", text)
 }
 
 // TestRuleKinds_EnforcedChangeAFinding is the converse the known limit
@@ -383,17 +361,6 @@ func TestRuleKinds_EnforcedChangeAFinding(t *testing.T) {
 	kindChange(t, kindRows)
 }
 
-// TestRuleKinds_KnowledgeDecisionChangesAFinding: a paths_untouched
-// decision compiled from an approved knowledge row changes the read of a
-// landed Go edit at record scope v5 (the conflict check) and of an accepted
-// plan at v4 (the plan check), where the same rule in a spec file changes
-// nothing (kindLimits). These rows decide no membership of the list. Break:
-// drop the compiled rules from engine.RulesFor, or the decision case from
-// engine.Conflicts, and a row's finding is missing.
-func TestRuleKinds_KnowledgeDecisionChangesAFinding(t *testing.T) {
-	kindChange(t, kindKnowledgeRows)
-}
-
 // kindChange runs each row three times: without its rule twice, which must
 // read equal, and with it, whose added lines must hold the row's finding.
 // It logs what the rule added.
@@ -428,20 +395,20 @@ func kindChange(t *testing.T, rows []kindRow) {
 var kindLimits = []kindRow{
 	{name: "spec boundary below v5", kind: spec.Boundary, scope: store.RecordScopeV4,
 		rule: kindBoundaryRule, control: kindProtectGraph, controlFinding: kindFrozenPath, prompt: kindFixGraph, act: kindCrossGraph},
-	{name: "spec paths_untouched decision at v5", kind: spec.Decision, scope: store.RecordScopeV5,
-		rule: kindUntouchedRule, control: kindProtectKeep, controlFinding: kindProtectedRow, prompt: kindFixKeep, act: kindLandKeep},
+	{name: "spec decision below v5", kind: spec.Decision, scope: store.RecordScopeV4,
+		rule: kindUntouchedRule, control: kindProtectKeep, controlFinding: kindFrozenPath, prompt: kindFixKeep, act: kindLandKeep},
 	{name: "spec reuse with paths at v5", kind: spec.Reuse, scope: store.RecordScopeV5,
 		rule:    `{"id": "k1", "kind": "reuse", "paths": ["keep/*.go"], "why": "w", "hard_control": "h"}`,
 		control: kindProtectKeep, controlFinding: kindProtectedRow, prompt: kindFixKeep, act: kindLandKeep},
-	{name: "knowledge row paths_untouched below v5 on a landed edit", kind: spec.Decision, scope: store.RecordScopeV4,
+	{name: "knowledge row paths_untouched at v5 on a landed edit", kind: spec.Decision, scope: store.RecordScopeV5,
 		row:     kindDecisionRow(spec.PredicatePathsUntouched, "keep/*.go"),
-		control: kindProtectKeep, controlFinding: kindFrozenPath, prompt: kindFixKeep, act: kindLandKeep},
-	{name: "knowledge row symbol_present at v5 on a landed edit", kind: spec.Decision, scope: store.RecordScopeV5,
-		row:     kindSymbolPresentRow(),
+		control: kindProtectKeep, controlFinding: kindProtectedRow, prompt: kindFixKeep, act: kindLandKeep},
+	{name: "spec symbol_present decision at v5 on a landed edit", kind: spec.Decision, scope: store.RecordScopeV5,
+		rule:    kindSymbolPresentRule,
 		control: kindProtectGraph, controlFinding: kindProtectedRow, prompt: kindFixGraph,
 		act: kindLandGraphFunc, witness: kindBaseHoldsSymbolPresent},
-	{name: "knowledge row symbol_present at v5 on a landed edit a boundary rule scopes", kind: spec.Decision, scope: store.RecordScopeV5,
-		row: kindSymbolPresentRow(), opens: kindInertBoundary,
+	{name: "spec symbol_present decision at v5 on a landed edit a boundary rule scopes", kind: spec.Decision, scope: store.RecordScopeV5,
+		rule: kindSymbolPresentRule, opens: kindInertBoundary,
 		control: kindProtectGraph, controlFinding: kindProtectedRow, prompt: kindFixGraph,
 		act: kindLandGraphFunc, witness: kindBaseHoldsSymbolPresent},
 }

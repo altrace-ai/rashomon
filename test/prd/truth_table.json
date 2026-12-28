@@ -2509,8 +2509,8 @@
           "symbol": "TestLRNT_ACompactionGivesTheLessonAgainInTheSameArm"
         },
         {
-          "file": "internal/learn/teampack.go",
-          "symbol": "teamPackLessons"
+          "file": "internal/graph/knowledge/teampack.go",
+          "symbol": "ParseTeamPackSpec"
         },
         {
           "file": "cmd/rashomon/learn_mine.go",
@@ -2566,8 +2566,8 @@
           "symbol": "ParseTeamPack"
         },
         {
-          "file": "internal/learn/teampack.go",
-          "symbol": "teamPackLessons"
+          "file": "internal/graph/knowledge/teampack.go",
+          "symbol": "ParseTeamPackSpec"
         },
         {
           "file": "internal/graph/knowledge/teampack_test.go",
@@ -2582,8 +2582,8 @@
           "symbol": "TestImport_TeamPack"
         },
         {
-          "file": "internal/learn/teampack_test.go",
-          "symbol": "TestTeamPack_ImportsAtProposed"
+          "file": "cmd/rashomon/learn_spec_test.go",
+          "symbol": "TestLearnImport_PackRulesReachTheAgentOnceTrusted"
         }
       ],
       "id": "PF-HD7",

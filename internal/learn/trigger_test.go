@@ -67,7 +67,32 @@ func TestLRNT_CorrectiveFiresAtTheFirstMatchingFailureOnly(t *testing.T) {
 	}
 }
 
+// TestLRNT_NoPairIsHeldBackByDefault (Ruling 1A): with no opt-in, and with any
+// value of the switch but "on" exactly, no session of a lesson that is given is
+// held back and no note is withheld by its arm; one that is not live still is.
+func TestLRNT_NoPairIsHeldBackByDefault(t *testing.T) {
+	for _, value := range []string{"", "off", "ON", "1"} {
+		t.Setenv(envHoldout, value)
+		for _, tier := range []Tier{TierProbation, TierProven} {
+			ls := Lesson{ID: "a", Tier: tier, Text: "a fact", ApprovedUnixMS: 1}
+			for i := range 2000 {
+				s := "session-" + strconv.Itoa(i)
+				if HeldBack(ls, s) {
+					t.Fatalf("%s=%q: %s holds back %s", envHoldout, value, tier, s)
+				}
+				if f, ok := Delivery(ls, "", s, 1); !ok || f.ArmOff {
+					t.Fatalf("%s=%q: %s delivery %v, arm off %v", envHoldout, value, tier, ok, f.ArmOff)
+				}
+			}
+		}
+		if !HeldBack(Lesson{ID: "a", Tier: TierDemoted}, "x") {
+			t.Errorf("%s=%q: a lesson that is not live is given", envHoldout, value)
+		}
+	}
+}
+
 func TestLRNT_ArmIsAFunctionOfThePairAndTheTier(t *testing.T) {
+	t.Setenv(envHoldout, "on")
 	ls := Lesson{ID: "a", Tier: TierProbation}
 	n, held := 2000, 0
 	for i := 0; i < n; i++ {
@@ -177,6 +202,7 @@ func TestLRNT_CompactionReArmsAndNothingElseDoes(t *testing.T) {
 }
 
 func TestLRNT_DeliveryIsAnApprovedNoteWithItsArm(t *testing.T) {
+	t.Setenv(envHoldout, "on")
 	ls := keyed(t, rerunCmd, ModePreventive)
 	ls.Text = "pytest on tests/test_api.py failed with no such host before"
 	f, ok := Delivery(ls, "ab12", "s1", 7)

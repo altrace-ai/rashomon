@@ -136,6 +136,13 @@ func (b *Bindings) Holds(projectRoot, specPath, digest string) bool {
 	})
 }
 
+// RuleTrust reports whether a rule of trust t may act on the agent: the user
+// bound its spec (Trusted), an administrator owns it (Managed), or the tool
+// implies it (Builtin). Any other word, the empty one among them, may not.
+func RuleTrust(t Trust) bool {
+	return t == Trusted || t == Managed || t == Builtin
+}
+
 // Of is the binding of the project and the path whatever digest it names,
 // and whether there is one, so a reader can tell a spec never trusted from
 // one edited since it was (SPEC-TRUST-DROP1). A nil Bindings has none.

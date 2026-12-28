@@ -111,6 +111,7 @@ func TestEffectsAvoidanceHarmIsALowerTreatedCheckRate(t *testing.T) {
 // and no check yet; in some the check runs before the session closes, and the
 // closing row must say so.
 func TestEffectsAvoidanceFiresOnTheLedgersOwnRows(t *testing.T) {
+	t.Setenv(envHoldout, "on")
 	k := checkKey("go", "test")
 	lessons := []Lesson{{ID: "L1", Tier: TierProbation, Text: "x", Key: &k, Mode: ModePreventive}}
 	// written is n closed pairs of one arm, the first checked of which ran the check.

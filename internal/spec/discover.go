@@ -22,14 +22,34 @@ import (
 // MaxWalkDepth caps the directories Locations names.
 const MaxWalkDepth = 64
 
+// The local spec's place under the store root (C3): the rules a person
+// promoted for one project on this machine, never in the repository.
+const (
+	DirRules      = "rules"
+	LocalSpecFile = "spec.local.json"
+)
+
+// LocalPath is the local spec of the project whose directory name is project:
+// <storeRoot>/rules/<project>/spec.local.json.
+func LocalPath(storeRoot, project string) string {
+	return filepath.Join(storeRoot, DirRules, project, LocalSpecFile)
+}
+
+// IsLocalPath reports whether path has LocalPath's shape. No repository
+// candidate has it: Locations names files called spec.json alone.
+func IsLocalPath(path string) bool {
+	return filepath.Base(path) == LocalSpecFile && filepath.Base(filepath.Dir(filepath.Dir(path))) == DirRules
+}
+
 // SourceImplied is the Source of a declaration the tool implies rather than a
 // file declares (3.2's task-file rule is the first); TrustOf reads it as
 // Builtin.
 const SourceImplied = -1
 
 // Declared is one gate of the merged spec. ID is "spec:<id>" for a declared
-// gate, "ci:<n>" for the repository spec's ci_commands entry n and
-// "ci:managed:<n>" for the managed spec's, so the two never share an id.
+// gate, "ci:<n>" for the repository spec's ci_commands entry n,
+// "ci:managed:<n>" for the managed spec's and "ci:local:<n>" for the local
+// spec's, so no two share an id.
 // Source indexes Compiled.Sources. A ci_commands entry's Gate is the gate
 // Parse would give a declared one with that argv: kind custom, match prefix,
 // required; its ID is empty, and Declared.ID names it.
@@ -53,9 +73,10 @@ type DeclaredFact struct {
 	Fact   Fact
 }
 
-// Dropped is one repository declaration that a managed one of the same ID
-// shadowed; SourceDigest is the repository spec's digest. The user gets one
-// flag each (archive 20.2.8).
+// Dropped is one declaration that one of the same ID in an earlier source
+// shadowed (managed, then repository, then local); SourceDigest is the digest
+// of the spec it was dropped from. The user gets one flag each (archive
+// 20.2.8).
 type Dropped struct {
 	ID           string
 	SourceDigest string
@@ -178,7 +199,12 @@ func Discover(fsys FS, repoCandidates []string, managedPath string) (*Compiled, 
 // DiscoverBound is Discover with the user's trust bindings (card
 // SPEC-TRUST1): the repository spec it reads is Trusted when bound reports a
 // binding of its path and digest, else Untrusted. bound is called at most
-// once, and only when a repository spec was read; nil binds nothing.
+// once for each spec read, and never for the managed one; nil binds nothing.
+//
+// A candidate of LocalPath's shape is the project's local spec, wherever the
+// list has it. It is read beside the repository spec and after it, not instead
+// of it, so an ID the managed or the repository spec declares keeps that
+// declaration; and it is never the file a task file sits beside.
 func DiscoverBound(fsys FS, repoCandidates []string, managedPath string, bound func(path, digest string) bool) (*Compiled, error) {
 	var d discovery
 	if managedPath != "" {
@@ -186,6 +212,7 @@ func DiscoverBound(fsys FS, repoCandidates []string, managedPath string, bound f
 			return nil, err
 		}
 	}
+	repoCandidates, local := splitLocal(repoCandidates)
 	near := "" // the candidate the task file sits beside
 	for _, path := range repoCandidates {
 		data, err := fsys.ReadFile(path)
@@ -205,6 +232,7 @@ func DiscoverBound(fsys FS, repoCandidates []string, managedPath string, bound f
 			s.Trust = Trusted
 		}
 	}
+	d.local(fsys, local, bound)
 	if near == "" && len(repoCandidates) > 0 {
 		near = repoCandidates[len(repoCandidates)-1]
 	}
@@ -257,6 +285,45 @@ func (d *discovery) managed(fsys FS, path string) error {
 	}
 	d.add(path, data, Managed)
 	return nil
+}
+
+// splitLocal parts candidates into the repository's and the local specs'
+// (IsLocalPath), each in the order given. A list with no local one is returned
+// as it is, so a project that promoted nothing pays no copy.
+func splitLocal(candidates []string) (repo, local []string) {
+	if !slices.ContainsFunc(candidates, IsLocalPath) {
+		return candidates, nil
+	}
+	for _, path := range candidates {
+		if IsLocalPath(path) {
+			local = append(local, path)
+		} else {
+			repo = append(repo, path)
+		}
+	}
+	return repo, local
+}
+
+// local adds the first of paths that exists: a source when Parse accepts it,
+// trusted when bound holds its path and digest, and an Errors line when it is
+// refused or cannot be read, as for a repository spec.
+func (d *discovery) local(fsys FS, paths []string, bound func(path, digest string) bool) {
+	for _, path := range paths {
+		data, err := fsys.ReadFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			d.c.Errors = append(d.c.Errors, path+": local spec not read: "+err.Error())
+			return
+		}
+		n := len(d.c.Sources)
+		d.add(path, data, Untrusted)
+		if len(d.c.Sources) > n && bound != nil && bound(path, d.c.Sources[n].Digest) {
+			d.c.Sources[n].Trust = Trusted
+		}
+		return
+	}
 }
 
 // adminOwned is rule 2: the file is a regular file and its directory a
@@ -312,14 +379,16 @@ func (d *discovery) compile() *Compiled {
 // (rule 3, managed first): a gate, rule or fact whose ID an earlier source
 // declared goes to Dropped instead. ci_commands entries are numbered per
 // source in their own id space, so they never collide. The holdout is the
-// first source's that has the object (a parsed one has a RateBP) and is
-// managed or trusted: an untrusted repository spec's holdout object is not
+// first source's whose object says anything (it is not the zero Holdout) and
+// that is managed or trusted: an untrusted spec's holdout object is not
 // read, so a repository cannot opt its user into a session whose notes
 // reach neither the agent nor the user.
 func (c *Compiled) merge(src int, f *File) {
 	ci := "ci:"
 	if c.Sources[src].Trust == Managed {
 		ci = "ci:managed:"
+	} else if IsLocalPath(c.Sources[src].Path) {
+		ci = "ci:local:"
 	}
 	for _, g := range f.Gates {
 		id := "spec:" + g.ID
@@ -350,7 +419,7 @@ func (c *Compiled) merge(src int, f *File) {
 		}
 		c.Facts = append(c.Facts, DeclaredFact{ID: id, Source: src, Fact: x})
 	}
-	if t := c.Sources[src].Trust; c.Holdout.RateBP == 0 && (t == Managed || t == Trusted) {
+	if t := c.Sources[src].Trust; c.Holdout == (Holdout{}) && f.Holdout != (Holdout{}) && (t == Managed || t == Trusted) {
 		c.Holdout = f.Holdout
 	}
 }

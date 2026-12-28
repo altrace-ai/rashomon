@@ -34,8 +34,8 @@ func ruleKind(kind string) bool {
 // groups (Deltas), so the budget is spent on what is new; the reuse line
 // is the prompt's own and rides last by design, a caller applying Deltas
 // to the result drops it. MaxLines caps the whole. The rules come from
-// the graph (knowledge nodes and their applies_to edges, the form
-// knowledge.Rules compiles from), so no rules parameter is needed.
+// the graph (knowledge nodes and their applies_to edges), so no rules
+// parameter is needed.
 func UnitBrief(g Reader, rev graph.Rev, unit graph.ID, prompt Brief, opt Options) Brief {
 	b := Brief{Rev: rev, Scorer: "unit"}
 	targets := unitTargets(g, rev, unit)

@@ -660,7 +660,10 @@ func TestTRU23_WriteCallSitesArePinned(t *testing.T) {
 		// rootio.ReplaceFile of the standalone page `rashomon report --html`
 		// writes at the user-named path (or rashomon-report.html in cwd),
 		// nothing under the store, so no inventory row and nothing for purge.
-		{"../cmd/rashomon", 20},
+		// Moved 2026-12-27 (Rashomon 2.0, C3) to 21: learn_spec.go's
+		// writeSpecFile store.ReplaceFile (`spec compile --out` and
+		// `learn import` local spec under rules/<project>/spec.local.json).
+		{"../cmd/rashomon", 21},
 		// Pinned 2026-12-22 (wave 2), each with nothing under the store.
 		// xray: command.go's two writes, the page at the path the person
 		// names or the default where they run it, and its explorer beside it;

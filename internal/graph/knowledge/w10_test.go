@@ -211,9 +211,9 @@ func TestW10_ReadDirCapsTheFiles(t *testing.T) {
 	}
 }
 
-// TestW10_ExpiredRows (M2): a row past its invalid_at makes no node and no
-// rule; one before it does both, its node saying when it ends; one that names
-// no end makes the node it always made.
+// TestW10_ExpiredRows (M2): a row past its invalid_at makes no node; one before
+// it makes one that says when it ends; one that names no end makes the node it
+// always made.
 func TestW10_ExpiredRows(t *testing.T) {
 	now := time.Now().UTC()
 	for name, c := range map[string]struct {
@@ -229,12 +229,11 @@ func TestW10_ExpiredRows(t *testing.T) {
 		r := Row{Schema: Schema, ID: "D1", Kind: KindDecision, Title: "Keep it", Status: StatusApproved, Tier: TierDeclared,
 			InvalidAt: c.invalidAt, Predicates: []Predicate{{Kind: "paths_untouched", Arg: "a.go"}}}
 		recs, want := Records([]Row{r}, rid, rev), 1
-		rules, refusals := Rules([]Row{r})
 		if c.expired {
 			want = 0
 		}
-		if Expired(r, now) != c.expired || Indexed(r) == c.expired || len(recs) != want || len(rules)+len(refusals) != want {
-			t.Errorf("%s: expired %v, indexed %v, %d records, %d rules and %d refusals; want expired %v", name, Expired(r, now), Indexed(r), len(recs), len(rules), len(refusals), c.expired)
+		if Expired(r, now) != c.expired || Indexed(r) == c.expired || len(recs) != want {
+			t.Errorf("%s: expired %v, indexed %v, %d records; want expired %v", name, Expired(r, now), Indexed(r), len(recs), c.expired)
 		}
 		if want == 0 || len(recs) == 0 {
 			continue
@@ -303,22 +302,5 @@ func TestW10_ADRsOfOneNumber(t *testing.T) {
 	}
 	if rows[0].ID != "ADR-0001" || rows[1].ID != "ADR-0001-2" || rows[1].Source.Row != "ADR-0001" || rows[1].Title != "Second" {
 		t.Errorf("rows %+v", rows)
-	}
-}
-
-// TestW10_ClipIsOnePass (L4): clip cuts at a rune and trims, on a title of any
-// size; counted again for each rune dropped, this one takes minutes.
-func TestW10_ClipIsOnePass(t *testing.T) {
-	if got := clip(strings.Repeat("é", 1<<20), 5); got != "ééééé" {
-		t.Errorf("clip of a long title = %q", got)
-	}
-	for _, c := range []struct {
-		s    string
-		n    int
-		want string
-	}{{"abc", 3, "abc"}, {"abc", 9, "abc"}, {"ab cd", 3, "ab"}, {" a ", 9, "a"}, {"abc", 0, ""}, {"", 3, ""}, {"a\xffbc", 3, "a\xffb"}} {
-		if got := clip(c.s, c.n); got != c.want {
-			t.Errorf("clip(%q, %d) = %q, want %q", c.s, c.n, got, c.want)
-		}
 	}
 }

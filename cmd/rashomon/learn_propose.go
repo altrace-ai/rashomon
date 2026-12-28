@@ -15,7 +15,7 @@ import (
 // cmdLearnPropose is `rashomon learn propose [LESSON-ID]` (docs/autosteer/
 // LEARNING.md, section 5.3): a request file for each proposed lesson, or the
 // one named, holding its episodes and its template text, for the person's own
-// agent to answer (the /autosteer:propose skill). This binary makes no
+// agent to answer. This binary makes no
 // connection and calls no model. The requests hold text drawn from the
 // person's sessions, so an agent session is refused. Nothing runs unless a
 // person types it.
@@ -60,7 +60,7 @@ func cmdLearnPropose(args []string, stdout io.Writer) error {
 	}
 	if len(res.Written) > 0 {
 		fmt.Fprintf(stdout, "requests are in:\n%s\nanswers go to:\n%s\n", res.Requests, res.Responses)
-		fmt.Fprintln(stdout, "/autosteer:propose has your agent answer them; then\n`rashomon learn ingest` reads the answers")
+		fmt.Fprintln(stdout, "have your agent answer them; then\n`rashomon learn ingest` reads the answers")
 	}
 	return nil
 }

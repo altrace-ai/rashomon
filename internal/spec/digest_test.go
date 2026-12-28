@@ -141,6 +141,10 @@ func TestVER39_DigestCanonical(t *testing.T) {
 			"array order other": top(`"ci_commands": [["b"], ["a"]]`),
 			"false vs true":     withGate(kv{"required", `false`}),
 			"true":              withGate(kv{"required", `true`}),
+			"rule origin":       withRule(kv{"origin", `{"source_kind": "declared"}`}),
+			"another origin":    withRule(kv{"origin", `{"source_kind": "teampack"}`}),
+			"origin's end":      withRule(kv{"origin", `{"source_kind": "teampack", "invalid_at": "2027-01-30T00:00:00Z"}`}),
+			"gate origin":       withGate(kv{"origin", `{"source_kind": "declared"}`}),
 		} {
 			d := digestOf(t, in)
 			if prev, dup := seen[d]; dup {

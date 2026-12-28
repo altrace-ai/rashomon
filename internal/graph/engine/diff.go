@@ -5,26 +5,9 @@ import (
 	"slices"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
-
-// Rule is a compiled rule as the conflict detectors read it: a spec.Rule of
-// the knowledge graph's kinds with AppliesTo resolved to graph ids. Kind is
-// a spec rule kind; From and To are unit-id prefixes; Predicate is a
-// decision's check (paths_untouched, symbol_present); Source is the
-// knowledge row id the rule was compiled from. Paths are spec.MatchPath
-// patterns over project-relative file paths, for the rule kinds that guard
-// paths: a file in a diff that one matches is raised as if AppliesTo named
-// it, so a file the index does not hold yet is still covered.
-type Rule struct {
-	ID        string
-	Kind      string
-	From      []string
-	To        []string
-	Predicate string
-	Paths     []string
-	AppliesTo []graph.ID
-	Source    string
-}
 
 // Diff is what changed for a set of files between Base and Rev: Files are
 // the files' ids and Touched the units that contain them; Decls are the
@@ -95,6 +78,78 @@ func onlyIn(a, b map[string]graph.Record) []graph.Record {
 	for _, k := range slices.Sorted(maps.Keys(a)) {
 		if _, ok := b[k]; !ok {
 			out = append(out, a[k])
+		}
+	}
+	return out
+}
+
+// SpecRulesFor is the rules a check over the index reads: the spec's boundary,
+// protect_path and decision rules from a source whose trust spec.RuleTrust
+// keeps (an untrusted repository's rule is withheld; a source out of the spec's
+// range is untrusted rather than a panic). AppliesTo is resolved at rev: a
+// global id of the repository rid keeps its local id when the node exists at
+// rev (R9: the engine compares AppliesTo raw, so a rule in the documented
+// global form would never fire unlocalised); a global id of another repository
+// and an absent node are dropped, never matched by name (graph/global.go); a
+// local-form id passes through unchanged. Each rule is a copy, so sp is not
+// changed. Pure: the caller reads the spec (hook.DiscoverSpec). The plan check
+// (cmd/rashomon/plan.go), the steer of W-M2.4 and the J3 judge all take their
+// rules from this one function.
+func SpecRulesFor(sp *spec.Compiled, g Reader, rid string, rev graph.Rev) []spec.Rule {
+	if sp == nil {
+		return nil
+	}
+	var out []spec.Rule
+	for _, d := range sp.Rules {
+		k := spec.RuleKind(d.Rule.Kind)
+		if k != spec.Boundary && k != spec.ProtectPath && k != spec.Decision {
+			continue
+		}
+		if d.Source == spec.SourceImplied || d.Source >= 0 && d.Source < len(sp.Sources) && spec.RuleTrust(sp.TrustOf(d.Source)) {
+			out = append(out, resolved(d.Rule, g, rid, rev))
+		}
+	}
+	return out
+}
+
+// resolved is a copy of r with AppliesTo resolved, as SpecRulesFor states.
+func resolved(r spec.Rule, g Reader, rid string, rev graph.Rev) spec.Rule {
+	ids := r.AppliesTo
+	r.From, r.To, r.AppliesTo = slices.Clone(r.From), slices.Clone(r.To), nil
+	r.Paths, r.ExcludePaths = slices.Clone(r.Paths), slices.Clone(r.ExcludePaths)
+	for _, a := range ids {
+		repo, local, ok := graph.SplitGlobal(graph.ID(a))
+		if !ok {
+			r.AppliesTo = append(r.AppliesTo, a)
+			continue
+		}
+		if repo != rid {
+			continue
+		}
+		if _, held := g.Node(local, rev); held {
+			r.AppliesTo = append(r.AppliesTo, string(local))
+		}
+	}
+	return r
+}
+
+// underPaths is whether a pattern of r.Paths matches rel, a project-relative
+// path, and no pattern of r.ExcludePaths does (case-exact: spec.MatchExclude).
+func underPaths(r spec.Rule, rel string) bool {
+	return slices.ContainsFunc(r.Paths, func(p string) bool { return spec.MatchPath(p, rel) }) && !slices.ContainsFunc(r.ExcludePaths, func(p string) bool { return spec.MatchExclude(p, rel) })
+}
+
+// SHIM-DELETE-AT-LANE6: cross-lane forwarding shims for Lanes 1/4/6 callers.
+type Rule = spec.Rule
+
+func RuleTrust(t spec.Trust) bool { return spec.RuleTrust(t) }
+
+func RulesFor(sp *spec.Compiled, rows []knowledge.Row, g Reader, rid string, rev graph.Rev) []spec.Rule {
+	out := SpecRulesFor(sp, g, rid, rev)
+	rs, _ := knowledge.Rules(rows)
+	for _, r := range rs {
+		if !slices.ContainsFunc(out, func(x spec.Rule) bool { return x.ID == r.ID }) {
+			out = append(out, resolved(r, g, rid, rev))
 		}
 	}
 	return out

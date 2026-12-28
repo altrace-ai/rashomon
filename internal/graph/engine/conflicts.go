@@ -127,7 +127,7 @@ func arity(n graph.Node) (min, max int, known bool) {
 // rule raises. The order is the kind's place in ConflictKinds, then Unit,
 // RuleID, Subject and the edge's key, whatever the order of the rules or
 // of the diff's records; of conflicts with one key, the first is kept.
-func Conflicts(g Reader, d Diff, rules []Rule) []Conflict {
+func Conflicts(g Reader, d Diff, rules []spec.Rule) []Conflict {
 	var out []Conflict
 	for _, r := range rules {
 		switch spec.RuleKind(r.Kind) {
@@ -151,7 +151,7 @@ func Conflicts(g Reader, d Diff, rules []Rule) []Conflict {
 
 // ruleConflict is a conflict of kind k that rule r raises about id, in
 // id's unit, with id its evidence.
-func ruleConflict(g Reader, d Diff, r Rule, k ConflictKind, id graph.ID) Conflict {
+func ruleConflict(g Reader, d Diff, r spec.Rule, k ConflictKind, id graph.ID) Conflict {
 	return Conflict{Kind: k, Rev: d.Rev, Unit: unitAt(g, d, id), RuleID: r.ID, Subject: id, Evidence: []graph.ID{id}}
 }
 

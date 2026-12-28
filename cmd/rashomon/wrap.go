@@ -16,7 +16,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/gad"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
@@ -162,7 +161,7 @@ func unboundRows(sp *spec.Compiled) (rules, gates int) {
 		return 0, 0
 	}
 	free := func(src int) int {
-		if src != spec.SourceImplied && (src < 0 || src >= len(sp.Sources)) || !engine.RuleTrust(sp.TrustOf(src)) {
+		if src != spec.SourceImplied && (src < 0 || src >= len(sp.Sources)) || !spec.RuleTrust(sp.TrustOf(src)) {
 			return 1
 		}
 		return 0

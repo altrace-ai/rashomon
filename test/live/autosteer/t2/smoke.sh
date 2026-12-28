@@ -93,10 +93,10 @@ S2=$(cd "$RK_J3_TREE" && env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AI_AGENT
 echo "== S-2 UnenforcedRuleKinds at T1_G_BIN_SHA (rc=$rc):"; printf '%s\n' "$S2" | sed 's/^/  /'
 { [ "$rc" -eq 0 ] && [ -n "$S2" ]; } || fail "S-2: the command failed or printed nothing"
 # S-2 (addendum 11 section 9, ruled 10:50 PST 11-14): Boundary is not listed, and the values are exactly
-# [decision reuse] on one names line (compared sorted, a duplicate kept, so a repeat or a missing kind fails).
+# [reuse] (C3 took decision off) on one names line (compared sorted, a duplicate kept, so a repeat or a missing kind fails).
 if printf '%s\n' "$S2" | grep -q -i -w -E 'boundary'; then fail "S-2: Boundary is listed unenforced"; fi
 S2N=$(printf '%s\n' "$S2" | grep -c '^UnenforcedRuleKinds names '); S2V=$(printf '%s\n' "$S2" | sed -n 's/^UnenforcedRuleKinds names \[[^]]*\] values \[\([^]]*\)\]$/\1/p')
-{ [ "$S2N" = 1 ] && [ "$(printf '%s\n' $S2V | sort | tr '\n' ' ')" = "decision reuse " ]; } || fail "S-2: UnenforcedRuleKinds values [$S2V] on $S2N names lines; want exactly [decision reuse] on one"
+{ [ "$S2N" = 1 ] && [ "$(printf '%s\n' $S2V | sort | tr '\n' ' ')" = "reuse " ]; } || fail "S-2: UnenforcedRuleKinds values [$S2V] on $S2N names lines; want exactly [reuse] on one"
 if [ -e "$RK_J3_BASE" ]; then
   [ "$(git -C "$RK_J3_BASE" rev-parse HEAD 2> /dev/null)" = "$T1_TREE_SHA" ] || fail "J3 base $RK_J3_BASE is not at T1_TREE_SHA"
 else

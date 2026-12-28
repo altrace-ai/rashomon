@@ -12,6 +12,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // The Conflicts leg of J3 (j3_test.go names the inputs). Built with -tags
@@ -105,11 +106,11 @@ func rows(cs []engine.Conflict) []j3Conflict {
 	return out
 }
 
-// rulesByKind counts the seeded rules by engine.Rule.Kind, the spec.RuleKind
+// rulesByKind counts the seeded rules by spec.Rule.Kind, the spec.RuleKind
 // strings ("boundary", "decision"; spec.go:42-43). A scored kind whose rule
 // kind counts 0 was not run live, and row.py says so: an absent rule must not
 // read as a kept one (amendment A5, accepted in addendum 1).
-func rulesByKind(rules []engine.Rule) map[string]int {
+func rulesByKind(rules []spec.Rule) map[string]int {
 	m := map[string]int{}
 	for _, r := range rules {
 		m[r.Kind]++

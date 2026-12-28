@@ -148,8 +148,8 @@ var (
 	mechanisms  = []string{"profile", "region", "context", "namespace", "index", "env var name", "sign-in step"}
 	targetKinds = []string{"aws_account", "aws_region", "endpoint_host", "kube_context", "gcp_project", "azure_subscription"}
 	supplyKinds = []string{"real_data_run", "hostile_input_run", "cross_check"}
-	gateKeys    = []string{"id", "kind", "argv", "match", "aliases", "dir", "applies_to", "required", "partial_flags", "success_line", "failure_line", "empty_run_line", "exit_codes", "supplies"}
-	ruleKeys    = []string{"id", "kind", "why", "hard_control", "alternative", "pattern", "languages", "paths", "exclude_paths", "command", "modes", "at", "before", "evidence", "then", "after", "after_gate", "same_run_key", "invalidated_by", "from", "to", "predicate", "applies_to", "source", "gate", "clause", "documented_in"}
+	gateKeys    = []string{"id", "kind", "argv", "match", "aliases", "dir", "applies_to", "required", "partial_flags", "success_line", "failure_line", "origin", "empty_run_line", "exit_codes", "supplies"}
+	ruleKeys    = []string{"id", "kind", "why", "hard_control", "alternative", "pattern", "languages", "paths", "exclude_paths", "command", "modes", "at", "before", "evidence", "then", "after", "after_gate", "same_run_key", "invalidated_by", "from", "to", "predicate", "applies_to", "source", "gate", "clause", "documented_in", "origin"}
 	commandKeys = []string{"argv", "flags", "require_flags", "flag_values", "sql"}
 	factKeys    = []string{"id", "kind", "programs", "target", "classes", "value", "mechanism", "why"}
 	targetKeys  = []string{"kind", "id"}
@@ -411,6 +411,7 @@ func (r *reader) gate(n *node, seen map[string]struct{}) (g Gate) {
 	g.EmptyRunLine = field(r, f, "empty_run_line", false, r.regexes)
 	g.ExitCodes = field(r, f, "exit_codes", false, func(n *node) map[string]string { return strMap(r, n, r.plain) })
 	g.Supplies = field(r, f, "supplies", false, r.supplies)
+	g.Origin = field(r, f, "origin", false, r.origin)
 	if g.Match == "" {
 		g.Match = "prefix"
 	}
@@ -435,8 +436,10 @@ func (r *reader) supplies(n *node) []string {
 }
 
 // holdout reads the holdout object (PF-MS5): every key optional, rate_bp 500
-// to 2000 and 1000 when absent, started and window_days together or neither.
-// The Holdout it returns is never the zero value, which stands for no object.
+// to 2000, started and window_days together or neither. With no rate_bp the
+// rate is 0, which turns no holdout on, so an empty object reads as none; but
+// off keeps a rate, since the hook reads a rate of 0 as no object and would
+// let the operator's "on" override a project that said off.
 func (r *reader) holdout(n *node) (h Holdout) {
 	f := r.object(n, "off", "rate_bp", "started", "window_days")
 	h.Off = field(r, f, "off", false, func(n *node) bool { b := r.boolean(n); return b != nil && *b })
@@ -452,8 +455,8 @@ func (r *reader) holdout(n *node) (h Holdout) {
 	case window && !started:
 		r.failAt("started", ReasonHoldoutWindow, 0)
 	}
-	if h.RateBP == 0 {
-		h.RateBP = DefaultHoldoutBP
+	if h.Off && h.RateBP == 0 {
+		h.RateBP = MinHoldoutBP // no share: On is off whatever it is
 	}
 	return h
 }
@@ -520,6 +523,7 @@ func (r *reader) rule(n *node, seen map[string]struct{}) (x Rule) {
 	x.InvalidatedBy = field(r, f, "invalidated_by", false, r.globs)
 	r.ruleRefs(f, &x)
 	x.DocumentedIn = field(r, f, "documented_in", false, r.documents)
+	x.Origin = field(r, f, "origin", false, r.origin)
 	if x.Kind == "protect_path" && x.Modes == nil {
 		x.Modes = slices.Clone(pathModes)
 	}

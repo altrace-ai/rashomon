@@ -39,6 +39,7 @@ func again(s *PairSession) {
 // that shows the label, and the row's own seq is the last the session
 // reached, so a row is in one order with the steer lines it joins.
 func TestROW8_APairsFirstRowIsItsTrigger(t *testing.T) {
+	t.Setenv(envHoldout, "on")
 	s, lessons := pairSession(t)
 	rows, left := PairRows(lessons, nil, s)
 	want := []LabelV3{{V: 3, LessonID: pairLesson, SessionID: "s1", AtUnixMS: 77, Seq: 21, Label: steer.LabelConfirmed, Rule: RuleV2,
@@ -94,6 +95,7 @@ func TestROW8_APairsFirstRowIsItsTrigger(t *testing.T) {
 // ends with its label where it was still gets one closing row, and then no
 // more.
 func TestROW8_ARowIsAppendedOnlyWhereTheLabelMovesOrThePairCloses(t *testing.T) {
+	t.Setenv(envHoldout, "on")
 	s, lessons := pairSession(t)
 	ledger, _ := PairRows(lessons, nil, s)
 	if rows, _ := PairRows(lessons, ledger, s); len(rows) != 0 {
@@ -140,6 +142,7 @@ func TestROW8_ARowIsAppendedOnlyWhereTheLabelMovesOrThePairCloses(t *testing.T) 
 // pair's arm cannot have written: a held-back line of a lesson with no pair,
 // and one of a pair whose draw is in no tier's holdout share.
 func TestROW8_APairThatCannotBeLabeledIsNamed(t *testing.T) {
+	t.Setenv(envHoldout, "on")
 	const labSession = "s3"
 	for _, tier := range []Tier{TierProbation, TierProven} {
 		if HeldBack(Lesson{ID: pairLesson, Tier: tier}, labSession) || !HeldBack(Lesson{ID: pairLesson, Tier: TierProbation}, "s1") {
