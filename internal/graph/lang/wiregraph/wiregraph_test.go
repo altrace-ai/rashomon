@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -376,6 +377,28 @@ func TestCollider_FindsWhereTwoWorktreesMeet(t *testing.T) {
 		if found[i] != want[i] {
 			t.Errorf("%d: %+v, want %+v", i, found[i], want[i])
 		}
+	}
+	// Compare is the same collisions, with what each of the two changed since
+	// the commit they share: here on disk alone, there committed.
+	meet, err := NewCollider(o, mine).Compare(others[0])
+	if err != nil || !slices.Equal(meet.Collisions, found) {
+		t.Errorf("Compare found %+v, %v; want With's %+v", meet.Collisions, err, found)
+	}
+	if ours := []string{"alone.go", "far.go", "same.go", "web/user.ts"}; !slices.Equal(meet.Mine, ours) {
+		t.Errorf("this one changed %v, want %v", meet.Mine, ours)
+	}
+	if theirs := []string{"api/user.go", "far.go", "same.go"}; !slices.Equal(meet.Theirs, theirs) {
+		t.Errorf("the other changed %v, want %v", meet.Theirs, theirs)
+	}
+	// From the other one the two lists change places, and a work tree that
+	// changed nothing meets nothing, whatever the other did.
+	theirs := others[0]
+	if back, err := NewCollider(o, theirs).Compare(mine); err != nil || !slices.Equal(back.Mine, meet.Theirs) || !slices.Equal(back.Theirs, meet.Mine) {
+		t.Errorf("from the other: %+v, %v", back, err)
+	}
+	git(t, dir, "checkout", "-q", "--", ".")
+	if clean, err := NewCollider(o, mine).Compare(others[0]); err != nil || len(clean.Collisions)+len(clean.Mine)+len(clean.Theirs) != 0 {
+		t.Errorf("with nothing changed here: %+v, %v", clean, err)
 	}
 	if err := os.RemoveAll(side); err != nil {
 		t.Fatal(err)

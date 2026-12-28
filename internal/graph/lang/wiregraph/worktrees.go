@@ -139,20 +139,37 @@ func (c checkout) changed(base map[string]objectID) []string {
 	return out
 }
 
+// Meet is where two work trees' changes since their common commit meet:
+// the file and wire-key collisions between them, and the relative paths
+// each work tree changed since that common commit.
+type Meet struct {
+	Collisions   []Collision
+	Mine, Theirs []string
+}
+
 // With is every collision with the work tree other, committed or not. It is an
 // error where the two histories were not read back to a common commit.
 func (c *Collider) With(other Worktree) ([]Collision, error) {
+	m, err := c.Compare(other)
+	return m.Collisions, err
+}
+
+// Compare is With, and beside its collisions the files each of the two changed
+// since their common commit, in order, for a caller that asks more of them
+// than whether they are the same files. Where this work tree changed none the
+// other is not read, and the Meet is empty.
+func (c *Collider) Compare(other Worktree) (Meet, error) {
 	at, err := c.o.MergeBase(c.mine.Commit, other.Commit)
 	if err != nil {
-		return nil, err
+		return Meet{}, err
 	}
 	base, err := c.o.files(at)
 	if err != nil {
-		return nil, err
+		return Meet{}, err
 	}
 	ours := c.mine.changed(base)
 	if len(ours) == 0 {
-		return nil, nil
+		return Meet{}, nil
 	}
 	theirs := onDisk(other)
 	changed := theirs.changed(base)
@@ -168,7 +185,7 @@ func (c *Collider) With(other Worktree) ([]Collision, error) {
 		k.Theirs = true
 		out = append(out, k)
 	}
-	return out, nil
+	return Meet{Collisions: out, Mine: ours, Theirs: changed}, nil
 }
 
 // overlap is the lines of the common version both work trees changed.
