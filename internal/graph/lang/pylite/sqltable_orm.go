@@ -136,7 +136,7 @@ func ormName(raw, code string, col int, key string) (string, bool) {
 // file when none is. A model class's (ormTables) is a references edge with the
 // framework, the class and the line, from the file: this reader writes no
 // symbol for a class, and byKey holds defs alone. write emits them on a
-// committed write alone: Overlay carries no table.
+// committed write alone; Overlay writes a model class's edges by ormLinks.
 func tableRecords(refs []tableRef, defs []def, byKey map[string]graph.ID, file graph.ID, rev graph.Rev, conf float64, algo graph.Prov) []graph.Record {
 	var recs []graph.Record
 	seen := map[string]bool{}
@@ -157,6 +157,20 @@ func tableRecords(refs []tableRef, defs []def, byKey map[string]graph.ID, file g
 			Attrs: attrs}})
 	}
 	return recs
+}
+
+// ormLinks is the references edges tableRecords writes for the model classes of
+// refs, and nothing for a SQL string's table, without the table nodes: an
+// overlay's node would stand in the index's place at a lower confidence, and
+// in the session log without its name.
+func ormLinks(refs []tableRef, file graph.ID, rev graph.Rev, conf float64, algo graph.Prov) []graph.Record {
+	var out []graph.Record
+	for _, r := range tableRecords(refs, nil, nil, file, rev, conf, algo) {
+		if r.Edge != nil && r.Edge.Pred == graph.References {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // pred is the predicate of the edge to the table q names.

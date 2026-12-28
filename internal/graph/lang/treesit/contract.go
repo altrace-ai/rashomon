@@ -402,7 +402,9 @@ func (r *reader) tables(i int) {
 			continue // a sentence that starts as a statement does
 		}
 		pred := graph.Reads
-		if q.Write {
+		if q.Migrate {
+			pred = graph.Migrates
+		} else if q.Write {
 			pred = graph.Writes
 		}
 		r.contract(Contract{Kind: kindTable, Name: q.Name, Pred: pred}, i)

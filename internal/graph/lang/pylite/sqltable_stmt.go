@@ -147,9 +147,11 @@ type sqlPlan struct {
 // UPDATE a SET; DELETE a FROM; MERGE an INTO right after it and a USING;
 // CREATE, ALTER, DROP and TRUNCATE what sqlTableVerb asks. Where a word of it
 // is in lower case, as a sentence's are, and sure does not hold, more is
-// asked: no article opens SELECT's list (select a file from disk), INTO and
-// FROM stand right after their verb, and something is set after SET. After a
-// WITH (lead) a SELECT needs no FROM: the tables may all be the WITH's.
+// asked: SELECT has a list (select from list) and no article opens it (select
+// a file from disk), INTO and FROM stand right after their verb, something is
+// set after SET, and an ON follows MERGE's USING (merge into main using
+// rebase). After a WITH (lead) a SELECT needs no FROM: the tables may all be
+// the WITH's.
 func sqlVerb(ws []sqlWord, sure, lead bool) (sqlPlan, bool) {
 	p := sqlPlan{target: -1, using: -1}
 	if len(ws) == 0 {
@@ -170,7 +172,7 @@ func sqlVerb(ws []sqlWord, sure, lead bool) (sqlPlan, bool) {
 		if from < 0 {
 			return p, lead
 		}
-		return p, !loose(from) || !sqlArticleList(ws)
+		return p, !loose(from) || from > 1 && !sqlArticleList(ws)
 	case ws[0].is("INSERT"):
 		into := find(1, "INTO")
 		if into < 0 || (find(into+1, "VALUES") < 0 && find(into+1, "SELECT") < 0) {
@@ -190,7 +192,10 @@ func sqlVerb(ws []sqlWord, sure, lead bool) (sqlPlan, bool) {
 		return p, p.target == 1 || p.target > 1 && !loose(p.target)
 	case ws[0].is("MERGE"):
 		p.target, p.using = 1, find(2, "USING")
-		return p, p.using > 0 && ws[1].is("INTO")
+		if p.using < 0 || !ws[1].is("INTO") {
+			return p, false
+		}
+		return p, !loose(1) && !loose(p.using) || find(p.using+1, "ON") >= 0
 	}
 	return sqlTableVerb(ws, sure)
 }
@@ -207,9 +212,10 @@ func sqlArticleList(ws []sqlWord) bool {
 
 // sqlTableVerb reads a statement on a table itself: CREATE, ALTER or DROP,
 // what kind of table, TABLE and IF EXISTS or IF NOT EXISTS, then the name; or
-// TRUNCATE, where TABLE may be left out. Unless sure holds, a plain word right
-// after the name must be one that goes on such a statement (sqlGoesOn), or it
-// is a sentence: DROP TABLE failed for x.
+// TRUNCATE, where TABLE may be left out, but not after a truncate in lower case
+// (truncate output). Unless sure holds, a plain word right after the name must
+// be one that goes on such a statement (sqlGoesOn), or it is a sentence: DROP
+// TABLE failed for x.
 func sqlTableVerb(ws []sqlWord, sure bool) (sqlPlan, bool) {
 	skip := func(k int, kws ...string) int {
 		for i, kw := range kws {
@@ -236,7 +242,7 @@ func sqlTableVerb(ws []sqlWord, sure bool) (sqlPlan, bool) {
 		return p, false
 	}
 	table := skip(k, "TABLE")
-	if table == k && p.migrate {
+	if table == k && (p.migrate || !sure && ws[0].lower()) {
 		return p, false
 	}
 	k = skip(table, "IF", "NOT", "EXISTS")

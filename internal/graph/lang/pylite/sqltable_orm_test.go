@@ -62,7 +62,6 @@ func TestSQL_StatementsInEitherCase(t *testing.T) {
 		{"drop table t1", "t1 m 0"},
 		{"drop table if exists t1 cascade", "t1 m 0"},
 		{"truncate table t1", "t1 w 0"},
-		{"truncate t1", "t1 w 0"},
 	} {
 		for _, text := range []string{c.text, strings.ToUpper(c.text)} {
 			want := c.want
@@ -113,8 +112,36 @@ func TestSQL_ASentenceIsNoStatement(t *testing.T) {
 			t.Errorf("%q names %q; want none", text, got)
 		}
 	}
-	if got := ScanSQLFile("select a from users"); len(got) != 1 || got[0].Table != "users" {
-		t.Errorf("a file's statement names %v; want users", got)
+	for text, table := range map[string]string{"select a from users": "users", "truncate orders": "orders"} {
+		if got := ScanSQLFile(text); len(got) != 1 || got[0].Table != table {
+			t.Errorf("a file's statement %q names %v; want %s", text, got, table)
+		}
+	}
+}
+
+// TestSQL_LowerCaseAsksMoreOfAVerb: a sentence that opens with select from,
+// merge into or truncate in lower case names no table, and the statement it
+// looks like still does. Break: drop SELECT's list, MERGE's ON or TRUNCATE's
+// TABLE from what is asked in lower case, or ask one of them in capitals.
+func TestSQL_LowerCaseAsksMoreOfAVerb(t *testing.T) {
+	for _, c := range []struct{ text, want string }{
+		{"select from list", ""},
+		{"select from the list", ""},
+		{"merge into main using rebase", ""},
+		{"MERGE INTO main using rebase", ""},
+		{"truncate output", ""},
+		{"truncate lines (default: 80)", ""},
+		{"SELECT FROM users", "users r 0"},
+		{"merge into dst using src on dst.id = src.id", "dst w 0, src r 0"},
+		{"MERGE INTO dst USING src", "dst w 0, src r 0"},
+		{"truncate table orders", "orders w 0"},
+		{"TRUNCATE orders", "orders w 0"},
+		// cost: a sentence with the shape of select id from users is read as one.
+		{"select file from disk", "disk r 0"},
+	} {
+		if got := stmtRefs(SQLTables(c.text)); got != c.want {
+			t.Errorf("%q names %q; want %q", c.text, got, c.want)
+		}
 	}
 }
 
@@ -209,8 +236,8 @@ func TestORM_AModelNamesItsTable(t *testing.T) {
 // TestORM_ExtractBindsAModelToItsTable: Extract writes a references edge from
 // the file with the framework, the class and the line, one node for a table a
 // SQL string names too, and a migrates edge for a CREATE TABLE; Overlay writes
-// none of them. Break: write the node twice, take the def around the string
-// for a class's, or write DDL as a plain write.
+// the references edge alone. Break: write the node twice, take the def around
+// the string for a class's, or write DDL as a plain write.
 func TestORM_ExtractBindsAModelToItsTable(t *testing.T) {
 	const src = `class Order(Base):
     __tablename__ = "orders"
@@ -252,17 +279,80 @@ def make(db):
 		return strings.Join(out, "\n")
 	}
 	file, def := string(graph.FileID("u/app/main.py")), string(graph.SymID(Lang, "u", "func", "app.main.make"))
+	link := file + " references tbl:orders map[class:Order line:2 orm:sqlalchemy]"
 	want := strings.Join([]string{
 		"tbl:orders",
 		def + " migrates tbl:orders map[line:6]",
 		"tbl:logs",
 		def + " writes tbl:logs map[line:7]",
-		file + " references tbl:orders map[class:Order line:2 orm:sqlalchemy]",
+		link,
 	}, "\n")
 	if got := about(recs); got != want {
 		t.Errorf("Extract\n got %s\nwant %s", got, want)
 	}
-	if got := about(over); got != "" {
-		t.Errorf("Overlay writes %s; want no table", got)
+	if got := about(over); got != link {
+		t.Errorf("Overlay writes %s; want %s", got, link)
+	}
+}
+
+// TestORM_AnEditKeepsAModelsTable: an edit of a model's file, applied to the
+// store that holds its index, leaves the model's link to its table, the
+// table's node and the edges of its SQL strings standing; one that names
+// another table moves the link. Break: write no model's link in Overlay, or
+// write the table's node there.
+func TestORM_AnEditKeepsAModelsTable(t *testing.T) {
+	const rel = "u/app/models.py"
+	const src = "class Order(Base):\n    __tablename__ = \"orders\"\n\n\ndef load(db):\n    return db.execute(\"select id from users\")\n"
+	root := t.TempDir()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, rev := tlResolver(), graph.RevCommit("c1")
+	recs, err := r.Extract(root, []string{rel}, rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := graph.NewStore()
+	for _, rec := range recs {
+		if rec.Node != nil {
+			s.AssertNode(*rec.Node)
+		}
+		if rec.Edge != nil {
+			s.AssertEdge(*rec.Edge)
+		}
+	}
+	file, load := graph.FileID(rel), graph.SymID(Lang, "u", "func", "app.models.load")
+	links := func(at graph.Rev) string {
+		var out []string
+		for _, e := range append(s.Out(file, at, graph.References), s.Out(load, at, graph.Reads)...) {
+			out = append(out, string(e.Pred)+" "+string(e.Dst))
+		}
+		return strings.Join(out, ", ")
+	}
+	if got, want := links(rev), "references tbl:orders, reads tbl:users"; got != want {
+		t.Fatalf("premise: the index holds %q; want %q", got, want)
+	}
+	before, _ := s.Node(graph.TableID("orders"), rev)
+	for i, c := range []struct{ edited, want string }{
+		{"import os\n" + src, "references tbl:orders, reads tbl:users"},
+		{strings.Replace(src, "orders", "orders_v2", 1), "references tbl:orders_v2, reads tbl:users"},
+	} {
+		seq := int64(i + 1)
+		over, err := r.Overlay(rel, []byte(c.edited), rev, seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := graph.RevOverlay("c1", seq)
+		s.ApplyOverlayDigest(file, graph.ContentDigest([]byte(c.edited)), over, at, r.OverlayCarried())
+		if got := links(at); got != c.want {
+			t.Errorf("after edit %d the store holds %q; want %q", seq, got, c.want)
+		}
+		if n, ok := s.Node(graph.TableID("orders"), at); !ok || n.Conf != before.Conf || n.Attrs["name"] != "orders" {
+			t.Errorf("after edit %d the table's node is %v, %v; want the index's", seq, n, ok)
+		}
 	}
 }
