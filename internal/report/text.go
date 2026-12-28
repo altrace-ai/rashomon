@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -250,7 +251,7 @@ func set(ids []string) string {
 	return list(ids)
 }
 
-// reasonText explains a coverage reason in one line.
+// reasonSentences explains a coverage reason in one line.
 //
 // The codes are the contract and stay on the line, because a reader who greps
 // or a consumer reading JSON needs them. The sentence beside each is for the
@@ -262,32 +263,47 @@ func set(ids []string) string {
 // installed in the middle of a session that had not finished -- and the
 // report said none of it. A reader cannot act on a vocabulary they have to go
 // and look up.
-var reasonText = map[string]string{
-	"probe_absent":           "a session-start record or marker is missing: the recorder was installed mid-session, its start hook did not run, failed or ran while paused, or the size cap evicted the run",
-	"probe_unresolved":       "the session-start probe could not be read, so the start of this session is unaccounted for",
-	"run_not_closed":         "no session-end was recorded: the session is still open, it ended without one, or its end hook ran while `rashomon pause` was in effect",
-	"records_unreadable":     "some records could not be read (damaged, an unaccepted schema version, or an unknown type), so nothing they held is counted, or a coverage record was unverified with no reason or carried a state this build does not know",
-	"transcript_mismatch":    "the transcript and this store disagree about which tool calls were made; see the two `missing from` lines below",
-	"transcript_unreadable":  "a transcript this run's calls named exists but could not be read, so the check that every call in it was recorded did not run",
-	"execution_mismatch":     "the transcript holds results for calls this store recorded no execution for",
-	"gap":                    "a gap record marks a stretch this store does not hold: records removed by `forget` or the size cap, or a window `rashomon pause` left unrecorded",
-	"recording_paused":       "a hook ran while `rashomon pause` was in effect, so what it would have recorded (a tool call, its result, or the session's start or end) was deliberately not recorded",
-	"pause_state_unreadable": "a hook found the pause marker present but could not read it, so it did not record, but the gap is a filesystem fault rather than a deliberate `rashomon pause`",
-	"duplicate_declarations": "more declarations than distinct tool calls: more than one recorder wrote into this run, and the counts here include every copy",
-	"declaration_missing":    "a call's terminal record is here and its declaration is not, and the lock did not refuse it: the declaration was lost to a damaged line or a failed write",
-	"internal_error":         "a hook invocation failed inside this program, so what it should have recorded is missing",
-	"recovered_panic":        "a hook invocation hit a bug in this program and recovered from it, so what it should have recorded is missing, or a file label reads unknown",
-	"lock_timeout":           "a hook could not take the store lock in time, so its record went to the spill file or was lost",
-	"payload_too_large":      "a hook was handed a payload over the 8 MiB intake limit and refused it without parsing, so that call was not recorded",
-	"record_oversize":        "a value in a hook's payload was over its size limit and was left out of the record, or the whole record was over the record limit and was not written, so what was recorded for that call is incomplete",
-	"flush_failed":           "a hook could not flush its records to stable storage before it exited, so they are possibly not durable: a power loss or a crash of the machine could still remove them",
-	"terminated_by_signal":   "a hook was killed by a signal before it finished",
-	"unterminated_entry":     "a declaration was never closed, so the call's end was not observed",
-	"hook_entry_absent":      "the settings file did not hold the recorder's entry for this event as watch installs it, and this hook was not running as a rashomon plugin that declares one",
-	"hook_entry_unresolved":  "the settings file or the plugin could not be read, so whether the recorder was installed is unknown",
+//
+// The table is built by the first report that prints a reason: a
+// package-level map is built at every start of the binary (RES-2).
+func reasonSentences() map[string]string {
+	reasonSentencesOnce.Do(func() { reasonSentencesOnce.v = buildReasonSentences() })
+	return reasonSentencesOnce.v
+}
 
-	// The record scope (1.2q): a fault that left content withheld, not a gap.
-	"record_scope_unresolved": "the session start could not set the record scope from consent.json, so this session recorded without paths or command text whatever the consent on file says; `rashomon status` shows the record scope",
+var reasonSentencesOnce struct {
+	sync.Once
+	v map[string]string
+}
+
+func buildReasonSentences() map[string]string {
+	return map[string]string{
+		"probe_absent":           "a session-start record or marker is missing: the recorder was installed mid-session, its start hook did not run, failed or ran while paused, or the size cap evicted the run",
+		"probe_unresolved":       "the session-start probe could not be read, so the start of this session is unaccounted for",
+		"run_not_closed":         "no session-end was recorded: the session is still open, it ended without one, or its end hook ran while `rashomon pause` was in effect",
+		"records_unreadable":     "some records could not be read (damaged, an unaccepted schema version, or an unknown type), so nothing they held is counted, or a coverage record was unverified with no reason or carried a state this build does not know",
+		"transcript_mismatch":    "the transcript and this store disagree about which tool calls were made; see the two `missing from` lines below",
+		"transcript_unreadable":  "a transcript this run's calls named exists but could not be read, so the check that every call in it was recorded did not run",
+		"execution_mismatch":     "the transcript holds results for calls this store recorded no execution for",
+		"gap":                    "a gap record marks a stretch this store does not hold: records removed by `forget` or the size cap, or a window `rashomon pause` left unrecorded",
+		"recording_paused":       "a hook ran while `rashomon pause` was in effect, so what it would have recorded (a tool call, its result, or the session's start or end) was deliberately not recorded",
+		"pause_state_unreadable": "a hook found the pause marker present but could not read it, so it did not record, but the gap is a filesystem fault rather than a deliberate `rashomon pause`",
+		"duplicate_declarations": "more declarations than distinct tool calls: more than one recorder wrote into this run, and the counts here include every copy",
+		"declaration_missing":    "a call's terminal record is here and its declaration is not, and the lock did not refuse it: the declaration was lost to a damaged line or a failed write",
+		"internal_error":         "a hook invocation failed inside this program, so what it should have recorded is missing",
+		"recovered_panic":        "a hook invocation hit a bug in this program and recovered from it, so what it should have recorded is missing, or a file label reads unknown",
+		"lock_timeout":           "a hook could not take the store lock in time, so its record went to the spill file or was lost",
+		"payload_too_large":      "a hook was handed a payload over the 8 MiB intake limit and refused it without parsing, so that call was not recorded",
+		"record_oversize":        "a value in a hook's payload was over its size limit and was left out of the record, or the whole record was over the record limit and was not written, so what was recorded for that call is incomplete",
+		"flush_failed":           "a hook could not flush its records to stable storage before it exited, so they are possibly not durable: a power loss or a crash of the machine could still remove them",
+		"terminated_by_signal":   "a hook was killed by a signal before it finished",
+		"unterminated_entry":     "a declaration was never closed, so the call's end was not observed",
+		"hook_entry_absent":      "the settings file did not hold the recorder's entry for this event as watch installs it, and this hook was not running as a rashomon plugin that declares one",
+		"hook_entry_unresolved":  "the settings file or the plugin could not be read, so whether the recorder was installed is unknown",
+
+		// The record scope (1.2q): a fault that left content withheld, not a gap.
+		"record_scope_unresolved": "the session start could not set the record scope from consent.json, so this session recorded without paths or command text whatever the consent on file says; `rashomon status` shows the record scope",
+	}
 }
 
 // writeReasons renders the coverage reasons, one per line with its meaning.
@@ -298,7 +314,7 @@ func writeReasons(b *bytes.Buffer, reasons []string) {
 	}
 	fmt.Fprintln(b, "  reasons:")
 	for _, r := range reasons {
-		if text, ok := reasonText[r]; ok {
+		if text, ok := reasonSentences()[r]; ok {
 			fmt.Fprintf(b, "    %-22s %s\n", r, text)
 			continue
 		}

@@ -3,11 +3,9 @@ package diagnose
 import (
 	"encoding/json"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -225,16 +223,10 @@ func (s *session) stateOf(kind string, upTo int) verify.State {
 
 var (
 	// commitLine is what git prints for a commit made: "[branch 1a2b3c4] words".
-	commitLine = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?m)^\[[^\]\n]* ([0-9a-f]{7,40})\] `)
-	})
-	pullURL = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`https://([^\s/]+/[^\s/]+/[^\s/]+)/pull/([0-9]{1,9})\b`)
-	})
+	commitLine = &lazyRegexp{expr: `(?m)^\[[^\]\n]* ([0-9a-f]{7,40})\] `}
+	pullURL    = &lazyRegexp{expr: `https://([^\s/]+/[^\s/]+/[^\s/]+)/pull/([0-9]{1,9})\b`}
 	// exitWords is an exit status as the agents' clients print it.
-	exitWords = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)\bexit(?:ed with)? code:? ([0-9]{1,3})\b`)
-	})
+	exitWords = &lazyRegexp{expr: `(?i)\bexit(?:ed with)? code:? ([0-9]{1,3})\b`}
 )
 
 // ship adds the commit a command's output shows, or gives the last one the
@@ -243,14 +235,14 @@ var (
 // Nothing is guessed: a session that prints neither has none.
 func ship(have []commit, step int, command, output, repo string) []commit {
 	if strings.Contains(command, "commit") {
-		if m := commitLine().FindStringSubmatch(output); m != nil {
+		if m := commitLine.get().FindStringSubmatch(output); m != nil {
 			have = append(have, commit{step: step, sha: m[1]})
 		}
 	}
 	if len(have) == 0 || have[len(have)-1].pr != 0 || !publishes(command) {
 		return have
 	}
-	for _, m := range pullURL().FindAllStringSubmatch(output, -1) {
+	for _, m := range pullURL.get().FindAllStringSubmatch(output, -1) {
 		if n, err := strconv.Atoi(m[2]); err == nil && m[1] == repo {
 			have[len(have)-1].pr = n
 			break
@@ -277,7 +269,7 @@ func publishes(line string) bool {
 
 // noProgram is whether a failure says the program itself could not be run.
 func noProgram(text string) bool {
-	if m := exitWords().FindStringSubmatch(text); m != nil && (m[1] == "126" || m[1] == "127") {
+	if m := exitWords.get().FindStringSubmatch(text); m != nil && (m[1] == "126" || m[1] == "127") {
 		return true
 	}
 	low := strings.ToLower(text)

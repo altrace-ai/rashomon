@@ -203,7 +203,7 @@ func ovReasons(codes []string) string {
 	}
 	texts := make([]string, len(codes))
 	for i, c := range codes {
-		t, ok := reasonText[c]
+		t, ok := reasonSentences()[c]
 		if !ok {
 			texts[i] = printable(c)
 			continue

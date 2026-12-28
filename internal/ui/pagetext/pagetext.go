@@ -176,7 +176,19 @@ type homePatterns []struct {
 // homes finds a person's name in a home directory, written as a path or as the
 // folder name an agent derives from one. The patterns read encoded JSON, where
 // a line break is a backslash and a letter, and a backslash is two.
-var homes = sync.OnceValue(func() homePatterns {
+func homes() homePatterns {
+	homesOnce.Do(func() { homesOnce.v = buildHomes() })
+	return homesOnce.v
+}
+
+// homesOnce is a sync.Once and not a sync.OnceValue, which makes its result
+// at init (RES-2).
+var homesOnce struct {
+	sync.Once
+	v homePatterns
+}
+
+func buildHomes() homePatterns {
 	const (
 		// "<", ">" and "&" as the encoder writes them, six bytes each
 		// (\u003c, \u003e, \u0026). The last of the six is a letter or a
@@ -245,7 +257,7 @@ var homes = sync.OnceValue(func() homePatterns {
 		{regexp.MustCompile(lead + root + name), []byte("${1}~")},
 		{regexp.MustCompile(`(^|[^A-Za-z0-9-]|\\[nrt]|` + mark + `)-(?:Users|home)-` + nameEnd + `+`), []byte("${1}-~")},
 	}
-})
+}
 
 // noHomes is b with every home directory written as "~": this machine's own,
 // wherever it is and whatever its name holds (ownHome), then any that reads

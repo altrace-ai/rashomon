@@ -17,15 +17,18 @@ import (
 var lazyGetters = map[string][]string{
 	"internal/directive":     {"boundaryKeys", "givenKeys"},
 	"internal/intent":        {"classWords", "lineKeys"},
+	"internal/learn":         {"runnerRows", "runnerWords"},
 	"internal/recap":         {"titles", "whens", "noteKeys"},
-	"internal/report":        {"families"},
+	"internal/report":        {"families", "reasonSentences"},
 	"internal/spend":         {"table"},
 	"internal/steer":         {"budgetKeys", "mirrorVerifiedOn", "outputKeys"},
 	"internal/steer/pattern": {"kinds", "priority"},
 	"internal/steer/render":  {"templates"},
 	"internal/store":         {"runKindNames"},
 	"internal/ui/graphview":  {"heredoc"},
+	"internal/ui/pagetext":   {"homes"},
 	"internal/verify":        {"markerTable", "obligationScopes", "integrityKinds", "claimKinds", "reasonState"},
+	"internal/xray/outage":   {"words"},
 }
 
 // staticWordSets are the membership tables PERF-INIT1 made slices of

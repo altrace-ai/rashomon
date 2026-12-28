@@ -524,8 +524,8 @@ func TestSilentFailures_TheReportSaysAnyLookupErrorIsSetAside(t *testing.T) {
 }
 
 // The report names exactly the tools IsLookup sets aside: no fewer, or a
-// silenced tool goes unnamed, and no more. The words are read from shape's
-// read class, so a tool added there is both silenced and named; this test
+// silenced tool goes unnamed, and no more. The words are a constant that
+// TestInitStatic_LookupToolNames holds to shape's read class; this test
 // pins that class to the four tools, so adding one -- to shape's list, or to
 // IsLookup's check alone -- fails here. Break: append "LS" to the read
 // class, let IsLookup accept "LS", or name only three tools.
