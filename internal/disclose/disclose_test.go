@@ -225,6 +225,17 @@ func TestTRU23_EveryWrittenPathIsInTheInventory(t *testing.T) {
 	if err := store.WriteRecordScopeMarker(root, store.RecordScopeV5); err != nil {
 		t.Fatalf("store.WriteRecordScopeMarker: %v", err)
 	}
+	// The live-session index (#469), kept at record scope v5 alone, so after
+	// the marker that says v5. A touch it passes over is no error and writes
+	// nothing, so the file is looked for.
+	now := time.Now()
+	if err := store.TouchLiveSession(root, store.LiveSessionEntry{Session: sessionID, CommonDir: "/tru23/project/.git",
+		Worktree: "/tru23/project", UpdatedUnixMS: now.UnixMilli(), Paths: []string{"a.go"}}, now); err != nil {
+		t.Fatalf("store.TouchLiveSession: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, store.FileLiveSessions)); err != nil {
+		t.Fatalf("store.TouchLiveSession wrote no index: %v", err)
+	}
 	if err := store.WriteSteerDisclosureMarker(root, 2); err != nil {
 		t.Fatalf("store.WriteSteerDisclosureMarker: %v", err)
 	}
@@ -257,7 +268,7 @@ func TestTRU23_EveryWrittenPathIsInTheInventory(t *testing.T) {
 		"." + store.FileRecordScope + ".tmp-*", "." + store.FileSteerDisclosure + ".tmp-*",
 		"." + store.FileSessionContent + ".tmp-*", recap.StateTempPrefix + "*",
 		"." + spec.TrustFile + ".tmp-*", "." + spec.TrustKeyFile + ".tmp-*", "." + knowledge.TrustFile + ".tmp-*",
-		"." + store.FileLab + ".tmp-*"} {
+		"." + store.FileLab + ".tmp-*", store.TempLiveSessionsPrefix + "*"} {
 		tmp, err := os.CreateTemp(root, pattern)
 		if err != nil {
 			t.Fatal(err)
@@ -572,7 +583,7 @@ func TestTRU23_WriteCallSitesArePinned(t *testing.T) {
 		// regfile.OpenAppend, which refuses a named pipe at the open.
 		// Moved 2026-12-23 (pull request 415, with no screen) to 5:
 		// rankfile.go's replaceRank, a rootio.ReplaceFile of the brief
-		// ranker's five numbers, <repo>/.rashomon/rank.json or the path the
+		// ranker's five weights and an intercept, <repo>/.rashomon/rank.json or the path the
 		// person names with --weights, which only `rashomon learn brief-fit`
 		// writes. A repository file, as graph/lexicon's is: nothing under the
 		// store, so no inventory row and nothing for purge

@@ -115,7 +115,8 @@ func storeAt(t *testing.T) string {
 		"consent.json", ".consent.json.tmp-1", "harnesses.json", ".harnesses.json.tmp-1",
 		"harness_counts.json", "harness_counts.lock", ".harness_counts.json.rashomon-1",
 		"recap.json.tmp", ".recap.json.tmp-1", "record_scope", ".record_scope.tmp-1",
-		"steer_disclosure", ".steer_disclosure.tmp-1", "mine.txt", "other/x",
+		"steer_disclosure", ".steer_disclosure.tmp-1",
+		"live_sessions.json", ".live_sessions.json.rashomon-1", "mine.txt", "other/x",
 	} {
 		p := filepath.Join(root, filepath.FromSlash(f))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -150,9 +151,17 @@ func TestTRU28_PlanListsRashomonsNamesWithTheAnchorsLast(t *testing.T) {
 		"consent.json", ".consent.json.tmp-1", "harnesses.json", ".harnesses.json.tmp-1",
 		"harness_counts.json", "harness_counts.lock", ".harness_counts.json.rashomon-1",
 		"recap.json.tmp", ".recap.json.tmp-1", "record_scope", ".record_scope.tmp-1",
-		"steer_disclosure", ".steer_disclosure.tmp-1"} {
+		"steer_disclosure", ".steer_disclosure.tmp-1",
+		"live_sessions.json", ".live_sessions.json.rashomon-1"} {
 		if at(rel) < 0 {
 			t.Errorf("the plan does not list %s", rel)
+		}
+	}
+	// The live-session index and its temporary file go before the anchors, so
+	// a purge that stops early still leaves a root the next purge accepts.
+	for _, rel := range []string{"live_sessions.json", ".live_sessions.json.rashomon-1"} {
+		if i := at(rel); i < 0 || i >= n-2 {
+			t.Errorf("%s is planned at %d of %d, want before the two anchors", rel, i, n)
 		}
 	}
 	if !(at("runs/s1/seq") < at("runs/s1") && at("runs/s1") < at("runs")) {
@@ -167,6 +176,56 @@ func TestTRU28_PlanListsRashomonsNamesWithTheAnchorsLast(t *testing.T) {
 	}
 	if at("mine.txt") >= 0 || at("other/x") >= 0 {
 		t.Errorf("the plan lists the user's files: %q", p.Files)
+	}
+}
+
+// TestTRU28_PurgeTakesTheLiveSessionIndexAndItsTemporaryFile: the bounded
+// live-session peer-edit index (live_sessions.json, Wave 2 W2-5) and the
+// temporary file its atomic write leaves are rashomon's names, so a purge
+// plans both ahead of the anchors and removes both, and the root, which then
+// holds nothing else, goes with them. A name that only resembles one is the
+// user's. Break: drop store.FileLiveSessions from topFiles or
+// store.TempLiveSessionsPrefix from tempPrefixes, and the file is left as
+// foreign and the root with it.
+func TestTRU28_PurgeTakesTheLiveSessionIndexAndItsTemporaryFile(t *testing.T) {
+	for _, name := range []string{"live_sessions.json", ".live_sessions.json.rashomon-99", ".live_sessions.json.rashomon-"} {
+		if !ownName(name) {
+			t.Errorf("ownName(%q) = false; the store writes it and purge does not list it", name)
+		}
+	}
+	for _, name := range []string{"live_sessions.jsonl", "live_sessions.json.bak", ".live_sessions.json", ".live_sessions.json.tmp-1", "my_live_sessions.json"} {
+		if ownName(name) {
+			t.Errorf("ownName(%q) = true; the store does not write it", name)
+		}
+	}
+
+	root := filepath.Join(t.TempDir(), "rashomon")
+	index, temp := filepath.Join(root, "live_sessions.json"), filepath.Join(root, ".live_sessions.json.rashomon-1")
+	writeFiles(t, filepath.Join(root, InstallMeta), filepath.Join(root, InstallKey), index, temp)
+	p, err := Build(root, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(p.Files)
+	for _, path := range []string{index, temp} {
+		if i := slices.Index(p.Files, path); i < 0 || i >= n-2 {
+			t.Errorf("%s is planned at %d of %d, want before the two anchors: %q", path, i, n, p.Files)
+		}
+	}
+	if len(p.Foreign) != 0 || !p.RemoveRoot {
+		t.Errorf("foreign = %q, RemoveRoot = %v; a root holding only rashomon's names is planned whole", p.Foreign, p.RemoveRoot)
+	}
+	out := p.Execute()
+	if len(out.Remaining)+len(out.Stranded) != 0 {
+		t.Errorf("Remaining = %q, Stranded = %q, want none", out.Remaining, out.Stranded)
+	}
+	for _, gone := range []string{index, temp, root} {
+		if _, err := os.Lstat(gone); err == nil {
+			t.Errorf("purge left %s", gone)
+		}
+		if !slices.Contains(out.Removed, gone) {
+			t.Errorf("Removed %q does not name %s", out.Removed, gone)
+		}
 	}
 }
 
@@ -417,7 +476,8 @@ func TestTRU28_PurgeLeavesUserFilesInsideRunsAndBaseline(t *testing.T) {
 		}
 	}
 	// What rashomon wrote beside them still goes.
-	for _, gone := range []string{"runs/s1/records.ndjson", "runs/s1/seq", "baseline/proj-0123456789ab.json", "gaps.ndjson"} {
+	for _, gone := range []string{"runs/s1/records.ndjson", "runs/s1/seq", "baseline/proj-0123456789ab.json", "gaps.ndjson",
+		"live_sessions.json", ".live_sessions.json.rashomon-1"} {
 		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(gone))); err == nil {
 			t.Errorf("purge left %s, which rashomon wrote", gone)
 		}

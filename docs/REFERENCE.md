@@ -466,6 +466,27 @@ Code hands it to the agent with the call's result, so the agent can correct a
 pull request it has just opened; it does not hold the call back. The command
 and the pull request's text are read in memory and not stored.
 
+A third tells the agent of another session's work. At record scope v5, rashomon
+keeps `live_sessions.json` in the store: at most 32 sessions seen in the last 30
+minutes, each with its repository, its worktree and up to 16 of the paths it
+wrote. After a call of the main agent that wrote a file (`PostToolUse`), when
+another live session of the same repository, in this checkout or another
+worktree, wrote that file in the last 30 minutes, the note says so and how long
+ago. It is advice and holds nothing back: a prompt gets at most one, and the
+same write is told once. A session leaves the file when it ends (`SessionEnd`) or
+30 minutes after it was last seen, and `rashomon purge` removes the file. Below
+record scope v5 none is kept.
+
+At `Stop`, the end-of-turn line also names the checks the turn leaves open: a
+gate, declared in a spec or inferred, or a check script of the repository's own
+that rashomon can prove by name, whose last failure no pass has followed. A
+re-run whose exit status a pipe hides, such as one behind `| tail`, does not
+close it unless rashomon could read a pass from its output. The line says
+`verified` only when the required checks passed after the last edit and no check
+is open; beside an open one it still says what passed, without that word. An
+open check does not change the record: `record_green` stays true when the
+required gates passed.
+
 With `CI` set in the environment, a note after a tool call is not sent to the
 agent by default, because no one is there to read the copy shown to you; the
 note before the agent starts on a request still is. Claude Code's `dontAsk`
@@ -493,8 +514,13 @@ and prints the lessons they would give, keeping nothing. `rashomon learn mine`
 keeps them: when you run it, it reads this project's sessions from where its
 last run stopped, keeps the mistakes it finds in the project's learning state
 with the words of each command masked, and adds the lessons they make
-candidates of at `proposed`. Nothing runs it for you, and a proposed lesson
-reaches no agent until you approve it at a terminal
+candidates of at `proposed`. The project is the repository: any work here
+counts, in sessions begun in its main checkout or in any linked worktree, and of
+each session only the steps recorded in this repository are mined. A session
+begun elsewhere is left out and counted. The first run after an update that
+moves `marks.json` to schema 2 reads those transcripts once more from their
+start; `--days N` bounds how far back it goes. Nothing runs it for you, and a
+proposed lesson reaches no agent until you approve it at a terminal
 (`rashomon learn approve ID`).
 
 A mined lesson is given after a call, not with a prompt: after a call of the
@@ -695,7 +721,7 @@ under the call if the command named it.
 | `rashomon graph view [--out FILE] [DIR]` | Write the page that draws the repository's projects and what uses what (`rashomon-graph.html` by default), from the index, or from the source where there is none; prints the file to open. The page also replays the session with the most edits: your requests and the agent's commands are in it, so read it before you share it |
 | `rashomon graph impact NAME [DIR]` | Say who depends on one symbol, contract or table, directly and in up to 3 steps: the proven count and the one with possible uses apart, `unknown` where the files that could hold a use were not read, and which files those are |
 | `rashomon graph workspace [--write] [DIR]` | List the git repositories beside DIR (the working directory by default) and the routes, tables, events and packages they share, from each one's index and root manifests; writes nothing. `--write`, or `rashomon graph workspace init`, writes `DIR/.rashomon/workspace.json`, and never replaces one already there |
-| `rashomon graph collisions [DIR]` | Say where the changes in the git worktree at DIR (the working directory by default), committed or not, meet those of the repository's other worktrees: the source files both changed, with the lines both did, and a key one took off the wire that a file the other changed still has. Runs no git and writes nothing |
+| `rashomon graph collisions [--exit-code] [DIR]` | Say where the changes in the git worktree at DIR (the working directory by default), committed or not, meet those of the repository's other worktrees: the source files both changed, with the lines both did, a key one took off the wire that a file the other changed still has, and the files one changed that use, one step away, what a file the other changed declares, a Go file that imports the changed file's package among them. `--exit-code` exits 0 when they are disjoint and 1 when there is a collision or a dependency, or when a changed source file could not be read for its dependents; a worktree whose common commit could not be read is named as not compared and does not change the status. Runs no git and writes nothing |
 | `rashomon graph enrich --request FILE [--knowledge] [--items N] [DIR]` | Write FILE, a question for a model of your choice: which words people use for this code. FILE holds symbol names, signatures, comments and file paths, and with `--knowledge` the text of the decisions and lessons; rashomon sends it nowhere |
 | `rashomon graph enrich --request FILE --answer FILE [DIR]` | Check the model's answer to that question against the code and write the rows that hold to `.rashomon/lexicon.json`, which the prompt brief reads; every other row is named with why |
 | `rashomon graph knowledge import FILE...` | Write the decisions, lessons and requirements that FILE... hold (a failure ledger, decision lines, a directory of decision records, a truth table) under `.rashomon/knowledge/` of the index at or above the working directory, then index again; a new row is held until you trust it. A `team-pack.json` is one such FILE: it is refused whole unless its SHA-256 digest matches, it expires within 90 days, and it is this repository's or an organisation's |
@@ -718,17 +744,17 @@ under the call if the command named it.
 | `rashomon learn import FILE` | Add a shared lessons file's rows at `proposed`; FILE may be a `team-pack.json`, refused whole unless its SHA-256 digest matches, it expires within 90 days, and it is this repository's or an organisation's. Every row it adds is marked as text nobody here has cleared, whatever the file says of it, so `learn promote` asks for `--scrub` and `learn share` refuses it until then |
 | `rashomon learn label SESSION` | Label each lesson or decision the session's graph brief delivered by whether the session then wrote a path its line named, and each lesson given at its trigger by whether the mistake came back after it: that part reads the session's transcript and keeps no word of it |
 | `rashomon learn label --closed` | Label SESSION for each closed session of this project that a lesson's line is in; a session still open is left for a later run |
-| `rashomon learn replay [--days N] [--agent NAME] [--label FILE]` | Count the mistakes in the last N days (default 14) of sessions on this machine and print the lessons they would give, with `<*>` for each word of a command that rashomon does not know: read here, written nowhere, 0 tokens; `--agent` reads `claude-code` (the default), `codex`, `cursor`, `gemini` or `all`; `--label` writes a sample to a new FILE for you to mark, and `rashomon learn replay --score FILE` reads the marks back |
+| `rashomon learn replay [--days N] [--agent NAME] [--label FILE]` | Count the mistakes in the last N days (default 14) of sessions on this machine and print the lessons they would give, with `...` for each word of a command or a template that rashomon does not know: read here, written nowhere, 0 tokens; `--agent` reads `claude-code` (the default), `codex`, `cursor`, `gemini` or `all`; `--label` writes a sample to a new FILE for you to mark, and `rashomon learn replay --score FILE` reads the marks back |
 | `rashomon learn report [--apply]` | Print each lesson's effect, its interval and what the tier rules make of it; writes nothing. The interval that moves a tier needs 8 developers; with fewer, the line gives one over your own sessions instead, from 4 pairs an arm, which moves no tier. `--apply` makes the tier moves those rules name, once you type back a one-time code shown on the terminal, and keeps the verdicts in `effects.json`; refused while learning is off |
 | `rashomon learn corrections [--draft] [--json]` | Count the acts you stopped, refused or turned back in the sessions `learn mine` has read, and draft a `forbid_command` or `protect_path` rule for each one corrected in 3 sessions on 2 days; `--draft` prints the drafts as a spec file for you to read and add; writes nothing, and gives the agent nothing |
 | `rashomon learn efficacy [--since DUR] [--json]` | For each rule a file of instructions states, by a `<!-- rashomon:RULE_ID -->` marker in it or by `documented_in` in the spec, say whether that file was loaded when a call broke the rule; `unknown` unless this project's sessions recorded their loads, which needs an `InstructionsLoaded` hook calling `rashomon probe instructions` (not installed by `watch`; silent `exit 0`, empty stdout, records path and first-1-MiB SHA-256 hash at record scope v5) and agreement to record paths; `protect_path` rules without violations report `unknown`; writes nothing |
-| `rashomon learn mine [--days N] [--budget 2s] [--agent NAME] [--mode preventive\|corrective]` | Keep the mistakes in this project's last N days of sessions, read from where the last run stopped, and add the lessons they make candidates of at `proposed`; `--agent` says whose sessions: `claude-code` (the default), `codex`, `cursor`, `gemini` or `all`; `--mode` sets proposed lessons' delivery mode (`preventive` by default, or `corrective`); a repository inside this one is a project of its own; read only, 0 tokens; refused from an agent session, and in your home directory or one above it |
+| `rashomon learn mine [--days N] [--budget 2s] [--agent NAME] [--mode preventive\|corrective]` | Keep the mistakes in this project's last N days of sessions, read from where the last run stopped, and add the lessons they make candidates of at `proposed`; `--agent` says whose sessions: `claude-code` (the default), `codex`, `cursor`, `gemini` or `all`; `--mode` sets proposed lessons' delivery mode (`preventive` by default, or `corrective`); any work here counts, in the main checkout and in linked worktrees, and only the steps recorded in this repository are mined; a repository inside this one is a project of its own; a `marks.json` from before schema 2 has its transcripts read once more from the start, within `--days N`; read only, 0 tokens; refused from an agent session, and in your home directory or one above it |
 | `rashomon learn propose [ID]` | Write a request to reword each proposed lesson's text (or lesson ID's) for your own agent to answer with `/autosteer:propose`; no model is called here; refused from an agent session |
-| `rashomon learn ingest` | Read the answers, check each text as a lesson is checked, and keep the ones that pass, still at `proposed`; refused from an agent session |
+| `rashomon learn ingest` | Read the answers, check each text as a lesson is checked, and keep the ones that pass, still at `proposed`; each answer must carry the keyed digest of its lesson's current request, so one written for an older request is refused; an accepted answer's file is removed once it is ingested, and a refused one's is left; refused from an agent session |
 | `rashomon learn promote ID --to repository\|organisation [--scrub]` | Move an approved lesson one tier wider, personal to repository to organisation, once you type back a one-time code shown on the terminal; a lesson whose text came from tool output, a team pack or `learn import` is refused without `--scrub`, which says you have read that text; refused while learning is off |
-| `rashomon learn share ID --out FILE` | Print one approved lesson as a bundle and its SHA-256, then write those same bytes to FILE once you type back a one-time code; it holds the lesson's id, text, fix, tier and label counts and the date, and no session, install or command line; rashomon sends it nowhere |
+| `rashomon learn share ID --out FILE` | Print one approved lesson as a bundle and its SHA-256, then write those same bytes to FILE once you type back a one-time code; it holds the lesson's id, text, fix, tier and label counts and the date, `text_source` (`"model"`) when a model wrote its words, and no session, install or command line; rashomon sends it nowhere |
 | `rashomon learn sources` | Count the review, ticket, wiki and git-export records you placed under `sources/` in the store, and what each gives; reads them, writes nothing |
-| `rashomon learn brief-fit FILE [--weights OUT]` | Fit the brief's line weights from labelled rows (ndjson, label 1 if the fact was later needed) and write the five numbers to `.rashomon/rank.json` in this repository, or to OUT; the store keeps none of it. The prompt brief orders its related lines by the repository's file; without one, or with one that does not read, it uses its own order, and `rashomon graph brief` says which |
+| `rashomon learn brief-fit FILE [--weights OUT]` | Fit the brief's line weights from labelled rows (ndjson, label 1 if the fact was later needed) and write the five weights and an intercept (`v:2`, `b`) to `.rashomon/rank.json` in this repository, or to OUT; the store keeps none of it. The prompt brief orders its related lines by the repository's file; without one, or with one that does not read, it uses its own order, and `rashomon graph brief` says which |
 | `rashomon learn brief-eval FILE [--weights IN]` | Print recall at 3 and 6 of the rows in FILE ranked by the repository's weights, or IN's; the default weights where there is no file; writes nothing |
 | `rashomon learn fold FILE` | Print the session transcript FILE's root; read only |
 | `rashomon consent [UNIT [off]] [--yes] [--show] [--full]` | Show the install screen again, opening with what changed since you last agreed, and record consent after `y`; UNIT is `bodies` or `share.outcomes` and asks for that alone, and `off` withdraws it; refused from an agent session, `off` included |

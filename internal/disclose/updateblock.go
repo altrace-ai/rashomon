@@ -1,5 +1,7 @@
 package disclose
 
+import "github.com/altrace-ai/rashomon/v2/internal/store"
+
 // The update block (rulings 45, 51, 52, 56 and 57; screen 20). At the
 // plugin's first session after an update, where the highest screen on file
 // is below this build's, plain lines say what this build keeps or reads
@@ -94,7 +96,7 @@ const (
 	lineLearnModelStep = "- keeps up to 4 MiB of what a model step is asked and your agent answers"
 	lineLearnSources   = "- reads review, ticket and wiki text you put under sources/, up to 64 MiB"
 	lineLearnHooks     = "- keeps how many other hooks run for each event and a digest of each command"
-	lineEnforce22      = "- refuses blocked PreToolUse calls in subagents/-p; holds Stop on open checks"
+	lineEnforce22      = "- refuses blocked PreToolUse in subagents/-p; holds Stop; notes peer edits"
 )
 
 // updateEntries is the table, in the block's order. Entries that are not a
@@ -133,6 +135,7 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindFile, Key: "sources/*/*", First: 21, Class: UpdateLine, Line: lineLearnSources, Cite: "screen 21"},
 	{Kind: KindAct, Key: "learn-hook-count", First: 21, Class: UpdateLine, Line: lineLearnHooks, Cite: "screen 21: the covariate, kept in the session's record"},
 	{Kind: KindAct, Key: "enforce-subagents-and-stop-22", First: 22, Class: UpdateLine, Line: lineEnforce22, Cite: "screen 22: Ruling 2B/3A PreToolUse refusal in subagents/-p and C4 Stop hold"},
+	{Kind: KindFile, Key: "/" + store.FileLiveSessions, First: 22, Class: UpdateLine, Line: lineEnforce22, Cite: "screen 22 (#469, W2-5/W2-4): bounded v5 live-session index and peer-edit advisory note"},
 
 	{Kind: KindField, Key: "Checkpoint.gates.project_root", First: 10, Class: UpdateCovered, Cite: `ruling 56; screen 5's "the working directory, the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Checkpoint.gates.tree", First: 19, Class: UpdateCovered, Cite: `rulings 214 item 4 and 217 item 5 (words table A8: no screen word moves); "At each turn end: the state of each test or build check"`},
@@ -160,6 +163,7 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindFile, Key: "rules/*/spec.local.json", First: 22, Class: UpdateCovered, Cite: "C3: personal or imported team-pack spec rules under rules/<project>/spec.local.json, trusted in spec-trust.json (screens 5 and 20)"},
 	{Kind: KindFile, Key: "rules/*/.spec.local.json.tmp-*", First: 22, Class: UpdateOwnState, Cite: "C3: spec.local.json's temporary file"},
 	{Kind: KindFile, Key: "learn/*/.lock", First: 21, Class: UpdateOwnState, Cite: "ruling 56's class: an empty file kept for the lock a learn command takes on it, holding nothing; as the temporary files of a learn write, it is there for the write and says nothing of a session"},
+	{Kind: KindFile, Key: "/" + store.TempLiveSessionsPrefix + "*", First: 22, Class: UpdateOwnState, Cite: "W2-5 (#469): live_sessions.json's atomic write temporary file"},
 }
 
 // UpdateEntries is a copy of the update block's table, in its order.

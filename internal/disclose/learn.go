@@ -6,6 +6,11 @@ import "github.com/altrace-ai/rashomon/v2/internal/learn"
 // learner's key, each project's state files and manifest, the lock a write
 // of them takes, and the temporary files their writes leave. Like bodiesFiles, they sit apart from
 // defaultFiles for Law 10.
+//
+// .rashomon/rank.json, the five weights and an intercept that `rashomon learn
+// brief-fit` writes (#474), has no row: it lives in the repository, or at the
+// path --weights OUT names, and never under <storeRoot>
+// (TestRank12_TheStoreKeepsNoWeights).
 func learnFiles() []FileRule {
 	project := func(name, purpose, holds, never string) FileRule {
 		return FileRule{Base: learn.DirLearn, Pattern: "*/" + name, Mode: "0600", Purpose: purpose, Holds: holds,
@@ -23,13 +28,13 @@ func learnFiles() []FileRule {
 			Owner:      "learn",
 		},
 		project(learn.FileLessons, "the project's lessons, read by `rashomon learn`",
-			"each lesson's id, tier, text, when it entered and when it was last approved, and when the lessons were last quarantined",
+			"each lesson's id, tier, text, whether a model wrote its words, when it entered and when it was last approved, and when the lessons were last quarantined",
 			"a command, a tool's output or a session id"),
 		project(learn.FileLabels, "what each fire of a lesson came to, from which its tier is computed; at most 16 MiB, and a row that would pass it is not written",
 			"per fire: the lesson's id, the session's id, the time and confirmed, refuted or unresolved; and, once the learning step writes it, yes or no for whether the lesson's words are in the project's instruction files",
 			"a command, a tool's output or a lesson's text"),
 		project(learn.FileActive, "the approved lessons recap gives the agent with a prompt, under 64 KiB",
-			"each approved lesson's id, tier, text, when it entered and when it was approved, and whether the lessons are quarantined",
+			"each approved lesson's id, tier, text, whether a model wrote its words, when it entered and when it was approved, and whether the lessons are quarantined",
 			"a lesson no person approved"),
 		project(learn.FileSum, "tamper evidence, not secrecy: an HMAC over the three files above, so a write rashomon did not make is detected and sends every lesson back to proposed, unless the writer can also read the store key (the same limit as spec trust); label rows a stopped command left after the last signed save are dropped and named instead",
 			"one hex digest", "anything about a call, a session or a lesson"),
@@ -41,13 +46,13 @@ func learnFiles() []FileRule {
 		project(learn.FileEffects, "what a lesson's notes did to later sessions, as numbers, written when you run a learn command that measures them; at most 1 MiB",
 			"counts and rates by lesson, by arm and by period", "any text of a session"),
 		project(learn.FileMarks, "how far each transcript has been read, so that the next read starts there; at most 256 KiB",
-			"each transcript's path, size and offset", "any text of a session"),
+			"each transcript's path, size, modification time and offset", "any text of a session"),
 		{
 			Base:       learn.DirLearn,
 			Pattern:    "*/" + learn.DirRequests + "/*.json",
 			Mode:       "0600",
 			Purpose:    "what a model step is asked about one lesson, written when you run `rashomon learn propose`; rashomon sends it nowhere; at most 4 MiB for the folder",
-			Holds:      "the lesson's episodes and the words of its template, checked for the shape of a secret",
+			Holds:      "the lesson's episodes and the words of its template, checked for the shape of a secret, and a keyed digest of what is asked",
 			NeverHolds: "a prompt, the agent's messages, a tool's whole output or a value shaped like a secret",
 			RemovedBy:  "purge",
 			Owner:      "learn",
@@ -57,9 +62,9 @@ func learnFiles() []FileRule {
 			Pattern:    "*/" + learn.DirResponses + "/*.json",
 			Mode:       "0600",
 			Purpose:    "the answer your own agent wrote to a request, read by `rashomon learn ingest`; at most 4 MiB for the folder",
-			Holds:      "the words proposed for one lesson",
+			Holds:      "the words proposed for one lesson and the request's keyed digest",
 			NeverHolds: "a value shaped like a secret",
-			RemovedBy:  "purge",
+			RemovedBy:  "rashomon learn ingest, once taken; purge",
 			Owner:      "learn",
 		},
 		{

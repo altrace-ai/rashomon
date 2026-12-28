@@ -211,7 +211,13 @@ list of what it keeps, word for word as the install screen's full view
 > compacts the conversation, which quotes your earlier instructions to the agent
 > word for word; the record keeps only each quote's length and a keyed digest,
 > never your words. Your on and off switches (config.json), and for a project's
-> switch (summary_projects, steer_projects) the project's directory.
+> switch (summary_projects, steer_projects) the project's directory. At record
+> scope v5, in live_sessions.json, up to 32 active sessions seen in the last 30
+> minutes, each with its session id, git common directory, worktree directory,
+> timestamps and up to 16 relative paths it wrote (pruned after 30 minutes and
+> removed when the session ends or by `rashomon purge`), read after a write to
+> tell the agent and you when another live session of the repository edited the
+> same file.
 
 It never stores your prompts, the agent's messages, tool output beyond a test
 summary's counts, file contents or a spec file's text (of a spec, only its

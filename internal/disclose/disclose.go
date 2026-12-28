@@ -193,7 +193,11 @@ import (
 // main agent, in subagents and in claude -p alike, and that Stop asks for one
 // continuation turn when open gates, rules, conflicts or deterministic
 // guardrails remain unmet; and an update of the plugin prints the update
-// block's line for it.
+// block's line for it. Before its release 22 also names Wave 2's changes: the
+// bounded live-session index kept at record scope v5 and the peer-edit note
+// that reads it (#469), the weights and intercept `rashomon learn brief-fit`
+// writes in the repository (#474) and the modification time marks.json keeps
+// (#477).
 // Pinned by TRU-8.
 const ScopeVersion = 22
 
@@ -351,6 +355,7 @@ func Default() (Inventory, error) {
 			sessionContentFiles(),
 			clearFiles(),
 			firstRunFiles(),
+			liveSessionsFiles(),
 		),
 		Paragraphs: defaultParagraphs(),
 		Units:      defaultUnits(),

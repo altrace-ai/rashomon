@@ -17,9 +17,10 @@ import (
 const learnBriefUsage = `  rashomon learn brief-fit FILE [--weights OUT]
                                fit the brief's line weights from labelled
                                rows (ndjson, label 1 if the fact was later
-                               needed) and write the five numbers to
-                               .rashomon/rank.json in this repository, or
-                               to OUT; the store keeps none of it
+                               needed) and write the five weights and an
+                               intercept to .rashomon/rank.json in this
+                               repository, or to OUT; the store keeps none
+                               of it
   rashomon learn brief-eval FILE [--weights IN]
                                print recall at 3 and 6 of the rows in FILE
                                ranked by the repository's weights, or IN's;

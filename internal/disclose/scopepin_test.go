@@ -92,8 +92,10 @@ var scopeTextPins = map[int]string{
 	// spec rule blocks it or where `rashomon shield on` names it as
 	// destructive, across the main agent, subagents and claude -p, and that
 	// Stop asks for one continuation turn when open checks remain unmet
-	// (rulings 2B and 3A; C4, C6).
-	22: "34dfd15d161bad225517d0deb4f8068b87ae244e3787521c7f498b0ec4f881d2",
+	// (rulings 2B and 3A; C4, C6). Before its release Wave 2 folded into it:
+	// the live-session index and the peer-edit note (#469), brief-fit's
+	// weights and intercept (#474) and marks.json's modification time (#477).
+	22: "446832c9d8f0f413f6c361c96706d38716800862b03d297fbc8a4a05b1019e34",
 }
 
 // scopeTextDigest is the sha256 of every screen paragraph and unit
