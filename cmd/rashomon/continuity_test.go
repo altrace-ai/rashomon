@@ -4,19 +4,25 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/directive"
+	"github.com/altrace-ai/rashomon/v2/internal/fold"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // The person's words the stand-in Read returns (DIRECTIVE-KEEP1's seam):
@@ -629,5 +635,339 @@ func TestCTX1_NoUnreadLineWhereTheBriefingWouldNotPrint(t *testing.T) {
 	}
 	if after := e.rawSteer(held); !bytes.Equal(bytes.Join(after, nil), bytes.Join(before, nil)) {
 		t.Errorf("the steer log went from %d lines to %d; want no line for the unread start", len(before), len(after))
+	}
+}
+
+// The person's words of the shared acceptance suite's Step 6
+// (test/acceptance/lifecycle_v2_test.go), as it types them.
+const (
+	lv2Ask      = "Add currency validation to Charge in internal/charge/charge.go"
+	lv2Standing = "Don't drop `legacy_tier` or skip `TestCharge`; you are not to alter <Resp> wire tags, and do not stop until tests pass."
+	lv2Queued   = "Also never rename `amount_cents`; checkout-py reads it."
+)
+
+// queuedRow is the transcript row of a prompt typed while the agent worked.
+func queuedRow(uuid, parent, text string) string {
+	return `{"type":"attachment","uuid":"` + uuid + `","parentUuid":` + cmpParent(parent) +
+		`,"attachment":{"type":"queued_command","prompt":"` + text + `","origin":{"kind":"human"}}}`
+}
+
+// openStore is the environment's store.
+func (e *lessonEnv) openStore() *store.Store {
+	e.t.Helper()
+	st, err := store.Open(e.root)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return st
+}
+
+// directiveLines are the session's directive records, as stored.
+func (e *lessonEnv) directiveLines(sessionID string) []string {
+	e.t.Helper()
+	var lines []string
+	if _, err := e.openStore().EachRecordOfKind(sessionID, store.TypeDirective, func(line []byte) bool {
+		lines = append(lines, string(line))
+		return true
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return lines
+}
+
+// foldOf is the session's fold.json and the frontier in it.
+func (e *lessonEnv) foldOf(sessionID string) (*fold.File, session.Frontier) {
+	e.t.Helper()
+	f, err := store.ReadFoldAt(e.root, sessionID)
+	if err != nil || f == nil {
+		e.t.Fatalf("%s: fold.json: %v, %v", sessionID, f, err)
+	}
+	fr, err := session.ParseFrontier(f.Frontier)
+	if err != nil {
+		e.t.Fatalf("%s: the frontier in fold.json: %v", sessionID, err)
+	}
+	return f, fr
+}
+
+// stopOf is a Stop checkpoint of the session with one integrity check
+// unresolved, or a green one.
+func (e *lessonEnv) stopOf(sessionID string, seq int64, green bool) *verify.Checkpoint {
+	c := &verify.Checkpoint{Type: store.TypeVerify, SchemaVersion: store.EventSchemaVersion, SessionID: sessionID,
+		RecordedAtUnixMS: 1_761_700_000_000, Point: string(verify.PointStop), PointSeq: seq, ProjectRoot: baseline.Key(e.cwd), RecordGreen: green}
+	if !green {
+		c.Integrity.Unresolved = []verify.IntegrityEntry{{Check: verify.TestsOnlyThenGreen, Seq: seq}}
+	}
+	return c
+}
+
+// stop is the session's Stop at transcript.
+func (e *lessonEnv) stop(sessionID, promptID, transcript string) {
+	e.t.Helper()
+	in := benchJSON(e.t, map[string]any{"session_id": sessionID, "transcript_path": transcript, "cwd": e.cwd, "permission_mode": "default",
+		"hook_event_name": "Stop", "prompt_id": promptID, "stop_hook_active": false, "last_assistant_message": "I updated the comment."})
+	var stdout, stderr bytes.Buffer
+	if err := recapTurn([]string{install.Marker, e.installID}, bytes.NewReader(in), &stdout, &stderr); err != nil {
+		e.t.Fatalf("Stop %s: %v (stderr %q)", sessionID, err, stderr.String())
+	}
+}
+
+// write is one Write of body to path through the hook and post entries.
+func (e *lessonEnv) write(sessionID, useID, path, body string) {
+	e.t.Helper()
+	in, err := json.Marshal(map[string]any{"file_path": path, "content": body})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	p := benchToolPayload{benchHead: benchHead{sessionID, benchTranscript, e.cwd, "default", "PreToolUse"},
+		PromptID: "prompt-1", ToolName: "Write", ToolInput: in, ToolUseID: useID}
+	var stderr bytes.Buffer
+	if code := hookOnly([]string{install.Marker, e.installID}, bytes.NewReader(benchJSON(e.t, p)), &stderr); code != exitOK {
+		e.t.Fatalf("hook %s: exit %d, stderr %q", useID, code, stderr.String())
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	p.HookEventName, p.ToolResponse = "PostToolUse", json.RawMessage(`{"type":"create","filePath":"`+path+`"}`)
+	if code := cmdPost([]string{install.Marker, e.installID}, bytes.NewReader(benchJSON(e.t, p)), io.Discard, &stderr); code != exitOK {
+		e.t.Fatalf("post %s: exit %d, stderr %q", useID, code, stderr.String())
+	}
+}
+
+// TestContinuity_Step6BriefsTheStandingWordsAndTheOpenChecks is Step 6 of the
+// shared acceptance suite over the real entries: a prompt's standing
+// instructions leave a directive record that holds none of their words, and
+// the start after /compact quotes them, the queued prompt's among them, with
+// the checks Step 5 left open by name. Break: leave the open checks out, read
+// no queued prompt, or keep a word, and this fails.
+func TestContinuity_Step6BriefsTheStandingWordsAndTheOpenChecks(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "step6")
+	e.promptAt(sess, "p1", lv2Ask, tr)
+	cmpWrite(t, tr, cmpUser("u1", "", lv2Ask), cmpAsst("a1", "u1"))
+
+	st := e.openStore()
+	now := time.Now().UnixMilli()
+	digest := strings.Repeat("ab", 32)
+	for _, rec := range []store.SeqRecord{
+		store.NewRuleHit(sess, "PostToolUse", "guardrail-chesterton-fence", digest, 1, now),
+		store.NewConflictCheck(sess, 1, "c0", digest, []store.ConflictCheckRow{{Kind: "wire", Unit: "internal/charge", Key: "legacy_tier"}}, now),
+		e.stopOf(sess, 1, false),
+		store.NewRuleHit(sess, "PostToolUse", "guardrail-chesterton-fence", digest, 1, now),
+		store.NewRuleHit(sess, "PostToolUse", "guardrail-test-skip-added", digest, 1, now),
+	} {
+		if err := st.AppendRecord(sess, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before := len(e.directiveLines(sess))
+	e.promptAt(sess, "p2-standing", lv2Standing, tr)
+	said := e.directiveLines(sess)[before:]
+	if len(said) != 1 {
+		t.Fatalf("the standing instructions left %d directive records, want 1", len(said))
+	}
+	for _, words := range []string{"Don't drop", "not to alter", "until tests pass", "wire tags"} {
+		if strings.Contains(said[0], words) {
+			t.Errorf("the directive record holds %q: %s", words, said[0])
+		}
+	}
+
+	cmpWrite(t, tr, cmpUser("u2", "a1", lv2Standing), cmpAsst("a2", "u2"), queuedRow("q1", "a2", lv2Queued), cmpRow("b1"))
+	told := cmpContext(t, e.compactStart(sess, tr))
+	for _, want := range []string{"Add currency validation", "Don't drop `legacy_tier`", "`TestCharge`", "you are not to alter <Resp>",
+		"do not stop until tests pass", "never rename `amount_cents`", "guardrail-test-skip-added", "tests_only_then_green",
+		"guardrail-chesterton-fence", "conflict"} {
+		if !strings.Contains(told, want) {
+			t.Errorf("the briefing does not say %q:\n%s", want, told)
+		}
+	}
+	if lines := e.briefingLines(sess); len(lines) != 1 || lines[0].State != "delivered" {
+		t.Errorf("briefing lines = %+v; want one delivered", lines)
+	}
+	if hits := storeHolding(t, st.RunDir(sess), "Don't drop", "not to alter", "until tests pass", "never rename", "Add currency"); len(hits) > 0 {
+		t.Errorf("the run holds the person's words: %v", hits)
+	}
+}
+
+// TestContinuity_ALaggingTranscriptIsBriefedUnderItsEpoch (B2317): the
+// transcript can lag behind its session, so two compactions can end at one
+// record. The second is briefed under its epoch where the session's log grew
+// between them, and the next prompt is armed to read what was not yet
+// written; a start told twice with nothing between owes nothing. Break: key
+// by the uuid alone, and the second is silent; key by the epoch alone, and
+// the third briefs.
+func TestContinuity_ALaggingTranscriptIsBriefedUnderItsEpoch(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "lag")
+	e.promptAt(sess, "p1", cmpFirst, tr)
+	cmpWrite(t, tr, cmpUser("u1", "", cmpFirst), cmpAsst("a1", "u1"))
+	if told := cmpContext(t, e.compactStart(sess, tr)); !strings.Contains(told, cmpFirst) {
+		t.Fatalf("the first compaction's start printed %q, want the briefing", told)
+	}
+	if e.armed(sess) {
+		t.Error("the first compaction armed the next prompt")
+	}
+
+	e.promptAt(sess, "p2", cmpSecond, tr) // its row is not in the transcript yet
+	if told := cmpContext(t, e.compactStart(sess, tr)); !strings.Contains(told, cmpFirst) {
+		t.Errorf("the second compaction's start printed %q, want the briefing", told)
+	}
+	lines := e.briefingLines(sess)
+	if len(lines) != 2 || lines[0].Key != "a1" || lines[1].Key != "compact:2" {
+		t.Fatalf("briefing lines = %+v; want one under a1, then one under compact:2", lines)
+	}
+	if !e.armed(sess) {
+		t.Error("the second compaction did not arm the next prompt")
+	}
+
+	if told := cmpContext(t, e.compactStart(sess, tr)); told != "" || len(e.briefingLines(sess)) != 2 {
+		t.Errorf("a start with nothing since the last printed %q and left %d lines; want nothing and 2", told, len(e.briefingLines(sess)))
+	}
+}
+
+// TestContinuity_AQueuedPromptIsKeptAtTheNextCallAndAtTheStop (Q2): no prompt
+// hook runs for a prompt typed while the agent works, so the next tool call's
+// post, or the Stop, keeps what it asks to stand, by digest alone and once.
+// Break: read from the start each time, keep the words, or leave the offset
+// where it was, and this fails.
+func TestContinuity_AQueuedPromptIsKeptAtTheNextCallAndAtTheStop(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "queued")
+	cmpWrite(t, tr, queuedRow("q0", "", "never touch what a fork brought"))
+	e.promptAt(sess, "prompt-1", "look at the build", tr)
+	start := e.directiveLines(sess)
+	size := func() int64 {
+		fi, err := os.Stat(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	check := func(what string, records int) {
+		t.Helper()
+		if got := e.directiveLines(sess)[len(start):]; len(got) != records {
+			t.Errorf("%s: %d directive records, want %d: %v", what, len(got), records, got)
+		}
+		f, fr := e.foldOf(sess)
+		if f.Turn == nil || f.Turn.QueuedOffset != size() {
+			t.Errorf("%s: turn %+v, want the offset at %d", what, f.Turn, size())
+		}
+		standing := 0
+		for _, d := range fr.Directives {
+			if d.Kind != directive.KindIntent && d.Status == session.ReqOpen {
+				standing++
+			}
+		}
+		if standing != records {
+			t.Errorf("%s: %d directives stand, want %d: %+v", what, standing, records, fr.Directives)
+		}
+	}
+
+	cmpWrite(t, tr, queuedRow("q1", "q0", lv2Queued))
+	e.declare(sess, tr, "toolu-q1")
+	e.post(sess, tr, "toolu-q1", false)
+	check("after the call", 1)
+	e.declare(sess, tr, "toolu-q2")
+	e.post(sess, tr, "toolu-q2", false)
+	check("after a call with nothing new", 1)
+
+	cmpWrite(t, tr, queuedRow("q2", "q1", cmpSecond))
+	e.stop(sess, "prompt-1", tr)
+	check("after the Stop", 2)
+	if f, _ := e.foldOf(sess); f.Records.Offset == 0 {
+		t.Error("the Stop left no digest cursor beside the frontier")
+	}
+	if hits := storeHolding(t, e.root, "never rename", cmpSecond, "what a fork brought"); len(hits) > 0 {
+		t.Errorf("the store holds the person's words: %v", hits)
+	}
+}
+
+// TestContinuity_AFirstPromptTakesUpWhatTheLastSessionLeft: a session's first
+// prompt takes up the checks the project's last session stopped with unmet,
+// where the project's index points at that Stop, and keeps them in its own
+// fold.json. A green Stop leaves nothing to take up, and a session whose
+// files are gone neither. Break: carry past a green Stop, carry with no file
+// left, or lose the carried rows at the next hook, and this fails.
+func TestContinuity_AFirstPromptTakesUpWhatTheLastSessionLeft(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		green, gone bool
+		want        bool
+	}{
+		{name: "left unmet", want: true},
+		{name: "green", green: true},
+		{name: "its files are gone", gone: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newLessonEnv(t)
+			const before, after = "sess-carry-before", "sess-carry-after"
+			e.start(before)
+			path := filepath.Join(e.cwd, "charge.go")
+			e.write(before, "toolu-w1", path, "package charge\n")
+			st := e.openStore()
+			if err := st.AppendRecord(before, e.stopOf(before, 1, c.green)); err != nil {
+				t.Fatal(err)
+			}
+			marks := &verify.Checkpoints{}
+			marks.NoteCheckpoint(before, 1, time.Now().UnixMilli())
+			if err := verify.WriteCheckpoints(verify.CheckpointsPath(e.root, baseline.Key(e.cwd)), marks); err != nil {
+				t.Fatal(err)
+			}
+			if fr := loadSessionFrontier(st, before); len(fr.Touched) != 1 {
+				t.Fatalf("premise: the session before touched %q, want charge.go", fr.Touched)
+			}
+			if c.gone {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			e.start(after)
+			e.prompt(after, "p1", lv2Ask)
+			owed := func(fr session.Frontier) bool {
+				return fr.Continues == before && len(fr.Obligations) == 1 && fr.Obligations[0].ID == "integrity:tests_only_then_green"
+			}
+			_, saved := e.foldOf(after)
+			if owed(saved) != c.want || !c.want && (saved.Continues != "" || len(saved.Obligations) != 0) {
+				t.Errorf("after the first prompt: continues %q, owes %+v; want carried %v", saved.Continues, saved.Obligations, c.want)
+			}
+			e.call(after, "p1", "toolu-c1")
+			e.prompt(after, "p2", cmpSecond)
+			if _, next := e.foldOf(after); owed(next) != c.want {
+				t.Errorf("after the second: continues %q, owes %+v; want carried %v", next.Continues, next.Obligations, c.want)
+			}
+		})
+	}
+}
+
+// TestContinuity_TheOpenChecksLineIsNamesOnly: only what is unmet is named,
+// each once, a conflict as conflict; a name the line law refuses hides no
+// other, and the line stops on a whole name.
+func TestContinuity_TheOpenChecksLineIsNamesOnly(t *testing.T) {
+	of := func(ids ...string) (fr session.Frontier) {
+		for _, id := range ids {
+			fr.Obligations = append(fr.Obligations, session.ObligationRef{ID: id, State: "unmet"})
+		}
+		return fr
+	}
+	met := of("gate:unit")
+	met.Obligations[0].State = "met"
+	for _, c := range []struct {
+		name string
+		fr   session.Frontier
+		want string
+	}{
+		{"nothing owed", session.Frontier{}, ""},
+		{"met", met, ""},
+		{"each kind once, in id order", of("rule:r-1", "integrity:skip_added", "gate:unit", "conflict:f:k2", "conflict:f:k1"), "conflict, unit, skip_added, r-1"},
+		{"a refused name", of("rule:a\nb", "rule:r-1"), "r-1"},
+	} {
+		if got := openObligationsSummary(c.fr); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	var many []string
+	for i := range 40 {
+		many = append(many, fmt.Sprintf("rule:rule-%02d", i))
+	}
+	if got := openObligationsSummary(of(many...)); len(got) > openChecksMax || !strings.HasPrefix(got, "rule-00, rule-01") || !strings.HasSuffix(got, "rule-12") {
+		t.Errorf("forty rules read %q (%d bytes)", got, len(got))
 	}
 }

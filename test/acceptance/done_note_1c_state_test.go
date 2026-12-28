@@ -7,6 +7,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // Step 1c, recap.json's side: what the prompt after a text-only Stop writes,
@@ -29,8 +31,8 @@ func (e *env) recapRaw() map[string]json.RawMessage {
 	return m
 }
 
-// evaluated is recap.json's evaluation time, health and sess-1's checked
-// prompt.
+// evaluated is recap.json's evaluation time and health, and sess-1's checked
+// prompt from its fold.json.
 type evaluated struct {
 	AtMS    int64
 	Healthy bool
@@ -44,16 +46,15 @@ func (e *env) evaluated() evaluated {
 		return evaluated{}
 	}
 	var v evaluated
-	var checked map[string]string
 	for _, f := range []struct {
 		key string
 		dst any
-	}{{"last_evaluated_at_unix_ms", &v.AtMS}, {"healthy", &v.Healthy}, {"checked", &checked}} {
+	}{{"last_evaluated_at_unix_ms", &v.AtMS}, {"healthy", &v.Healthy}} {
 		if err := json.Unmarshal(raw[f.key], f.dst); err != nil {
 			e.t.Fatalf("recap.json %s: %v", f.key, err)
 		}
 	}
-	v.Checked = checked[testSession]
+	v.Checked = e.turnState().Checked
 	return v
 }
 
@@ -86,14 +87,15 @@ func TestDONE1t_CatchUpControlATurnWithCallsAndNoStop(t *testing.T) {
 	}
 }
 
-// recapTopKeys are recap.json's top-level keys as the stored type writes
-// them: no top-level field except seen_at_unix_ms is omitempty, so every
-// write that stamps a session holds all ten.
-var recapTopKeys = []string{"checked", "done_evidence", "healthy", "last_evaluated_at_unix_ms", "noted", "owed", "seen_at_unix_ms", "shown", "spoken", "unverified"}
+// recapTopKeys are recap.json's keys, its health alone: what recap remembers
+// of a session's turns is in the session's fold.json.
+var recapTopKeys = []string{"healthy", "last_evaluated_at_unix_ms"}
 
-// doneMarkKeys and owedKeys are the keys one session's done marks and owed
-// row can hold, omitempty fields included.
+// turnKeys are the keys a session's turn section can hold, and doneMarkKeys
+// and owedKeys those of its done marks and owed row, omitempty fields
+// included.
 var (
+	turnKeys     = []string{"checked", "continued", "continued_at", "done_evidence", "noted", "owed", "queued_offset", "shown", "spoken", "unverified"}
 	doneMarkKeys = []string{"delivered", "flagged", "shown"}
 	owedKeys     = []string{"from", "gate", "packages", "seq", "stale"}
 )
@@ -124,17 +126,17 @@ func notIn(a, b []string) []string {
 }
 
 // TestRecapKeys1c_TheBackedFactAddsNoKey: the claim a later Stop reads and
-// backs reaches recap.json with no new key. One session runs through every
+// backs reaches recap's state with no new key. One session runs through every
 // writer the card touches: a flagged Stop, the note taken at the next prompt,
 // a second flag, a later Stop of the same prompt that backs it, the prompt
-// after it, a text-only Stop and the catch-up. After each step the top-level
-// key set equals recapTopKeys and every session value's keys are among
-// doneMarkKeys and owedKeys. The gate runs this test on the base tree and on
-// the head tree and compares the KEYS lines, which hold keys only; the MARKS
-// line beside each, with the evaluation time zeroed, is logged and not
-// compared, since the card changes what the marks hold. The keys a run
-// reached are logged, since a key no step writes cannot be compared. The
-// control: a seeded key is found.
+// after it, a text-only Stop and the catch-up. After each step recap.json's
+// key set equals recapTopKeys, and the keys of the session's turn section are
+// among turnKeys, those of its done marks and owed row among doneMarkKeys and
+// owedKeys. The gate runs this test on the base tree and on the head tree and
+// compares the KEYS lines, which hold keys only; the MARKS line beside each,
+// with the evaluation time zeroed, is logged and not compared, since the card
+// changes what the marks hold. The keys a run reached are logged, since a key
+// no step writes cannot be compared. The control: a seeded key is found.
 func TestRecapKeys1c_TheBackedFactAddsNoKey(t *testing.T) {
 	if extra := notIn(append([]string{"x_seeded"}, recapTopKeys...), recapTopKeys); len(extra) != 1 || extra[0] != "x_seeded" {
 		t.Fatalf("control: a seeded key read %v, want [x_seeded]", extra)
@@ -152,25 +154,36 @@ func TestRecapKeys1c_TheBackedFactAddsNoKey(t *testing.T) {
 		if extra, missing := notIn(top, recapTopKeys), notIn(recapTopKeys, top); len(extra)+len(missing) > 0 {
 			t.Errorf("%s: top-level keys %v: new %v, missing %v", step, top, extra, missing)
 		}
+		var file struct {
+			Turn map[string]json.RawMessage `json:"turn"`
+		}
+		b, err := os.ReadFile(store.FoldPathAt(e.home, testSession))
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if err := json.Unmarshal(b, &file); err != nil || len(file.Turn) == 0 {
+			t.Fatalf("%s: no turn section (%v) in %s", step, err, b)
+		}
+		if extra := notIn(keysOf(file.Turn), turnKeys); len(extra) > 0 {
+			t.Errorf("%s: the turn section holds new keys %v", step, extra)
+		}
 		for _, f := range []struct {
 			key     string
 			allowed []string
 		}{{"done_evidence", doneMarkKeys}, {"owed", owedKeys}} {
-			var bySession map[string]map[string]json.RawMessage
-			if err := json.Unmarshal(raw[f.key], &bySession); err != nil {
-				t.Fatalf("%s: recap.json %s: %v", step, f.key, err)
+			var v map[string]json.RawMessage
+			if raw, ok := file.Turn[f.key]; !ok {
+				continue
+			} else if err := json.Unmarshal(raw, &v); err != nil {
+				t.Fatalf("%s: %s: %v", step, f.key, err)
 			}
-			for _, v := range bySession {
-				ks := keysOf(v)
-				for _, k := range ks {
-					reached[f.key+"."+k] = true
-				}
-				if extra := notIn(ks, f.allowed); len(extra) > 0 {
-					t.Errorf("%s: %s holds new keys %v", step, f.key, extra)
-				}
-				for _, k := range ks {
-					session = append(session, f.key+"."+k)
-				}
+			ks := keysOf(v)
+			if extra := notIn(ks, f.allowed); len(extra) > 0 {
+				t.Errorf("%s: %s holds new keys %v", step, f.key, extra)
+			}
+			for _, k := range ks {
+				reached[f.key+"."+k] = true
+				session = append(session, f.key+"."+k)
 			}
 		}
 		sort.Strings(session)

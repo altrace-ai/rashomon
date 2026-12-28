@@ -2,19 +2,23 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // subagentPayload is a SubagentStart or SubagentStop body with the keys the
-// hooks documentation gives them. The entry reads session_id and
-// hook_event_name of it and no other.
+// hooks documentation gives them. The entry reads its ids, agent_type and
+// hook_event_name, and never last_assistant_message.
 func subagentPayload(t *testing.T, event, session string) []byte {
 	t.Helper()
 	head := newBenchHead(event)
@@ -64,18 +68,53 @@ func TestWM43_TheInstallerSubscribesTheSubagentEvents(t *testing.T) {
 	}
 }
 
+// subagentRecords are session's subagent records, in order.
+func subagentRecords(t *testing.T, st *store.Store, session string) []store.Subagent {
+	t.Helper()
+	var recs []store.Subagent
+	if _, err := st.EachRecordOfKind(session, store.TypeSubagent, func(line []byte) bool {
+		var r store.Subagent
+		if err := json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return recs
+}
+
+// subagentMarkers are the names of the agents' markers in session's run.
+func subagentMarkers(t *testing.T, st *store.Store, session string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(st.RunDir(session))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), store.FileSubagentPrefix) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
 // TestWM43_ASubagentEventLeavesItsMarkerAndNothingElse: the entry marks the
-// event the payload names and prints nothing on either stream, and the
-// records and coverage files stay byte for byte as they were: no word of the
-// subagent's reaches the store. Break: mark a fixed event, and a stop counts
-// as a start; print, and Claude Code parses it.
+// event the payload names, records it beside the agent's one marker and
+// prints nothing on either stream; every other file stays byte for byte as it
+// was, and no word of the subagent's reaches the run. Break: mark a fixed
+// event, and a stop counts as a start; print, and Claude Code parses it; keep
+// the last message, and the words are found.
 func TestWM43_ASubagentEventLeavesItsMarkerAndNothingElse(t *testing.T) {
 	root, id := benchStarted(t)
 	st, err := store.Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The files the run holds beside the marker, by name and content.
+	// The files the run holds beside the markers, the records and the count
+	// of their seqs, by name and content.
 	held := func() map[string]string {
 		got := map[string]string{}
 		entries, err := os.ReadDir(st.RunDir(benchSessionID))
@@ -83,7 +122,7 @@ func TestWM43_ASubagentEventLeavesItsMarkerAndNothingElse(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, e := range entries {
-			if store.IsFiredFile(e.Name()) {
+			if store.IsFiredFile(e.Name()) || store.IsSubagentFile(e.Name()) || e.Name() == store.FileRecords || e.Name() == store.FileSeq {
 				continue
 			}
 			b, err := os.ReadFile(filepath.Join(st.RunDir(benchSessionID), e.Name()))
@@ -115,6 +154,68 @@ func TestWM43_ASubagentEventLeavesItsMarkerAndNothingElse(t *testing.T) {
 		if after[name] != b {
 			t.Errorf("%s changed", name)
 		}
+	}
+	if _, ok := before[store.FileCoverage]; !ok {
+		t.Error("premise: the run holds no coverage record to stay as it was")
+	}
+	if m := subagentMarkers(t, st, benchSessionID); len(m) != 1 || !store.IsSubagentFile(m[0]) {
+		t.Errorf("the run's agent markers are %q, want one", m)
+	}
+	recs := subagentRecords(t, st, benchSessionID)
+	if len(recs) != 2 || recs[0].Phase != "start" || recs[1].Phase != "stop" {
+		t.Fatalf("subagent records %+v; want a start, then a stop", recs)
+	}
+	for _, r := range recs {
+		if r.AgentID == nil || *r.AgentID != "agent-1" || r.AgentType == nil || *r.AgentType != "Explore" || r.Internal || r.StopHookActive != nil {
+			t.Errorf("%s: %+v; want agent-1, an Explore agent", r.Phase, r)
+		}
+	}
+	if hits := storeHolding(t, st.RunDir(benchSessionID), "words the store must not hold"); len(hits) != 0 {
+		t.Errorf("the run holds the subagent's words: %q", hits)
+	}
+}
+
+// TestSubagentPreToolFallback_MarksAndAppendsStartOnce: an agent whose start
+// no event told of is recorded at its first tool call, once, and a call with
+// no agent, no session or no store is none of its business. Break: append
+// before taking the marker, and every call is a start.
+func TestSubagentPreToolFallback_MarksAndAppendsStartOnce(t *testing.T) {
+	root, _ := benchStarted(t)
+	st, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := func(raw string) *hookio.Payload {
+		p, err := hookio.IntakeBytes([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	sub := payload(`{"session_id":"s-sub","prompt_id":"p1","agent_id":"agent-sub-1","agent_type":"Explore","tool_name":"Read"}`)
+	now := time.UnixMilli(1_760_000_000_000)
+	for name, off := range map[string]bool{
+		"no store":   noteSubagentPreTool(nil, sub, now),
+		"no payload": noteSubagentPreTool(st, nil, now),
+		"no agent":   noteSubagentPreTool(st, payload(`{"session_id":"s-sub","tool_name":"Read"}`), now),
+		"no session": noteSubagentPreTool(st, payload(`{"agent_id":"agent-sub-1"}`), now),
+	} {
+		if off {
+			t.Errorf("%s: recorded a start", name)
+		}
+	}
+	if !noteSubagentPreTool(st, sub, now) {
+		t.Fatal("the agent's first call recorded no start")
+	}
+	if noteSubagentPreTool(st, sub, now) {
+		t.Error("its second call recorded one again")
+	}
+	if m := subagentMarkers(t, st, "s-sub"); len(m) != 1 || !regexp.MustCompile(`^subagent-[0-9a-f]{16}$`).MatchString(m[0]) {
+		t.Errorf("markers %q, want one of 16 hex digits", m)
+	}
+	recs := subagentRecords(t, st, "s-sub")
+	if len(recs) != 1 || recs[0].Phase != "start" || recs[0].AgentID == nil || *recs[0].AgentID != "agent-sub-1" {
+		t.Errorf("subagent records %+v; want agent-sub-1's one start", recs)
 	}
 }
 

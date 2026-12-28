@@ -26,10 +26,11 @@ func stopIn(prompt, msg, cwd string, active bool) string {
 	return string(b)
 }
 
-// sessMarks is recap.json's marks for sess-1: the prompt last spoken for,
-// the prompt last checked, the prompt of the flagged Stop whose note is not
-// yet taken, the prompt of the flagged Stop whose note was taken, the file's
-// last evaluation time and the done marks.
+// sessMarks is recap's marks for sess-1: the prompt last spoken for, the
+// prompt last checked, the prompt of the flagged Stop whose note is not yet
+// taken, the prompt of the flagged Stop whose note was taken and the done
+// marks, all from the session's fold.json (turnState), and recap.json's last
+// evaluation time.
 type sessMarks struct {
 	Spoken, Checked, Unverified, Noted string
 	AtMS                               int64
@@ -38,28 +39,9 @@ type sessMarks struct {
 
 func (e *env) marks() sessMarks {
 	e.t.Helper()
-	b, err := os.ReadFile(filepath.Join(e.home, "recap.json"))
-	if os.IsNotExist(err) {
-		return sessMarks{}
-	}
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	var s struct {
-		Spoken     map[string]string    `json:"spoken"`
-		Checked    map[string]string    `json:"checked"`
-		Unverified map[string]string    `json:"unverified"`
-		Noted      map[string]string    `json:"noted"`
-		AtMS       int64                `json:"last_evaluated_at_unix_ms"`
-		Done       map[string]doneMarks `json:"done_evidence"`
-	}
-	if err := json.Unmarshal(b, &s); err != nil {
-		e.t.Fatalf("recap.json: %v\n%s", err, b)
-	}
-	return sessMarks{
-		Spoken: s.Spoken[testSession], Checked: s.Checked[testSession], Unverified: s.Unverified[testSession],
-		Noted: s.Noted[testSession], AtMS: s.AtMS, Done: s.Done[testSession],
-	}
+	s := e.turnState()
+	return sessMarks{Spoken: s.Spoken, Checked: s.Checked, Unverified: s.Unverified, Noted: s.Noted,
+		AtMS: e.evaluated().AtMS, Done: s.DoneEvidence}
 }
 
 // flaggedStopIn is flaggedStop with a Stop that names prompt-1.
@@ -368,8 +350,9 @@ func TestDONE1w_AFrameThenABackedStopThenATypedPrompt(t *testing.T) {
 }
 
 // TestStopEffortKeyReadsTheSame: the 2.1.280 fixture's Stop and the same Stop
-// with the key effort, as 2.1.322 sends it, read the same: exit, stdout and
-// recap.json with its time fields dropped.
+// with the key effort, as 2.1.322 sends it, read the same: exit, stdout,
+// recap.json with its time fields dropped, and fold.json's turn section, which
+// has none.
 func TestStopEffortKeyReadsTheSame(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "fixtures", "claude-code", "2.1.280", "payloads.ndjson"))
 	if err != nil {
@@ -414,7 +397,23 @@ func TestStopEffortKeyReadsTheSame(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.Join([]string{string(rune('0' + res.exitCode)), res.stdout, string(sj)}, "\x00")
+		// The turn's own section, which held these keys before fold.json did.
+		var turns []string
+		folds, _ := filepath.Glob(filepath.Join(e.home, "runs", "*", "fold.json"))
+		for _, path := range folds {
+			fb, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var file struct {
+				Turn json.RawMessage `json:"turn"`
+			}
+			if err := json.Unmarshal(fb, &file); err != nil {
+				t.Fatal(err)
+			}
+			turns = append(turns, string(file.Turn))
+		}
+		return strings.Join(append([]string{string(rune('0' + res.exitCode)), res.stdout, string(sj)}, turns...), "\x00")
 	}
 	plain, effort := read(stop), read(string(withEffort))
 	t.Logf("READING plain %q", plain)

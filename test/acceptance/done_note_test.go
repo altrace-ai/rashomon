@@ -1,12 +1,12 @@
 package acceptance
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/altrace-ai/rashomon/v2/internal/fold"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -249,32 +249,29 @@ func (e *env) writeConfig(content string) {
 	}
 }
 
-// doneMarks is recap.json's done-evidence entry for the session: the digest
-// of the last flagged Stop's evidence, the one whose flag the person last
-// saw, and the one whose note last reached the agent.
-type doneMarks struct {
-	Flagged   string `json:"flagged"`
-	Shown     string `json:"shown"`
-	Delivered string `json:"delivered"`
+// doneMarks is the session's done evidence: the digest of the last flagged
+// Stop's evidence, the one whose flag the person last saw, and the one whose
+// note last reached the agent.
+type doneMarks = fold.TurnDone
+
+// turnState is what recap remembers of sess-1's turns, the turn section of
+// its runs/<dir>/fold.json; the zero value for none.
+func (e *env) turnState() fold.TurnState {
+	e.t.Helper()
+	f, err := store.ReadFoldAt(e.home, testSession)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if f == nil || f.Turn == nil {
+		return fold.TurnState{}
+	}
+	return *f.Turn
 }
 
 // doneState is the session's done marks, the zero value for none.
 func (e *env) doneState() doneMarks {
 	e.t.Helper()
-	b, err := os.ReadFile(filepath.Join(e.home, "recap.json"))
-	if os.IsNotExist(err) {
-		return doneMarks{}
-	}
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	var s struct {
-		Done map[string]doneMarks `json:"done_evidence"`
-	}
-	if err := json.Unmarshal(b, &s); err != nil {
-		e.t.Fatalf("recap.json: %v\n%s", err, b)
-	}
-	return s.Done[testSession]
+	return e.turnState().DoneEvidence
 }
 
 // actedTurn is a turn that acts (a shell call the record runs) but writes

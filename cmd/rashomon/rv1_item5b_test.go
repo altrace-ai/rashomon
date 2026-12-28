@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -84,14 +82,12 @@ func (f *rv5fTurn) call(id, tool string, input, response map[string]any) {
 	}
 }
 
-// stop runs the turn's Stop as the turn's first (recap.json removed), with a
-// final message that claims nothing, and returns the systemMessage, "" when
+// stop runs the turn's Stop as the turn's first (its turn state removed), with
+// a final message that claims nothing, and returns the systemMessage, "" when
 // it printed none.
 func (f *rv5fTurn) stop() string {
 	f.t.Helper()
-	if err := os.Remove(filepath.Join(f.root, "recap.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		f.t.Fatal(err)
-	}
+	forgetTurns(f.t, f.root, payload.Session)
 	head := newBenchHead("Stop")
 	head.CWD = f.cwd
 	in := benchJSON(f.t, struct {
@@ -110,14 +106,12 @@ func (f *rv5fTurn) stop() string {
 }
 
 // catchUp runs the next prompt's recap pending as the turn's catch-up
-// (recap.json removed, so no recap is known to have reached the turn, and a
-// prompt with no prompt_id, so the prompt is not the running turn's) and
+// (its turn state removed, so no recap is known to have reached the turn, and
+// a prompt with no prompt_id, so the prompt is not the running turn's) and
 // returns stdout whole: the catch-up's line rides the prompt's envelope.
 func (f *rv5fTurn) catchUp() string {
 	f.t.Helper()
-	if err := os.Remove(filepath.Join(f.root, "recap.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		f.t.Fatal(err)
-	}
+	forgetTurns(f.t, f.root, payload.Session)
 	head := newBenchHead("UserPromptSubmit")
 	head.CWD = f.cwd
 	in := benchJSON(f.t, struct {

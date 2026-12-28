@@ -111,16 +111,26 @@ func benchQuietStop(tb testing.TB, installID string) ([]string, []byte) {
 	}{newBenchHead("Stop"), false, benchQuietMessage})
 }
 
+// forgetTurns removes what recap remembers of session's turns: recap.json's
+// health and the session's own fold.json.
+func forgetTurns(tb testing.TB, root, session string) {
+	tb.Helper()
+	for _, f := range []string{filepath.Join(root, "recap.json"), store.FoldPathAt(root, session)} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			tb.Fatal(err)
+		}
+	}
+}
+
 // benchRecap runs recap on a session of calls, generated before the timer
-// starts. recap.json is removed before every call, so each is the turn's
-// first: a second Stop for the same turn prints nothing (H-101), and pending
+// starts. The turn state is removed before every call, so each is the turn's
+// first:a second Stop for the same turn prints nothing (H-101), and pending
 // finds no turn left unchecked.
 func benchRecap(b *testing.B, pending bool, calls int) {
 	root, cfg := b.TempDir(), b.TempDir()
 	benchSetenv(b, root, cfg)
 	installID, turn := benchRecapStore(b, root, cfg, calls)
 	args, input := benchRecapInput(b, installID, pending)
-	state := filepath.Join(root, "recap.json")
 	rd := bytes.NewReader(input)
 	var stdout, stderr benchSink
 	b.ReportAllocs()
@@ -128,9 +138,7 @@ func benchRecap(b *testing.B, pending bool, calls int) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
-		if err := os.Remove(state); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			b.Fatal(err)
-		}
+		forgetTurns(b, root, benchSessionID)
 		rd.Reset(input)
 		b.StartTimer()
 		if code := cmdRecap(args, rd, &stdout, &stderr); code != exitOK {
@@ -193,9 +201,9 @@ func benchSteerPins(b *testing.B) {
 // benchRecapPreflight is BenchmarkRecapPending/preflight: the 10-call
 // session, consented to notes, and a prompt naming internal/verify/stop.go
 // of a project that holds it. stopped is /preflight_stopped, the common
-// path: the turn's Stop reached the previous prompt, so recap.json stays as
-// that Stop wrote it, the catch-up returns at recap.Turn with the note
-// only, and /preflight stays the upper bound (it removes recap.json, so it
+// path: the turn's Stop reached the previous prompt, so the turn state stays
+// as that Stop wrote it, the catch-up returns at recap.Turn with the note
+// only, and /preflight stays the upper bound (it removes the turn state, so it
 // always runs the catch-up branch). The steer log is removed before each call
 // either way, so every call gives the session's first note.
 func benchRecapPreflight(b *testing.B, stopped bool) {
@@ -235,7 +243,6 @@ func benchRecapPreflight(b *testing.B, stopped bool) {
 	}{benchHead{benchSessionID, benchTranscript, project, "default", "UserPromptSubmit"},
 		"Now fix the nil check in internal/verify/stop.go.", "prompt-bench-2"})
 	args := []string{"pending", install.Marker, installID}
-	state := filepath.Join(root, "recap.json")
 	rd := bytes.NewReader(input)
 	var stdout, stderr benchSink
 	b.ReportAllocs()
@@ -243,14 +250,11 @@ func benchRecapPreflight(b *testing.B, stopped bool) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
-		gone := []string{steerLog}
-		if !stopped {
-			gone = append(gone, state)
+		if err := os.Remove(steerLog); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			b.Fatal(err)
 		}
-		for _, f := range gone {
-			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				b.Fatal(err)
-			}
+		if !stopped {
+			forgetTurns(b, root, benchSessionID)
 		}
 		rd.Reset(input)
 		b.StartTimer()

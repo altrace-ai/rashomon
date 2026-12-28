@@ -14,9 +14,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // recapPendingIn is recapPending with the payload's prompt_id, the turn the
@@ -39,11 +40,11 @@ func (e *env) recapPendingIn(promptID, text string) string {
 	return out.SystemMessage
 }
 
-// recapState is recap.json's checked and spoken prompt for the session, ""
+// recapState is fold.json's checked and spoken prompt for the session, ""
 // for none.
 func (e *env) recapState() (checked, spoken string) {
 	e.t.Helper()
-	b, err := os.ReadFile(filepath.Join(e.home, "recap.json"))
+	b, err := os.ReadFile(store.FoldPathAt(e.home, testSession))
 	if os.IsNotExist(err) {
 		return "", ""
 	}
@@ -51,13 +52,15 @@ func (e *env) recapState() (checked, spoken string) {
 		e.t.Fatal(err)
 	}
 	var s struct {
-		Checked map[string]string `json:"checked"`
-		Spoken  map[string]string `json:"spoken"`
+		Turn struct {
+			Checked string `json:"checked"`
+			Spoken  string `json:"spoken"`
+		} `json:"turn"`
 	}
 	if err := json.Unmarshal(b, &s); err != nil {
-		e.t.Fatalf("recap.json: %v\n%s", err, b)
+		e.t.Fatalf("fold.json: %v\n%s", err, b)
 	}
-	return s.Checked[testSession], s.Spoken[testSession]
+	return s.Turn.Checked, s.Turn.Spoken
 }
 
 // rmt1Turn is a watched session whose turn prompt-1 has a call in flight:

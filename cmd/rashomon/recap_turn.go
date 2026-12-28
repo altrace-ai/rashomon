@@ -285,6 +285,7 @@ func recapTurnWith(router stopRouter, args []string, stdin io.Reader, stdout, st
 	d := digest.Sessionless(now)
 	var run *store.Run
 	if payload.SessionID != "" {
+		foldStopQueued(st, payload, pending, now)
 		r, rerr := digest.ReadRun(st, payload.SessionID)
 		if rerr != nil {
 			return recap.RecordFailure(root, now)
@@ -349,6 +350,8 @@ func recapTurnWith(router stopRouter, args []string, stdin io.Reader, stdout, st
 	if err := st.Flush(); err != nil {
 		return err
 	}
+	// The session's fold, once the turn is claimed and its line has printed.
+	defer syncStopFold(st, payload, pending)
 	// The channel-evidence read, at a Stop only: the checkpoint is durable
 	// (the flush above returned), and the defer runs on every return below,
 	// after the line has printed.
@@ -429,6 +432,9 @@ func promptNotes(st *store.Store, run *store.Run, pp *pendingPayload, root strin
 		recap.NoteDelivered(root, d.SessionID)
 	}
 	noteTurnSpec(st, run, pp)
+	// After the note, whose steer line names the last call the session made: a
+	// record written before it would be one the line's place sorts ahead of.
+	_ = safe.Guard(func() error { recordPromptDirectives(st, run, pp, now); return nil })
 	return note, client, unchecked, promptTurnNotes(st, pp, root, args)
 }
 

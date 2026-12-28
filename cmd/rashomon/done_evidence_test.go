@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +8,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/digest"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
@@ -37,20 +36,15 @@ func TestDONE1n_CoverageNoticeBetweenLeavesTheDigest(t *testing.T) {
 	}
 }
 
-// doneMarksOf is recap.json's done-evidence entry for session under root.
+// doneMarksOf is the done evidence in session's fold.json under root.
 func doneMarksOf(t *testing.T, root, session string) recap.DoneMarks {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(root, recap.StateFileName))
-	if err != nil {
-		t.Fatal(err)
+	f, err := store.ReadFoldAt(root, session)
+	if err != nil || f == nil || f.Turn == nil {
+		t.Fatalf("%s: no turn state in %+v, %v", session, f, err)
 	}
-	var s struct {
-		Done map[string]recap.DoneMarks `json:"done_evidence"`
-	}
-	if err := json.Unmarshal(b, &s); err != nil {
-		t.Fatalf("%s: %v", recap.StateFileName, err)
-	}
-	return s.Done[session]
+	d := f.Turn.DoneEvidence
+	return recap.DoneMarks{Flagged: d.Flagged, Shown: d.Shown, Delivered: d.Delivered}
 }
 
 // TestDONE1q_SupersededNoteLeavesNoDigest: a prompt whose done note a

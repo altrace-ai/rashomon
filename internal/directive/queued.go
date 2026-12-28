@@ -27,6 +27,19 @@ import (
 // since openCapped's reader cannot seek; the size read at the open bounds
 // the read.
 func ReadQueuedFrom(path string, offset int64, capBytes int64) (directives []Directive, newOffset int64, err error) {
+	ts, end, err := ReadQueuedPromptsFrom(path, offset, capBytes)
+	if err != nil {
+		return nil, offset, err
+	}
+	return standingOf(ts), end, nil
+}
+
+// ReadQueuedPromptsFrom is the person's typed prompts queued since offset, by
+// line from there, and an offset just past the last whole line: a caller that
+// already holds the session's standing directives (ClassifyPrompt) reads the
+// raw prompts so a queued revocation that states no new instruction still
+// takes back the earlier one.
+func ReadQueuedPromptsFrom(path string, offset int64, capBytes int64) (prompts []Typed, newOffset int64, err error) {
 	f, err := regfile.Open(path)
 	if err != nil {
 		return nil, offset, err
@@ -57,7 +70,7 @@ func ReadQueuedFrom(path string, offset int64, capBytes int64) (directives []Dir
 			return nil, offset, err
 		}
 		if !whole {
-			return standingOf(ts), end, nil
+			return ts, end, nil
 		}
 		end = from + src.n - int64(br.Buffered())
 		if typed {
