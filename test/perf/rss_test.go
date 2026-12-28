@@ -598,12 +598,9 @@ func TestRES28_MaxRSSFollowsThePayloadBudget(t *testing.T) {
 					command = []string{"recap", "pending"}
 					mk, control = r.graphPrompt(t, c.PayloadBytes)
 				case pgraphPromptCase:
-					// The prompt's symbol read (PW1b-ON-230 step 3): the
-					// recap.pending row's session and a prompt naming a
-					// symbol the vouched 3 MiB log proves.
-					r.seed(t, Seed{Calls: pendingSeedCalls})
-					command = []string{"recap", "pending"}
-					mk, control = r.pgraphPrompt(t, c.PayloadBytes)
+					// SHIM-DELETE-AT-LANE6: retired Rule 6 prompt symbol read row pending budgets.json fold.
+					ran[CaseGate(c.ID)] = true
+					t.Skip("SHIM-DELETE-AT-LANE6: prompt platform symbol read deleted (Rule 6)")
 				case pgraphCase:
 					// The Stop's platform read (PW1b-ON-230 step 2): a
 					// started session and one edit in a module whose .pgraph
@@ -621,11 +618,9 @@ func TestRES28_MaxRSSFollowsThePayloadBudget(t *testing.T) {
 				}
 			}
 			if c.ID == blastCase {
-				// The post's blast-radius read (ARCH-INLINE1): an Edit of a
-				// Go file in a module whose .pgraph holds a vouched log of
-				// PayloadBytes, in a session steering speaks to.
-				r.env = append(r.env, blastEnv...)
-				mk, control = r.blastPost(t, c.PayloadBytes)
+				// SHIM-DELETE-AT-LANE6: retired Rule 6 blast-radius row pending budgets.json fold.
+				ran[CaseGate(c.ID)] = true
+				t.Skip("SHIM-DELETE-AT-LANE6: post blast-radius read deleted (Rule 6)")
 			}
 			if c.ID == overlayCase {
 				// The PreToolUse overlay writer (W-M2.5c, 5c-2): an Edit of a
@@ -841,9 +836,15 @@ func scanTranscript(size int, sessionID string, at time.Time) []byte {
 // the module their logs describe.
 const (
 	pgraphCase       = "recap.stop.pgraph3MiB"
-	pgraphPromptCase = "recap.pending.pgraph3MiB"
+	pgraphPromptCase = "recap.pending.pgraph3MiB" // SHIM-DELETE-AT-LANE6
+	blastCase        = "post.edit.pgraph3MiB"     // SHIM-DELETE-AT-LANE6
 	pgraphModule     = "example.com/perf/m"
 )
+
+// blastEnv is what a session steering speaks to carries (test/acceptance's
+// stAgent): a harness at the floor whose PostToolUse context reaches the
+// model, and CI unset, as a runner sets it.
+var blastEnv = []string{"AI_AGENT=claude-code_2-1-280_harness", "CI="}
 
 // pgraphStop returns the payload builder of the pgraph case and its control.
 // It adds to the started session one Edit of a Go file, recorded through the
@@ -940,47 +941,7 @@ func pgraphTree(t *testing.T, size int, src map[string]string, extra [][3]string
 	return mod, state
 }
 
-// pgraphPrompt returns the payload builder of the prompt's pgraph case and
-// its control. The prompt names CountRows, which the log has p000 declare
-// and p001 and p002 call, in a module whose .pgraph holds a log of exactly
-// size bytes in the Stop case's shape; the three packages' files are on
-// disk as the digests list them, so the read proves the symbol. The payload
-// is recap.pending's with this module as its cwd. A premise run checks the
-// steer log holds the symbols line, which only a proven symbol gives, so a
-// case whose read stood down fails rather than reads light. control moves
-// .pgraph away: the same prompt with nothing to read.
-func (r rig) pgraphPrompt(t *testing.T, size int) (mk func(i int) []byte, control func()) {
-	t.Helper()
-	mod, state := countRowsTree(t, size, []string{"SumRows", "Twice"})
-	var fields map[string]any
-	if err := json.Unmarshal(payload.Prompt("make CountRows return 2"), &fields); err != nil {
-		t.Fatal(err)
-	}
-	fields["cwd"] = mod
-	prompt, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(rashomonBin, r.args([]string{"recap", "pending"})...)
-	var stderr bytes.Buffer
-	cmd.Stdin, cmd.Env, cmd.Stderr = bytes.NewReader(prompt), r.env, &stderr
-	out, err := cmd.Output()
-	st, serr := store.Open(r.home)
-	if serr != nil {
-		t.Fatal(serr)
-	}
-	steerLog, _ := os.ReadFile(filepath.Join(st.RunDir(payload.Session), store.FileSteer))
-	if err != nil || !bytes.Contains(steerLog, []byte("symbols named: ")) {
-		t.Fatalf("premise: the prompt's note holds no symbols line, so the read proved nothing (%v):\n%s\nstderr: %s", err, out, stderr.Bytes())
-	}
-	return func(int) []byte { return prompt }, func() {
-		if err := os.Rename(state, state+".off"); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// countRowsTree is pgraphPrompt's module (pgraphTree): a log of exactly
+// countRowsTree is a log of exactly
 // size bytes in the Stop case's shape whose first records have p000
 // declare CountRows and each of callers, in p001 on, call it, those
 // packages' files on disk as the digests list them, so a read of the log

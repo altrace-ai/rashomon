@@ -2,7 +2,6 @@ package gopg
 
 import (
 	"fmt"
-	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
@@ -113,23 +112,11 @@ func TestH2_MayCallsAreWrittenToABudget(t *testing.T) {
 func TestH2_ACalleeIsFoundOncePerFunction(t *testing.T) {
 	src := "package api\n\ntype I interface{ M() }\n\ntype T struct{}\n\nfunc (T) N() {}\n\nfunc helper() {}\n\nfunc Use(i I, t T) {\n" +
 		strings.Repeat("\ti.M()\n\thelper()\n\tt.N()\n", 400) + "}\n"
-	rt, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rt.Close() //nolint:errcheck // a directory handle
-	s := &source{rt: rt, fset: token.NewFileSet(), pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: func(string) bool { return false }}
-	syntax, err := parser.ParseFile(s.fset, "api/api.go", src, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &srcFile{rel: "api/api.go", syntax: syntax}
-	s.add(f)
-	s.link(f)
+	s, f := linked(t, src)
 	var got []string
-	for _, d := range syntax.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "Use" {
-			for _, to := range s.calls(f, fn) {
+	for _, d := range f.decls {
+		if d.qual == "Use" {
+			for _, to := range s.calls(f, d.fn) {
 				got = append(got, to.qual)
 			}
 		}
@@ -162,19 +149,7 @@ func TestH2_MethodNamesAreReadToABound(t *testing.T) {
 		}
 	}
 
-	rt, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rt.Close() //nolint:errcheck // a directory handle
-	s := &source{rt: rt, fset: token.NewFileSet(), pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: func(string) bool { return false }}
-	syntax, err := parser.ParseFile(s.fset, "api/api.go", b.String(), parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &srcFile{rel: "api/api.go", syntax: syntax}
-	s.add(f)
-	s.link(f)
+	_, f := linked(t, b.String())
 	// Read last to first, each type has the last one's names by a copy of
 	// the kept set, and what holds a copy is not kept.
 	for order, kept := range map[string]int{"first to last": maxTypeSteps, "last to first": 1} {
@@ -199,8 +174,9 @@ func TestH2_MethodNamesAreReadToABound(t *testing.T) {
 	}
 }
 
-// linked is the source of api/api.go alone, added and linked as readSource
-// does it, and the file.
+// linked is the source of api/api.go alone, lowered and linked as
+// readSourceBounded does it, and the file: its syntax and the positions of
+// it are held here alone, and let go on return.
 func linked(t *testing.T, src string) (*source, *srcFile) {
 	t.Helper()
 	rt, err := os.OpenRoot(t.TempDir())
@@ -208,13 +184,13 @@ func linked(t *testing.T, src string) (*source, *srcFile) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rt.Close() }) //nolint:errcheck // a directory handle
-	s := &source{rt: rt, fset: token.NewFileSet(), pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: func(string) bool { return false }}
-	syntax, err := parser.ParseFile(s.fset, "api/api.go", src, parser.SkipObjectResolution)
+	s := &source{rt: rt, pkgs: map[string][]*srcPkg{}, mods: map[string]goModule{}, isDir: func(string) bool { return false }}
+	fset := token.NewFileSet()
+	syntax, err := parser.ParseFile(fset, "api/api.go", src, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &srcFile{rel: "api/api.go", syntax: syntax}
-	s.add(f)
+	f := s.addParsed(fset, syntax, "api/api.go", "")
 	s.link(f)
 	return s, f
 }

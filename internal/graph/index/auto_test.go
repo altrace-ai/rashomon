@@ -103,26 +103,3 @@ func TestBuildAutoInMemory_SingleAndCrossRepoWithoutDiskWrites(t *testing.T) {
 	}
 	sameLines(t, "invoices, no other checkout", ends(alone.Store, rev, table, graph.Reads, graph.Writes), []string{string(own) + " writes"})
 }
-
-// HasToolSync is whether a language's own tool has run here, which is what
-// keeps the in-memory reading out of its way. Break: answer by the language
-// alone, and no cold repository of it is ever read.
-func TestHasToolSync(t *testing.T) {
-	for name, files := range map[string]map[string]string{
-		"go":     {"go.mod": "module m\n", "a.go": "package m\n"},
-		"python": {"pyproject.toml": "[project]\nname = \"m\"\n", "m/__init__.py": ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			root := gitRepo(t, t.TempDir(), "m", files)
-			if HasToolSync(root) {
-				t.Error("a cold repository reads as synced")
-			}
-			if err := os.Mkdir(filepath.Join(root, ".pgraph"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if !HasToolSync(root) {
-				t.Error("a synced repository reads as cold")
-			}
-		})
-	}
-}

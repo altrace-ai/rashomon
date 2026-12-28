@@ -1,6 +1,6 @@
 # RV-1 item 4: a task-preflight note is a nudge only where its model lines
-# tell the agent something the request did not, a spec rule or gate, a
-# symbol the graph proved or a lesson that rode; a note that lists only the
+# tell the agent something the request did not, a spec rule or gate or a
+# lesson that rode; a note that lists only the
 # paths the request named is a flag, which reaches the person and never the
 # agent, and the graph brief keeps its place. Each break below either sends a
 # paths-only note to the agent again (TestRV1_4a_, TestRV1_4c_), routes the
@@ -8,9 +8,9 @@
 # that does list something into a flag (one row per clause of noteLevel).
 N = "internal/intent/note.go"
 P = "cmd/rashomon/preflight.go"
-CLAUSE = "\tif rode || pf.Rules.Lists() || pf.Gates.Lists() || (sf != nil && sf.Lists()) {\n"
+CLAUSE = "\tif rode || pf.Rules.Lists() || pf.Gates.Lists() {\n"
 m("RV-1 item 4 every note is a nudge again", N,
-  "MaxLevel: noteLevel(pf, sf, rode),",
+  "MaxLevel: noteLevel(pf, rode),",
   "MaxLevel: steer.LevelNudge,",
   "TestRV1_4a_|TestRV1_4c_")
 m("RV-1 item 4 the graph brief routes ahead of the prompt's notes", P,
@@ -28,14 +28,11 @@ m("RV-1 item 4 a spec rule makes no nudge", N,
   CLAUSE, CLAUSE.replace("pf.Rules.Lists() || ", ""),
   "TestRV1_4b_|TestDONE1f_|TestRV1_4t_")
 m("RV-1 item 4 a gate makes no nudge", N,
-  CLAUSE, CLAUSE.replace("pf.Gates.Lists() || ", ""),
+  CLAUSE, CLAUSE.replace(" || pf.Gates.Lists()", ""),
   "TestRV1_4b_")
 m("RV-1 item 4 a lesson that rode makes no nudge", N,
   CLAUSE, CLAUSE.replace("rode || ", ""),
   "TestLRN17r_ALessonRides")
-m("RV-1 item 4 a proven symbol makes no nudge", N,
-  CLAUSE, CLAUSE.replace(" || (sf != nil && sf.Lists())", ""),
-  "TestRV1_4e_")
 # A fire that holds only host frames reads no graph: the break below builds
 # the graph brief on it again, and the refused brief's evidence file is
 # written over the one the turn's typed fire wrote.

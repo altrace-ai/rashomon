@@ -10,6 +10,7 @@ package lang
 import (
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
@@ -54,6 +55,47 @@ type InProcess interface {
 	ExtractInProcess(root string, files []string, rev graph.Rev) ([]graph.Record, error)
 	SourceProducer() string
 	ToolRan(root string) bool
+}
+
+// InProcessBounded is an InProcess whose reading of the source takes every
+// file of the language in one call and stops reading at a deadline:
+// ExtractInProcessBounded is ExtractInProcess until deadline, and past it the
+// records of the files read by then, with each file not read among the
+// graph.Refusals returned beside them. The zero deadline is none. An index
+// built to a time budget asks it (index.BuildAutoInMemory) in place of
+// handing the files over a part at a time, since what a file names in a file
+// of another part would not be found.
+type InProcessBounded interface {
+	InProcess
+	ExtractInProcessBounded(root string, files []string, rev graph.Rev, deadline time.Time) ([]graph.Record, error)
+}
+
+// InProcessStoreBounded is an InProcessBounded that writes what it reads
+// straight into a store, with no list of records made in between:
+// ExtractIntoStoreBounded is ExtractInProcessBounded with each record asserted
+// into s as apply would assert it, and producer the producer of what was
+// written as an index's header names it, "" where nothing was. s is taken to
+// hold no record of the resolver's own files yet; a node another wrote under
+// an id the resolver writes, as a unit the configuration declares, is written
+// over, the last written being the one read. Where the tool's output is there
+// and does not read, a call with a deadline reads the source in its place. The
+// files of focusDir, a slash path under root, are read first, so the ones a
+// deadline comes before are those farthest from what was asked about; "" is
+// files in the order given. A refused file is among the graph.Refusals
+// returned beside what was written.
+type InProcessStoreBounded interface {
+	InProcessBounded
+	ExtractIntoStoreBounded(s *graph.Store, root string, files []string, rev graph.Rev, deadline time.Time, focusDir string) (producer string, err error)
+}
+
+// TestFiles is a Resolver whose reading opens no file that holds a package's
+// tests alone: TestFile reports whether rel, a file it claims, is one. An
+// index built to a budget (index.BuildAutoInMemory) neither counts such a
+// file toward its cap of files nor hands it over, so the files that are never
+// read do not crowd out the ones that are. A resolver that states none has
+// every file it claims counted.
+type TestFiles interface {
+	TestFile(rel string) bool
 }
 
 // Versioned is a Resolver that states the producer of the records it

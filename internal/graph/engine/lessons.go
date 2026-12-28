@@ -17,7 +17,7 @@ import (
 // applies_to names, which is part of the record, not a traversal. What
 // this arm cannot do is name code: a file, a table or a symbol reaches the
 // brief only through Build.
-func buildLessons(g *graph.Store, rev graph.Rev, prompt string, opt Options) Brief {
+func buildLessons(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	start := time.Now()
 	b := Brief{Rev: rev, Prompt: prompt, Tokens: uniq(Tokens(prompt)), Scorer: "lessons", Weights: map[string]float64{}}
 	for _, t := range b.Tokens {

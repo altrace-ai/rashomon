@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // sumOf is the hex sha256 of s.
@@ -73,7 +71,7 @@ func vouchFor(t testing.TB, root, logPath string) {
 }
 
 // factsOf is each family's package and facts state from Read.
-func factsOf(r verify.PlatformRead) string {
+func factsOf(r ReadResult) string {
 	var b strings.Builder
 	for _, f := range r.Families {
 		fmt.Fprintf(&b, "%s=%s ", f.Package, f.Facts)
@@ -130,7 +128,7 @@ func TestPLW1i_AFileTheDigestsDoNotVouchForMakesItsPackageStale(t *testing.T) {
 				written = []string{filepath.Join(root, "b", "b.go")}
 			}
 			r := Read(RunView{Root: root, WrittenPaths: written, LogPath: lp})
-			if got := factsOf(r); got != c.want || (r.Log == verify.LogUnreadable) != (c.want == "") {
+			if got := factsOf(r); got != c.want || (r.Log == LogUnreadable) != (c.want == "") {
 				t.Errorf("Read(%q) = %q with the log %s, want %q", written, got, r.Log, c.want)
 			}
 		})
@@ -241,7 +239,7 @@ func TestPW1b2_TheStopsGuardReplacesTheCrashGuard(t *testing.T) {
 	deadline = 10 * time.Second // hang's guard restores it
 	start := time.Now()
 	r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp, Deadline: 20 * time.Millisecond})
-	if elapsed := time.Since(start); r.Log != verify.LogTimedOut || elapsed > time.Second {
+	if elapsed := time.Since(start); r.Log != LogTimedOut || elapsed > time.Second {
 		t.Errorf("a held decode under a 20 ms Deadline: %v after %v, want timed out within a second", r.Log, elapsed)
 	}
 }

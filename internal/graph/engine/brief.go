@@ -113,7 +113,7 @@ func (o Options) rel() func(string) string {
 // brief, dropping the last line until the message fits the briefing cap.
 // A harness notice is read off the prompt first, and a request that
 // carries no task (notask.go) is sent no brief.
-func Build(g *graph.Store, rev graph.Rev, prompt string, opt Options) Brief {
+func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	if opt.Lessons {
 		return buildLessons(g, rev, prompt, opt)
 	}
@@ -140,9 +140,21 @@ func Build(g *graph.Store, rev graph.Rev, prompt string, opt Options) Brief {
 	if b.Expanded = c.expand(b.Tokens, opt.Lexicon); len(b.Expanded) > 0 {
 		b.Seeds, b.Rows = c.widen(b.Tokens, b.Weights, b.Expanded)
 	}
-	ids := make([]graph.ID, len(b.Seeds))
-	for i, s := range b.Seeds {
-		ids[i] = s.ID
+	// What the request names seeds the walk before what its words scored,
+	// and the two together are at most MaxSeeds: a named target is never the
+	// one the cap leaves out.
+	var ids []graph.ID
+	if b.Roles.Basis == BasisNamed {
+		for _, id := range b.Roles.Targets {
+			if len(ids) < MaxSeeds && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	for _, s := range b.Seeds {
+		if len(ids) < MaxSeeds && !slices.Contains(ids, s.ID) {
+			ids = append(ids, s.ID)
+		}
 	}
 	nb := Traverse(g, ids, Depth, rev)
 	b.Neighborhood = len(nb.Distance)

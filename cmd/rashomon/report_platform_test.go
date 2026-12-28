@@ -203,3 +203,37 @@ func TestPLW1u_PlatformReadReadsTheLogWhereOneIs(t *testing.T) {
 		t.Errorf("header with no log: %q, want none", h)
 	}
 }
+
+// TestPlatformRead_TheStatesAreTheLedgersWords: internal/platform spells the
+// states of its read itself and cmd turns each into the ledger's by its text,
+// so a word that differed would reach a row's id unseen. Each of platform's
+// words is the ledger's own, a family's id string is the same from either,
+// and a root with nothing written reads families that are empty and not nil,
+// as platform.Read's are. Break: respell one of platform's words, or hand
+// the ledger nil families.
+func TestPlatformRead_TheStatesAreTheLedgersWords(t *testing.T) {
+	for own, want := range map[platform.LogState]verify.LogState{
+		platform.LogNone: verify.LogNone, platform.LogRead: verify.LogRead,
+		platform.LogUnreadable: verify.LogUnreadable, platform.LogTimedOut: verify.LogTimedOut,
+	} {
+		if got := verify.LogState(own); got != want {
+			t.Errorf("platform's log state %q is not the ledger's %q", got, want)
+		}
+	}
+	for own, want := range map[platform.FactsState]verify.FactsState{
+		platform.FactsKnown: verify.FactsKnown, platform.FactsStale: verify.FactsStale, platform.FactsNew: verify.FactsNew,
+		platform.FactsUntracked: verify.FactsUntracked, platform.FactsBoundary: verify.FactsBoundary, platform.FactsUnknown: verify.FactsUnknown,
+	} {
+		if got := verify.FactsState(own); got != want {
+			t.Errorf("platform's facts state %q is not the ledger's %q", got, want)
+		}
+		mine := platform.PackageFamily{Package: "example.com/m/pkg", Facts: own, Hash: "0a1b"}
+		theirs := verify.PlatformFamily{Package: mine.Package, Facts: want, Hash: mine.Hash}
+		if mine.Family() != theirs.Family() {
+			t.Errorf("a %s family is %q to platform and %q to the ledger", own, mine.Family(), theirs.Family())
+		}
+	}
+	if r := platformRead(t.TempDir(), nil); r.Families == nil || len(r.Families) != 0 || r.Log != verify.LogNone {
+		t.Errorf("nothing written: %+v, want no log and families that are empty, not nil", r)
+	}
+}

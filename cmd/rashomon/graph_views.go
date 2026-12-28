@@ -219,17 +219,6 @@ func (g readGraph) declaredIn(dir string, e *engine.NameRefused) *engine.NameRef
 // have meant, each with where it is.
 func (g readGraph) nameRefused(name string, e *engine.NameRefused) error {
 	if len(e.Near) == 0 {
-		if p, ok := g.placeFromPlatform(name); ok {
-			return fmt.Errorf("no symbol, contract or table is named %s in %s (pgraph sync has %s at %s:%d; run rashomon graph index)", shown(name), g.from, shown(p.ID), shown(p.File), p.Line)
-		}
-		if cands := g.moreFromPlatform(name, nil); len(cands) > 0 {
-			var b strings.Builder
-			fmt.Fprintf(&b, "%s is not the name of one symbol, contract or table; pgraph sync has these, each a NAME to give:", shown(name))
-			for _, cand := range cands {
-				fmt.Fprintf(&b, "\n  %s", shown(cand))
-			}
-			return errors.New(b.String())
-		}
 		return fmt.Errorf("no symbol, contract or table is named %s in %s", shown(name), g.from)
 	}
 	var b strings.Builder
@@ -238,20 +227,7 @@ func (g readGraph) nameRefused(name string, e *engine.NameRefused) error {
 		fmt.Fprintf(&b, "\n  %s%s", shown(string(id)), g.at(id))
 	}
 	if e.More > 0 {
-		// The sync's ids of the Go symbols not listed above, then how many
-		// nodes are still unnamed: the sync holds one language's symbols, so
-		// what it adds is not all that was cut (PL8-1). Nor is all it adds a
-		// node that was cut: only the ids that are (cutNamed) leave the count.
-		extra := g.moreFromPlatform(name, e.Near)
-		if len(extra) > 0 {
-			b.WriteString("\n  pgraph sync has these too, by its own ids, which are no NAME to give:")
-		}
-		for _, cand := range extra {
-			fmt.Fprintf(&b, "\n  %s", shown(cand))
-		}
-		if rest := e.More - g.cutNamed(name, extra, e.Near); rest > 0 {
-			fmt.Fprintf(&b, "\n  and %d more", rest)
-		}
+		fmt.Fprintf(&b, "\n  and %d more", e.More)
 	}
 	return errors.New(b.String())
 }

@@ -1277,12 +1277,12 @@
           "symbol": "TestPL3_SoundOnPartialPrograms"
         },
         {
-          "file": "internal/platform/figures.go",
-          "symbol": "Figures"
+          "file": "internal/graph/engine/impact.go",
+          "symbol": "Impact"
         },
         {
-          "file": "cmd/rashomon/report_platform.go",
-          "symbol": "promptSymbols"
+          "file": "internal/graph/index/provider.go",
+          "symbol": "DefaultProvider"
         }
       ],
       "id": "PF-PL3",
@@ -1327,12 +1327,12 @@
           "symbol": "TestPL3_MayCallRefusedAtProven"
         },
         {
-          "file": "internal/platform/figures.go",
-          "symbol": "Figures"
+          "file": "internal/graph/engine/impact.go",
+          "symbol": "Impact"
         },
         {
-          "file": "cmd/rashomon/report_platform.go",
-          "symbol": "promptSymbols"
+          "file": "internal/graph/index/provider.go",
+          "symbol": "DefaultProvider"
         }
       ],
       "id": "PF-PL4",
@@ -1508,12 +1508,12 @@
           "file": "pgraph/doc.go"
         },
         {
-          "file": "internal/platform/callers.go",
-          "symbol": "Locate"
+          "file": "internal/graph/index/provider.go",
+          "symbol": "GraphProvider"
         },
         {
-          "file": "internal/platform/callers.go",
-          "symbol": "Callers"
+          "file": "internal/graph/index/provider.go",
+          "symbol": "RepoIndex"
         },
         {
           "file": "internal/graph/engine/impact.go",
@@ -1522,10 +1522,6 @@
         {
           "file": "internal/figure/figure.go",
           "symbol": "Figure"
-        },
-        {
-          "file": "internal/platform/figures.go",
-          "symbol": "Figures"
         },
         {
           "file": "cmd/rashomon/graph_views.go",
@@ -1540,8 +1536,8 @@
           "symbol": "TestImpact_TheWalkIsBounded"
         },
         {
-          "file": "internal/platform/figures_test.go",
-          "symbol": "TestPL7_FanInIsTheOraclesTwoIntegersOnTheDispatchLog"
+          "file": "internal/graph/index/provider_test.go",
+          "symbol": "TestRepoIndex_SessionArtifactsAndTheUnitBriefOfALandedWrite"
         },
         {
           "file": "cmd/rashomon/graph_views_test.go",
@@ -1594,12 +1590,12 @@
           "symbol": "TestCalls_Cpp"
         },
         {
-          "file": "cmd/rashomon/report_platform.go",
-          "symbol": "promptSymbols"
+          "file": "internal/graph/index/provider.go",
+          "symbol": "DefaultProvider"
         }
       ],
       "id": "PF-PL7",
-      "implementation": "engine.Impact gives one symbol, contract or table its fan-in, its fan-out and a reach bounded at 3 steps and 200 nodes, each as two counts that are never added: the proven one, and the one that takes in possible and algorithmic uses (figure.Figure). `rashomon graph impact` prints them in words, from the saved index or, with none, from the source as it reads now, and the MCP tool autosteer_impact names who calls and imports a file or symbol. internal/platform's Figures computes the same three figures over the pgraph log, and its package-level callers read (Locate, Callers) is behind the prompt note's direct-caller count. Calls are read natively in all nine languages: Go's from the pgraph log, Python's by pylite, and those of TypeScript and JavaScript, Rust, Java, PHP, Ruby, and C and C++ by treesit. treesit's are algorithmic and none is proven, so for those languages the inclusive count is unknown only where a file that could hold a use was not read, and the proven count is unknown unless an index.scip beside the source supplies the calls.",
+      "implementation": "engine.Impact gives one symbol, contract or table its fan-in, its fan-out and a reach bounded at 3 steps and 200 nodes, each as two counts that are never added: the proven one, and the one that takes in possible and algorithmic uses (figure.Figure). `rashomon graph impact` prints them in words, from the saved index or, with none, from the source as it reads now through index.DefaultProvider, and the MCP impact tool names who calls and imports a file or symbol. Calls are read natively in all nine languages: Go from pgraph or two-pass gopg source extraction, Python by pylite, and TypeScript and JavaScript, Rust, Java, PHP, Ruby, and C and C++ by treesit. treesit calls are algorithmic and none is proven, so for those languages the inclusive count is unknown only where a file that could hold a use was not read, and the proven count is unknown unless an index.scip beside the source supplies the calls.",
       "integration": [
         {
           "event": "verb",
@@ -1690,16 +1686,16 @@
           "symbol": "Resolve"
         },
         {
-          "file": "cmd/rashomon/graph_views_platform.go",
-          "symbol": "moreFromPlatform"
+          "file": "cmd/rashomon/graph_views.go",
+          "symbol": "readGraph"
         },
         {
-          "file": "cmd/rashomon/graph_views_platform_test.go",
-          "symbol": "TestPL8_GraphImpactUsesPlatformResolveWhenSynced"
+          "file": "internal/graph/index/auto_gopg_test.go",
+          "symbol": "TestBuildAutoInMemory_GoOver96FilesPreservesCrossPackageCalls"
         }
       ],
       "id": "PF-PL8",
-      "implementation": "`rashomon report --ledger` replays the last Stop with internal/platform's Read of the log pgraph sync writes at the project root (the Stop hook itself reads none); the session's written .go files resolve to packages, and the ledger owes one platform_impact row per package against a go test gate the project declares or its CI names: met where the last go test after the package's last write names it by a line the record's whole-line digest matches and is green, unmet where that run is red and names the package alone, open where none ran, unknown with no log, no test file, a run that might have tested it with other words, or an unnamed write after it; one unknown row on a log it cannot read whole. Over the repository graph, engine.Impact resolves a name strictly: its id, its qualified name in its file's unit, or that after the unit's path; any other name is refused with the nodes it may have meant, the first ten by id and a count of the rest (NameRefused), through `rashomon graph impact` and the MCP tool autosteer_impact. On a synced Go repository, `rashomon graph impact` also falls back to platform.Resolve to list untruncated candidates when engine.Impact caps at ten and to name synced declarations not yet in the graph index.",
+      "implementation": "`rashomon report --ledger` replays the last Stop with internal/platform Read of the log pgraph sync writes at the project root (the Stop hook itself reads none); the session written .go files resolve to packages, and the ledger owes one platform_impact row per package against a go test gate the project declares or its CI names: met where the last go test after the package last write names it by a line the record whole-line digest matches and is green, unmet where that run is red and names the package alone, open where none ran, unknown with no log, no test file, a run that might have tested it with other words, or an unnamed write after it; one unknown row on a log it cannot read whole. Over the repository graph opened via index.DefaultProvider, engine.Impact resolves a name strictly: its id, its qualified name in its file unit, or that after the unit path; any other name is refused with the nodes it may have meant, the first ten by id and a count of the rest (NameRefused), through `rashomon graph impact` and the MCP impact tool.",
       "integration": [
         {
           "event": "verb",

@@ -239,6 +239,53 @@ func (c *record) fact() fact {
 	return fact{subject: out[0], predicate: out[1], object: out[2], tier: out[3], config: out[4]}
 }
 
+// packageIn is the package of a pgraph id (kind, ':', the package's path,
+// '.', the rest): the one package the digests list that the id's path
+// starts with, then a dot, whose rest has its kind's shape (fitsKind). ""
+// for none, and for two: a guess is never a name. pgraph's spelling cannot
+// be cut at a fixed dot, since a package path's last element may hold one
+// (gopkg.in/yaml.v3), and the longest prefix is wrong where a/b declares a
+// type c and a/b.c is a package too (method:a/b.c.X is a/b's).
+func packageIn(dg *digests, id string) string {
+	kind, rest, ok := strings.Cut(id, ":")
+	if !ok {
+		return ""
+	}
+	found := ""
+	for i := len(rest) - 1; i > 0; i-- {
+		if rest[i] != '.' {
+			continue
+		}
+		if _, listed := dg.byPkg[rest[:i]]; !listed || !fitsKind(kind, rest[i+1:]) {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = rest[:i]
+	}
+	return found
+}
+
+// fitsKind reports whether rest, an id's spelling after its package, has
+// kind's shape in pgraph's ids (pgraph/identity.go): a function, variable
+// or constant is one name, with a fingerprint ("#", "~") that holds no
+// dot; a type is one name, or Owner$Name for a type declared in a function,
+// whose owner may be a method (T.M$Name); a method is its receiver's
+// spelling, then '.', then its name.
+func fitsKind(kind, rest string) bool {
+	switch kind {
+	case "func", "var", "const":
+		return !strings.Contains(rest, ".")
+	case "type":
+		owner, _, local := strings.Cut(rest, "$")
+		return !strings.Contains(rest, ".") || local && strings.Count(owner, ".") == 1
+	case "method":
+		return strings.Contains(rest, ".")
+	}
+	return false
+}
+
 // tierRank is a tier's place in the view's order, PROVEN first; 0 for a
 // spelling v0 does not have.
 func tierRank(t string) int {

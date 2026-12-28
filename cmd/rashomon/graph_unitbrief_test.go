@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
@@ -375,7 +377,8 @@ func TestBriefUnits_EachUnitOnceInLineOrderAtMostEight(t *testing.T) {
 // session-content marker set at record scope v5, the one scope that keeps
 // content, the prompt hook stores the brief UnitBrief
 // gives each unit of its brief's keyed lines, under the session's
-// unit-brief directory by the unit's file name, and no other file; each
+// unit-brief directory by the unit's file name, and beside them the index
+// head (graph.IndexHeadFileName) and no other file; each brief
 // reads back to that brief, names its unit and first row by global id and
 // the prompt id, and holds no word of the prompt. Without the marker the
 // prompt makes no unit-brief directory. Witness: the fixture's brief stores
@@ -453,6 +456,27 @@ func TestGraphBrief_StoresEachUnitsBriefWhenConsented(t *testing.T) {
 	if len(want) == 0 {
 		t.Fatal("witness: no unit of the brief has a unit brief, so this tests nothing")
 	}
+	// The index head beside them: the repository, the commit and the producers
+	// of the index the briefs were read from, and that it was the saved one.
+	head := graph.IndexHeadFileName(root)
+	if !graph.IsUnitBriefFileName(head) || want[head] != "" {
+		t.Fatalf("the index head's name %q is no unit-brief name of its own", head)
+	}
+	raw, err := os.ReadFile(filepath.Join(sessDir, head))
+	if err != nil {
+		t.Fatalf("the index head: %v", err)
+	}
+	var hf indexHeadFile
+	if err := decodeUnitBrief(raw, &hf); err != nil || hf.V != index.IndexHeadVersion || hf.Repo != h.Repo || hf.Commit != h.Rev.Commit ||
+		hf.Auto || !maps.Equal(hf.Producers, h.Producers) {
+		t.Errorf("the index head %s (%v), want v%d of %s at %s with %v, not built for the prompt", raw, err, index.IndexHeadVersion, h.Repo, h.Rev.Commit, h.Producers)
+	}
+	if got, auto, ok := index.ScanIndexHead(raw); !ok || auto || got.Repo != h.Repo || got.Rev.Commit != h.Rev.Commit || !maps.Equal(got.Producers, h.Producers) {
+		t.Errorf("the provider reads the head as %+v (built %v, ok %v)", got, auto, ok)
+	}
+	if bytes.Contains(raw, []byte("respect")) {
+		t.Error("the index head holds a word of the prompt")
+	}
 	ents, err := os.ReadDir(sessDir)
 	if err != nil {
 		t.Fatal(err)
@@ -460,12 +484,12 @@ func TestGraphBrief_StoresEachUnitsBriefWhenConsented(t *testing.T) {
 	var names []string
 	for _, e := range ents {
 		names = append(names, e.Name())
-		if _, ok := want[e.Name()]; !ok {
-			t.Errorf("the session directory holds %s, no unit's brief", e.Name())
+		if _, ok := want[e.Name()]; !ok && e.Name() != head {
+			t.Errorf("the session directory holds %s, no unit's brief and not the index head", e.Name())
 		}
 	}
-	if len(names) != len(want) {
-		t.Errorf("the session directory holds %v, want the %d unit briefs", names, len(want))
+	if len(names) != len(want)+1 {
+		t.Errorf("the session directory holds %v, want the %d unit briefs and the index head", names, len(want))
 	}
 }
 

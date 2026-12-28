@@ -8,22 +8,30 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 const (
 	// AutoIndexBudget is the default wall-clock ceiling for synchronous
 	// zero-flag in-memory indexing and sibling workspace discovery.
-	AutoIndexBudget = 450 * time.Millisecond
+	AutoIndexBudget = 360 * time.Millisecond
+	// TurnPreflightBudget bounds in-memory indexing inside the Turn-1 prompt
+	// hook so building the brief and writing session artifacts beside it stay
+	// well under Condition 4's 450 ms single-process wall-time ceiling.
+	TurnPreflightBudget = 275 * time.Millisecond
 
 	autoMaxSeen          = 2500
 	autoMaxFiles         = 1200
@@ -32,19 +40,18 @@ const (
 	autoSiblingFiles     = 300
 	autoMaxSiblings      = 6
 	autoMaxSiblingFileSz = 4 << 20
-	autoMinSiblingSlack  = 40 * time.Millisecond
-)
+	autoMinSiblingSlack  = 15 * time.Millisecond
 
-// HasToolSync reports whether any registered language's external sync directory
-// is already present under root.
-func HasToolSync(root string) bool {
-	for _, name := range Wire().Langs() {
-		if p, ok := inProcessOf(name); ok && p.ToolRan(root) {
-			return true
-		}
-	}
-	return false
-}
+	// autoGCPercent is the collector's setting while an index is built in
+	// memory: a build makes far more garbage than it keeps, and at the
+	// default the heap may grow to twice what is live before any is collected.
+	autoGCPercent = 25
+	// autoMemoryLimit bounds the Go runtime's heap and scavenger target while
+	// an in-memory index or large Turn-1 brief is built, so idle spans are
+	// reused in place instead of mapping fresh arenas over Condition 4's
+	// 24.0 MiB single-process RSS ceiling.
+	autoMemoryLimit = 10 << 20
+)
 
 // BuildAutoInMemory builds root's code and sibling-workspace graph purely in
 // memory within budget (defaulting to AutoIndexBudget when budget <= 0). It
@@ -52,11 +59,23 @@ func HasToolSync(root string) bool {
 // recorded in Result.Left / Result.Refused so callers never treat unread files
 // as having zero references.
 func BuildAutoInMemory(root, commit string, budget time.Duration) (Result, error) {
+	return BuildAutoInMemoryFocused(root, commit, budget, "")
+}
+
+// BuildAutoInMemoryFocused is BuildAutoInMemory with the files of focusDir, a
+// slash path under root, read first by a reader that takes a focus
+// (lang.InProcessStoreBounded): the files the budget runs out before are then
+// the ones farthest from what was asked about. "" is no focus. The collector
+// is held at autoGCPercent while it builds, and what the build let go is
+// collected before it returns, so the process is left holding the graph and
+// not the reading of it.
+func BuildAutoInMemoryFocused(root, commit string, budget time.Duration, focusDir string) (Result, error) {
 	if budget <= 0 {
 		budget = AutoIndexBudget
 	}
+	defer tightGC()()
 	deadline := time.Now().Add(budget)
-	res, err := buildAutoRepo(root, commit, autoMaxSeen, autoMaxFiles, deadline, true)
+	res, err := buildAutoRepo(root, commit, autoMaxSeen, autoMaxFiles, deadline, true, focusDir)
 	if err != nil {
 		return Result{}, err
 	}
@@ -64,10 +83,52 @@ func BuildAutoInMemory(root, commit string, budget time.Duration) (Result, error
 		rev := graph.RevCommit(commit)
 		joinAutoWorkspace(res.Store, root, res.Header.Repo, rev, deadline)
 	}
+	res.Store.Seal()
 	return res, nil
 }
 
-func buildAutoRepo(root, commit string, maxWalk, maxClaimed int, deadline time.Time, withWorkspace bool) (Result, error) {
+// autoGC is how many builds hold the collector at autoGCPercent, and the
+// setting the first of them found. The setting is the process's, so two
+// builds at once that each put back what they found would leave it at
+// autoGCPercent for good: the one that set it first would restore it under
+// the other, which would then restore what it found, the tight setting.
+var autoGC struct {
+	sync.Mutex
+	builds, was int
+	wasLimit    int64
+}
+
+// HoldMemory holds the collector at autoGCPercent and autoMemoryLimit while a
+// caller works over a large auto-built index, and returns the release function.
+func (ri *RepoIndex) HoldMemory() func() {
+	if ri != nil && ri.Auto && ri.Store != nil && ri.Store.CountRecords(ri.Rev) > turnBriefGCRecords {
+		return tightGC()
+	}
+	return func() {}
+}
+
+// tightGC holds the collector at autoGCPercent and autoMemoryLimit until the
+// function it returns is called, which collects once and, with no other build
+// holding it, puts both settings back.
+func tightGC() (release func()) {
+	autoGC.Lock()
+	if autoGC.builds++; autoGC.builds == 1 {
+		autoGC.was = debug.SetGCPercent(autoGCPercent)
+		autoGC.wasLimit = debug.SetMemoryLimit(autoMemoryLimit)
+	}
+	autoGC.Unlock()
+	return func() {
+		runtime.GC()
+		autoGC.Lock()
+		if autoGC.builds--; autoGC.builds == 0 {
+			debug.SetGCPercent(autoGC.was)
+			debug.SetMemoryLimit(autoGC.wasLimit)
+		}
+		autoGC.Unlock()
+	}
+}
+
+func buildAutoRepo(root, commit string, maxWalk, maxClaimed int, deadline time.Time, withWorkspace bool, focusDir string) (Result, error) {
 	m := reading{reg: Wire(), resolver: resolverFor, extract: inProcess, most: maxWalk}
 	var c Config
 	var f found
@@ -84,15 +145,25 @@ func buildAutoRepo(root, commit string, maxWalk, maxClaimed int, deadline time.T
 		}
 		c, f = Config{Units: units}, disc
 	}
-	return indexAutoBounded(m, root, commit, c, f, maxWalk, maxClaimed, deadline, withWorkspace)
+	return indexAutoBounded(m, root, commit, c, f, autoCut{maxWalk: maxWalk, maxClaimed: maxClaimed, deadline: deadline, focusDir: focusDir}, withWorkspace)
 }
 
-func indexAutoBounded(m reading, root, commit string, c Config, f found, maxWalk, maxClaimed int, deadline time.Time, withWorkspace bool) (Result, error) {
+// autoCut is what bounds one bounded build: how many entries its walk may
+// see, how many files it may claim, when it stops reading, and the directory
+// whose files are read first, "" for none.
+type autoCut struct {
+	maxWalk, maxClaimed int
+	deadline            time.Time
+	focusDir            string
+}
+
+func indexAutoBounded(m reading, root, commit string, c Config, f found, cut autoCut, withWorkspace bool) (Result, error) {
+	deadline := cut.deadline
 	ps, err := producers(c, m.resolver)
 	if err != nil {
 		return Result{}, err
 	}
-	w, err := claimedAuto(root, ps, f.unopened, maxWalk, maxClaimed, deadline)
+	w, err := claimedAuto(root, ps, f.unopened, cut.maxWalk, cut.maxClaimed, deadline)
 	if err != nil {
 		return Result{}, err
 	}
@@ -110,27 +181,8 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, maxWalk
 	wrote := map[string]string{}
 	var refused []graph.Refusal
 	for i, p := range ps {
-		files := w.files[i]
-		for start := 0; start < len(files); start += autoExtractChunk {
-			if time.Now().After(deadline) {
-				for _, skipped := range files[start:] {
-					refused = append(refused, graph.Refusal{Path: skipped, Reason: "auto-index time budget reached"})
-				}
-				break
-			}
-			end := min(start+autoExtractChunk, len(files))
-			recs, err := m.extract(p.res, root, files[start:end], rev)
-			var rf graph.Refusals
-			switch {
-			case errors.As(err, &rf):
-				refused = append(refused, rf...)
-			case err != nil:
-				return Result{}, err
-			}
-			if v, ok := producerOf(p.res, recs); ok && wrote[p.res.Lang()] == "" {
-				wrote[p.res.Lang()] = v
-			}
-			apply(s, recs)
+		if err := m.extractAuto(s, p.res, root, w.files[i], rev, cut, wrote, &refused); err != nil {
+			return Result{}, err
 		}
 	}
 	apply(s, declared(c, rev))
@@ -147,10 +199,71 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, maxWalk
 	w.left = slices.Compact(w.left)
 	sort.SliceStable(refused, func(a, b int) bool { return refused[a].Path < refused[b].Path })
 	h := graph.Header{Schema: graph.Schema, Repo: rid, Rev: graph.HeaderRev{Commit: commit}, Producers: maps.Clone(wrote),
-		Records: len(s.Nodes(rev)) + len(s.Edges(rev)),
+		Records: s.CountRecords(rev),
 		Refused: len(refused), RefusedFiles: slices.Clone(refused[:min(len(refused), graph.MaxRefusedNamed)]),
 		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)])}
 	return Result{Store: s, Header: h, Files: w.total, Refused: refused, Left: w.left, Skipped: w.skipped}, nil
+}
+
+// extractAuto reads files, the files one resolver claims, into s until
+// cut's deadline, and names in wrote the producer of what it read. A resolver
+// that reads its source to a deadline (lang.InProcessBounded) is handed every
+// file and the deadline in one call: what a file names in another package
+// is found only where both are read together, so its files are never cut
+// into parts; one that writes what it reads into a store
+// (lang.InProcessStoreBounded) is handed s and cut's focus with them, and
+// makes no list of records for apply to read. Any other is handed
+// autoExtractChunk files at a time, the deadline looked at before each part. A
+// file the resolver refused, or one the deadline came before, is added to
+// refused, and what was read beside it is kept; any other error is returned.
+// m reads the source where no tool has run (buildAutoRepo), which is what the
+// bounded calls do too.
+func (m reading) extractAuto(s *graph.Store, res lang.Resolver, root string, files []string, rev graph.Rev,
+	cut autoCut, wrote map[string]string, refused *[]graph.Refusal) error {
+	deadline := cut.deadline
+	refusals := func(err error) error {
+		var rf graph.Refusals
+		if errors.As(err, &rf) {
+			*refused = append(*refused, rf...)
+			return nil
+		}
+		return err
+	}
+	keep := func(recs []graph.Record, err error) error {
+		if err := refusals(err); err != nil {
+			return err
+		}
+		if v, ok := producerOf(res, recs); ok && wrote[res.Lang()] == "" {
+			wrote[res.Lang()] = v
+		}
+		apply(s, recs)
+		return nil
+	}
+	if direct, ok := res.(lang.InProcessStoreBounded); ok {
+		prod, err := direct.ExtractIntoStoreBounded(s, root, files, rev, deadline, cut.focusDir)
+		if err := refusals(err); err != nil {
+			return err
+		}
+		if prod != "" && wrote[res.Lang()] == "" {
+			wrote[res.Lang()] = prod
+		}
+		return nil
+	}
+	if bounded, ok := res.(lang.InProcessBounded); ok {
+		return keep(bounded.ExtractInProcessBounded(root, files, rev, deadline))
+	}
+	for start := 0; start < len(files); start += autoExtractChunk {
+		if time.Now().After(deadline) {
+			for _, skipped := range files[start:] {
+				*refused = append(*refused, graph.Refusal{Path: skipped, Reason: "auto-index time budget reached"})
+			}
+			break
+		}
+		if err := keep(m.extract(res, root, files[start:min(start+autoExtractChunk, len(files))], rev)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxClaimed int, deadline time.Time) (walked, error) {
@@ -208,6 +321,11 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 				continue
 			}
 			if i, ok := cl.producer(root, at); ok {
+				// A file its reader never opens is no file of the index: counted,
+				// it would take the place under the cap of one that is read.
+				if t, ok := ps[i].res.(lang.TestFiles); ok && t.TestFile(at) {
+					continue
+				}
 				w.files[i] = append(w.files[i], at)
 				w.total++
 			}
@@ -227,9 +345,17 @@ type autoSibling struct {
 	store  *graph.Store
 }
 
+// hasEndEdge is whether s holds, at rev, an edge of a predicate an end is
+// read from (endsOf). Every other predicate is skipped by its slot in the
+// store (Store.EdgesByPred), so no list of the store's edges is made to learn
+// whether a repository exposes or reads an end.
+func hasEndEdge(s *graph.Store, rev graph.Rev) bool {
+	return len(s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes)) > 0
+}
+
 func joinAutoWorkspace(s *graph.Store, root, rid string, rev graph.Rev, deadline time.Time) {
 	absRoot, err := filepath.Abs(root)
-	if err != nil || isTempSeqDir(filepath.Base(absRoot)) || !baseline.IsCheckout(absRoot) {
+	if err != nil || isTempSeqDir(filepath.Base(absRoot)) || !baseline.IsCheckout(absRoot) || !hasEndEdge(s, rev) {
 		return
 	}
 	selfEnds := endsOf(s, rev, &Workspace{}, rid)
@@ -322,7 +448,7 @@ func loadOrBuildSibling(at string, deadline time.Time) (*graph.Store, string, bo
 	if time.Until(deadline) < autoMinSiblingSlack {
 		return nil, "", false
 	}
-	res, err := buildAutoRepo(at, "working", autoSiblingSeen, autoSiblingFiles, deadline, false)
+	res, err := buildAutoRepo(at, "working", autoSiblingSeen, autoSiblingFiles, deadline, false, "")
 	if err != nil {
 		return nil, "", false
 	}
@@ -348,4 +474,15 @@ func (j *joiner) siblingMem(rid, commit string, from *graph.Store) {
 
 func isTempSeqDir(name string) bool {
 	return len(name) == 3 && name[0] >= '0' && name[0] <= '9' && name[1] >= '0' && name[1] <= '9' && name[2] >= '0' && name[2] <= '9'
+}
+
+// PackageFacts is the platform graph's view of the Go packages the written
+// paths, relative to ri's root, belong to, read within deadline. With no
+// platform log under the root every package's facts are unknown.
+func (ri *RepoIndex) PackageFacts(writtenRelPaths []string, deadline time.Duration) platform.ReadResult {
+	run := platform.RunView{Root: ri.Root, WrittenPaths: writtenRelPaths, Deadline: deadline}
+	if ri.Root != "" {
+		run.LogPath = platform.LogPath(ri.Root)
+	}
+	return platform.Read(run)
 }

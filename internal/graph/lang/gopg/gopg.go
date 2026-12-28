@@ -78,8 +78,16 @@ func (Resolver) Unit(_, rel string) (graph.ID, bool) {
 // are read from the files too, and come after them. A file past which calls are
 // not in the sync says so (annotateBoundaries). Without a sync the error
 // wraps platform.ErrNotSynced and names the remedy, pgraph sync.
-func (Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.Record, error) {
-	s, err := platform.ReadSnapshot(context.Background(), root)
+func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.Record, error) {
+	return r.extractCtx(context.Background(), root, files, rev)
+}
+
+// extractCtx is Extract with the sync read until ctx is done, ctx's error
+// then being the error: a reading held to a deadline asks it
+// (ExtractInProcessBounded), so a sync too large for the time left is given
+// up on and not waited for.
+func (Resolver) extractCtx(ctx context.Context, root string, files []string, rev graph.Rev) ([]graph.Record, error) {
+	s, err := platform.ReadSnapshot(ctx, root)
 	if err != nil {
 		return nil, fmt.Errorf("gopg: %w", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/enrich"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lexicon"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 )
 
 // webFiles is a project of one unit that needs no producer of its own: two
@@ -139,9 +140,9 @@ func TestBRRANK1_ImpactListsImportersApartFromCalls(t *testing.T) {
 		t.Errorf("an import is listed as a use:\n%s", out)
 	}
 	// The agent's tool lists the same two for the file.
-	got, isErr := mcpText(t, dir, "autosteer_impact", map[string]any{"target": "shop/src/store.php"})
+	got, isErr := mcpText(t, dir, steer.ToolImpact, map[string]any{"target": "shop/src/store.php"})
 	if isErr || !strings.Contains(got, "package or module imported by 2:\n") {
-		t.Errorf("autosteer_impact: %v\n%s", isErr, got)
+		t.Errorf("%s: %v\n%s", steer.ToolImpact, isErr, got)
 	}
 	if out, errs, code = said(t, "graph", "impact", "render", dir); code != exitOK || strings.Contains(out, "imported by") {
 		t.Errorf("a file nothing imports: exit %d, %q, printed\n%s", code, errs, out)

@@ -115,9 +115,9 @@ m("PLW1 -short is a common flag", C,
 
 # A family's facts and test file (S3, N2), the cap, no log, a timed-out log.
 m("PLW1 a package the log does not hold reads unknown", P,
-  '\t\t\t\tf.Facts = verify.FactsNew\n', '\t\t\t\tf.Facts = verify.FactsUnknown\n', "TestPLW1w_")
+  '\t\t\t\tf.Facts = FactsNew\n', '\t\t\t\tf.Facts = FactsUnknown\n', "TestPLW1w_")
 m("PLW1 a family with no log reads known", P,
-  'ModuleDir: l.modDir, Facts: verify.FactsUnknown}', 'ModuleDir: l.modDir, Facts: verify.FactsKnown}', "TestPLW1w_")
+  'ModuleDir: l.modDir, Facts: FactsUnknown}', 'ModuleDir: l.modDir, Facts: FactsKnown}', "TestPLW1w_")
 m("PLW1 a log gone by the open is unreadable", P,
   '\t\tcase errors.Is(err, fs.ErrNotExist):\n', '\t\tcase false:\n', "TestPLW1w_")
 m("PLW1 a timed-out log reads unreadable", P,

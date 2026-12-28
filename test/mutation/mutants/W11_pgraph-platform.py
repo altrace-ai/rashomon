@@ -4,11 +4,10 @@
 # pgraph's own side is W11_pgraph-module.py: a file has one MODULE.
 RD, PL, D = "internal/platform/read.go", "internal/platform/platform.go", "internal/platform/digests.go"
 SN, B, CF = "internal/platform/snapshot.go", "internal/platform/boundary.go", "internal/platform/buildcfg.go"
-DC, F, CA = "internal/platform/decode.go", "internal/platform/figures.go", "internal/platform/callers.go"
+DC = "internal/platform/decode.go"
 LK = "internal/platform/links.go"
 H2, L11 = "TestW11_H2_ALogNothingVouchesForIsNotRead", "TestW9C_L11_AStateFileOfAnotherTreeIsNotRead"
 CONFIGS, SORTED = "TestW11_M9_ALogNamesABoundedNumberOfConfigs", "TestW11_M9_ReflectCallersAreSortedOnce"
-CUT = "TestW11_M10_TheFactsAreSortedUnderTheDeadline"
 
 # H2.
 m("W11 a log with no walk file is decoded", RD, "\tif !v.on {\n", "\tif false && !v.on {\n", H2)
@@ -30,10 +29,7 @@ m("W11 a log past the configurations' cap is read on", DC, "\t\tif seen != nil &
 m("W11 the callers of reflect are sorted for each package", B, "\tif c.byPath == nil {\n", "\tif true {\n", SORTED)
 m("W11 the callers of reflect outlive a new record", B, "\tc.byPath = nil\n", "", SORTED)
 
-# M10.
-m("W11 a name in every package is collected", F, "len(decls[name]) <= maxDecls && named(", "named(", "TestW11_M10_ANameInEveryPackageIsNotCollected")
-m("W11 the live facts are sorted past the deadline", F, "\t\tif n++; n%checkEvery == 0 {\n", "\t\tif n++; n < 0 {\n", CUT)
-m("W11 the callers are gathered past the deadline", CA, "\t\tif n++; n%checkEvery == 0 {\n", "\t\tif n++; n < 0 {\n", CUT)
+# M10's rows went with the prompt's symbol read and the callers read (Rule 6).
 
 # L1.
 m("W11 no cap on the links read", LK, "\t\tif len(out) == maxLinks {\n", "\t\tif false {\n", "TestW11_L1_ALinksFileHoldsABoundedCountOfLinks")

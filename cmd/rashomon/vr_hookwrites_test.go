@@ -137,7 +137,7 @@ func vrPayloadFor(t *testing.T, s vrStep, r vrLifeRepo, prompt string) []byte {
 	case "SessionStart":
 		body["source"] = "startup"
 	case "UserPromptSubmit":
-		body["prompt"], body["prompt_id"] = "Fix the failing test.", prompt
+		body["prompt"], body["prompt_id"] = "Fix the failing test in "+r.file+".", prompt
 	case "PreToolUse", "PostToolUse", "PostToolUseFailure":
 		body["prompt_id"], body["tool_name"], body["tool_input"] = prompt, s.tool, input
 		body["tool_use_id"] = "toolu_" + strings.ToLower(s.tool)
@@ -400,6 +400,22 @@ func TestVR_T66_HookEntriesWriteOnlyUnderTheirOwnFolders(t *testing.T) {
 				if vrUnder(vrChangedPath(c), ".git") {
 					t.Errorf("the %s repository: %s", r.name, c)
 				}
+			}
+		}
+	})
+	t.Run("index-head-is-under-the-session-unit-brief-folder", func(t *testing.T) {
+		for _, r := range repos[:3] {
+			headPath := filepath.Join(graph.UnitBriefDir(root, r.session), graph.IndexHeadFileName(r.dir))
+			raw, err := os.ReadFile(headPath)
+			if err != nil {
+				t.Errorf("the %s repository: %s: %v", r.name, headPath, err)
+				continue
+			}
+			if _, _, ok := index.ScanIndexHead(raw); !ok {
+				t.Errorf("the %s repository: index head %s did not scan", r.name, raw)
+			}
+			if bytes.Contains(raw, []byte("failing")) {
+				t.Errorf("the %s repository: index head holds a word of the prompt", r.name)
 			}
 		}
 	})

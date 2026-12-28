@@ -356,7 +356,7 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	if at := graph.FindIndex(root); at != "" {
 		root = at
 	}
-	s, h, err := graph.LoadFile(root)
+	base, h, err := graph.LoadFile(root)
 	if err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	// held from it, read under the store raw as the verbs read it; with no
 	// store, or bindings that do not read, every row is held.
 	rev := graph.RevCommit(h.Rev.Commit)
-	kh := hook.HoldKnowledge(s, rev, func() string { return baseline.Key(root) }, knowRowsAt(root), func() *hook.KnowBindings {
+	s, kh := heldView(base, rev, func() string { return baseline.Key(root) }, knowRowsAt(root), func() *hook.KnowBindings {
 		st, err := openStoreForRead()
 		if err != nil {
 			return nil
@@ -379,7 +379,7 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	opt.Lexicon = terms
 	var rankErr error
 	opt.RankWeights, rankErr = liveRankWeights(root)
-	b := engine.Build(s, rev, prompt, opt)
+	b := turnBrief(&index.RepoIndex{Root: root, Header: h, Rev: rev, Store: base}, s, prompt, opt)
 	fmt.Fprintf(stdout, "load: %d record(s) in %s; pipeline: %s\n\n", h.Records, loaded, b.Elapsed)
 	fmt.Fprintln(stdout, b.Explain())
 	lexiconLine(stdout, stale, lexErr)
@@ -441,7 +441,8 @@ func graphBrief(storeRoot, cwd, sessionID, promptID string, prompt []byte) (inde
 // cap (graph.MaxGraphFileBytes) says so in OverCap, for the prompt's once
 // per session notice (READ-SAFE1a c5). trust is the knowledge bindings
 // (knowTrust): right after the load, every row they do not trust is held
-// from the store every reader below reads (hook.HoldKnowledge), the rows
+// from the view every reader below reads (heldView, which holds what
+// hook.HoldKnowledge holds and deletes nothing), the rows
 // under .rashomon/knowledge are read once for the hold and the conflict
 // base, and the held ids, in the order the prompt line names them
 // (heldOrder), go back in Held and Changed, or Unbound where the session
@@ -450,17 +451,29 @@ func graphBriefWith(storeRoot, cwd, sessionID, promptID string, prompt []byte, c
 	if cwd == "" || len(prompt) == 0 {
 		return indexBrief{}, false
 	}
-	s, h, root, auto, fail, ok := loadBriefGraph(storeRoot, cwd, sessionID, prompt, cut, false)
+	ri, fail, ok := loadBriefGraph(storeRoot, cwd, sessionID, prompt, cut, false)
 	if !ok {
 		return fail, false
 	}
-	return finishGraphBrief(s, h, root, storeRoot, cwd, sessionID, promptID, prompt, cut, auto, specOf, scopeOf, trust)
+	return finishGraphBrief(ri, storeRoot, cwd, sessionID, promptID, prompt, cut, specOf, scopeOf, trust)
 }
 
-func finishGraphBrief(s *graph.Store, h graph.Header, root, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut, auto bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
-	rev := graph.RevCommit(h.Rev.Commit)
+// finishGraphBrief is graphBriefWith over ri, an index the provider opened
+// (index.RepoIndex): base, the index's own store, which it reads and never
+// writes, so a store one build made serves every reader of the process and
+// no reader is handed a copy. Every knowledge row the bindings do not trust
+// is held from the view the brief, the lexicon and the unit briefs read
+// (heldView, sessionView), and the brief is the index's own (turnBrief,
+// RepoIndex.TurnBrief). What the session keeps of the index (its head, the
+// unit briefs, the conflict base) is written before the brief is judged, so
+// an index built for a session's prompt (ri.Auto) keeps them whether or not
+// its brief is one to send (autoBriefKeep); the evidence file of such an
+// index is written only for a brief that holds a line.
+func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
+	defer ri.HoldMemory()()
+	base, h, root, rev, auto := ri.Store, ri.Header, ri.Root, ri.Rev, ri.Auto && storeRoot != "" && sessionID != ""
 	repoKey, unbound := "", false
-	kh := hook.HoldKnowledge(s, rev, func() string {
+	view, kh := heldView(base, rev, func() string {
 		repoKey = baseline.Key(root)
 		return repoKey
 	}, knowRowsAt(root), func() *hook.KnowBindings {
@@ -471,27 +484,32 @@ func finishGraphBrief(s *graph.Store, h graph.Header, root, storeRoot, cwd, sess
 		unbound = !ok
 		return b
 	})
+	s := sessionView{FilteredReader: view, ri: ri}
 	opt := hookScorer()
 	opt.Rel = relTo(cwd, root)
 	opt.PromptCut = cut
 	opt.Refused = h.Refused
 	opt.Lexicon, _, _ = lexicon.Load(root, s, rev) // one that does not read adds no word; graph brief says so
 	opt.RankWeights, _ = liveRankWeights(root)     // weights that do not read rank nothing; graph brief says so
-	b := engine.Build(s, rev, string(prompt), opt)
-	if auto && !autoBriefKeep(b, s, rev, h, storeRoot != "" && sessionID != "") {
+	b := turnBrief(ri, view, string(prompt), opt)
+	v5 := storeRoot != "" && scopeOf != nil && scopeOf() == store.RecordScopeV5
+	if !auto || !b.Empty() {
+		writeGraphEvidence(storeRoot, sessionID, promptID, b, v5)
+	}
+	writeUnitBriefs(storeRoot, sessionID, promptID, root, h.Repo, s, rev, b, opt, v5)
+	keepConflictBase(storeRoot, sessionID, root, h, base, rev, specOf, kh, v5)
+	if auto && !autoBriefKeep(b, s, rev, storeRoot != "" && sessionID != "") {
 		return indexBrief{}, false
 	}
-	v5 := storeRoot != "" && scopeOf != nil && scopeOf() == store.RecordScopeV5
-	writeGraphEvidence(storeRoot, sessionID, promptID, b, v5)
-	writeUnitBriefs(storeRoot, sessionID, promptID, root, h.Repo, s, rev, b, opt, v5)
-	writeConflictBase(storeRoot, sessionID, root, h.Repo, s, rev, specOf, kh.Rows, v5)
 	ib := indexBrief{Brief: b, Repo: h.Repo, KnowRepo: repoKey}
 	switch {
 	case unbound && storeRoot != "":
 		ib.Unbound = true
 	case kh.Any:
-		ib.Held = heldOrder(kh.Held, kh.Targets, b.Lines, s, rev)
-		ib.Changed = heldOrder(kh.Changed, kh.Targets, b.Lines, s, rev)
+		// The order reads the unit of each line's key and nothing else of the
+		// store, and a line's key is a row the view kept.
+		ib.Held = heldOrder(kh.Held, kh.Targets, b.Lines, base, rev)
+		ib.Changed = heldOrder(kh.Changed, kh.Targets, b.Lines, base, rev)
 	}
 	if first := b.FirstKey(); first != "" {
 		n, _ := s.Node(first, rev)
@@ -501,6 +519,17 @@ func finishGraphBrief(s *graph.Store, h graph.Header, root, storeRoot, cwd, sess
 		}
 	}
 	return ib, !b.Empty()
+}
+
+// keepConflictBase writes the session's conflict base from s, the index's own
+// store, with nothing held: the base is cut for rules compiled from the
+// trusted rows alone (kh.Rows), and its slice is code edges and file digests,
+// each record bare, with no applies_to edge and no word of a row in it
+// (engine.ConflictBaseOf). A hold would change it only where a knowledge row
+// carried the id of a file or a symbol, which no index built here holds: a
+// row's id opens with its kind's own prefix (knowledge.NodeID).
+func keepConflictBase(storeRoot, sessionID, root string, h graph.Header, s *graph.Store, rev graph.Rev, specOf func() *spec.Compiled, kh hook.KnowHold, v5 bool) {
+	writeConflictBase(storeRoot, sessionID, root, h.Repo, s, rev, specOf, kh.Rows, v5)
 }
 
 // indexBrief is the brief with what names it (W-M1.7, AD19): the
@@ -533,7 +562,7 @@ type indexBrief struct {
 // unitOf is the unit that contains id, found by walking up the containing
 // and declaring edges, or, for a knowledge node, through the first node it
 // applies to; "" when no unit is reached within four steps.
-func unitOf(s *graph.Store, rev graph.Rev, id graph.ID) graph.ID {
+func unitOf(s graph.Reader, rev graph.Rev, id graph.ID) graph.ID {
 	for step := 0; step < 4 && id != ""; step++ {
 		if strings.HasPrefix(string(id), "unit:") {
 			return id

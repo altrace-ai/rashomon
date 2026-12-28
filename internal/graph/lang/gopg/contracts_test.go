@@ -103,6 +103,50 @@ func TestVD3b_TheSourceWritesContracts(t *testing.T) {
 	})
 }
 
+const handlerSrc = `package api
+
+import "net/http"
+
+func Routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /charge", Handle)
+	mux.HandleFunc("GET /self", Routes)
+	mux.HandleFunc("GET /far", other.Handle)
+	mux.HandleFunc("GET /none", missing)
+	mux.HandleFunc("GET /init", init)
+}
+
+func Handle(w http.ResponseWriter, r *http.Request) {}
+
+type srv struct{}
+
+func (s *srv) routes(mux *http.ServeMux) { mux.HandleFunc("GET /m", Handle) }
+
+func init() {}
+`
+
+// TestContracts_ARouteIsOfItsHandlerToo: a route registered with a function
+// of the same file as its handler is of that function as well as of the one
+// that registers it, so a reader that starts at the handler reaches the route.
+// A handler of another package, one the file does not declare, an init and the
+// registering function itself add no edge.
+func TestContracts_ARouteIsOfItsHandlerToo(t *testing.T) {
+	root := plant(t, map[string]string{"go.mod": "module example.test/m\n", "api/a.go": handlerSrc})
+	recs, err := Resolver{}.ExtractInProcess(root, goFiles(t, root), graph.RevCommit("c1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantContracts(t, contractEdges(t, recs), map[string]string{
+		"sym:go:api:func:Routes exposes contract:http:comp:api:POST:/charge": "6",
+		"sym:go:api:func:Handle exposes contract:http:comp:api:POST:/charge": "6",
+		"sym:go:api:func:Routes exposes contract:http:comp:api:GET:/self":    "7",
+		"sym:go:api:func:Routes exposes contract:http:comp:api:GET:/far":     "8",
+		"sym:go:api:func:Routes exposes contract:http:comp:api:GET:/none":    "9",
+		"sym:go:api:func:Routes exposes contract:http:comp:api:GET:/init":    "10",
+		"sym:go:api:method:srv.routes exposes contract:http:comp:api:GET:/m": "17",
+		"sym:go:api:func:Handle exposes contract:http:comp:api:GET:/m":       "17",
+	})
+}
+
 // TestVD3c_ASyncWritesContractsToo: pgraph records none, so with a sync they
 // are read from the kept files, and the first record stays pgraph's.
 func TestVD3c_ASyncWritesContractsToo(t *testing.T) {

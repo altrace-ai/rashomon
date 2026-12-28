@@ -6,8 +6,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // TestPL8e_UnknownHeaderIsUnknown: the fixture's records under the next
@@ -19,7 +17,7 @@ func TestPL8e_UnknownHeaderIsUnknown(t *testing.T) {
 	if fams, err := Impact(context.Background(), root, lp, []string{"a/a.go"}); !errors.Is(err, ErrUnknownHeader) || fams != nil {
 		t.Errorf("a v1 log: %+v, %v; want ErrUnknownHeader and no family", fams, err)
 	}
-	if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != verify.LogUnreadable || len(r.Families) != 0 {
+	if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != LogUnreadable || len(r.Families) != 0 {
 		t.Errorf("a v1 log's read: %+v, want unreadable and no family", r)
 	}
 }
@@ -133,6 +131,52 @@ func TestW8C_ARecordIsItsTiersWriters(t *testing.T) {
 	root, lp := project(t, forged)
 	if fams, err := Impact(context.Background(), root, lp, []string{"a/a.go"}); err == nil || fams != nil {
 		t.Errorf("a log with a forged PROVEN line: %+v, %v; want it refused whole", fams, err)
+	}
+}
+
+// TestPW1b3_PackageInTakesTheOnePackageItsKindFits: an id's package is the
+// one listed package whose rest has the id kind's shape, and none where two
+// fit. Cases: a/b declares a type c with a method X beside a package a/b.c
+// (eng-3's), a last element with a dot beside its own prefix, a type
+// declared in a method, and a method two packages could hold. Break: take
+// the longest listed prefix, and the first and last cases name the wrong
+// package.
+func TestPW1b3_PackageInTakesTheOnePackageItsKindFits(t *testing.T) {
+	dg := &digests{byPkg: map[string][]string{"a/b": nil, "a/b.c": nil, "gopkg.in/yaml": nil, "gopkg.in/yaml.v3": nil}}
+	for id, want := range map[string]string{
+		"method:a/b.c.X":                "a/b",
+		"func:a/b.c.X":                  "a/b.c",
+		"func:gopkg.in/yaml.v3.Marshal": "gopkg.in/yaml.v3",
+		"type:a/b.T.M$Local":            "a/b",
+		"type:a/b.F$Local":              "a/b",
+		"func:x/y.F":                    "",
+		"pkg:a/b":                       "",
+		"method:a/b.c.T.X":              "",
+	} {
+		if got := packageIn(dg, id); got != want {
+			t.Errorf("packageIn(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+// TestPW1b3_KeepSeesARecordsObject: decode hands its keep each record's
+// subject and its object, each as the log spells it, so a reader that wants a
+// symbol's callers can hold the records whose object it is. Break: hand keep
+// the subject twice, and a keep by object holds nothing.
+func TestPW1b3_KeepSeesARecordsObject(t *testing.T) {
+	const subject, object = "func:" + pkgB + ".G", "func:" + pkgA + ".F"
+	log := LogHeader + "\n+\t" + subject + "\tcalls\t" + object + "\t" + tierProven + "\t" + cfg + "\tc1\t" + writerOf(tierProven) + "\n"
+	var seen [][2]string
+	byObject := func(s, o []byte) bool {
+		seen = append(seen, [2]string{string(s), string(o)})
+		return string(o) == object
+	}
+	live, err := decode(context.Background(), strings.NewReader(log), nil, byObject, nil)
+	if err != nil || len(live) != 1 {
+		t.Errorf("a keep by object: %d facts, %v; want the one record kept", len(live), err)
+	}
+	if len(seen) != 1 || seen[0] != [2]string{subject, object} {
+		t.Errorf("keep was handed %q, want the record's subject and object once", seen)
 	}
 }
 

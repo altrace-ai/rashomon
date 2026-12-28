@@ -26,11 +26,14 @@ const (
 )
 
 // srcContract is one end of a contract a function holds: a route it sets, by
-// its canonical name, or an event it publishes or takes, by its topic.
+// its canonical name, or an event it publishes or takes, by its topic. handler
+// is the name a route is given as its handler, "" for a handler that is no
+// plain name and for an event.
 type srcContract struct {
 	kind, name string
 	pred       graph.Pred
 	line       int
+	handler    string
 }
 
 // contractWalk reads one function's body for its contracts. under is the
@@ -126,7 +129,7 @@ func (w *contractWalk) call(c *ast.CallExpr, sel *ast.SelectorExpr, text, within
 			if name == "Subscribe" {
 				pred = graph.Subscribes
 			}
-			w.found = append(w.found, srcContract{"event", text, pred, line})
+			w.found = append(w.found, srcContract{"event", text, pred, line, ""})
 		}
 		return
 	}
@@ -140,8 +143,37 @@ func (w *contractWalk) call(c *ast.CallExpr, sel *ast.SelectorExpr, text, within
 		}
 	}
 	if route := within + w.prefix(sel.X) + text; strings.HasPrefix(text, "/") && len(route) <= maxContractName && !strings.ContainsAny(route, " \t\r\n?#\\") {
-		w.found = append(w.found, srcContract{"http", graph.HTTPCanonical(verb, route), graph.Exposes, line})
+		handler := ""
+		if id, ok := c.Args[len(c.Args)-1].(*ast.Ident); ok {
+			handler = id.Name
+		}
+		w.found = append(w.found, srcContract{"http", graph.HTTPCanonical(verb, route), graph.Exposes, line, handler})
 	}
+}
+
+// topFuncs is the functions f declares by a name a symbol is written for: no
+// method, no init and no blank one.
+func topFuncs(f *ast.File) map[string]bool {
+	out := map[string]bool{}
+	for _, decl := range f.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+			if n := fn.Name.Name; n != "init" && n != "_" {
+				out[n] = true
+			}
+		}
+	}
+	return out
+}
+
+// holders is the symbols a contract c of the function d is of: src, the one
+// that holds its literal, and for a route whose handler is a function of the
+// same file, tops, that function too. The route is then reached from the code
+// that serves it, and not only from the one line that registers it.
+func holders(src graph.ID, c srcContract, d *ast.FuncDecl, tops map[string]bool, dir string) []graph.ID {
+	if c.pred != graph.Exposes || !tops[c.handler] || d.Recv == nil && d.Name.Name == c.handler {
+		return []graph.ID{src}
+	}
+	return []graph.ID{src, graph.SymID(Lang, dir, "func", c.handler)}
 }
 
 // routeVerb is the method a call of that name sets a route for, "" for a
@@ -194,13 +226,15 @@ func topicName(s string) bool {
 
 // contractRecs is the records of the contracts the functions of the file f at
 // rel hold, each once from each function: a contract node and an edge at the
-// literal's line. A route is under the package that sets it; an event names
-// no broker, so it is under graph.UnknownScope, unresolved until a declared
-// map joins it.
+// literal's line. A route is under the package that sets it, and is of the
+// function of the file it is handled by as well (holders); an event names no
+// broker, so it is under graph.UnknownScope, unresolved until a declared map
+// joins it.
 func contractRecs(fset *token.FileSet, f *ast.File, rel string, rev graph.Rev) []graph.Record {
 	dir := path.Dir(rel)
 	var out []graph.Record
 	seen := map[string]bool{}
+	tops := topFuncs(f)
 	for _, d := range f.Decls {
 		d, ok := d.(*ast.FuncDecl)
 		if !ok {
@@ -219,16 +253,18 @@ func contractRecs(fset *token.FileSet, f *ast.File, rel string, rev graph.Rev) [
 			if c.pred == graph.Exposes {
 				scope, status = string(graph.CompID(dir)), ""
 			}
-			e := graph.Edge{Src: src, Pred: c.pred, Dst: graph.ContractID(c.kind, scope, c.name), Tier: graph.Algorithmic,
-				Conf: contractConf, Rev: rev, Prov: srcProv, Attrs: map[string]string{"line": strconv.Itoa(c.line)}}
-			if seen[e.Key()] {
-				continue
+			for _, of := range holders(src, c, d, tops, dir) {
+				e := graph.Edge{Src: of, Pred: c.pred, Dst: graph.ContractID(c.kind, scope, c.name), Tier: graph.Algorithmic,
+					Conf: contractConf, Rev: rev, Prov: srcProv, Attrs: map[string]string{"line": strconv.Itoa(c.line)}}
+				if seen[e.Key()] {
+					continue
+				}
+				seen[e.Key()] = true
+				out = append(out,
+					graph.Record{Node: &graph.Node{ID: e.Dst, Kind: "contract", Tier: graph.Algorithmic, Conf: contractConf, Status: status,
+						Rev: rev, Prov: srcProv, Attrs: map[string]string{"ckind": c.kind, "name": c.name}}},
+					graph.Record{Edge: &e})
 			}
-			seen[e.Key()] = true
-			out = append(out,
-				graph.Record{Node: &graph.Node{ID: e.Dst, Kind: "contract", Tier: graph.Algorithmic, Conf: contractConf, Status: status,
-					Rev: rev, Prov: srcProv, Attrs: map[string]string{"ckind": c.kind, "name": c.name}}},
-				graph.Record{Edge: &e})
 		}
 	}
 	return out

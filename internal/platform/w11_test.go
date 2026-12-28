@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // allocated is the bytes f allocates, freed since or not.
@@ -35,13 +33,13 @@ func TestW11_H2_ALogNothingVouchesForIsNotRead(t *testing.T) {
 		name string
 		log  bool
 		walk string // "" for no walk file, "good" for the pair's own
-		want verify.LogState
+		want LogState
 	}{
-		{"the pair's walk file", true, "good", verify.LogRead},
-		{"a log and no walk file", true, "", verify.LogUnreadable},
-		{"no log and no walk file", false, "", verify.LogNone},
-		{"a refused sync and no log", false, walkHeader + "\nwalk\t" + sumOf("walk") + "\nrefused\n", verify.LogUnreadable},
-		{"a walk file cut short and no log", false, walkHeader + "\n", verify.LogUnreadable},
+		{"the pair's walk file", true, "good", LogRead},
+		{"a log and no walk file", true, "", LogUnreadable},
+		{"no log and no walk file", false, "", LogNone},
+		{"a refused sync and no log", false, walkHeader + "\nwalk\t" + sumOf("walk") + "\nrefused\n", LogUnreadable},
+		{"a walk file cut short and no log", false, walkHeader + "\n", LogUnreadable},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root, lp := synced(t)
@@ -64,10 +62,10 @@ func TestW11_H2_ALogNothingVouchesForIsNotRead(t *testing.T) {
 			t.Cleanup(func() { recordHook = nil })
 			r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp})
 			families := 1
-			if c.want == verify.LogUnreadable {
+			if c.want == LogUnreadable {
 				families = 0
 			}
-			if r.Log != c.want || len(r.Families) != families || (records > 0) != (c.want == verify.LogRead) {
+			if r.Log != c.want || len(r.Families) != families || (records > 0) != (c.want == LogRead) {
 				t.Errorf("Read = %+v after %d records, want the log %s and %d families", r, records, c.want, families)
 			}
 		})
@@ -133,11 +131,11 @@ func configLog(n int) []byte {
 // refused at the cap, having cost what the cap costs. Break: drop the cap, or
 // note it and decode on.
 func TestW11_M9_ALogNamesABoundedNumberOfConfigs(t *testing.T) {
-	for n, want := range map[int]verify.LogState{maxConfigs: verify.LogRead, maxConfigs + 1: verify.LogUnreadable} {
+	for n, want := range map[int]LogState{maxConfigs: LogRead, maxConfigs + 1: LogUnreadable} {
 		root, lp := synced(t)
 		put(t, lp, configLog(n))
 		vouchFor(t, root, lp)
-		if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != want || want == verify.LogRead && len(r.TrackedConfigs) != n {
+		if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != want || want == LogRead && len(r.TrackedConfigs) != n {
 			t.Errorf("%d configurations: the log %s with %d tracked, want %s", n, r.Log, len(r.TrackedConfigs), want)
 		}
 	}
@@ -178,47 +176,6 @@ func TestW11_M9_ReflectCallersAreSortedOnce(t *testing.T) {
 	note("example.com/m/late")
 	if !c.within("example.com/m/late").hasReflect() {
 		t.Error("a call noted after a look is not in the next one")
-	}
-}
-
-// TestW11_M10_ANameInEveryPackageIsNotCollected (Wave XI M10): a name's ids
-// were all collected, each looked for among those before it, though a name in
-// more than maxDecls packages is given for none. One past the cap is kept, and
-// the name is still given for none. Break: drop the stop.
-func TestW11_M10_ANameInEveryPackageIsNotCollected(t *testing.T) {
-	live := map[fact]struct{}{}
-	for i := range 5000 {
-		pkg := fmt.Sprintf("example.com/m/c%d", i)
-		live[fact{subject: "pkg:" + pkg, predicate: predDeclares, object: "func:" + pkg + ".main", tier: tierProven, config: cfg}] = struct{}{}
-	}
-	decls, declared, _, _, err := stated(context.Background(), live, []string{"main"})
-	if err != nil || len(decls["main"]) != maxDecls+1 || len(declared) != len(live) {
-		t.Errorf("main in %d packages: %d ids, %d declared, %v; want %d ids and all declared", len(live), len(decls["main"]), len(declared), err, maxDecls+1)
-	}
-}
-
-// TestW11_M10_TheFactsAreSortedUnderTheDeadline (Wave XI M10): the passes over
-// the live facts after the decode looked at no deadline, so a prompt's or an
-// edit's read ran on past its own. Each returns the context's error and nothing
-// else once it is done, and its answer before then. Break: drop the look from
-// either loop.
-func TestW11_M10_TheFactsAreSortedUnderTheDeadline(t *testing.T) {
-	live := map[fact]struct{}{}
-	for i := range checkEvery {
-		live[fact{subject: fmt.Sprintf("func:%s.G%d", pkgB, i), predicate: predCalls, object: "func:" + pkgA + ".F", tier: tierProven, config: cfg}] = struct{}{}
-	}
-	dg := &digests{byPkg: map[string][]string{pkgA: {"a/a.go"}, pkgB: {"b/b.go"}}}
-	for left, done := range map[int]bool{0: true, 1: false} {
-		ctx := &lasting{context.Background(), left}
-		decls, _, proven, _, err := stated(ctx, live, nil)
-		if errors.Is(err, context.DeadlineExceeded) != done || (decls == nil) != done || (len(proven.callers) == 0) != done {
-			t.Errorf("stated, done %v: %d callees, %v", done, len(proven.callers), err)
-		}
-		ctx = &lasting{context.Background(), left}
-		pkgs, err := callingPackages(ctx, dg, live, pkgA)
-		if errors.Is(err, context.DeadlineExceeded) != done || slices.Equal(pkgs, []string{pkgB}) == done {
-			t.Errorf("callingPackages, done %v: %q, %v", done, pkgs, err)
-		}
 	}
 }
 

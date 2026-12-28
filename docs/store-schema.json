@@ -1502,14 +1502,14 @@
           }
         },
         "landed_complete": {
-          "description": "Schema 13 (C1). Whether landed holds every project file write the call made; false when a walk timed out, a directory vanished or was removed recursively, git ignore rules were unreadable, or the cap trimmed entries. Null whenever landed is null, and below record_scope v5.",
+          "description": "Schema 13 (C1). Whether landed holds every project file write the call made; false when a walk timed out, a directory vanished or was removed recursively, git ignore rules were unreadable, or the cap trimmed entries. Null when no project file write occurred with a clean walk, and always null below record_scope v5.",
           "type": [
             "boolean",
             "null"
           ]
         },
         "landed_deleted": {
-          "description": "Schema 13 (C1). The count of deleted files among the call's landed writes before cap trimming. Null whenever landed is null, and below record_scope v5.",
+          "description": "Schema 13 (C1). The count of deleted files among the call's landed writes before cap trimming (can be non-null when cap trimming or degraded walk leaves landed null). Null when no deletions were recorded with landed null, and always null below record_scope v5.",
           "type": [
             "integer",
             "null"

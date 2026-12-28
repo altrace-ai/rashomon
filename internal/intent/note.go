@@ -21,7 +21,7 @@ const (
 // request that named no path and no identifier gets none, unless it opens the
 // session (Intent.Opening) and a rule that covers every request or a gate is
 // new to it: the note then lists those and no path. A request that did name
-// something gets a note only when a path, rule, gate, symbol or evidence kind
+// something gets a note only when a path, rule, gate or evidence kind
 // is new to the session or the request was cut. The model is sent only the lines
 // that list something; the brief, the evidence and the unknowns print to the
 // person (TOKEN-BUDGET1). Paths and rules given earlier are counted; a
@@ -85,7 +85,7 @@ func FindingRiding(in Intent, d Delivered, b *Brief, afterSeq int64, digest func
 			rules = append(rules, r)
 		}
 	}
-	fresh := len(paths) > 0 || len(rules) > 0 || len(in.Symbols) > 0
+	fresh := len(paths) > 0 || len(rules) > 0
 	gates, gateNew := gatesToList(in, d)
 	fresh = fresh || gateNew
 	for _, k := range in.Evidence {
@@ -118,54 +118,37 @@ func FindingRiding(in Intent, d Delivered, b *Brief, afterSeq int64, digest func
 		key = keyBrief
 	}
 	prio, _ := pattern.Priority(pattern.TaskPreflight)
-	// The symbols line, when the graph proved any, is the last thing the
-	// note gives up: every step is tried with it, then every step without.
-	withSymbols := []bool{false}
-	if len(in.Symbols) > 0 {
-		withSymbols = []bool{true, false}
-	}
-	for _, ws := range withSymbols {
-		for step := range 3 {
-			n := -1 // every item
-			if step == 2 {
-				n = 1
-			}
-			pf := render.TaskPreflightBinding{
-				Paths:    pathSet(paths, n, earlierPaths),
-				Rules:    ruleRefs(rules, n, earlierRules, in.Withheld, step == 0),
-				Gates:    gateRefs(gates, n, in.Learned),
-				Source:   slot.NewEnum(slot.EnumEvidenceSource, source),
-				Evidence: slot.NewEnumList(slot.EnumEvidenceKinds, in.Evidence),
-				Unknown:  slot.NewEnumList(slot.EnumPreflightUnknown, unknown),
-			}
-			var sf *slot.SymbolFacts
-			if ws {
-				f := symbolFacts(in.Symbols, n)
-				sf = &f
-			}
-			// With symbols, the unknowns line goes before the symbols do.
-			m, rec, err := note(pf, sf, first, b, n, true, nil, digest)
-			if err != nil && sf != nil {
-				m, rec, err = note(pf, sf, first, b, n, false, nil, digest)
-			}
-			if err != nil {
-				continue
-			}
-			// The note prints at the first step it renders alone. A lesson
-			// rides at that step, its unknowns line dropped if it must be, or
-			// not at all: the rules a person trusted keep their whys, and the
-			// lesson waits a prompt (#197 F1, R55).
-			if lesson != nil && !first {
-				for _, unknowns := range [...]bool{true, false} {
-					if lm, lrec, err := note(pf, sf, first, b, n, unknowns, lesson, digest); err == nil {
-						m, rec, rode = lm, lrec, true
-						break
-					}
+	for step := range 3 {
+		n := -1 // every item
+		if step == 2 {
+			n = 1
+		}
+		pf := render.TaskPreflightBinding{
+			Paths:    pathSet(paths, n, earlierPaths),
+			Rules:    ruleRefs(rules, n, earlierRules, in.Withheld, step == 0),
+			Gates:    gateRefs(gates, n, in.Learned),
+			Source:   slot.NewEnum(slot.EnumEvidenceSource, source),
+			Evidence: slot.NewEnumList(slot.EnumEvidenceKinds, in.Evidence),
+			Unknown:  slot.NewEnumList(slot.EnumPreflightUnknown, unknown),
+		}
+		m, rec, err := note(pf, first, b, n, true, nil, digest)
+		if err != nil {
+			continue
+		}
+		// The note prints at the first step it renders alone. A lesson
+		// rides at that step, its unknowns line dropped if it must be, or
+		// not at all: the rules a person trusted keep their whys, and the
+		// lesson waits a prompt (#197 F1, R55).
+		if lesson != nil && !first {
+			for _, unknowns := range [...]bool{true, false} {
+				if lm, lrec, err := note(pf, first, b, n, unknowns, lesson, digest); err == nil {
+					m, rec, rode = lm, lrec, true
+					break
 				}
 			}
-			return steer.Finding{Pattern: pattern.TaskPreflight, Key: key, Priority: prio, MaxLevel: noteLevel(pf, sf, rode),
-				StopForm: steer.StopFormNone, Message: m, Record: rec, AfterSeq: afterSeq}, true, rode
 		}
+		return steer.Finding{Pattern: pattern.TaskPreflight, Key: key, Priority: prio, MaxLevel: noteLevel(pf, rode),
+			StopForm: steer.StopFormNone, Message: m, Record: rec, AfterSeq: afterSeq}, true, rode
 	}
 	return steer.Finding{}, false, false
 }
@@ -189,40 +172,25 @@ func gatesToList(in Intent, d Delivered) (gates []Gate, gateNew bool) {
 }
 
 // noteLevel is the note's level (card RV1, item 4): a nudge where its model
-// lines tell the agent something the request did not, a spec rule or gate, a
-// symbol the graph proved or a lesson that rode; else a flag, so a note whose
+// lines tell the agent something the request did not, a spec rule or gate
+// or a lesson that rode; else a flag, so a note whose
 // model lines list only the paths the request itself named, or nothing,
 // reaches the person and never the agent. Each slot is read as the renderer
 // lists it (slot.Lister): a count given earlier, withheld or learned lists
 // nothing.
-func noteLevel(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, rode bool) steer.Level {
-	if rode || pf.Rules.Lists() || pf.Gates.Lists() || (sf != nil && sf.Lists()) {
+func noteLevel(pf render.TaskPreflightBinding, rode bool) steer.Level {
+	if rode || pf.Rules.Lists() || pf.Gates.Lists() {
 		return steer.LevelNudge
 	}
 	return steer.LevelFlag
 }
 
-// symbolFacts is the symbols slot for in's proven symbols, the first n (every
-// one for n < 0) listed.
-func symbolFacts(syms []Symbol, n int) slot.SymbolFacts {
-	shown, more := listed(syms, n)
-	items := make([]slot.SymbolFact, len(shown))
-	for i, s := range shown {
-		items[i] = slot.SymbolFact{Name: s.Name, Dir: slot.Path(s.Dir), Callers: s.Callers, Packages: s.Packages,
-			Inclusive: s.FanIn.Inclusive, InclusiveKnown: s.FanIn.InclusiveKnown && !s.FanIn.Truncated}
-	}
-	return slot.NewSymbolFacts(items, more)
-}
-
 // note is the message one rung of FindingRiding's ladder prints and, at
-// record scope v4 (digest not nil), the message its steer line holds. sf,
-// when not nil, is the symbols line, which takes the unknowns' place where
-// the six-line cap leaves no room for both: on the first prompt and beside
-// a lesson.
-func note(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, first bool, b *Brief, n int, unknowns bool, r *Ride, digest func(string) string) (m, rec render.Message, err error) {
-	var binding any = later(pf, sf, unknowns, r)
+// record scope v4 (digest not nil), the message its steer line holds.
+func note(pf render.TaskPreflightBinding, first bool, b *Brief, n int, unknowns bool, r *Ride, digest func(string) string) (m, rec render.Message, err error) {
+	var binding any = later(pf, unknowns, r)
 	if first {
-		binding = firstBinding(pf, sf, b, n, pathSet(b.Instructions, n, 0), pathSet(b.Manifests, n, 0))
+		binding = firstBinding(pf, b, pathSet(b.Instructions, n, 0), pathSet(b.Manifests, n, 0))
 	}
 	if m, err = render.New(pattern.TaskPreflight, binding); err != nil || digest == nil {
 		return m, rec, err
@@ -233,19 +201,12 @@ func note(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, first bool, b *B
 	// error is not returned after m rendered (#170 F7,
 	// TestPF1w_RecordFormNeverStepsTheNoteDown). A riding lesson's line is
 	// the same in both.
-	rec, err = render.New(pattern.TaskPreflight, recordBinding(pf, sf, first, b, n, unknowns, r, digest))
+	rec, err = render.New(pattern.TaskPreflight, recordBinding(pf, first, b, n, unknowns, r, digest))
 	return m, rec, err
 }
 
-// firstBinding is the first prompt's note binding, with the symbols line in
-// the unknowns' place when sf is not nil.
-func firstBinding(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, b *Brief, n int, instructions, manifests slot.PathSet) any {
-	if sf != nil {
-		return render.TaskPreflightFirstSymbolsBinding{
-			Instructions: instructions, Manifests: manifests, GoDirs: slot.Count(b.GoDirs),
-			Paths: pf.Paths, Rules: pf.Rules, Gates: pf.Gates, Source: pf.Source, Evidence: pf.Evidence, Symbols: *sf,
-		}
-	}
+// firstBinding is the first prompt's note binding.
+func firstBinding(pf render.TaskPreflightBinding, b *Brief, instructions, manifests slot.PathSet) any {
 	return render.TaskPreflightFirstBinding{
 		Instructions: instructions, Manifests: manifests, GoDirs: slot.Count(b.GoDirs),
 		Paths: pf.Paths, Rules: pf.Rules, Gates: pf.Gates, Source: pf.Source, Evidence: pf.Evidence, Unknown: pf.Unknown,
@@ -253,20 +214,9 @@ func firstBinding(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, b *Brief
 }
 
 // later is a later prompt's note binding: pf alone, or with r as its last
-// line, with its unknowns line or, when unknowns is false, without it; with
-// sf, the symbols line before the unknowns, or before the lesson in the
-// unknowns' place.
-func later(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, unknowns bool, r *Ride) any {
+// line, with its unknowns line or, when unknowns is false, without it.
+func later(pf render.TaskPreflightBinding, unknowns bool, r *Ride) any {
 	switch {
-	case sf != nil && r != nil:
-		return render.TaskPreflightSymbolsLessonBinding{Paths: pf.Paths, Rules: pf.Rules, Gates: pf.Gates, Source: pf.Source,
-			Evidence: pf.Evidence, Symbols: *sf, Lesson: slot.LessonID(r.ID), Text: slot.Approved(r.Text)}
-	case sf != nil && unknowns:
-		return render.TaskPreflightSymbolsBinding{Paths: pf.Paths, Rules: pf.Rules, Gates: pf.Gates, Source: pf.Source,
-			Evidence: pf.Evidence, Symbols: *sf, Unknown: pf.Unknown}
-	case sf != nil:
-		return render.TaskPreflightSymbolsKnownBinding{Paths: pf.Paths, Rules: pf.Rules, Gates: pf.Gates, Source: pf.Source,
-			Evidence: pf.Evidence, Symbols: *sf}
 	case r == nil:
 		return pf
 	case unknowns:
@@ -279,9 +229,9 @@ func later(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, unknowns bool, 
 
 // recordBinding is the binding the steer line holds at record scope v4: pf's
 // every path list as keyed digests (the same items pf lists at this step),
-// the symbols as their count, the rest as it is, a riding lesson's line
+// the rest as it is, a riding lesson's line
 // included.
-func recordBinding(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, first bool, b *Brief, n int, unknowns bool, r *Ride, digest func(string) string) any {
+func recordBinding(pf render.TaskPreflightBinding, first bool, b *Brief, n int, unknowns bool, r *Ride, digest func(string) string) any {
 	keyed := func(s slot.PathSet) slot.PathSet {
 		ps := s.Paths()
 		ds := make([]string, len(ps))
@@ -291,14 +241,10 @@ func recordBinding(pf render.TaskPreflightBinding, sf *slot.SymbolFacts, first b
 		return slot.NewDigestPathSet(ds, s.More(), s.Earlier())
 	}
 	pf.Paths = keyed(pf.Paths)
-	if sf != nil {
-		c := sf.Counted()
-		sf = &c
-	}
 	if !first {
-		return later(pf, sf, unknowns, r)
+		return later(pf, unknowns, r)
 	}
-	return firstBinding(pf, sf, b, n, keyed(pathSet(b.Instructions, n, 0)), keyed(pathSet(b.Manifests, n, 0)))
+	return firstBinding(pf, b, keyed(pathSet(b.Instructions, n, 0)), keyed(pathSet(b.Manifests, n, 0)))
 }
 
 // listed is the first n items (every item for n < 0) and the count of the

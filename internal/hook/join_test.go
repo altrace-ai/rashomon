@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
@@ -59,64 +58,9 @@ func joinGiven(t *testing.T, f *stFix, prefix string) bool {
 	return given
 }
 
-// blastWords open every blast-radius note (render's blast template), and
-// briefWords the unit brief's head as the post says it (render
+// briefWords open the unit brief's head as the post says it (render
 // unitBriefHead, through Brief.UnitSaid).
-const (
-	blastWords = "names other packages with code calling into the package this call edited"
-	briefWords = "noted once a session; the repository graph at rev"
-)
-
-// TestPost_UnitBriefOutranksBlast (F13b; card R4, as built): a first write
-// in a package with both a joined unit brief and blast's callers delivers
-// the unit brief, one note per call, and leaves blast's line superseded, not
-// given; the package's next edit, with nothing joined, delivers blast.
-// Witness: blast's port answered at the first write. Whether blast should
-// count a delivered unit brief as given for its package is an open
-// question (R4), not built.
-func TestPost_UnitBriefOutranksBlast(t *testing.T) {
-	f := newST(t)
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	f.cwd = dir
-	env := stEnv(steer.DisclosureVersion)
-	reads := 0
-	env.Blast = BlastPort{
-		Lang: gopg.Lang,
-		Locate: func(root, _ string) (BlastSite, bool) {
-			return BlastSite{Root: root, Package: "example.com/m/a", Log: "log-1"}, true
-		},
-		Callers: func(BlastSite) ([]BlastCaller, error) {
-			reads++
-			return []BlastCaller{{Package: "example.com/m/b", Dir: "b"}, {Package: "example.com/m/c", Dir: "c", Tests: true}}, nil
-		},
-	}
-	edit := map[string]any{"file_path": filepath.Join(dir, "a", "a.go"), "old_string": "1", "new_string": "2"}
-	p := f.call("toolu_e1", "Edit", edit, 0)
-	env.Join = []steer.Finding{joinStandIn(t, p, "unitbrief:g:r#unit:go:a@0123456789ab")}
-	out := string(p.Steer(env))
-	if !strings.Contains(out, briefWords) || strings.Contains(out, blastWords) {
-		t.Fatalf("the first write printed %q, want the unit brief alone", out)
-	}
-	if reads == 0 {
-		t.Fatal("witness: blast's port was not read at the first write, so nothing was outranked")
-	}
-	if l := joinLine(t, f, pattern.TaskPreflight); l == nil || l.State != steer.LineStateDelivered {
-		t.Errorf("unit brief line %+v, want delivered", l)
-	}
-	if l := joinLine(t, f, pattern.BlastRadius); l == nil || l.State != steer.LineStateSuperseded {
-		t.Errorf("blast line %+v, want superseded", l)
-	}
-	env.Join = nil
-	if out := string(f.call("toolu_e2", "Edit", edit, 0).Steer(env)); !strings.Contains(out, blastWords) {
-		t.Errorf("the package's next edit printed %q, want blast's note", out)
-	}
-}
+const briefWords = "noted once a session; the repository graph at rev"
 
 // TestPost_JoinRoutesWithinThreeNotes (PLAN 1425): a joined unit brief
 // spends the note budget as any task-preflight note does. The first two edits

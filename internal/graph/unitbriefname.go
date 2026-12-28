@@ -48,6 +48,13 @@ func ConflictBaseFileName(root string) string {
 	return UnitBriefFileName(root, "conflictbase:")
 }
 
+// IndexHeadFileName is the name of the session's Turn-1 index header for
+// the repository at root, stored in UnitBriefDir under the same purge,
+// consent and disclosure rules as unit briefs and the conflict base.
+func IndexHeadFileName(root string) string {
+	return UnitBriefFileName(root, "head:")
+}
+
 // IsUnitBriefFileName is whether name is a value UnitBriefFileName can
 // return: "x-", 32 lowercase hex and ".json". store.IsSegment alone is not
 // the test, since it also admits a plain segment, which "x-" and 31 hex or

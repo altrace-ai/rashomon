@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 const (
@@ -192,7 +190,7 @@ func TestPL8c_DeadlineYieldsUnknownNotPartial(t *testing.T) {
 	start := time.Now()
 	r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp})
 	elapsed := time.Since(start)
-	if r.Log != verify.LogTimedOut || r.Families == nil || len(r.Families) != 0 {
+	if r.Log != LogTimedOut || r.Families == nil || len(r.Families) != 0 {
 		t.Errorf("a stalled decode: %+v, want timed out and no family", r)
 	}
 	if elapsed > time.Second {
@@ -208,7 +206,7 @@ func TestPL8c2_DeadlineCancelsTheWork(t *testing.T) {
 	stall(t)
 	before := runtime.NumGoroutine()
 	for i := 0; i < 50; i++ {
-		if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != verify.LogTimedOut {
+		if r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != LogTimedOut {
 			t.Fatalf("timeout %d: %+v, want timed out", i, r)
 		}
 	}
@@ -234,13 +232,13 @@ func TestPLW1w_ReadNamesEachWrittenPackagesFamily(t *testing.T) {
 	put(t, filepath.Join(root, "sub", "go.mod"), []byte("module example.com/s\n"))
 	put(t, filepath.Join(root, "sub", "q", "q.go"), []byte("package q\n"))
 	got := Read(RunView{Root: root, WrittenPaths: []string{"b/b.go", "a/a.go", "c/c.go", "a/notes.txt", "sub/q/q.go"}, LogPath: lp})
-	want := []verify.PlatformFamily{
-		{Package: pkgA, Dir: "a", ModuleDir: ".", Facts: verify.FactsKnown, Hash: hashA, Tests: true},
-		{Package: pkgB, Dir: "b", ModuleDir: ".", Facts: verify.FactsKnown, Hash: hashB},
-		{Package: "example.com/m/c", Dir: "c", ModuleDir: ".", Facts: verify.FactsNew},
-		{Package: "example.com/s/q", Dir: "sub/q", ModuleDir: "sub", Facts: verify.FactsNew},
+	want := []PackageFamily{
+		{Package: pkgA, Dir: "a", ModuleDir: ".", Facts: FactsKnown, Hash: hashA, Tests: true},
+		{Package: pkgB, Dir: "b", ModuleDir: ".", Facts: FactsKnown, Hash: hashB},
+		{Package: "example.com/m/c", Dir: "c", ModuleDir: ".", Facts: FactsNew},
+		{Package: "example.com/s/q", Dir: "sub/q", ModuleDir: "sub", Facts: FactsNew},
 	}
-	if got.Log != verify.LogRead || !reflect.DeepEqual(got.Families, want) {
+	if got.Log != LogRead || !reflect.DeepEqual(got.Families, want) {
 		t.Errorf("Read = %+v\nwant %+v", got, want)
 	}
 	for _, run := range []RunView{{Root: root, LogPath: lp}, {Root: root, WrittenPaths: []string{"README.md", "a/testdata/x.go"}, LogPath: lp}} {
@@ -250,7 +248,7 @@ func TestPLW1w_ReadNamesEachWrittenPackagesFamily(t *testing.T) {
 	}
 	for _, lp := range []string{"", filepath.Join(root, "gone.log")} {
 		r := Read(RunView{Root: root, WrittenPaths: []string{"a/a.go"}, LogPath: lp})
-		if r.Log != verify.LogNone || len(r.Families) != 1 || r.Families[0].Facts != verify.FactsUnknown || r.Families[0].Hash != "" {
+		if r.Log != LogNone || len(r.Families) != 1 || r.Families[0].Facts != FactsUnknown || r.Families[0].Hash != "" {
 			t.Errorf("no log (LogPath %q): %+v, want a's family unknown, not an unreadable log", lp, r)
 		}
 	}
@@ -262,7 +260,7 @@ func TestPLW1w_ReadNamesEachWrittenPackagesFamily(t *testing.T) {
 		t.Errorf("%d packages: %d families and %d more, want %d and 1", len(many), len(r.Families), r.More, MaxFamilies)
 	}
 	t.Chdir(root)
-	if r := Read(RunView{WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != verify.LogNone || len(r.Families) != 0 {
+	if r := Read(RunView{WrittenPaths: []string{"a/a.go"}, LogPath: lp}); r.Log != LogNone || len(r.Families) != 0 {
 		t.Errorf("no root, run where a module is: %+v, want nothing read", r)
 	}
 }

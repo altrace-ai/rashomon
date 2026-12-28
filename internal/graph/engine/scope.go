@@ -4,7 +4,6 @@ import (
 	"errors"
 	"math"
 	"path"
-	"slices"
 	"sort"
 	"strings"
 
@@ -225,6 +224,13 @@ type ScopeRow struct {
 	Seed  bool
 }
 
+// corpusNode is the identity and kind of a node in the corpus, kept without
+// its attribute map once its fields have been read.
+type corpusNode struct {
+	ID   graph.ID
+	Kind string
+}
+
 // corpus is every code node at a revision with its fields, the unit each
 // belongs to (its path and its id), the units at each path, and the
 // document frequency of each token over the nodes
@@ -236,7 +242,7 @@ type corpus struct {
 	g      Reader
 	rev    graph.Rev
 	idf    bool
-	nodes  []graph.Node
+	nodes  []corpusNode
 	fields []Fields
 	units  []string
 	index  map[graph.ID]int
@@ -261,46 +267,81 @@ type corpus struct {
 // scan reads the corpus at rev. A lesson or decision is not in it: it
 // reaches the brief only by applying to code the request's words selected,
 // so its own words cannot vote for it (the B' confound, GRAPH-SLOT1); a
-// unit is not scored but is recorded, since Units resolves to one.
-func scan(g *graph.Store, rev graph.Rev) corpus {
+// unit is not scored but is recorded, since Units resolves to one. A reader
+// that hands its nodes over one at a time (ForEachNode, as the store and its
+// filter do) is read so: the nodes the corpus leaves out are then never held
+// together with the ones it keeps.
+func scan(g graph.Reader, rev graph.Rev) corpus {
 	c := corpus{g: g, rev: rev, index: map[graph.ID]int{}, unitsAt: map[string][]graph.ID{}, df: map[string]int{}, nameDF: map[string]int{},
 		files: map[string]graph.ID{}, bases: map[string][]graph.ID{}, syms: map[string][]graph.ID{}, exts: map[string]bool{}}
-	for _, n := range g.Nodes(rev) {
+	var pool []string
+	canon := map[string]string{}
+	pack := func(ts []string) []string {
+		if len(ts) == 0 {
+			return nil
+		}
+		start := len(pool)
+		for _, t := range ts {
+			s, ok := canon[t]
+			if !ok {
+				s = t
+				canon[t] = t
+			}
+			pool = append(pool, s)
+		}
+		return pool[start:len(pool):len(pool)]
+	}
+	seen := map[string]int{}
+	mark := 0
+	add := func(n graph.Node) {
 		if n.Kind == "unit" {
 			c.addUnit(unitPath(n.ID), n.ID)
-			continue
+			return
 		}
 		if n.Kind == "mod" || IsKnowledge(n.Kind) {
-			continue
+			return
 		}
 		if graph.IsSessionKind(n.Kind) {
-			continue // a session's words are not the code's corpus (W-M2.11, non-interference)
+			return // a session's words are not the code's corpus (W-M2.11, non-interference)
 		}
 		if _, _, foreign := graph.SplitGlobal(n.ID); foreign {
-			continue // another repository's code is reached through what it joins, never by its words
+			return // another repository's code is reached through what it joins, never by its words
 		}
 		f := FieldsOf(n)
+		f.Name, f.Summary, f.Path = pack(f.Name), pack(f.Summary), pack(f.Path)
 		c.index[n.ID] = len(c.nodes)
 		u, uid := unitOf(g, rev, n)
 		if u != "" {
 			c.addUnit(u, uid)
 		}
-		c.nodes, c.fields, c.units, c.unitIDs = append(c.nodes, n), append(c.fields, f), append(c.units, u), append(c.unitIDs, uid)
+		c.nodes = append(c.nodes, corpusNode{ID: n.ID, Kind: n.Kind})
+		c.fields, c.units, c.unitIDs = append(c.fields, f), append(c.units, u), append(c.unitIDs, uid)
 		c.exact(n)
-		seen := map[string]bool{}
-		for _, t := range slices.Concat(f.Name, f.Path) {
-			if !seen[t] {
-				seen[t] = true
-				c.nameDF[t]++
-				c.df[t]++
+		mark++
+		for _, field := range [2][]string{f.Name, f.Path} {
+			for _, t := range field {
+				if seen[t] != mark {
+					seen[t] = mark
+					c.nameDF[t]++
+					c.df[t]++
+				}
 			}
 		}
 		for _, t := range f.Summary {
-			if !seen[t] {
-				seen[t] = true
+			if seen[t] != mark {
+				seen[t] = mark
 				c.df[t]++
 			}
 		}
+	}
+	if each, ok := g.(interface {
+		ForEachNode(graph.Rev, func(graph.Node))
+	}); ok {
+		each.ForEachNode(rev, add)
+		return c
+	}
+	for _, n := range g.Nodes(rev) {
+		add(n)
 	}
 	return c
 }
@@ -369,7 +410,7 @@ func (c corpus) weights(toks []string, idf bool) map[string]float64 {
 // (at most MaxSeeds, each at or over SeedFloor), every row that scored,
 // and the weight each prompt token carried. It reads the prompt's own words
 // and not Options.Lexicon, which Build adds (corpus.widen).
-func Scope(g *graph.Store, rev graph.Rev, prompt string, opt Options) ([]Seed, []ScopeRow, map[string]float64) {
+func Scope(g graph.Reader, rev graph.Rev, prompt string, opt Options) ([]Seed, []ScopeRow, map[string]float64) {
 	return scan(g, rev).scope(prompt, opt)
 }
 
