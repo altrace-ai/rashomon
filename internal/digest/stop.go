@@ -77,6 +77,108 @@ func Stop(st *store.Store, sessionID, promptID, lastAssistantMessage string, now
 	return d, nil
 }
 
+// SaveFromRun saves runs/<dir>/fold.json from a run the caller has read whole
+// and the digest it built of it, so a Stop reads its records once. It is
+// Stop's file but for what a store.Run does not hold, the place in the file of
+// each record: a prompt new since the last save is marked where that save's
+// read ended, which is at or before its first record, and with no save before,
+// at 0. A Stop that reads on from such a mark finds another record there and
+// reads from the start (atMark), so the mark costs a read and never an answer.
+//
+// The run was read before the turn's own records were written, so the files
+// are longer now: a declaration among them that run does not hold is a call
+// made since, and then nothing is saved. A fold not saved costs the next read
+// its start, and no one is told.
+func SaveFromRun(st *store.Store, sessionID, promptID string, run *store.Run, d *Digest) {
+	if st == nil || run == nil || d == nil || sessionID == "" {
+		return
+	}
+	ends, gaps, err := st.FoldEnds(sessionID)
+	if err != nil {
+		return
+	}
+	prev, valid, _ := st.ReadValidFold(sessionID)
+	if !valid {
+		prev = nil
+	}
+	marks, last, whole := marksOf(run, prev)
+	if ends.Records.Seq > last {
+		return
+	}
+	end := func(c store.FileCursor) fold.Cursor { return fold.Cursor{Offset: c.Offset, SizeSeen: c.Size} }
+	next := &fold.File{
+		V: fold.Version, Writer: foldWriter, Dev: ends.Dev, Inode: ends.Inode,
+		// Coverage and gaps start at 0 in the next read (foldFile).
+		Records: end(ends.Records), Spill: end(ends.Spill),
+		Coverage: fold.Cursor{SizeSeen: ends.Coverage.Size}, Gaps: fold.Cursor{SizeSeen: gaps.Size},
+		Prompts: marks,
+		Digest: fold.DigestSt{StartRecorded: d.Coverage.StartRecorded, HookEntryAtStart: d.Coverage.HookEntryAtStart,
+			Skipped: run.Skipped, Calls: len(run.Declarations)},
+	}
+	next.Records.Seq = run.LastSeq()
+	if !whole || run.Skipped != 0 || ends.Records.Offset != ends.Records.Size {
+		next.Records.Offset = 0 // as foldFile's, and for a last line the run may count
+	}
+	keepStops(next, promptID, prev)
+	_, _ = st.SaveFold(sessionID, next)
+}
+
+// marksOf is run's last prompts as savedFold marks them, its last
+// declaration's seq, and whether every record of a call follows the call's one
+// declaration (folder.early).
+func marksOf(run *store.Run, prev *fold.File) (marks []fold.Mark, last int64, whole bool) {
+	var s savedFold
+	seen, at := map[string]bool{}, make(map[string]int64, len(run.Declarations))
+	whole = true
+	for i := range run.Declarations {
+		c := &run.Declarations[i]
+		last = max(last, c.Seq)
+		if _, twice := at[c.ToolUseID]; twice {
+			whole = false
+		}
+		at[c.ToolUseID] = c.Seq
+		switch {
+		case c.PromptID == nil || *c.PromptID == "":
+		case seen[*c.PromptID]:
+			s.extend(*c.PromptID, c.Seq)
+		default:
+			seen[*c.PromptID] = true
+			s.at = placeOf(*c.PromptID, c.Seq, prev)
+			s.start(*c.PromptID, c.Seq)
+		}
+	}
+	follows := func(id string, seq *int64) bool {
+		declared, ok := at[id]
+		return ok && (seq == nil || *seq > declared)
+	}
+	for i := range run.Executions {
+		whole = whole && follows(run.Executions[i].ToolUseID, run.Executions[i].Seq)
+	}
+	for i := range run.Terminals {
+		t := &run.Terminals[i]
+		whole = whole && (follows(t.ToolUseID, t.Seq) || namesNoCall(t))
+	}
+	return s.marks, last, whole
+}
+
+// placeOf is where a read for prompt, whose first declaration has seq, may
+// start: its mark in prev; the end of prev's read where it began after; and
+// else the file's start.
+func placeOf(prompt string, seq int64, prev *fold.File) int64 {
+	if prev == nil {
+		return 0
+	}
+	for _, m := range prev.Prompts {
+		if m.PromptID == prompt && m.FirstSeq == seq {
+			return m.FirstOffset
+		}
+	}
+	if seq > prev.Records.Seq {
+		return prev.Records.Offset
+	}
+	return 0
+}
+
 // resumable reports whether a Stop of promptID may read on from prev's last
 // prompt. Its cursors say what may be skipped (foldFile): records folded with
 // nothing left over, coverage to be read from its start, and nothing spilled,

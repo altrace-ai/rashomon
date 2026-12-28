@@ -551,6 +551,79 @@ func TestC5_EachStopReadsOnlyWhatItsTurnAdded(t *testing.T) {
 	}
 }
 
+// TestC5_ARunAlreadyReadSavesTheFold: SaveFromRun, over the run a Stop read
+// and with a record written since, saves a fold whose cursors stand, whose
+// marks are at or before each prompt's first record and on a line, and over
+// which the next Stop is still Build's, byte for byte. A call declared since
+// the read, or a run with a line that did not read, saves nothing that says it
+// was folded. Break: mark a prompt past its start, or save over a new call.
+func TestC5_ARunAlreadyReadSavesTheFold(t *testing.T) {
+	s := newSess(t)
+	s.cover(store.PhaseStart, nil)
+	save := func(prompt string, between func()) (*fold.File, bool) {
+		t.Helper()
+		run, err := s.st.ReadRun("s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := BuildFrom(run, s.st, "s1", prompt, falseDone, streamNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		between()
+		SaveFromRun(s.st, "s1", prompt, run, d)
+		f, valid, err := s.st.ReadValidFold("s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, valid
+	}
+	checkpoint := func() {
+		s.raw(store.FileRecords, fmt.Sprintf(`{"type":"verify","schema_version":5,"critical":false,"seq":%d}`+"\n", *s.next()))
+	}
+	for turn := 1; turn <= 4; turn++ {
+		p := fmt.Sprintf("p%d", turn)
+		var began int64
+		if fi, err := os.Stat(s.path(store.FileRecords)); err == nil {
+			began = fi.Size()
+		}
+		for i := range 3 {
+			s.call(bash(fmt.Sprintf("%s-%d", p, i), p), store.ExecOK)
+		}
+		f, valid := save(p, checkpoint)
+		if !valid || len(f.Prompts) != turn || f.Digest.Calls != 3*turn || !f.Digest.StartRecorded || f.Records.Offset == 0 || f.Records.Offset != f.Records.SizeSeen {
+			t.Fatalf("turn %d: saved %+v, valid %v", turn, f, valid)
+		}
+		last := f.Prompts[turn-1]
+		if last.PromptID != p || !last.Stopped || last.FirstOffset > began || turn > 1 && last.FirstOffset == 0 {
+			t.Errorf("turn %d: mark %+v; want at or before %d", turn, last, began)
+		}
+		if _, err := Stop(s.st, "s1", p, "", streamNow, liveClock(t)); err != nil {
+			t.Fatal(err)
+		}
+		if turn%2 == 0 { // over Stop's own fold, and over none
+			if err := os.Remove(store.FoldPathAt(s.st.Root(), "s1")); err != nil {
+				t.Fatal(err)
+			}
+			save(p, func() {})
+		}
+	}
+	before, _, err := s.st.ReadValidFold("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := save("p4", func() { s.call(bash("late", "p4"), store.ExecOK) })
+	if after.Digest.Calls != before.Digest.Calls || after.Records != before.Records {
+		t.Errorf("over a call declared since the read: saved %+v, had %+v", after, before)
+	}
+	s.same("after the saves", "p4")
+	s.raw(store.FileRecords, "not a record\n")
+	if f, _ := save("p4", func() {}); f.Records.Offset != 0 || f.Digest.Skipped != 1 {
+		t.Errorf("a run with a line that did not read: saved %+v; want no offset", f)
+	}
+	s.same("after a bad line", "p4")
+}
+
 // TestC5_ASavedFoldCarriesWhatIsNotItsOwn: a Stop's fold keeps recap's turn
 // and verify's section, and, over a fold that still stands, the steer cursor
 // and the frontier. Break: write the new fold alone.

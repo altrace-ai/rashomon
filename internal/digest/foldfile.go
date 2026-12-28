@@ -82,8 +82,8 @@ func (s *savedFold) extend(prompt string, seq int64) {
 //     kept here;
 //   - gaps, where this session has one or a line did not read.
 //
-// The turn and verify sections are left to store.SaveFold, which takes them
-// from the file as it is when this one is written.
+// The turn, verify and frontier sections are left to store.SaveFold, which
+// takes them from the file as it is when this one is written.
 func (r *folded) foldFile(promptID string, prev *fold.File) *fold.File {
 	cursor := func(c store.FileCursor, resumable bool) fold.Cursor {
 		out := fold.Cursor{Offset: c.Offset, Seq: c.Seq, SizeSeen: c.Size}
@@ -104,6 +104,14 @@ func (r *folded) foldFile(promptID string, prev *fold.File) *fold.File {
 			Calls:   r.f.saved.callsUpTo(r.run.Records.Offset),
 		},
 	}
+	keepStops(out, promptID, prev)
+	return out
+}
+
+// keepStops marks out's prompts a Stop has claimed: promptID, which this one
+// does, and those prev has marked. The records' seq does not go back from
+// prev's.
+func keepStops(out *fold.File, promptID string, prev *fold.File) {
 	type prompt struct {
 		id  string
 		seq int64
@@ -114,11 +122,9 @@ func (r *folded) foldFile(promptID string, prev *fold.File) *fold.File {
 			stopped[prompt{m.PromptID, m.FirstSeq}] = m.Stopped
 		}
 		out.Records.Seq = max(out.Records.Seq, prev.Records.Seq)
-		out.Steer, out.Frontier = prev.Steer, prev.Frontier
 	}
 	for i := range out.Prompts {
 		m := &out.Prompts[i]
 		m.Stopped = m.PromptID == promptID || stopped[prompt{m.PromptID, m.FirstSeq}]
 	}
-	return out
 }

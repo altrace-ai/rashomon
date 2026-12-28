@@ -2,15 +2,19 @@ package session
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 
+	"github.com/altrace-ai/rashomon/v2/internal/fold"
 	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The reads a hook folds a frontier with. The hooks parse no JSON of their
@@ -23,9 +27,9 @@ const (
 	lineMax   = 16 << 20
 )
 
-// ErrMissed is CatchFiles' answer where the frontier cannot be continued: an
-// offset past its file's end, or an event at or before one the frontier has
-// applied (Catch). The caller folds again from the start.
+// ErrMissed is CatchFiles' answer to an offset past its file's end or into a
+// file that is not there: the logs are not the ones the offsets were taken
+// from. The caller folds again from the start.
 var ErrMissed = errors.New("session: the frontier cannot be continued from here")
 
 // RawJSON is f as fold.json's frontier section holds it, canonical and with
@@ -38,16 +42,146 @@ func (f Frontier) RawJSON() json.RawMessage {
 	return b
 }
 
-// Continued is the frontier of sessionID before its first event when it takes
-// up where the session previous stopped: what was owed there is owed here
-// until this session's own first Stop says otherwise. Folded on from the
-// start of the logs (CatchFiles at offset 0) it is the session's frontier.
-// With previous "" and nothing owed it is the empty frontier.
-func Continued(sessionID, previous string, owed []ObligationRef) Frontier {
-	f := newFrontier(sessionID)
-	f.Continues = previous
-	f.Obligations = append(f.Obligations, owed...)
-	return f
+// frontierMax is the largest frontier fold.json is given. The file's other
+// sections, recap's claims among them, are refused with it over
+// fold.MaxBytes; a frontier not saved costs the next read its full fold.
+const frontierMax = fold.MaxBytes / 2
+
+// LoadFrontier is the session's frontier as its logs stand now, saved back to
+// fold.json for the next hook. It is a function of records.ndjson and
+// steer.ndjson alone: the saved one only says where the fold may start, and a
+// session with no fold.json gets the same frontier, byte for byte.
+func LoadFrontier(st *store.Store, sessionID string) Frontier {
+	fr, steerEnd := readFrontier(st, sessionID)
+	if fr.Through == (Mark{}) {
+		return fr // no event: there is nothing to save, and maybe no run
+	}
+	raw, at := fr.RawJSON(), fold.Cursor{Offset: steerEnd, Seq: fr.Through.Seq, SizeSeen: steerEnd}
+	if len(raw) > frontierMax {
+		raw, at = nil, fold.Cursor{}
+	}
+	// One not saved, for a lock not had in time, is folded again.
+	_ = store.UpdateFoldAt(st.Root(), sessionID, store.LockWaitPerFile, func(f *fold.File) bool {
+		if bytes.Equal(f.Frontier, raw) && f.Steer == at {
+			return false
+		}
+		f.Frontier, f.Steer = raw, at
+		return true
+	})
+	return fr
+}
+
+// ReadFrontier is LoadFrontier saving nothing, for a session that is another's
+// to write: a run's time says which is the newest.
+func ReadFrontier(st *store.Store, sessionID string) Frontier {
+	fr, _ := readFrontier(st, sessionID)
+	return fr
+}
+
+// readFrontier continues the saved frontier by what was appended since, or
+// folds the logs whole where it cannot be, and returns how far the steer log
+// was read. The records cursor in fold.json is digest's and says nothing of
+// what the frontier applied, so the read starts at the last prompt the
+// frontier has seen begin, and what it holds already is passed over; only the
+// steer cursor is the frontier's own.
+func readFrontier(st *store.Store, sessionID string) (fr Frontier, steerEnd int64) {
+	if st == nil || sessionID == "" {
+		return Frontier{}, 0
+	}
+	records, steerLog := filepath.Join(st.RunDir(sessionID), store.FileRecords), filepath.Join(st.RunDir(sessionID), store.FileSteer)
+	if ff, valid, _ := st.ReadValidFold(sessionID); valid {
+		was, err := ParseFrontier(ff.Frontier)
+		if ok, cerr := fold.CursorValid(steerLog, ff.Steer); err == nil && was.Session == sessionID && ok && cerr == nil {
+			var from int64
+			for _, m := range ff.Prompts {
+				if m.FirstSeq <= was.Through.Seq {
+					from = max(from, m.FirstOffset)
+				}
+			}
+			if fr, _, end, err := CatchFiles(was, records, from, steerLog, ff.Steer.Offset); err == nil {
+				return fr, end
+			}
+		}
+	}
+	fr, _, end, err := FoldFiles(sessionID, records, steerLog)
+	if err != nil {
+		return Frontier{}, 0
+	}
+	return fr, end
+}
+
+// ActiveSinceCompaction reports whether the session's log holds a record that
+// is no session record between its last two compactions, by their seqs alone:
+// where it does not, two starts told of one compaction. One compaction or none
+// is no.
+func ActiveSinceCompaction(st *store.Store, sessionID string) bool {
+	// The last two compactions' seqs, the session records between them and
+	// those since the last.
+	var was, last, between, since int64
+	_, err := st.EachRecordOfKind(sessionID, store.TypeSession, func(line []byte) bool {
+		ev, ok, err := RecordEvent(line)
+		switch {
+		case !ok || err != nil:
+		case ev.Compacted:
+			was, last, between, since = last, ev.Seq, since, 0
+		default:
+			since++
+		}
+		return true
+	})
+	return err == nil && was > 0 && last-was-1 > between
+}
+
+// landedHashMax is the largest file a landed write's hash is kept of
+// (store.LandedWrite).
+const landedHashMax = 1 << 20
+
+// LandedStands reports whether anything the session wrote is still in the
+// project at root as it left it: the last landed write of some path is a
+// deletion and nothing is there, or holds a hash and the regular file there
+// has it. A tree cleaned or taken back since holds none. A write with no hash
+// (a file over 1 MiB, or a record from before the hash was kept) says nothing.
+func LandedStands(st *store.Store, sessionID, root string) bool {
+	type write struct {
+		Path string  `json:"path"`
+		Op   string  `json:"op"`
+		Sum  *string `json:"content_sha256"`
+	}
+	last := map[string]write{}
+	if _, err := st.EachRecordOfKind(sessionID, store.TypeExecution, func(line []byte) bool {
+		var x struct {
+			Landed  []write `json:"landed"`
+			Project *string `json:"project"`
+			CWD     *string `json:"cwd"`
+		}
+		if json.Unmarshal(line, &x) != nil {
+			return true
+		}
+		for _, w := range x.Landed {
+			if rel, ok := inProject(w.Path, x.Project, x.CWD); ok {
+				last[rel] = w
+			}
+		}
+		return true
+	}); err != nil {
+		return false
+	}
+	for rel, w := range last {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if w.Op == store.MutDelete {
+			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+				return true
+			}
+			continue
+		}
+		if w.Sum == nil {
+			continue
+		}
+		if b, err := regfile.ReadCapped(path, landedHashMax); err == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == *w.Sum {
+			return true
+		}
+	}
+	return false
 }
 
 // FoldFiles is Fold over a session's records and steer log, each read to its
@@ -60,12 +194,30 @@ func FoldFiles(sessionID, recordsPath, steerPath string) (f Frontier, recOffset,
 // CatchFiles is Catch by what the two files hold from the offsets on: each 0
 // or the start of a line. A record at or below base.Through's seq has been
 // applied and is passed over, so recOffset may be any line at or before the
-// first new one. The error is ErrMissed where base cannot be continued.
+// first new one. The error is ErrMissed where an offset is no place in its
+// file. Where the offsets stand and base still cannot be continued, as when a
+// steer line landed after records later than the one it names, the files are
+// folded whole, and the answer is what FoldFiles gives.
+func CatchFiles(base Frontier, recordsPath string, recOffset int64, steerPath string, steerOffset int64) (f Frontier, recEnd, steerEnd int64, err error) {
+	f, recEnd, steerEnd, ok, err := catchFiles(base, recordsPath, recOffset, steerPath, steerOffset)
+	if err == nil && !ok {
+		f, recEnd, steerEnd, ok, err = catchFiles(newFrontier(base.Session), recordsPath, 0, steerPath, 0)
+	}
+	if err == nil && !ok {
+		err = ErrMissed
+	}
+	if err != nil {
+		return Frontier{}, 0, 0, err
+	}
+	return f, recEnd, steerEnd, nil
+}
+
+// catchFiles is CatchFiles with no second read: ok is Catch's answer.
 //
 // The steer log is read first: a line names the last record its writer saw,
 // so every record a line here names is in the records read after it, and a
 // line that lands between the two reads is left for the next call.
-func CatchFiles(base Frontier, recordsPath string, recOffset int64, steerPath string, steerOffset int64) (f Frontier, recEnd, steerEnd int64, err error) {
+func catchFiles(base Frontier, recordsPath string, recOffset int64, steerPath string, steerOffset int64) (f Frontier, recEnd, steerEnd int64, ok bool, err error) {
 	var evs []Event
 	steerEnd, err = eachWholeLine(steerPath, steerOffset, func(line []byte) {
 		if ev, ok, err := SteerEvent(line); ok && err == nil {
@@ -73,7 +225,7 @@ func CatchFiles(base Frontier, recordsPath string, recOffset int64, steerPath st
 		}
 	})
 	if err != nil {
-		return Frontier{}, 0, 0, err
+		return Frontier{}, 0, 0, false, err
 	}
 	recEnd, err = eachWholeLine(recordsPath, recOffset, func(line []byte) {
 		if ev, ok, err := RecordEvent(line); ok && err == nil && ev.Seq > base.Through.Seq {
@@ -81,13 +233,10 @@ func CatchFiles(base Frontier, recordsPath string, recOffset int64, steerPath st
 		}
 	})
 	if err != nil {
-		return Frontier{}, 0, 0, err
+		return Frontier{}, 0, 0, false, err
 	}
-	f, ok := Catch(base, evs)
-	if !ok {
-		return Frontier{}, 0, 0, ErrMissed
-	}
-	return f, recEnd, steerEnd, nil
+	f, ok = Catch(base, evs)
+	return f, recEnd, steerEnd, ok, nil
 }
 
 // eachWholeLine hands fn each line of the file at path from offset on that

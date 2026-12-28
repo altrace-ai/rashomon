@@ -179,11 +179,11 @@ type startOutput struct {
 // (2.1.316), the probe prints the continuity briefing to the model with its
 // mirror to the person: the words the compaction removed, newest first, the
 // correction with the words it restates, and nothing said after the
-// boundary. Its steer line is delivered at SessionStart under the boundary's
-// uuid and holds keyed digests, and no file under the store root holds any
-// of the person's words (D160). Break: print nothing at compact, quote from
-// after the boundary, record the words, or key the line apart from the
-// boundary, and this fails.
+// boundary. Its steer line is delivered at SessionStart under the session's
+// compaction epoch and holds keyed digests, and no file under the store root
+// holds any of the person's words (D160). Break: print nothing at compact,
+// quote from after the boundary, record the words, or key the line apart from
+// the compaction, and this fails.
 func TestCSL1_ACompactStartQuotesThePersonsWordsAndKeepsNone(t *testing.T) {
 	e := newLessonEnv(t)
 	t.Setenv("AI_AGENT", "claude-code_2-1-316_harness")
@@ -212,8 +212,8 @@ func TestCSL1_ACompactStartQuotesThePersonsWordsAndKeepsNone(t *testing.T) {
 		t.Errorf("Read called %d times, want 1", *calls)
 	}
 	lines := e.briefingLines(session)
-	if len(lines) != 1 || lines[0].Key != "b-cmd-1" || lines[0].Event != "SessionStart" || lines[0].State != "delivered" {
-		t.Fatalf("briefing lines = %+v; want one delivered at SessionStart under b-cmd-1", lines)
+	if len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].Event != "SessionStart" || lines[0].State != "delivered" {
+		t.Fatalf("briefing lines = %+v; want one delivered at SessionStart under compact:1", lines)
 	}
 	if want := baseline.Key(e.cwd); lines[0].Project != want {
 		t.Errorf("line project %q, want the cwd's key %q (record scope v5)", lines[0].Project, want)
@@ -228,7 +228,8 @@ func TestCSL1_ACompactStartQuotesThePersonsWordsAndKeepsNone(t *testing.T) {
 
 // TestCSL1_OneBriefingPerCompaction: a second compact start at the same
 // boundary prints nothing and adds no line, and a start after the next
-// compaction briefs again under its own uuid (D-b). Break: drop the dedupe,
+// compaction briefs again under its own epoch (D-b), the third start's since
+// each start is recorded. Break: drop the dedupe,
 // or dedupe by session alone, and this fails.
 func TestCSL1_OneBriefingPerCompaction(t *testing.T) {
 	e := newLessonEnv(t)
@@ -249,8 +250,8 @@ func TestCSL1_OneBriefingPerCompaction(t *testing.T) {
 		t.Errorf("start after the next compaction printed %q, want the briefing", out)
 	}
 	lines := e.briefingLines(session)
-	if len(lines) != 2 || lines[0].Key != "b-cmd-1" || lines[1].Key != "b-cmd-2" {
-		t.Errorf("briefing lines = %+v; want b-cmd-1 then b-cmd-2", lines)
+	if len(lines) != 2 || lines[0].Key != "compact:1" || lines[1].Key != "compact:3" {
+		t.Errorf("briefing lines = %+v; want compact:1 then compact:3", lines)
 	}
 }
 
@@ -750,9 +751,8 @@ func TestContinuity_Step6BriefsTheStandingWordsAndTheOpenChecks(t *testing.T) {
 	for _, rec := range []store.SeqRecord{
 		store.NewRuleHit(sess, "PostToolUse", "guardrail-chesterton-fence", digest, 1, now),
 		store.NewConflictCheck(sess, 1, "c0", digest, []store.ConflictCheckRow{{Kind: "wire", Unit: "internal/charge", Key: "legacy_tier"}}, now),
-		e.stopOf(sess, 1, false),
-		store.NewRuleHit(sess, "PostToolUse", "guardrail-chesterton-fence", digest, 1, now),
 		store.NewRuleHit(sess, "PostToolUse", "guardrail-test-skip-added", digest, 1, now),
+		e.stopOf(sess, 1, false), // names neither guardrail, and settles neither
 	} {
 		if err := st.AppendRecord(sess, rec); err != nil {
 			t.Fatal(err)
@@ -811,8 +811,8 @@ func TestContinuity_ALaggingTranscriptIsBriefedUnderItsEpoch(t *testing.T) {
 		t.Errorf("the second compaction's start printed %q, want the briefing", told)
 	}
 	lines := e.briefingLines(sess)
-	if len(lines) != 2 || lines[0].Key != "a1" || lines[1].Key != "compact:2" {
-		t.Fatalf("briefing lines = %+v; want one under a1, then one under compact:2", lines)
+	if len(lines) != 2 || lines[0].Key != "compact:1" || lines[1].Key != "compact:2" {
+		t.Fatalf("briefing lines = %+v; want one under compact:1, then one under compact:2", lines)
 	}
 	if !e.armed(sess) {
 		t.Error("the second compaction did not arm the next prompt")
@@ -821,6 +821,222 @@ func TestContinuity_ALaggingTranscriptIsBriefedUnderItsEpoch(t *testing.T) {
 	if told := cmpContext(t, e.compactStart(sess, tr)); told != "" || len(e.briefingLines(sess)) != 2 {
 		t.Errorf("a start with nothing since the last printed %q and left %d lines; want nothing and 2", told, len(e.briefingLines(sess)))
 	}
+
+	cmpWrite(t, tr, cmpUser("u2", "a1", cmpSecond), cmpAsst("a2", "u2")) // the transcript catches up
+	if p := e.promptAt(sess, "p3", "carry on", tr); !strings.Contains(p.context, cmpSecond) {
+		t.Errorf("the prompt after the lag printed %q; want what the lagging start could not read", p.stdout)
+	}
+	if p := e.promptAt(sess, "p4", "carry on", tr); cmpSaid(p.stdout) || e.armed(sess) {
+		t.Errorf("the prompt after that printed %q, armed %v; want it said once", p.stdout, e.armed(sess))
+	}
+}
+
+// TestContinuity_AStartWithNothingToQuoteSaysTheOpenChecks: where the
+// transcript does not read, or holds nothing yet, a compact start still says
+// what is unresolved, under its epoch and once, tells the person why nothing
+// was restored, and arms the next prompt, which quotes the words once the
+// transcript holds them. Break: print nothing without a quote, or arm nothing,
+// and this fails.
+func TestContinuity_AStartWithNothingToQuoteSaysTheOpenChecks(t *testing.T) {
+	for _, c := range []struct {
+		name, held, why string
+	}{
+		{name: "no transcript yet", why: "because it could not read this session's transcript."},
+		{name: "nothing kept in it yet", held: `{"type":"summary","summary":"a title","leafUuid":"z1"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, sess, tr := cmp1Session(t, "state")
+			e.promptAt(sess, "p1", cmpFirst, tr)
+			if err := e.openStore().AppendRecord(sess, e.stopOf(sess, 1, false)); err != nil {
+				t.Fatal(err)
+			}
+			if c.held != "" {
+				cmpWrite(t, tr, c.held)
+			}
+			out := e.compactStart(sess, tr)
+			told := cmpContext(t, out)
+			if !strings.Contains(told, "session state carried across compaction") || !strings.Contains(told, "tests_only_then_green") || !bytes.Contains(out, []byte(c.why)) {
+				t.Errorf("the start printed %s; want the open check, and %q", out, c.why)
+			}
+			if again := cmpContext(t, e.compactStart(sess, tr)); again != "" {
+				t.Errorf("told twice, the compaction printed %q", again)
+			}
+			if lines := e.briefingLines(sess); len(lines) != 1 || lines[0].Key != "compact:1" || lines[0].State != "delivered" {
+				t.Errorf("briefing lines = %+v; want one delivered under compact:1", lines)
+			}
+			if !e.armed(sess) {
+				t.Fatal("the start did not arm the next prompt")
+			}
+			cmpWrite(t, tr, cmpUser("u1", "", cmpFirst), cmpAsst("a1", "u1"))
+			if p := e.promptAt(sess, "p2", "carry on", tr); !strings.Contains(p.context, cmpFirst) {
+				t.Errorf("the next prompt printed %q; want the words", p.stdout)
+			}
+		})
+	}
+}
+
+// standing is the ids of the directives that stand in the session's frontier,
+// what the session is for aside.
+func (e *lessonEnv) standing(sessionID string) []string {
+	e.t.Helper()
+	var ids []string
+	for _, d := range session.ReadFrontier(e.openStore(), sessionID).Directives {
+		if d.Kind != directive.KindIntent && d.Status == session.ReqOpen {
+			ids = append(ids, d.FactID)
+		}
+	}
+	return ids
+}
+
+// TestContinuity_ASubagentsTranscriptMovesNoQueue: a subagent's tool call can
+// name its own transcript, shorter than the session's. It leaves the offset
+// into the session's where it was, so the main agent's next call reads no row
+// again and what the person took back stays taken back; nor does a call of the
+// main agent's that names another file move it. Break: read the subagent's
+// file, or keep the offset with no transcript, and this fails.
+func TestContinuity_ASubagentsTranscriptMovesNoQueue(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "sidechain")
+	cmpWrite(t, tr, cmpAsst("a0", ""))
+	e.promptAt(sess, "prompt-1", "look at the build", tr)
+	cmpWrite(t, tr, queuedRow("q1", "a0", cmpSecond), cmpAsst(strings.Repeat("a", 4<<10), "q1"))
+	e.declare(sess, tr, "toolu-m1")
+	e.post(sess, tr, "toolu-m1", false)
+	if n := len(e.standing(sess)); n != 1 {
+		t.Fatalf("premise: %d directives stand, want the queued one", n)
+	}
+	e.promptAt(sess, "prompt-2", "forget that", tr)
+	if n := len(e.standing(sess)); n != 0 {
+		t.Fatalf("premise: %d directives stand after the person took it back", n)
+	}
+	before, _ := e.foldOf(sess)
+
+	side := filepath.Join(t.TempDir(), "agent-1.jsonl")
+	cmpWrite(t, side, cmpAsst("s1", ""))
+	e.declare(sess, side, "toolu-s1")
+	in := benchJSON(t, map[string]any{"session_id": sess, "transcript_path": side, "cwd": e.cwd, "permission_mode": "default",
+		"hook_event_name": "PostToolUse", "prompt_id": "prompt-2", "tool_name": "Bash", "tool_use_id": "toolu-s1", "agent_id": "agent-1", "agent_type": "Explore",
+		"tool_input": map[string]any{"command": trigCmd}, "tool_response": map[string]any{"stdout": "", "stderr": "", "interrupted": false}})
+	var stderr bytes.Buffer
+	if code := cmdPost([]string{install.Marker, e.installID}, bytes.NewReader(in), io.Discard, &stderr); code != exitOK {
+		t.Fatalf("the subagent's post: exit %d, stderr %q", code, stderr.String())
+	}
+	e.declare(sess, side, "toolu-m2")
+	e.post(sess, side, "toolu-m2", false)
+	e.declare(sess, tr, "toolu-m3")
+	e.post(sess, tr, "toolu-m3", false)
+	if ids := e.standing(sess); len(ids) != 0 {
+		t.Errorf("what the person took back stands again: %q", ids)
+	}
+	if after, _ := e.foldOf(sess); after.Turn.QueuedOffset < before.Turn.QueuedOffset || after.Turn.QueuedTranscript != before.Turn.QueuedTranscript || before.Turn.QueuedTranscript == "" {
+		t.Errorf("the queue went from %+v to %+v", before.Turn, after.Turn)
+	}
+}
+
+// TestContinuity_ARevocationGivenBothWaysTakesBackOne: Claude Code can hand one
+// prompt to the prompt hook and write it as a queued row too, in either order.
+// "forget that" takes back the last instruction alone. Break: take each as a
+// prompt of its own, and the one before goes with it.
+func TestContinuity_ARevocationGivenBothWaysTakesBackOne(t *testing.T) {
+	for _, rowFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("row first %v", rowFirst), func(t *testing.T) {
+			e, sess, tr := cmp1Session(t, "both-ways")
+			cmpWrite(t, tr, cmpAsst("a0", ""))
+			e.promptAt(sess, "p0", "look at the build", tr)
+			e.promptAt(sess, "p1", cmpFirst, tr)
+			first := e.standing(sess)
+			e.promptAt(sess, "p2", cmpSecond, tr)
+			if both := e.standing(sess); len(first) != 1 || len(both) != 2 {
+				t.Fatalf("premise: %q, then %q stand", first, both)
+			}
+			row := func() {
+				cmpWrite(t, tr, queuedRow("q1", "a0", "forget that"))
+				e.declare(sess, tr, "toolu-r1")
+				e.post(sess, tr, "toolu-r1", false) // in prompt-1's turn
+			}
+			if rowFirst {
+				row()
+			}
+			e.promptAt(sess, "prompt-1", "forget that", tr)
+			if !rowFirst {
+				row()
+			}
+			if left := e.standing(sess); len(left) != 1 || left[0] != first[0] {
+				t.Errorf("%q stand; want the first alone, %q", left, first)
+			}
+		})
+	}
+}
+
+// TestContinuity_EveryPromptIsRecordedByItsLength: each prompt leaves one
+// record before anything is told of it, with how the turn before it ended and
+// none of its words, and is an intent of the session's frontier though no line
+// answers it. Break: record the prompts a line answers alone, and this fails.
+func TestContinuity_EveryPromptIsRecordedByItsLength(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "prompts")
+	e.promptAt(sess, "p1", "look at the build", tr)
+	e.call(sess, "p1", "toolu-p1")
+	e.promptAt(sess, "p2", "and the tests", tr)
+	e.call(sess, "p2", "toolu-p2")
+	e.stop(sess, "p2", tr)
+	e.promptAt(sess, "p3", "now the docs", tr)
+	var got []string
+	if _, err := e.openStore().EachRecordOfKind(sess, store.TypePrompt, func(line []byte) bool {
+		var p store.Prompt
+		if err := json.Unmarshal(line, &p); err != nil || p.PromptID == nil {
+			t.Fatalf("the prompt record %s: %v", line, err)
+		}
+		got = append(got, fmt.Sprintf("%s %s %d %s", *p.PromptID, p.PromptSource, p.PromptBytes, p.PreviousTurnState))
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := "p1 typed_presumed 17 none, p2 typed_presumed 13 no_stop, p3 typed_presumed 12 ended"
+	if s := strings.Join(got, ", "); s != want {
+		t.Errorf("the prompts are recorded as %q, want %q", s, want)
+	}
+	if fr := session.ReadFrontier(e.openStore(), sess); len(fr.Intents) != 3 {
+		t.Errorf("the frontier's intents are %+v, want the three prompts", fr.Intents)
+	}
+	if hits := storeHolding(t, e.root, "look at the build", "and the tests", "now the docs"); len(hits) > 0 {
+		t.Errorf("the store holds the person's words: %v", hits)
+	}
+}
+
+// foldsAlike fails the test unless the frontier in the session's fold.json is,
+// byte for byte, what its two logs fold to with no fold.json to begin from.
+func (e *lessonEnv) foldsAlike(sessionID string) {
+	e.t.Helper()
+	_, saved := e.foldOf(sessionID)
+	dir := e.openStore().RunDir(sessionID)
+	if err := os.Remove(filepath.Join(dir, fold.FileName)); err != nil {
+		e.t.Fatal(err)
+	}
+	again, _, _, err := session.FoldFiles(sessionID, filepath.Join(dir, store.FileRecords), filepath.Join(dir, store.FileSteer))
+	if err != nil || !bytes.Equal(saved.RawJSON(), again.RawJSON()) {
+		e.t.Errorf("%s: fold.json held\n%s\nits logs fold to\n%s, %v", sessionID, saved.RawJSON(), again.RawJSON(), err)
+	}
+}
+
+// TestContinuity_TheSavedFrontierIsItsLogsAlone: after prompts, calls, a
+// compaction's briefing, a queued prompt and a Stop, the frontier in fold.json
+// is the one a fold of the run's logs from their start gives. Break: seed the
+// frontier with anything the logs do not hold, or pass a record over, and this
+// fails.
+func TestContinuity_TheSavedFrontierIsItsLogsAlone(t *testing.T) {
+	e, sess, tr := cmp1Session(t, "pure")
+	e.promptAt(sess, "prompt-1", cmpFirst, tr)
+	cmpWrite(t, tr, cmpUser("u1", "", cmpFirst), cmpAsst("a1", "u1"))
+	e.write(sess, "toolu-w1", filepath.Join(e.cwd, "charge.go"), "package charge\n")
+	e.compactStart(sess, tr)
+	cmpWrite(t, tr, queuedRow("q1", "a1", cmpSecond))
+	e.declare(sess, tr, "toolu-q1")
+	e.post(sess, tr, "toolu-q1", false)
+	e.promptAt(sess, "prompt-2", "forget that", tr)
+	e.stop(sess, "prompt-2", tr)
+	if _, fr := e.foldOf(sess); fr.CompactionEpoch != 1 || len(fr.Touched) == 0 || len(fr.Directives) == 0 || len(fr.Intents) < 2 {
+		t.Fatalf("premise: the frontier is %+v", fr)
+	}
+	e.foldsAlike(sess)
 }
 
 // TestContinuity_AQueuedPromptIsKeptAtTheNextCallAndAtTheStop (Q2): no prompt
@@ -880,23 +1096,26 @@ func TestContinuity_AQueuedPromptIsKeptAtTheNextCallAndAtTheStop(t *testing.T) {
 }
 
 // TestContinuity_AFirstPromptTakesUpWhatTheLastSessionLeft: a session's first
-// prompt takes up the checks the project's last session stopped with unmet,
-// where the project's index points at that Stop, and keeps them in its own
-// fold.json. A green Stop leaves nothing to take up, and a session whose
-// files are gone neither. Break: carry past a green Stop, carry with no file
-// left, or lose the carried rows at the next hook, and this fails.
+// prompt is told, once, the checks the project's last session stopped with
+// unmet, where the project's index points at that Stop and a file it wrote is
+// as it left it. A green Stop leaves nothing to take up, and neither does work
+// that is gone or was put back. The session's own frontier holds none of it.
+// Break: carry past a green Stop, carry onto a clean tree, tell it twice, or
+// write it into this session's frontier, and this fails.
 func TestContinuity_AFirstPromptTakesUpWhatTheLastSessionLeft(t *testing.T) {
 	for _, c := range []struct {
-		name        string
-		green, gone bool
-		want        bool
+		name                  string
+		green, gone, reverted bool
+		want                  bool
 	}{
 		{name: "left unmet", want: true},
 		{name: "green", green: true},
 		{name: "its files are gone", gone: true},
+		{name: "its files were put back", reverted: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newLessonEnv(t)
+			t.Setenv("AI_AGENT", "claude-code_2-1-316_harness")
 			const before, after = "sess-carry-before", "sess-carry-after"
 			e.start(before)
 			path := filepath.Join(e.cwd, "charge.go")
@@ -910,7 +1129,7 @@ func TestContinuity_AFirstPromptTakesUpWhatTheLastSessionLeft(t *testing.T) {
 			if err := verify.WriteCheckpoints(verify.CheckpointsPath(e.root, baseline.Key(e.cwd)), marks); err != nil {
 				t.Fatal(err)
 			}
-			if fr := loadSessionFrontier(st, before); len(fr.Touched) != 1 {
+			if fr := session.LoadFrontier(st, before); len(fr.Touched) != 1 {
 				t.Fatalf("premise: the session before touched %q, want charge.go", fr.Touched)
 			}
 			if c.gone {
@@ -919,20 +1138,28 @@ func TestContinuity_AFirstPromptTakesUpWhatTheLastSessionLeft(t *testing.T) {
 				}
 			}
 
+			if c.reverted {
+				if err := os.WriteFile(path, []byte("package other\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
 			e.start(after)
-			e.prompt(after, "p1", lv2Ask)
-			owed := func(fr session.Frontier) bool {
-				return fr.Continues == before && len(fr.Obligations) == 1 && fr.Obligations[0].ID == "integrity:tests_only_then_green"
+			const open = "tests_only_then_green"
+			if p := e.prompt(after, "p1", lv2Ask); strings.Contains(p.context, open) != c.want {
+				t.Errorf("the first prompt printed %q; want the open check carried %v", p.stdout, c.want)
 			}
-			_, saved := e.foldOf(after)
-			if owed(saved) != c.want || !c.want && (saved.Continues != "" || len(saved.Obligations) != 0) {
-				t.Errorf("after the first prompt: continues %q, owes %+v; want carried %v", saved.Continues, saved.Obligations, c.want)
+			lines := e.briefingLines(after)
+			if c.want && (len(lines) != 1 || lines[0].Key != "carry:"+before || lines[0].State != "delivered") || !c.want && len(lines) != 0 {
+				t.Errorf("briefing lines = %+v; want one under carry:%s, or none", lines, before)
 			}
-			e.call(after, "p1", "toolu-c1")
-			e.prompt(after, "p2", cmpSecond)
-			if _, next := e.foldOf(after); owed(next) != c.want {
-				t.Errorf("after the second: continues %q, owes %+v; want carried %v", next.Continues, next.Obligations, c.want)
+			if p := e.prompt(after, "p2", cmpSecond); strings.Contains(p.context, open) {
+				t.Errorf("the second prompt was told again: %q", p.context)
 			}
+			if _, fr := e.foldOf(after); len(fr.Obligations) != 0 {
+				t.Errorf("the session owes %+v by its own frontier", fr.Obligations)
+			}
+			e.foldsAlike(after)
 		})
 	}
 }
@@ -959,7 +1186,7 @@ func TestContinuity_TheOpenChecksLineIsNamesOnly(t *testing.T) {
 		{"each kind once, in id order", of("rule:r-1", "integrity:skip_added", "gate:unit", "conflict:f:k2", "conflict:f:k1"), "conflict, unit, skip_added, r-1"},
 		{"a refused name", of("rule:a\nb", "rule:r-1"), "r-1"},
 	} {
-		if got := openObligationsSummary(c.fr); got != c.want {
+		if got := directive.OpenChecks(c.fr); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -967,7 +1194,7 @@ func TestContinuity_TheOpenChecksLineIsNamesOnly(t *testing.T) {
 	for i := range 40 {
 		many = append(many, fmt.Sprintf("rule:rule-%02d", i))
 	}
-	if got := openObligationsSummary(of(many...)); len(got) > openChecksMax || !strings.HasPrefix(got, "rule-00, rule-01") || !strings.HasSuffix(got, "rule-12") {
+	if got := directive.OpenChecks(of(many...)); len(got) > directive.OpenChecksMax || !strings.HasPrefix(got, "rule-00, rule-01") || !strings.HasSuffix(got, "rule-12") {
 		t.Errorf("forty rules read %q (%d bytes)", got, len(got))
 	}
 }

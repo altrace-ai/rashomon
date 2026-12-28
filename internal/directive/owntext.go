@@ -12,10 +12,12 @@ import "strings"
 // a clause, so no clause joins the words on its two sides. A fence that never
 // closes drops everything after its opening (addendum 1, 2c), and so does a
 // tag that never closes when it is a harness's wrapper opening its line; any
-// other is the person's own word, a type such as <T>, and so is a "<" that
-// follows a name, as in Result<T>. A code span is kept whole, so a tag inside one is not a block. Lines
-// that open with ">" are left out by clauses; double-quoted spans stay in
-// the quote and out of the class tests (senseOf).
+// other is the person's own word, a type such as <T>, and so is a "<" right
+// after a letter, a digit or "_" whose tag never closes, as in Result<T>; one
+// that closes is a block wherever it stands ("log:<paste>…</paste>"). A code
+// span is kept whole, so a tag inside one is not a block. Lines that open with
+// ">" are left out by clauses; double-quoted spans stay in the quote and out
+// of the class tests (senseOf).
 func ownText(s string) []string {
 	var out []string
 	var gt gtScan
@@ -33,9 +35,11 @@ func ownText(s string) []string {
 				i++
 			}
 		case s[i] == '<' && i+1 < len(s) && isLetter(s[i+1]):
-			if i > 0 && isNameByte(s[i-1]) && !isHarnessWrapperTag(s[i+1:nameEnd(s, i+1)]) {
-				i++
-				continue
+			if i > 0 && isIdentByte(s[i-1]) && !isHarnessWrapperTag(s[i+1:nameEnd(s, i+1)]) {
+				if _, closes := gt.closer(s, i); !closes {
+					i++
+					continue
+				}
 			}
 			end, ok := pastTag(s, i, &gt)
 			if !ok {
@@ -230,6 +234,6 @@ func tagEnds(s string, k int) bool {
 
 func isLetter(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
 
-func isNameByte(b byte) bool {
-	return isLetter(b) || b >= '0' && b <= '9' || b == '-' || b == '_' || b == ':' || b == '.'
-}
+func isIdentByte(b byte) bool { return isLetter(b) || b >= '0' && b <= '9' || b == '_' }
+
+func isNameByte(b byte) bool { return isIdentByte(b) || b == '-' || b == ':' || b == '.' }

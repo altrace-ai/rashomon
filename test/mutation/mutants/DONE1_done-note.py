@@ -50,19 +50,18 @@ m("DONE1 a flagged Stop keeps no flag", R,
 m("DONE1 the take marks nothing", R,
   "\tt.Noted = t.Unverified\n", "", "TestDONE1g_|TestDONE1j_")
 m("DONE1 the take not written before it answers", R,
-  "\treturn writeTurnState(root, sessionID, f, t) == nil\n", "\t_ = f\n\treturn true\n", "TestDONE1g_")
+  "\t\treturn took\n", "\t\treturn false\n", "TestDONE1g_")
 # The two guards below are shadowed in the hook path: promptNotes takes only
 # where recap.Turn already found a flag not yet noted for this session
 # (untaken, TestDONE1j_), so the acceptance tests cannot see the take's own
 # checks. They are judged where the take is observed directly (W-M1.9; both
 # survived TestDONE1_ and TestDONE1b_).
 m("DONE1 a taken Stop taken again", R,
-  "err != nil || !untaken(t) {\n", "err != nil || t.Unverified == \"\" {\n", "TestDONE1g_")
+  "\tif !untaken(*t) {\n", "\tif t.Unverified == \"\" {\n", "TestDONE1g_")
 m("DONE1 the take reads another session's flag", R,
-  "\tf, t, err := readTurnState(root, sessionID)\n\tif err != nil || !untaken(t) {\n",
-  "\tf, t, err := readTurnState(root, \"s1\")\n\tif err != nil || !untaken(t) {\n", "TestDONE1g_")
+  "\terr := updateTurn(root, sessionID, func(", "\terr := updateTurn(root, \"s1\", func(", "TestDONE1g_")
 m("DONE1 every session's flag is under one name", R,
-  "\treturn store.WriteFoldAt(root, sessionID, f)\n", "\treturn store.WriteFoldAt(root, \"one\", f)\n", "TestDONE1i_")
+  "\treturn store.UpdateFoldAt(root, sessionID, ", "\treturn store.UpdateFoldAt(root, \"one\", ", "TestDONE1i_")
 
 # Step 1b: the note and the flag once per evidence (verify.DoneEvidence, a
 # digest of what the flag judged). A Stop over the evidence whose note already

@@ -2,8 +2,14 @@ package directive
 
 import (
 	"bufio"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
+	"slices"
+	"strings"
 
+	runfold "github.com/altrace-ai/rashomon/v2/internal/fold" // fold is this package's own, of a word
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/report"
@@ -74,7 +80,7 @@ func ReadQueuedPromptsFrom(path string, offset int64, capBytes int64) (prompts [
 		}
 		end = from + src.n - int64(br.Buffered())
 		if typed {
-			ts = append(ts, Typed{Text: text, Line: n})
+			ts = append(ts, Typed{Text: text, Line: n, UUID: string(fs.uuid)})
 		}
 	}
 }
@@ -103,6 +109,81 @@ func queuedLine(br *bufio.Reader, f *facts) (text string, typed, whole bool, err
 	}
 	text, ok, over := f.prompt.result()
 	return text, ok && !over && !isCommand(text), true, nil
+}
+
+// The keyed digests of runfold.TurnState's queue fields: 16 hex digits, over a
+// domain of their own, so none holds a word or a path and none is another's.
+const (
+	seenPath   = "queued-path"   // a transcript's path
+	seenRow    = "queued-row"    // a queued row's uuid
+	seenPrompt = "queued-prompt" // what a prompt hook was handed
+	seenQueued = "queued-said"   // what a queued row said, in the turn it was read in
+)
+
+func seenKey(key []byte, domain, value string) string {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(domain + "\x00" + value))
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+// saidKey is the digest of the person's own words in a prompt.
+func saidKey(key []byte, domain, text string) string {
+	return seenKey(key, domain, strings.TrimSpace(strings.Join(ownText(text), "\n")))
+}
+
+// TranscriptKey is runfold.TurnState.QueuedTranscript for the transcript at path.
+func TranscriptKey(key []byte, path string) string { return seenKey(key, seenPath, path) }
+
+// TakeQueued is the rows whose directives are still to be taken in, marked
+// taken in t: not one whose uuid was, and not one a prompt hook was handed the
+// words of, since Claude Code can give one prompt both ways and a revocation
+// taken twice takes back two directives. Each prompt answers for one row.
+// promptID is the turn the rows were read in.
+func TakeQueued(t *runfold.TurnState, key []byte, promptID string, rows []Typed) []Typed {
+	var fresh []Typed
+	for _, r := range rows {
+		if r.UUID != "" {
+			if row := seenKey(key, seenRow, r.UUID); slices.Contains(t.QueuedSeen, row) {
+				continue
+			} else {
+				see(t, row)
+			}
+		}
+		if unsee(t, saidKey(key, seenPrompt, r.Text)) {
+			continue
+		}
+		see(t, saidKey(key, seenQueued+promptID, r.Text))
+		fresh = append(fresh, r)
+	}
+	return fresh
+}
+
+// TakePrompt reports whether what a prompt hook was handed is still to be
+// taken in, and marks it taken in t. It is not where a row queued in the same
+// turn, promptID's, said it already: a prompt the turn takes in while it runs
+// has that turn's id. The same words at a later prompt are said again.
+func TakePrompt(t *runfold.TurnState, key []byte, promptID, text string) bool {
+	if unsee(t, saidKey(key, seenQueued+promptID, text)) {
+		return false
+	}
+	see(t, saidKey(key, seenPrompt, text))
+	return true
+}
+
+// see adds k to t's ring, whose oldest leaves at runfold.MaxQueuedSeen.
+func see(t *runfold.TurnState, k string) {
+	seen := append(slices.Clone(t.QueuedSeen), k)
+	t.QueuedSeen = seen[max(0, len(seen)-runfold.MaxQueuedSeen):]
+}
+
+// unsee takes one k out of t's ring, and reports whether it was there.
+func unsee(t *runfold.TurnState, k string) bool {
+	i := slices.Index(t.QueuedSeen, k)
+	if i < 0 {
+		return false
+	}
+	t.QueuedSeen = slices.Delete(slices.Clone(t.QueuedSeen), i, i+1)
+	return true
 }
 
 // tally is r with the count of the bytes read from it.

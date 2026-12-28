@@ -184,24 +184,68 @@ type token struct {
 	code, alone bool
 }
 
-// tokensOf is the tokens of a clause: cut at spaces, quotes, brackets, commas
-// and semicolons, a code span apart from the words around it.
+// tokensOf is the tokens of a clause: cut at spaces, quotes, braces, angle
+// brackets, commas and semicolons, a code span apart from the words around
+// it, each without what stands around it (bareWord).
 func tokensOf(said string) []token {
 	var out []token
-	parts := strings.Split(said, "`")
-	for i, part := range parts {
-		words := strings.FieldsFunc(part, func(r rune) bool {
-			return strings.ContainsRune(" \t\r\n\"'“”‘’,;()[]{}<>", r)
+	spans := strings.Split(said, "`")
+	for i, span := range spans {
+		words := strings.FieldsFunc(span, func(r rune) bool {
+			return strings.ContainsRune(" \t\r\n\"'“”‘’,;{}<>", r)
 		})
-		code := i%2 == 1 && i < len(parts)-1
+		code := i%2 == 1 && i < len(spans)-1
 		for _, w := range words {
-			w = strings.TrimRight(strings.TrimLeft(w, "@!?:"), ".!?:")
-			if w != "" {
+			if w = bareWord(w); w != "" {
 				out = append(out, token{text: w, code: code, alone: code && len(words) == 1})
 			}
 		}
 	}
 	return out
+}
+
+// bareWord is w without the marks at its ends and the round or square
+// brackets around it: a pair that holds all of it, and one half whose other
+// is in another word ("(see internal/x.go)"). A pair inside it is a path's
+// own ("app/[id]/page.tsx", "(auth)/login.tsx").
+func bareWord(w string) string {
+	for {
+		was := w
+		w = strings.TrimRight(strings.TrimLeft(w, "@!?:"), ".!?:")
+		if w == "" {
+			return w
+		}
+		switch end := bracketEnd(w); {
+		case w[0] != '(' && w[0] != '[':
+		case end < 0:
+			w = w[1:]
+		case end == len(w)-1:
+			w = w[1:end]
+		}
+		if n := len(w); n > 0 && (w[n-1] == ')' && strings.Count(w, ")") > strings.Count(w, "(") ||
+			w[n-1] == ']' && strings.Count(w, "]") > strings.Count(w, "[")) {
+			w = w[:n-1]
+		}
+		if w == was {
+			return w
+		}
+	}
+}
+
+// bracketEnd is the place where the bracket that opens w closes, or -1.
+func bracketEnd(w string) int {
+	depth := 0
+	for i := 0; i < len(w); i++ {
+		switch w[i] {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // scopePaths is the project-relative paths a clause names and root has,
@@ -297,6 +341,9 @@ func ProjectRules(ds []session.DirectiveRef) []spec.DeclaredRule {
 				Paths: slices.Clone(d.ScopePaths), Modes: []string{"modify", "delete", "create"},
 			}})
 			continue
+		}
+		if len(d.ScopePathDigests) > 0 || d.ScopePathsWithheld != "" {
+			continue // it is about paths, which its record withholds, and not about a program
 		}
 		for i, p := range d.Programs {
 			key := d.FactID

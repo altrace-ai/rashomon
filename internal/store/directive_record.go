@@ -105,6 +105,39 @@ func (s *Store) AppendDirective(sessionID string, rec *DirectiveRecord) error {
 	})
 }
 
+// SetSeq is the seq the store allocated the record under the run's lock.
+func (p *Prompt) SetSeq(seq *int64) { p.Seq = seq }
+
+// AppendPrompt appends rec to the session's ordered stream. It fills the
+// header but for the time, which is the caller's, and withholds as oversize
+// each id over MaxIDBytes. The prompt's class and the tree's git state are not
+// read here, so both are null and withheld as switched off.
+func (s *Store) AppendPrompt(sessionID string, rec *Prompt) error {
+	if err := s.opened(); err != nil {
+		return err
+	}
+	if rec == nil {
+		return ErrUnknownKind
+	}
+	rec.EventHeader = EventHeader{Type: TypePrompt, SchemaVersion: EventSchemaVersion, Critical: false,
+		RecordedAtMS: rec.RecordedAtMS, SessionID: sessionID}
+	for _, id := range []struct{ value, withheld **string }{
+		{&rec.PromptID, &rec.PromptIDWithheld},
+		{&rec.PreviousPromptID, &rec.PreviousPromptIDWithheld},
+		{&rec.PermissionMode, &rec.PermissionModeWithheld},
+	} {
+		if *id.value != nil && len(**id.value) > MaxIDBytes {
+			*id.value, *id.withheld = nil, reasonKey(withheldOversize)
+		}
+	}
+	rec.PromptClass, rec.PromptClassWithheld = nil, reasonKey(WithheldSwitchedOff)
+	rec.Git, rec.GitWithheld = nil, reasonKey(WithheldSwitchedOff)
+	return s.appendOrdered(sessionID, func(seq int64) any {
+		rec.SetSeq(&seq)
+		return rec
+	})
+}
+
 // orEmpty is list, or an empty list for a nil one, which encodes as [].
 func orEmpty(list []string) []string {
 	if list == nil {

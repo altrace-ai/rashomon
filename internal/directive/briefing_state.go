@@ -1,6 +1,10 @@
 package directive
 
 import (
+	"slices"
+	"strings"
+
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
@@ -45,6 +49,54 @@ func BriefingFor(ds []Directive, cutLine int, key string, openChecks string, dig
 			StopForm: steer.StopFormNone, Message: m, Record: rec, AfterSeq: afterSeq}, true
 	}
 	return steer.Finding{}, false
+}
+
+// BriefingStateOnly is the briefing of the session's unresolved checks alone,
+// under key, where no word of the person's can be quoted: none when there is
+// no check to name, or slot.Approved refuses the names.
+func BriefingStateOnly(key, openChecks string, afterSeq int64) (steer.Finding, bool) {
+	if openChecks == "" {
+		return steer.Finding{}, false
+	}
+	return BriefingFor(nil, 0, key, openChecks, func(string) string { return "" }, afterSeq)
+}
+
+// OpenChecksMax is the longest OpenChecks, in bytes.
+const OpenChecksMax = 120
+
+// OpenChecks names the checks the frontier has unmet, for the briefing's
+// line: a rule, a gate or an integrity check by its own name and every
+// conflict as "conflict", each once, in the order of their ids. It stops on a
+// whole name at OpenChecksMax bytes, and a name the line law refuses
+// (slot.Approved) is left out, so one odd name hides no other.
+func OpenChecks(fr session.Frontier) string {
+	rows := slices.Clone(fr.Obligations)
+	slices.SortFunc(rows, func(a, b session.ObligationRef) int { return strings.Compare(a.ID, b.ID) })
+	var names []string
+	for _, o := range rows {
+		if o.State != "unmet" {
+			continue
+		}
+		name := o.ID
+		switch kind, rest, _ := strings.Cut(o.ID, ":"); kind {
+		case "conflict":
+			name = kind
+		case "rule", "gate", "integrity":
+			name = rest
+		}
+		if slices.Contains(names, name) || slot.Approved(name).Validate() != nil {
+			continue
+		}
+		if len(strings.Join(append(names, name), ", ")) > OpenChecksMax {
+			break
+		}
+		names = append(names, name)
+	}
+	summary := strings.Join(names, ", ")
+	if slot.Approved(summary).Validate() != nil {
+		return ""
+	}
+	return summary
 }
 
 // stateBinding is binding with the open checks' line, for maxStateLines

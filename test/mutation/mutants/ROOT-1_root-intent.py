@@ -72,5 +72,5 @@ m("ROOT-1 a compact start briefs the directives alone", C,
   "\tds := rd.Quotable()\n\tif rd.Cut.UUID == \"\" || len(ds) == 0 {\n",
   "\tds := rd.Directives\n\tif rd.Cut.UUID == \"\" || len(ds) == 0 {\n", COMPACT)
 m("ROOT-1 a resume prompt briefs the directives alone", C,
-  "\tds := rd.Quotable()\n\tif err != nil || !rd.Found || len(ds) == 0 {\n",
-  "\tds := rd.Directives\n\tif err != nil || !rd.Found || len(ds) == 0 {\n", RESUME)
+  "\tds := rd.Quotable()\n\tif err != nil {\n",
+  "\tds := rd.Directives\n\tif err != nil {\n", RESUME)

@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -196,21 +197,169 @@ func sizeIs(path string, size int64) (bool, error) {
 // fn did not run, where records.ndjson does not exist or the lock was not had
 // within budget.
 func (s *Store) WithRecordsLock(sessionID string, budget time.Duration, fn func() error) (ran bool, err error) {
-	recordsPath := filepath.Join(s.RunDir(sessionID), FileRecords)
-	f, err := onlyRegular(os.OpenFile(recordsPath, os.O_RDWR|noWait, 0))
+	state, err := withRecordsFileLock(filepath.Join(s.RunDir(sessionID), FileRecords), s.lockWait(budget), fn)
+	return state == lockTaken, err
+}
+
+// lockState is what withRecordsFileLock found: fn ran under the lock, there is
+// no file to lock, or the lock was not had in time.
+type lockState int
+
+const (
+	lockTaken lockState = iota
+	lockNoFile
+	lockBusy
+)
+
+// withRecordsFileLock runs fn holding the lock of the records file at path. A
+// state other than lockTaken is fn not run, with an error only where the file
+// could not be opened.
+func withRecordsFileLock(path string, wait time.Duration, fn func() error) (lockState, error) {
+	f, err := onlyRegular(os.OpenFile(path, os.O_RDWR|noWait, 0))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return lockNoFile, nil
 	}
 	if err != nil {
-		return false, err
+		return lockNoFile, err
 	}
 	defer f.Close() //nolint:errcheck // the lock's handle; fn writes elsewhere
-	unlock, _, err := lockCounted(f, s.lockWait(budget))
+	unlock, _, err := lockCounted(f, wait)
 	if err != nil {
-		return false, nil
+		return lockBusy, nil
 	}
 	defer unlock()
-	return true, fn()
+	return lockTaken, fn()
+}
+
+// ErrFoldBusy is an UpdateFoldAt whose lock was not had in time: nothing was
+// read and nothing written.
+var ErrFoldBusy = errors.New("store: the run's lock was not had in time for its fold")
+
+// UpdateFoldAt is the one read-modify-write of sessionID's fold.json: fn is
+// handed the file as it stands and changes it in place, and the file is
+// written where fn answers true. Every section has its own writer in its own
+// process, so the read is made under the run's records lock, which the write
+// is still inside: no writer puts back a section as it was before another's
+// change. A run with no regular records.ndjson has no lock to take.
+//
+// A file that does not decode, is over the cap or is of another version holds
+// nothing to keep, so fn gets an empty one; what is not a regular file is
+// refused with its own error (regfile.ErrNotRegular) and fn is not called.
+func UpdateFoldAt(root, sessionID string, budget time.Duration, fn func(*fold.File) bool) error {
+	update := func() error {
+		f, err := ReadFoldAt(root, sessionID)
+		if errors.Is(err, regfile.ErrNotRegular) {
+			return err
+		}
+		if f == nil {
+			f = &fold.File{}
+		}
+		if !fn(f) {
+			return nil
+		}
+		return WriteFoldAt(root, sessionID, f)
+	}
+	state, err := withRecordsFileLock(filepath.Join(root, DirRuns, segment(sessionID), FileRecords), budget, update)
+	switch {
+	case state == lockBusy:
+		return ErrFoldBusy
+	case state == lockNoFile && (err == nil || errors.Is(err, regfile.ErrNotRegular)):
+		return update()
+	}
+	return err
+}
+
+// turnWait bounds the wait for the run's lock where what is written says a
+// prompt was taken in or a briefing given: lost, it is taken or given twice.
+const turnWait = 500 * time.Millisecond
+
+// TurnState is the turn section of sessionID's fold.json, empty where there is
+// none to read.
+func (s *Store) TurnState(sessionID string) fold.TurnState {
+	f, err := ReadFoldAt(s.root, sessionID)
+	if err != nil || f == nil || f.Turn == nil {
+		return fold.TurnState{}
+	}
+	return *f.Turn
+}
+
+// ChangeTurn applies change to that section under the run's lock, and reports
+// whether change changed it and it was written.
+func (s *Store) ChangeTurn(sessionID string, change func(*fold.TurnState) bool) bool {
+	changed := false
+	err := UpdateFoldAt(s.root, sessionID, turnWait, func(f *fold.File) bool {
+		if f.Turn == nil {
+			f.Turn = &fold.TurnState{}
+		}
+		changed = change(f.Turn)
+		return changed
+	})
+	return changed && err == nil
+}
+
+// FoldEnds is how far a read that ends now would get in each of sessionID's
+// files: just past the last whole line, with the file's size. Records' Seq is
+// the last declaration's among the file's last foldEndsTail bytes, read after
+// the ends, 0 for none there: over the last a caller read it says that a call
+// came since. No other record is read, so nothing is said of what lies
+// before.
+func (s *Store) FoldEnds(sessionID string) (rf RunFold, gaps FileCursor, err error) {
+	if rf.Dev, rf.Inode, _, err = s.RecordsIdentity(sessionID); err != nil {
+		return rf, gaps, err
+	}
+	src := s.foldSources(sessionID)
+	for _, f := range []struct {
+		path string
+		cur  *FileCursor
+	}{{src.records, &rf.Records}, {src.spill, &rf.Spill}, {src.coverage, &rf.Coverage}, {src.gaps, &gaps}} {
+		if *f.cur, err = wholeLines(f.path); err != nil {
+			return rf, gaps, err
+		}
+	}
+	line, ok, _, err := s.LatestRecordTail(sessionID, TypeDeclaration, foldEndsTail)
+	if err != nil || !ok {
+		return rf, gaps, err
+	}
+	var d struct {
+		Seq int64 `json:"seq"`
+	}
+	err = json.Unmarshal(line, &d)
+	rf.Records.Seq = d.Seq
+	return rf, gaps, err
+}
+
+// foldEndsTail bounds FoldEnds' look for the last declaration.
+const foldEndsTail = 256 << 10
+
+// wholeLines is the cursor just past the last line feed of the file at path,
+// found from its end; a missing file's is zero.
+func wholeLines(path string) (cur FileCursor, err error) {
+	f, err := regfile.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return cur, nil
+	}
+	if err != nil {
+		return cur, err
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	info, err := f.Stat()
+	if err != nil {
+		return cur, err
+	}
+	cur.Size = info.Size()
+	var buf [4 << 10]byte
+	for end := cur.Size; end > 0; {
+		b := buf[:min(int64(len(buf)), end)]
+		end -= int64(len(b))
+		if _, err := f.ReadAt(b, end); err != nil {
+			return FileCursor{}, err
+		}
+		if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
+			cur.Offset = end + int64(i) + 1
+			break
+		}
+	}
+	return cur, nil
 }
 
 // RunVisitor is what a streaming read hands each record of a run to, one at a

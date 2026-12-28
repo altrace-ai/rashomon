@@ -170,6 +170,47 @@ func TestDirectiveRecord_AppendRoundTrips(t *testing.T) {
 	}
 }
 
+// TestPromptRecord_AppendStampsAndGates: a prompt lands in the ordered stream
+// under the event header with its own time, an id at the cap is kept, one over
+// it is null and withheld as oversize, and the class and git state say they
+// were not read. Break: append the ids as they came.
+func TestPromptRecord_AppendStampsAndGates(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	atCap, over := strings.Repeat("p", MaxIDBytes), strings.Repeat("q", MaxIDBytes+1)
+	rec := &Prompt{PromptID: &atCap, PreviousPromptID: &over, PermissionMode: &over, PromptSource: "typed_presumed",
+		PromptBytes: 7, PreviousTurnState: "none"}
+	rec.RecordedAtMS = 42
+	if err := st.AppendPrompt("s1", rec); err != nil {
+		t.Fatal(err)
+	}
+	var got Prompt
+	if err := json.Unmarshal([]byte(recordLines(t, st, "s1")[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Type != TypePrompt || got.SchemaVersion != EventSchemaVersion || got.Critical || got.SessionID != "s1" || got.RecordedAtMS != 42 ||
+		got.Seq == nil || *got.Seq != 1 || got.PromptBytes != 7 {
+		t.Errorf("read back %+v", got)
+	}
+	if got.PromptID == nil || *got.PromptID != atCap || got.PromptIDWithheld != nil {
+		t.Error("an id of exactly the cap was not kept")
+	}
+	if got.PreviousPromptID != nil || withheldAs(got.PreviousPromptIDWithheld) != "oversize" || got.PermissionMode != nil || withheldAs(got.PermissionModeWithheld) != "oversize" {
+		t.Errorf("over the cap: %+v; want null and oversize", got)
+	}
+	if got.PromptClass != nil || withheldAs(got.PromptClassWithheld) != "switched_off" || got.Git != nil || withheldAs(got.GitWithheld) != "switched_off" {
+		t.Errorf("not read: %+v; want null and switched_off", got)
+	}
+	if err := st.AppendPrompt("s1", nil); !errors.Is(err, ErrUnknownKind) {
+		t.Errorf("no record: %v", err)
+	}
+	if err := (&Store{}).AppendPrompt("s1", rec); err == nil {
+		t.Error("a Store never opened appended")
+	}
+}
+
 // TestDirectiveRecord_AppendRefuses: a record of another kind or version, or
 // none, is ErrUnknownKind and writes nothing; a Store never opened refuses
 // first.

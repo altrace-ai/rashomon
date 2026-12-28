@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +11,6 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
-	"github.com/altrace-ai/rashomon/v2/internal/budget"
 	"github.com/altrace-ai/rashomon/v2/internal/digest"
 	"github.com/altrace-ai/rashomon/v2/internal/directive"
 	"github.com/altrace-ai/rashomon/v2/internal/fold"
@@ -23,10 +20,8 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/receipt"
-	"github.com/altrace-ai/rashomon/v2/internal/safe"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
-	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
@@ -98,6 +93,11 @@ func printStart(args []string, payload *hookio.Payload, st *store.Store, lead st
 //     (unreadLine, P8). A pass that lost the start of the chain to a line it
 //     could not read (Partial) briefs what it has, and the person is told that
 //     some may be missing (partNotice); the agent is not.
+//   - The line is given under the compaction's epoch, "compact:2" (compactKey),
+//     and the Cut it quoted is kept (lastBriefedCut), so a start told twice of one
+//     compaction is silent and one whose transcript lags is not (B2317).
+//   - The session's unresolved checks go under the quotes, or alone where
+//     nothing can be quoted (stateAlone).
 //   - Route decides as for any note: the compact row's gate (P-TRU-1),
 //     consent, the steer switch, the holdout, attendance and arm off, whose
 //     line it logs and whose print it withholds.
@@ -118,46 +118,122 @@ func printContinuity(args []string, payload *hookio.Payload, st *store.Store, le
 		_ = st.ArmBriefing(sessionID) // a failed arm is a briefing not given, as before D-c
 		return false, ""
 	}
+	c := compactStart{st: st, id: id, sessionID: sessionID, cwd: cwd, mode: mode, source: source, stdout: stdout, fr: session.LoadFrontier(st, sessionID)}
+	c.open = directive.OpenChecks(c.fr)
 	rd, err := readerFor(id, st)(transcript, continuityCap)
 	if err != nil {
-		return false, unreadLine(st, id, err, sessionID, cwd, mode, source)
+		return c.stateAlone(rd.Cut, lead, unreadLine(st, id, err, sessionID, cwd, mode, source))
 	}
-	fr := loadSessionFrontier(st, sessionID)
-	openChecks := openObligationsSummary(fr)
 	ds := rd.Quotable()
 	if rd.Cut.UUID == "" || len(ds) == 0 {
-		if fr.CompactionEpoch > 0 && openChecks != "" {
-			armNextPrompt(st, sessionID)
-		}
+		why := ""
 		if rd.Partial {
-			return false, unreadLine(st, id, errPartRead, sessionID, cwd, mode, source)
+			why = unreadLine(st, id, errPartRead, sessionID, cwd, mode, source)
 		}
-		return false, ""
+		return c.stateAlone(rd.Cut, lead, why)
 	}
 	b, ok := owedFor(st, sessionID, rd.Cut, nil)
 	if !ok {
-		b, ok = owedForEpoch(st, sessionID, fr, rd.Cut)
+		// The record the cut ends at was briefed already: this is that
+		// compaction told again, or a later one whose transcript lags (B2317),
+		// and then the next prompt reads what was not yet written.
+		if !session.ActiveSinceCompaction(st, sessionID) {
+			return false, ""
+		}
+		armNextPrompt(st, sessionID)
 	}
-	if !ok {
-		return false, ""
+	b.UUID = c.key(rd.Cut)
+	printed := c.print(func(afterSeq int64) (steer.Finding, bool) { return briefingForSession(st, ds, b, c.open, afterSeq) }, lead, rd.Partial)
+	if givenUnder(st, sessionID, b.UUID) {
+		st.ChangeTurn(sessionID, func(t *fold.TurnState) bool {
+			t.LastBriefedCut = directive.BriefedCut{UUID: rd.Cut.UUID, Lagged: !ok}.String()
+			return true
+		})
 	}
-	run, err := digest.ReadRun(st, sessionID)
+	return printed, ""
+}
+
+// compactStart is one start at a compaction: what it routes with, and the
+// session's frontier and unresolved checks as its logs stand.
+type compactStart struct {
+	st                           *store.Store
+	id                           harness.Identity
+	sessionID, cwd, mode, source string
+	stdout                       io.Writer
+	fr                           session.Frontier
+	open                         string
+}
+
+// key is what this compaction's briefing is given under: its epoch, or the
+// cut's own uuid where the session holds no record of a compaction or that
+// epoch's briefing was given, as when this start's record was lost.
+func (c *compactStart) key(cut directive.Boundary) string {
+	if k := compactKey(c.fr); k != "" && !givenUnder(c.st, c.sessionID, k) {
+		return k
+	}
+	return cut.UUID
+}
+
+// compactKey is the key of the frontier's compaction epoch, "" for none.
+func compactKey(fr session.Frontier) string {
+	if fr.CompactionEpoch == 0 {
+		return ""
+	}
+	return fmt.Sprintf("compact:%d", fr.CompactionEpoch)
+}
+
+// stateAlone is a compact start with nothing to quote, because the transcript
+// did not read (why, the person's line of it) or holds nothing yet: the next
+// prompt is armed to quote it once it does, and the unresolved checks, when
+// there are any, are said now, why with them. A compaction told twice says
+// them once.
+func (c *compactStart) stateAlone(cut directive.Boundary, lead, why string) (bool, string) {
+	if c.fr.CompactionEpoch > 0 {
+		armNextPrompt(c.st, c.sessionID)
+	}
+	again := c.fr.CompactionEpoch > 1 && givenUnder(c.st, c.sessionID, fmt.Sprintf("compact:%d", c.fr.CompactionEpoch-1)) &&
+		!session.ActiveSinceCompaction(c.st, c.sessionID)
+	key := c.key(cut)
+	if again || c.open == "" || givenUnder(c.st, c.sessionID, key) {
+		return false, why
+	}
+	if !c.print(func(afterSeq int64) (steer.Finding, bool) { return directive.BriefingStateOnly(key, c.open, afterSeq) }, joinLines(lead, why), false) {
+		return false, why
+	}
+	return true, ""
+}
+
+// joinLines is a over b, or the one that is there.
+func joinLines(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + "\n" + b
+}
+
+// print routes what finding makes and writes it to stdout, lead opening the
+// person's side of it, and reports whether it did. partial is a pass that lost
+// the chain's start. The finding is after every record the frontier has
+// applied, so its line continues the frontier and none is folded again for it.
+func (c *compactStart) print(finding func(afterSeq int64) (steer.Finding, bool), lead string, partial bool) bool {
+	st := c.st
+	run, err := digest.ReadRun(st, c.sessionID)
 	if err != nil {
-		return false, ""
+		return false
 	}
-	f, ok := briefingForSession(st, ds, b, openChecks, run.LastSeq())
+	f, ok := finding(max(run.LastSeq(), c.fr.Through.Seq))
 	if !ok {
-		return false, ""
+		return false
 	}
-	ctx := startContext(st, run, id, sessionID, cwd, mode, source)
+	ctx := startContext(st, run, c.id, c.sessionID, c.cwd, c.mode, c.source)
 	out := steer.Route(&ctx, []steer.Finding{f})
 	// The line is durable before the briefing prints (REC-34); a failed
 	// flush prints nothing.
 	if err := st.Flush(); err != nil || out == (steer.Output{}) {
-		return false, ""
+		return false
 	}
-	if rd.Partial && out.AdditionalContext != "" { // not in the holdout, which prints no briefing
-		out.SystemMessage = strings.TrimPrefix(out.SystemMessage+"\n"+partNotice, "\n")
+	if partial && out.AdditionalContext != "" { // not in the holdout, which prints no briefing
+		out.SystemMessage = joinLines(out.SystemMessage, partNotice)
 	}
 	switch {
 	case lead == "":
@@ -170,10 +246,10 @@ func printContinuity(args []string, payload *hookio.Payload, st *store.Store, le
 	// is a contract break: print nothing.
 	p, err := out.MarshalFor(string(steer.EventSessionStart), ctx.Client)
 	if err != nil || p == nil {
-		return false, ""
+		return false
 	}
-	_, _ = stdout.Write(p)
-	return true, ""
+	_, _ = c.stdout.Write(p)
+	return true
 }
 
 // startContext is the steer Context a compact start routes on: the run's
@@ -248,7 +324,7 @@ func unreadProbe(st *store.Store, afterSeq int64) (steer.Finding, bool) {
 // main agent has not been given its briefing (owedFor): one forward pass
 // over a transcript at most continuityCap, reading no directive. The resume
 // start arms on it, on the boundary's own uuid alone: a compact start that
-// briefed this compaction keyed it by a record before the row, so the resume
+// briefed this compaction kept the record before the row it cut at, so the resume
 // may arm for a briefing already given, and the armed prompt's full pass,
 // which reads the window, makes the final check and prints nothing for it
 // (CMP1). The compact start and the armed prompt take the boundary from
@@ -262,12 +338,24 @@ func owedBoundary(st *store.Store, sessionID, transcript string) (directive.Boun
 }
 
 // owedFor is b, and whether the session's main agent is still owed its
-// briefing: the steer log holds none given for b's uuid or, when window is not
-// nil, for any uuid of it, the records b's compaction removed
-// (directive.GivenIn, D-b, CMP1).
+// briefing: neither the steer log holds one given for b's uuid or, when window
+// is not nil, for any uuid of it, the records b's compaction removed
+// (directive.GivenIn, D-b, CMP1), nor did the last one given at a start, under
+// its epoch, quote up to one of them (directive.BriefedCut).
 func owedFor(st *store.Store, sessionID string, b directive.Boundary, window []string) (directive.Boundary, bool) {
 	lines, _, _ := st.ReadSteer(sessionID)
-	return b, !directive.GivenIn(lines, b.UUID, window, "")
+	return b, !directive.GivenIn(lines, b.UUID, window, "") && !lastBriefedCut(st, sessionID).Covers(b.UUID, window)
+}
+
+// givenUnder reports whether the main agent was given a briefing under key.
+func givenUnder(st *store.Store, sessionID, key string) bool {
+	lines, _, _ := st.ReadSteer(sessionID)
+	return key != "" && directive.GivenIn(lines, key, nil, "")
+}
+
+// lastBriefedCut is where the session's last quoting compact start cut.
+func lastBriefedCut(st *store.Store, sessionID string) directive.BriefedCut {
+	return directive.ParseBriefedCut(st.TurnState(sessionID).LastBriefedCut)
 }
 
 // briefingOf is the briefing finding for ds before b, its record keyed
@@ -283,7 +371,7 @@ func saidDigest(st *store.Store) func(string) string {
 }
 
 // briefingForSession is briefingOf and, under its quotes, the session's open
-// checks by their names; with none (openObligationsSummary) the two are one.
+// checks by their names; with none (directive.OpenChecks) the two are one.
 func briefingForSession(st *store.Store, ds []directive.Directive, b directive.Boundary, openChecks string, afterSeq int64) (steer.Finding, bool) {
 	return directive.BriefingFor(ds, b.Line, b.UUID, openChecks, saidDigest(st), afterSeq)
 }
@@ -293,22 +381,86 @@ func briefingForSession(st *store.Store, ds []directive.Directive, b directive.B
 // first, so of two prompts only one reads, in one pass (readAt), and
 // whatever the route then decides, the arm is spent and later prompts pay
 // one failed remove. A compaction given since the arm, under the boundary's
-// uuid or a record of its window (the compact start's key, CMP1), or no quote
-// before the boundary, is no briefing.
+// uuid or up to a record of its window (BriefedCut, CMP1), is no briefing;
+// with no quote before the boundary the unresolved checks are said alone,
+// unless its start said them. Before the compaction's row is in the
+// transcript, or while its last one is an earlier compaction's (a lagged
+// start), what is owed is what the file holds now, under its last record.
+//
+// A prompt with no arm, before the session's first call, takes up the checks
+// the project's last session left open (carriedOpenChecks), once.
 func resumeBriefing(st *store.Store, run *store.Run, id harness.Identity, sessionID, transcript string) (steer.Finding, bool) {
-	if sessionID == "" || transcript == "" || !st.TakeBriefingArm(sessionID) {
+	if st == nil || sessionID == "" {
 		return steer.Finding{}, false
+	}
+	if transcript == "" || !st.TakeBriefingArm(sessionID) {
+		if run == nil || run.LastSeq() != 0 {
+			return steer.Finding{}, false
+		}
+		key, open := carriedOpenChecks(st, sessionID, projectOf(run))
+		return directive.BriefingStateOnly(key, open, 0)
 	}
 	rd, err := readerFor(id, st)(transcript, continuityCap)
 	ds := rd.Quotable()
-	if err != nil || !rd.Found || len(ds) == 0 {
+	if err != nil {
 		return steer.Finding{}, false
 	}
-	b, ok := owedFor(st, sessionID, rd.Boundary, rd.Window)
-	if !ok {
+	at, window := rd.Boundary, rd.Window
+	if last := lastBriefedCut(st, sessionID); !rd.Found || last.Lagged && !slices.Contains(window, last.UUID) {
+		at, window = rd.Cut, nil
+	}
+	b, ok := owedFor(st, sessionID, at, window)
+	fr := session.LoadFrontier(st, sessionID)
+	if !ok || len(ds) == 0 && givenUnder(st, sessionID, compactKey(fr)) {
 		return steer.Finding{}, false
 	}
-	return briefingForSession(st, ds, b, openObligationsSummary(loadSessionFrontier(st, sessionID)), run.LastSeq())
+	open, afterSeq := directive.OpenChecks(fr), max(run.LastSeq(), fr.Through.Seq)
+	if len(ds) == 0 {
+		return directive.BriefingStateOnly(b.UUID, open, afterSeq)
+	}
+	return briefingForSession(st, ds, b, open, afterSeq)
+}
+
+// projectOf is the project key of the run's session, by the directory its
+// hooks last recorded, "" for none.
+func projectOf(run *store.Run) string {
+	for i := len(run.Coverage) - 1; i >= 0; i-- {
+		if cwd := run.Coverage[i].CWD; cwd != "" {
+			return baseline.Key(cwd)
+		}
+	}
+	return ""
+}
+
+// carriedOpenChecks names the checks the project's last session left unmet,
+// and the key they are told under, both "" for nothing to take up: where the
+// project's index does not point at that session's last Stop
+// (receipt.Pointed), the Stop was green, the checks were told already, or no
+// file it wrote is as it left it (session.LandedStands), since the work they
+// were about is gone. That session is read and never written, and this one's
+// own frontier stays what its own logs say.
+func carriedOpenChecks(st *store.Store, sessionID, projectKey string) (key, openChecks string) {
+	if projectKey == "" {
+		return "", ""
+	}
+	c, err := verify.ReadCheckpoints(verify.CheckpointsPath(st.Root(), projectKey))
+	if err != nil {
+		return "", ""
+	}
+	prev := c.PreviousOf(sessionID)
+	if prev == nil {
+		return "", ""
+	}
+	key = "carry:" + prev.SessionID
+	last, scan, err := receipt.Pointed(st, projectKey, prev.SessionID, prev.PointSeq)
+	if err != nil || !scan.Found || last.RecordGreen || last.ProjectRoot == "" || givenUnder(st, sessionID, key) {
+		return "", ""
+	}
+	openChecks = directive.OpenChecks(session.ReadFrontier(st, prev.SessionID))
+	if openChecks == "" || !session.LandedStands(st, prev.SessionID, last.ProjectRoot) {
+		return "", ""
+	}
+	return key, openChecks
 }
 
 // armNextPrompt arms the session's next prompt to brief (ArmBriefing). One
@@ -317,274 +469,70 @@ func armNextPrompt(st *store.Store, sessionID string) {
 	_ = st.ArmBriefing(sessionID)
 }
 
-// owedForEpoch is the boundary a compact start briefs at when the record its
-// cut is keyed by was briefed already (B2317): the transcript can lag behind
-// its session, so two compactions can end at one record. Where the session's
-// log grew between them this is another compaction, and it is briefed under
-// its epoch, "compact:2", with everything up to the cut; the next prompt is
-// armed too, to read what the lagging transcript did not yet hold. Two starts
-// with nothing between them are one compaction told twice, and owe nothing.
-func owedForEpoch(st *store.Store, sessionID string, fr session.Frontier, cut directive.Boundary) (directive.Boundary, bool) {
-	if fr.CompactionEpoch == 0 || !hasNewActivityAfterBriefing(st, sessionID) {
-		return directive.Boundary{}, false
-	}
-	b, ok := owedFor(st, sessionID, directive.Boundary{UUID: fmt.Sprintf("compact:%d", fr.CompactionEpoch), Line: cut.Line + 1}, nil)
-	if ok {
-		armNextPrompt(st, sessionID)
-	}
-	return b, ok
-}
-
-// hasNewActivityAfterBriefing reports whether the session's log holds a record
-// that is no session record between its last two compactions, by their seqs
-// alone. One compaction or none is no.
-func hasNewActivityAfterBriefing(st *store.Store, sessionID string) bool {
-	// The last two compactions' seqs, the session records between them and
-	// those since the last.
-	var was, last, between, since int64
-	_, err := st.EachRecordOfKind(sessionID, store.TypeSession, func(line []byte) bool {
-		ev, ok, err := session.RecordEvent(line)
-		switch {
-		case !ok || err != nil:
-		case ev.Compacted:
-			was, last, between, since = last, ev.Seq, since, 0
-		default:
-			since++
-		}
-		return true
-	})
-	return err == nil && was > 0 && last-was-1 > between
-}
-
 // foldStride is how far a transcript is read past the saved offset before the
 // offset alone is worth a write: a tool call that found nothing queued reads
 // the same few lines again rather than sync a file.
 const foldStride = 256 << 10
 
-// frontierMax is the largest frontier fold.json is given. The file's other
-// sections, recap's claims among them, are refused with it over
-// fold.MaxBytes; a frontier not saved costs the next read its full fold.
-const frontierMax = fold.MaxBytes / 2
-
-// updateFold applies change to the session's fold.json, read again under the
-// run's lock, and writes it where change says it changed something. It writes
-// only for a session that has a run directory, and nothing when the lock is
-// not had in time. What it does not write, the next reader folds again.
-func updateFold(st *store.Store, sessionID string, change func(*fold.File) bool) {
-	dir := st.RunDir(sessionID)
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+// recordUserPrompt records the prompt the person submitted and what it asks to
+// stand, before anything is decided of it: every prompt is an intent of the
+// session, whether or not a line answers it (store.Prompt). d is the digest of
+// the turn before, and unchecked whether no recap reached that turn. The
+// record holds the prompt's length and none of its words.
+func recordUserPrompt(st *store.Store, run *store.Run, pp *pendingPayload, d *digest.Digest, unchecked bool, now time.Time) {
+	if st == nil || run == nil || d == nil || pp.SessionID == "" {
 		return
 	}
-	write := func() error {
-		f, _ := store.ReadFoldAt(st.Root(), sessionID) // one that does not read holds nothing to keep
-		if f == nil {
-			f = &fold.File{}
-		}
-		if !change(f) {
-			return nil
-		}
-		return store.WriteFoldAt(st.Root(), sessionID, f)
+	source, before := "typed_presumed", "ended"
+	if pp.framed {
+		source = "background_report"
 	}
-	// No records file is no lock to take, and nothing races for the run.
-	if _, err := os.Lstat(filepath.Join(dir, store.FileRecords)); errors.Is(err, fs.ErrNotExist) {
-		_ = write()
-		return
+	switch {
+	case d.PromptID == "":
+		before = "none"
+	case unchecked && pp.PromptID != d.PromptID:
+		before = "no_stop"
 	}
-	_, _ = st.WithRecordsLock(sessionID, store.LockWaitPerFile, write)
-}
-
-// loadSessionFrontier is the session's frontier as its logs stand now: the
-// saved one continued by what was appended since, or a full fold where it
-// cannot be. It is saved back for the next hook. The records cursor in
-// fold.json is digest's (digest.Stop) and says nothing of what the frontier
-// applied, so the read starts at the last prompt the frontier has seen begin,
-// and what it holds already is passed over; only the steer cursor is the
-// frontier's own.
-func loadSessionFrontier(st *store.Store, sessionID string) session.Frontier {
-	if st == nil || sessionID == "" {
-		return session.Frontier{}
-	}
-	ff, valid, _ := st.ReadValidFold(sessionID)
-	var was session.Frontier
-	if ff != nil {
-		if f, err := session.ParseFrontier(ff.Frontier); err == nil && f.Session == sessionID {
-			was = f
-		}
-	}
-	records, steerLog := filepath.Join(st.RunDir(sessionID), store.FileRecords), filepath.Join(st.RunDir(sessionID), store.FileSteer)
-	if valid && was.Session != "" {
-		var from int64
-		for _, m := range ff.Prompts {
-			if m.FirstSeq <= was.Through.Seq {
-				from = max(from, m.FirstOffset)
-			}
-		}
-		if ok, err := fold.CursorValid(steerLog, ff.Steer); ok && err == nil {
-			if fr, _, end, err := session.CatchFiles(was, records, from, steerLog, ff.Steer.Offset); err == nil {
-				saveFrontier(st, sessionID, fr, end)
-				return fr
-			}
-		}
-	}
-	seed := session.Continued(sessionID, was.Continues, carriedObligations(st, was.Continues))
-	fr, _, end, err := session.CatchFiles(seed, records, 0, steerLog, 0)
-	if err != nil {
-		return session.Frontier{}
-	}
-	saveFrontier(st, sessionID, fr, end)
-	return fr
-}
-
-// saveFrontier saves fr and how far the steer log was read for it.
-func saveFrontier(st *store.Store, sessionID string, fr session.Frontier, steerEnd int64) {
-	raw, at := fr.RawJSON(), fold.Cursor{Offset: steerEnd, Seq: fr.Through.Seq, SizeSeen: steerEnd}
-	if len(raw) > frontierMax {
-		raw, at = nil, fold.Cursor{}
-	}
-	updateFold(st, sessionID, func(f *fold.File) bool {
-		if bytes.Equal(f.Frontier, raw) && f.Steer == at {
-			return false
-		}
-		f.Frontier, f.Steer = raw, at
-		return true
-	})
-}
-
-// openObligationsSummary names the checks the frontier has unmet, for the
-// briefing's line: a rule, a gate or an integrity check by its own name and
-// every conflict as "conflict", each once, in the order of their ids. It
-// stops on a whole name at openChecksMax bytes, and a name the line law
-// refuses (slot.Approved) is left out, so one odd name hides no other.
-func openObligationsSummary(fr session.Frontier) string {
-	rows := slices.Clone(fr.Obligations)
-	slices.SortFunc(rows, func(a, b session.ObligationRef) int { return strings.Compare(a.ID, b.ID) })
-	var names []string
-	for _, o := range rows {
-		if o.State != "unmet" {
-			continue
-		}
-		name := o.ID
-		switch kind, rest, _ := strings.Cut(o.ID, ":"); kind {
-		case "conflict":
-			name = kind
-		case "rule", "gate", "integrity":
-			name = rest
-		}
-		if slices.Contains(names, name) || slot.Approved(name).Validate() != nil {
-			continue
-		}
-		if len(strings.Join(append(names, name), ", ")) > openChecksMax {
-			break
-		}
-		names = append(names, name)
-	}
-	summary := strings.Join(names, ", ")
-	if slot.Approved(summary).Validate() != nil {
-		return ""
-	}
-	return summary
-}
-
-// openChecksMax is the longest openObligationsSummary, in bytes.
-const openChecksMax = 120
-
-// carriedObligations is what the session previous left unmet, for the session
-// that takes up its project: nothing when its last Stop was green or is not in
-// the store, and nothing when no file it wrote is there any more, since the
-// work the checks were about is gone. previous is read and never written: a
-// run's time says which is the newest.
-func carriedObligations(st *store.Store, previous string) []session.ObligationRef {
-	if previous == "" {
-		return nil
-	}
-	line, ok, _, err := st.LatestRecordTail(previous, store.TypeVerify, receipt.TailBytes)
-	if err != nil || !ok {
-		return nil
-	}
-	last, ok := receipt.Decode(line)
-	if !ok || last.RecordGreen || last.ProjectRoot == "" {
-		return nil
-	}
-	var fr session.Frontier
-	err = session.ErrMissed
-	if ff, _ := store.ReadFoldAt(st.Root(), previous); ff != nil {
-		fr, err = session.ParseFrontier(ff.Frontier) // as its last Stop saved it (syncStopFold)
-	}
-	if err != nil {
-		dir := st.RunDir(previous)
-		fr, _, _, err = session.FoldFiles(previous, filepath.Join(dir, store.FileRecords), filepath.Join(dir, store.FileSteer))
-	}
-	if err != nil || !slices.ContainsFunc(fr.Touched, func(id string) bool {
-		_, err := os.Lstat(filepath.Join(last.ProjectRoot, filepath.FromSlash(strings.TrimPrefix(id, "file:"))))
-		return err == nil
-	}) {
-		return nil
-	}
-	return slices.DeleteFunc(fr.Obligations, func(o session.ObligationRef) bool { return o.State != "unmet" })
-}
-
-// carryPreviousFrontier begins the session's frontier where the project's
-// last session stopped, when the project's index still points at that Stop
-// (receipt.Pointed) and it was not green. It returns the session's frontier,
-// carried on or not.
-func carryPreviousFrontier(st *store.Store, sessionID, projectKey string, fr session.Frontier) session.Frontier {
-	c, err := verify.ReadCheckpoints(verify.CheckpointsPath(st.Root(), projectKey))
-	if err != nil {
-		return fr
-	}
-	prev := c.PreviousOf(sessionID)
-	if prev == nil {
-		return fr
-	}
-	last, scan, err := receipt.Pointed(st, projectKey, prev.SessionID, prev.PointSeq)
-	if err != nil || !scan.Found || last.RecordGreen {
-		return fr
-	}
-	owed := carriedObligations(st, prev.SessionID)
-	if len(owed) == 0 {
-		return fr
-	}
-	dir := st.RunDir(sessionID)
-	next, _, end, err := session.CatchFiles(session.Continued(sessionID, prev.SessionID, owed),
-		filepath.Join(dir, store.FileRecords), 0, filepath.Join(dir, store.FileSteer), 0)
-	if err != nil {
-		return fr
-	}
-	saveFrontier(st, sessionID, next, end)
-	return next
+	rec := &store.Prompt{EventHeader: store.EventHeader{RecordedAtMS: now.UnixMilli()}, PromptID: orNull(pp.PromptID), PromptSource: source,
+		PromptBytes: len(pp.Prompt), PreviousPromptID: orNull(d.PromptID), PreviousTurnState: before, PermissionMode: orNull(pp.PermissionMode)}
+	_ = st.AppendPrompt(pp.SessionID, rec) // lost, the frontier lacks one intent
+	recordPromptDirectives(st, run, pp, now)
 }
 
 // recordPromptDirectives keeps what the person's new prompt asks to stand, by
-// digest and closed token (store.DirectiveRecord), never by its words. A
-// session's first prompt is also what it is for, and takes up what the
-// project's last session left unmet. A prompt the host framed is not the
-// person's. The last line of a prompt cut at the read's cap is not whole, so
-// it is not read.
+// digest and closed token (store.DirectiveRecord), never by its words. The
+// first the person types before the session's first call is also what it is
+// for. A prompt the host framed is not the person's, and one a queued row of
+// this turn said already is not said again (directive.TakePrompt). The last
+// line of a prompt cut at the read's cap is not whole, so it is not read.
 func recordPromptDirectives(st *store.Store, run *store.Run, pp *pendingPayload, now time.Time) {
-	if st == nil || run == nil || pp.framed || pp.SessionID == "" {
+	if pp.framed {
 		return
 	}
 	first := run.LastSeq() == 0
-	if transcript := pp.Harness.TranscriptPath; first && queuedOffset(st, pp.SessionID) == 0 {
+	if transcript := pp.Harness.TranscriptPath; first && st.TurnState(pp.SessionID).QueuedTranscript == "" {
 		// What the transcript of a session that starts now already holds, a
 		// fork's or a resume's, was not queued in it.
 		if info, err := os.Stat(transcript); err == nil && info.Mode().IsRegular() {
-			setQueuedOffset(st, pp.SessionID, info.Size())
+			moveQueued(st, pp.SessionID, transcript, 0, info.Size(), nil)
 		}
 	} else {
 		foldQueuedDirectives(st, pp.SessionID, pp.PromptID, pp.projectKey, transcript, now)
 	}
-	fr := loadSessionFrontier(st, pp.SessionID)
-	if first && pp.projectKey != "" && fr.Continues == "" {
-		fr = carryPreviousFrontier(st, pp.SessionID, pp.projectKey, fr)
-	}
-	// This prompt's own steer line has made its intent already.
-	first = first && !slices.ContainsFunc(fr.Intents, func(i session.IntentRef) bool { return i.Digest != pp.PromptID }) &&
-		!slices.ContainsFunc(fr.Directives, func(d session.DirectiveRef) bool { return d.Kind == directive.KindIntent })
 	said := string(pp.Prompt)
 	if pp.PromptCut {
 		said = said[:strings.LastIndexByte(said, '\n')+1]
 	}
+	fresh, key := true, st.Key()
+	st.ChangeTurn(pp.SessionID, func(t *fold.TurnState) bool {
+		fresh = directive.TakePrompt(t, key, pp.PromptID, said)
+		return true
+	})
+	if !fresh {
+		return
+	}
+	fr := session.LoadFrontier(st, pp.SessionID)
+	first = first && !slices.ContainsFunc(fr.Directives, func(d session.DirectiveRef) bool { return d.Kind == directive.KindIntent })
 	appendDirectives(st, pp.SessionID, pp.PromptID, directive.ClassifyPrompt(said, pp.projectKey, st.Key(), pp.SessionID, fr.Directives, first), now)
 }
 
@@ -599,91 +547,71 @@ func appendDirectives(st *store.Store, sessionID, promptID string, items []store
 	if err := st.AppendDirective(sessionID, rec); err != nil {
 		return false
 	}
-	loadSessionFrontier(st, sessionID)
+	session.LoadFrontier(st, sessionID)
 	return st.Flush() == nil // the post entry defers its appends' sync
 }
 
 // foldQueuedDirectives keeps what a prompt typed while the agent worked asks
-// to stand or takes back (Q2): no prompt hook runs for one, so it is read from
-// the rows the transcript gained since the saved offset. The offset is kept
-// once something was read from the rows, or once they are foldStride long;
-// until then they are read again, which costs less than the write. Two tool
-// calls that end at once can both record one row: a directive has one id, so
-// it stands once.
+// to stand or takes back (Q2): a prompt hook need not run for one, so it is
+// read from the rows the transcript gained since the saved offset. The offset
+// is into the session's own transcript, the first it was read in, and a call
+// that names another file moves nothing. It is kept once a row was read, or
+// once the rows are foldStride long; until then they are read again, which
+// costs less than the write. The rows are claimed, and only then recorded, so
+// of two tool calls that end at once one records them; one that cannot gives
+// them back.
 func foldQueuedDirectives(st *store.Store, sessionID, promptID, projectKey, transcript string, now time.Time) {
 	if st == nil || sessionID == "" || transcript == "" {
 		return
 	}
+	was := st.TurnState(sessionID)
+	if was.QueuedTranscript != "" && was.QueuedTranscript != transcriptKey(st, transcript) {
+		return
+	}
 	info, err := os.Stat(transcript)
-	from := queuedOffset(st, sessionID)
+	from := was.QueuedOffset
 	if err != nil || !info.Mode().IsRegular() || info.Size() == from {
 		return
 	}
 	ts, to, err := directive.ReadQueuedPromptsFrom(transcript, from, continuityCap)
-	if err != nil {
+	if err != nil || len(ts) == 0 && to >= from && to-from < foldStride {
 		return
 	}
-	if len(ts) == 0 {
-		if to < from || to-from >= foldStride {
-			setQueuedOffset(st, sessionID, to)
-		}
+	var fresh []directive.Typed
+	if !moveQueued(st, sessionID, transcript, from, to, func(t *fold.TurnState) { fresh = directive.TakeQueued(t, st.Key(), promptID, ts) }) || len(fresh) == 0 {
 		return
 	}
-	said := make([]string, len(ts))
-	for i, t := range ts {
+	said := make([]string, len(fresh))
+	for i, t := range fresh {
 		said[i] = t.Text
 	}
-	fr := loadSessionFrontier(st, sessionID)
+	fr := session.LoadFrontier(st, sessionID)
 	items := directive.ClassifyPrompt(strings.Join(said, "\n"), projectKey, st.Key(), sessionID, fr.Directives, false)
-	if appendDirectives(st, sessionID, promptID, items, now) {
-		setQueuedOffset(st, sessionID, to)
+	if !appendDirectives(st, sessionID, promptID, items, now) {
+		moveQueued(st, sessionID, transcript, to, from, func(t *fold.TurnState) { t.QueuedSeen = was.QueuedSeen })
 	}
 }
 
-// queuedOffset is how far the session's transcript was read for queued
-// prompts, 0 for never.
-func queuedOffset(st *store.Store, sessionID string) int64 {
-	f, err := store.ReadFoldAt(st.Root(), sessionID)
-	if err != nil || f == nil || f.Turn == nil {
-		return 0
-	}
-	return f.Turn.QueuedOffset
-}
-
-func setQueuedOffset(st *store.Store, sessionID string, to int64) {
-	updateFold(st, sessionID, func(f *fold.File) bool {
-		if f.Turn == nil {
-			f.Turn = &fold.TurnState{}
+// moveQueued moves the queue's offset into transcript, which it binds to the
+// session, from one place to another, with also's change beside it, and
+// reports whether it did: not where another hook moved it first, or it is
+// into another transcript.
+func moveQueued(st *store.Store, sessionID, transcript string, from, to int64, also func(*fold.TurnState)) bool {
+	key := transcriptKey(st, transcript)
+	return st.ChangeTurn(sessionID, func(t *fold.TurnState) bool {
+		if t.QueuedOffset != from || t.QueuedTranscript != "" && t.QueuedTranscript != key {
+			return false
 		}
-		changed := f.Turn.QueuedOffset != to
-		f.Turn.QueuedOffset = to
-		return changed
+		t.QueuedTranscript, t.QueuedOffset = key, to
+		if also != nil {
+			also(t)
+		}
+		return true
 	})
 }
 
-// foldPostQueued is foldQueuedDirectives after a tool call.
-func foldPostQueued(st *store.Store, payload *hookio.Payload, transcript string) {
-	if payload == nil {
-		return
-	}
-	promptID, _ := payload.Str(hookio.PromptID)
-	cwd, _ := payload.Str(hookio.CWD)
-	_ = safe.Guard(func() error {
-		foldQueuedDirectives(st, sessionOf(payload), promptID, keyOf(cwd), transcript, time.Now())
-		return nil
-	})
-}
-
-// foldStopQueued is foldQueuedDirectives at a turn's end, before the turn is
-// read. The catch-up's own read is the prompt's (recordPromptDirectives).
-func foldStopQueued(st *store.Store, payload recapPayload, pending bool, now time.Time) {
-	if pending {
-		return
-	}
-	_ = safe.Guard(func() error {
-		foldQueuedDirectives(st, payload.SessionID, payload.StopPromptID, keyOf(payload.CWD), payload.Harness.TranscriptPath, now)
-		return nil
-	})
+func transcriptKey(st *store.Store, transcript string) string {
+	return directive.TranscriptKey(st.Key(), filepath.Clean(transcript))
 }
 
 // keyOf is cwd's project key, "" for no cwd.
@@ -692,26 +620,4 @@ func keyOf(cwd string) string {
 		return ""
 	}
 	return baseline.Key(cwd)
-}
-
-// syncStopFold brings the session's fold.json up to the turn that ended: the
-// frontier, then the digest's section and cursors (digest.Stop), which keeps
-// the frontier it finds. In that order, since the frontier is continued only
-// where the cursors saved with it still stand, and the digest writes new ones.
-// It runs after the turn's line has printed, and nothing it fails at is that
-// line's.
-func syncStopFold(st *store.Store, payload recapPayload, pending bool) {
-	if pending || payload.SessionID == "" {
-		return
-	}
-	_ = safe.Guard(func() error {
-		now := time.Now()
-		loadSessionFrontier(st, payload.SessionID)
-		clock, err := budget.NewClock(now, digest.FallbackBudget)
-		if err != nil {
-			return err
-		}
-		_, err = digest.Stop(st, payload.SessionID, payload.StopPromptID, payload.LastAssistantMessage, now, clock)
-		return err
-	})
 }

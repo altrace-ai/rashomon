@@ -103,10 +103,17 @@ func TestC5_TheStateBriefingFitsItsLines(t *testing.T) {
 		"no digest": second(BriefingFor(ds, 100, "k", step6Open, nil, 0)),
 		"no key":    second(BriefingFor(ds, 100, "", step6Open, testDigest, 0)),
 		"nothing":   second(BriefingFor(nil, 100, "k", "", testDigest, 0)),
+		"no check":  second(BriefingStateOnly("k", "", 0)),
+		"no name":   second(BriefingStateOnly("", step6Open, 0)),
+		"refused":   second(BriefingStateOnly("k", "a check\nwith a line feed", 0)),
 	} {
 		if ok {
 			t.Errorf("%s: a briefing", name)
 		}
+	}
+	f, ok := BriefingStateOnly("compact:3", step6Open, 7)
+	if !ok || f.Key != "compact:3" || f.AfterSeq != 7 || f.Message.Text() != fmt.Sprintf(state, 0, 0)+openLine || f.CheckOn(steer.EventSessionStart) != nil {
+		t.Errorf("the checks alone are %+v, %v", f, ok)
 	}
 }
 

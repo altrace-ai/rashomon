@@ -15,6 +15,21 @@ import (
 // ctx1Cap is a read cap far over every transcript these tests write.
 const ctx1Cap = 1 << 30
 
+// at is a typed line as the chain walk gives it: a text and its line, and no
+// uuid, which only the queued prompts' reader sets.
+type at struct {
+	Text string
+	Line int
+}
+
+func typedAt(ats []at) []Typed {
+	var ts []Typed
+	for _, a := range ats {
+		ts = append(ts, Typed{Text: a.Text, Line: a.Line})
+	}
+	return ts
+}
+
 // TestCTX1_TypedLinesCarryTheHumanMark: a record is a typed line
 // (CTX-COMPACT1 4.1, E4) when it is a user record with origin kind human,
 // not isMeta, isSidechain or isCompactSummary, whose content is a string or
@@ -29,100 +44,100 @@ func TestCTX1_TypedLinesCarryTheHumanMark(t *testing.T) {
 	for _, row := range []struct {
 		name   string
 		lines  []string
-		want   []Typed
+		want   []at
 		counts Counts
 	}{
 		{"a typed string is read", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"a1","origin":{"kind":"human"},"message":{"role":"user","content":"second words"}}`,
-		}, []Typed{{"first words", 1}, {"second words", 3}}, Counts{Read: 2, End: EndRoot}},
+		}, []at{{"first words", 1}, {"second words", 3}}, Counts{Read: 2, End: EndRoot}},
 		{"isMeta is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"meta words"},"isMeta":true}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"isSidechain is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"side words"},"isSidechain":true}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"isCompactSummary is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"summary words"},"isCompactSummary":true}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"another origin kind is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"peer"},"message":{"role":"user","content":"peer words"}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"no origin key is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","message":{"role":"user","content":"bare words"}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"text and image parts are joined by a line end", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":"paint the fence"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo"}},{"type":"text","text":"before the rain"}]}}`,
-		}, []Typed{{"first words", 1}, {"paint the fence\nbefore the rain", 2}}, Counts{Read: 2, End: EndRoot}},
+		}, []at{{"first words", 1}, {"paint the fence\nbefore the rain", 2}}, Counts{Read: 2, End: EndRoot}},
 		{"a tool_result part is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"a text part beside a tool_result is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":"look here"},{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"a queued prompt with its own human origin is read", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","attachment":{"type":"queued_command","prompt":"sweep the porch","origin":{"kind":"human"}}}`,
-		}, []Typed{{"first words", 1}, {"sweep the porch", 3}}, Counts{Read: 2, End: EndRoot}},
+		}, []at{{"first words", 1}, {"sweep the porch", 3}}, Counts{Read: 2, End: EndRoot}},
 		{"a queued prompt in parts is read", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"sweep the porch"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo"}}],"origin":{"kind":"human"}}}`,
-		}, []Typed{{"first words", 1}, {"sweep the porch", 3}}, Counts{Read: 2, End: EndRoot}},
+		}, []at{{"first words", 1}, {"sweep the porch", 3}}, Counts{Read: 2, End: EndRoot}},
 		{"a queued prompt marked isMeta is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","attachment":{"type":"queued_command","prompt":"sweep the porch","origin":{"kind":"human"},"isMeta":true}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"a queued prompt with no origin of its own is not typed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","origin":{"kind":"human"},"attachment":{"type":"queued_command","prompt":"sweep the porch"}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"a delivered copy of a queued prompt is read once", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","attachment":{"type":"queued_command","prompt":"sweep the porch","origin":{"kind":"human"}}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"q1","origin":{"kind":"human"},"message":{"role":"user","content":"sweep the porch"}}`,
-		}, []Typed{{"first words", 1}, {"sweep the porch", 3}}, Counts{Read: 2, Delivered: 1, End: EndRoot}},
+		}, []at{{"first words", 1}, {"sweep the porch", 3}}, Counts{Read: 2, Delivered: 1, End: EndRoot}},
 		{"an agent record between makes the copy a new prompt", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","attachment":{"type":"queued_command","prompt":"sweep the porch","origin":{"kind":"human"}}}`,
 			`{"type":"assistant","uuid":"a2","parentUuid":"q1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"a2","origin":{"kind":"human"},"message":{"role":"user","content":"sweep the porch"}}`,
-		}, []Typed{{"first words", 1}, {"sweep the porch", 3}, {"sweep the porch", 5}}, Counts{Read: 3, End: EndRoot}},
+		}, []at{{"first words", 1}, {"sweep the porch", 3}, {"sweep the porch", 5}}, Counts{Read: 3, End: EndRoot}},
 		{"other words after a queued prompt are read", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"attachment","uuid":"q1","parentUuid":"a1","attachment":{"type":"queued_command","prompt":"sweep the porch","origin":{"kind":"human"}}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"q1","origin":{"kind":"human"},"message":{"role":"user","content":"rake the leaves"}}`,
-		}, []Typed{{"first words", 1}, {"sweep the porch", 3}, {"rake the leaves", 4}}, Counts{Read: 3, End: EndRoot}},
+		}, []at{{"first words", 1}, {"sweep the porch", 3}, {"rake the leaves", 4}}, Counts{Read: 3, End: EndRoot}},
 		{"a command tag is passed over and counted", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"<command-name>/status</command-name>"}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, Command: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, Command: 1, End: EndRoot}},
 		{"a command tag after spaces is passed over", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"  <command-message>status</command-message>"}}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, Command: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, Command: 1, End: EndRoot}},
 		{"a pasted block then typed words is read", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"<paste>a long log</paste> always sweep the porch first"}}`,
-		}, []Typed{{"first words", 1}, {"<paste>a long log</paste> always sweep the porch first", 2}}, Counts{Read: 2, End: EndRoot}},
+		}, []at{{"first words", 1}, {"<paste>a long log</paste> always sweep the porch first", 2}}, Counts{Read: 2, End: EndRoot}},
 	} {
 		got, counts, err := ReadTyped(writeTranscript(t, row.lines...), ctx1Cap)
-		if err != nil || !slices.Equal(got, row.want) || counts != row.counts {
+		if err != nil || !slices.Equal(got, typedAt(row.want)) || counts != row.counts {
 			t.Errorf("%s: ReadTyped = %+v, %+v, %v; want %+v, %+v", row.name, got, counts, err, row.want, row.counts)
 		}
 	}
@@ -143,7 +158,7 @@ func TestCTX1_TheWalkFollowsTheLiveChain(t *testing.T) {
 	for _, row := range []struct {
 		name   string
 		lines  []string
-		want   []Typed
+		want   []at
 		counts Counts
 	}{
 		{"a dangling parent ends the walk", []string{
@@ -151,12 +166,12 @@ func TestCTX1_TheWalkFollowsTheLiveChain(t *testing.T) {
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"gone","origin":{"kind":"human"},"message":{"role":"user","content":"after the gap"}}`,
 			`{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
-		}, []Typed{{"after the gap", 3}}, Counts{Read: 1, OffChain: 1, End: EndDangling}},
+		}, []at{{"after the gap", 3}}, Counts{Read: 1, OffChain: 1, End: EndDangling}},
 		{"a cycle ends the walk", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u3","origin":{"kind":"human"},"message":{"role":"user","content":"second words"}}`,
 			`{"type":"user","uuid":"u3","parentUuid":"u2","origin":{"kind":"human"},"message":{"role":"user","content":"third words"}}`,
-		}, []Typed{{"second words", 2}, {"third words", 3}}, Counts{Read: 2, OffChain: 1, End: EndCycle}},
+		}, []at{{"second words", 2}, {"third words", 3}}, Counts{Read: 2, OffChain: 1, End: EndCycle}},
 		{"a rewound branch is off the chain", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
@@ -164,7 +179,7 @@ func TestCTX1_TheWalkFollowsTheLiveChain(t *testing.T) {
 			`{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"user","uuid":"u3","parentUuid":"a1","origin":{"kind":"human"},"message":{"role":"user","content":"live words"}}`,
 			`{"type":"assistant","uuid":"a3","parentUuid":"u3","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
-		}, []Typed{{"first words", 1}, {"live words", 5}}, Counts{Read: 2, OffChain: 1, End: EndRoot}},
+		}, []at{{"first words", 1}, {"live words", 5}}, Counts{Read: 2, OffChain: 1, End: EndRoot}},
 		{"a subagent's last record leaves the person's lines off", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
@@ -179,33 +194,33 @@ func TestCTX1_TheWalkFollowsTheLiveChain(t *testing.T) {
 			`{"type":"assistant","uuid":"a3","parentUuid":"u3","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"system","subtype":"compact_boundary","uuid":"b1","parentUuid":null,"logicalParentUuid":"u2","content":"Conversation compacted"}`,
 			`{"type":"user","uuid":"u4","parentUuid":"b1","origin":{"kind":"human"},"message":{"role":"user","content":"after words"}}`,
-		}, []Typed{{"first words", 1}, {"right words", 4}, {"after words", 7}}, Counts{Read: 3, OffChain: 1, End: EndRoot}},
+		}, []at{{"first words", 1}, {"right words", 4}, {"after words", 7}}, Counts{Read: 3, OffChain: 1, End: EndRoot}},
 		{"two boundaries in a row are crossed both", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"system","subtype":"compact_boundary","uuid":"b1","parentUuid":null,"content":"Conversation compacted"}`,
 			`{"type":"system","subtype":"compact_boundary","uuid":"b2","parentUuid":null,"content":"Conversation compacted"}`,
 			`{"type":"user","uuid":"u2","parentUuid":"b2","origin":{"kind":"human"},"message":{"role":"user","content":"after words"}}`,
-		}, []Typed{{"first words", 1}, {"after words", 5}}, Counts{Read: 2, End: EndRoot}},
+		}, []at{{"first words", 1}, {"after words", 5}}, Counts{Read: 2, End: EndRoot}},
 		{"a boundary as the first kept record is a root", []string{
 			`{"type":"summary","summary":"a title","leafUuid":"z1"}`,
 			`{"type":"system","subtype":"compact_boundary","uuid":"b1","parentUuid":null,"content":"Conversation compacted"}`,
 			`{"type":"user","uuid":"u1","parentUuid":"b1","origin":{"kind":"human"},"message":{"role":"user","content":"after words"}}`,
-		}, []Typed{{"after words", 3}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"after words", 3}}, Counts{Read: 1, End: EndRoot}},
 		{"a boundary as the last record is crossed", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 			`{"type":"system","subtype":"compact_boundary","uuid":"b1","parentUuid":null,"content":"Conversation compacted"}`,
-		}, []Typed{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
+		}, []at{{"first words", 1}}, Counts{Read: 1, End: EndRoot}},
 		{"a repeated uuid is counted and the newer wins", []string{
 			`{"type":"user","uuid":"u1","parentUuid":null,"origin":{"kind":"human"},"message":{"role":"user","content":"first words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"old words"}}`,
 			`{"type":"user","uuid":"u2","parentUuid":"u1","origin":{"kind":"human"},"message":{"role":"user","content":"new words"}}`,
 			`{"type":"user","uuid":"u3","parentUuid":"u2","origin":{"kind":"human"},"message":{"role":"user","content":"last words"}}`,
-		}, []Typed{{"first words", 1}, {"new words", 3}, {"last words", 4}}, Counts{Read: 3, OffChain: 1, DupUUIDs: 1, End: EndRoot}},
+		}, []at{{"first words", 1}, {"new words", 3}, {"last words", 4}}, Counts{Read: 3, OffChain: 1, DupUUIDs: 1, End: EndRoot}},
 	} {
 		got, counts, err := ReadTyped(writeTranscript(t, row.lines...), ctx1Cap)
-		if err != nil || !slices.Equal(got, row.want) || counts != row.counts {
+		if err != nil || !slices.Equal(got, typedAt(row.want)) || counts != row.counts {
 			t.Errorf("%s: ReadTyped = %+v, %+v, %v; want %+v, %+v", row.name, got, counts, err, row.want, row.counts)
 		}
 	}
@@ -228,8 +243,8 @@ func TestCTX1_TheCapIsOnTheTextNotTheLine(t *testing.T) {
 	third := `{"type":"user","uuid":"u3","parentUuid":"u2","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":"` + half + `"},{"type":"text","text":"` + half + `"}]}}`
 	fourth := `{"type":"user","uuid":"u4","parentUuid":"u3","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + pix + `"}},{"type":"text","text":"always keep the gate green"}]}}`
 	got, counts, err := ReadTyped(writeTranscript(t, first, second, third, fourth), ctx1Cap)
-	want := []Typed{{exact, 1}, {"always keep the gate green", 4}}
-	if err != nil || !slices.Equal(got, want) || counts != (Counts{Read: 2, OverText: 2, End: EndRoot}) {
+	want := []at{{exact, 1}, {"always keep the gate green", 4}}
+	if err != nil || !slices.Equal(got, typedAt(want)) || counts != (Counts{Read: 2, OverText: 2, End: EndRoot}) {
 		t.Errorf("ReadTyped = %d lines, %+v, %v; want 2 lines and 2 over the text cap", len(got), counts, err)
 	}
 }
@@ -283,8 +298,8 @@ func TestCTX1_EveryLineIsCountedAndABadOneIsPassedOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, counts, err := ReadTyped(path, ctx1Cap)
-	want := []Typed{{"first words", 1}, {"second words", 6}}
-	if err != nil || !slices.Equal(got, want) || counts != (Counts{Read: 2, BadLines: 2, End: EndRoot}) {
+	want := []at{{"first words", 1}, {"second words", 6}}
+	if err != nil || !slices.Equal(got, typedAt(want)) || counts != (Counts{Read: 2, BadLines: 2, End: EndRoot}) {
 		t.Errorf("ReadTyped = %+v, %+v, %v; want %+v and 2 bad lines", got, counts, err, want)
 	}
 }
@@ -368,8 +383,8 @@ func TestCTX1_ReadAtNumbersLinesAsLastBoundaryDoes(t *testing.T) {
 		t.Errorf("ReadAt's boundary %+v (%v), LastBoundary's %+v (%v, %v); want b2 at line 9 from both", reading.Boundary, err, last, ok, lerr)
 	}
 	got, _, err := ReadTyped(path, ctx1Cap)
-	want := []Typed{{"first words", 1}, {"second words", 7}, {"third words", 10}}
-	if err != nil || !slices.Equal(got, want) {
+	want := []at{{"first words", 1}, {"second words", 7}, {"third words", 10}}
+	if err != nil || !slices.Equal(got, typedAt(want)) {
 		t.Errorf("ReadTyped = %+v, %v; want %+v", got, err, want)
 	}
 }

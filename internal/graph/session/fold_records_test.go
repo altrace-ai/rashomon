@@ -213,9 +213,33 @@ func TestEvent_DecodeDoneFlagged(t *testing.T) {
 	}
 }
 
+// TestStep_AGuardrailHitOutlivesTheStop: a guardrail's hit is in no verify
+// record, so the Stop after it leaves its row unmet and counts it, and only a
+// clean read settles it; a rule the Stop does name reads as the Stop says.
+// Break: keep the conflicts alone, and a Stop pays every guardrail's debt.
+func TestStep_AGuardrailHitOutlivesTheStop(t *testing.T) {
+	const fence = "guardrail-chesterton-fence"
+	hit := func(seq int64, rule string) Event {
+		return decoded(t, seq, store.NewRuleHit("s1", "PostToolUse", rule, "sha256:1", seq-1, 1))
+	}
+	stop := decoded(t, 6, &verify.Checkpoint{Type: store.TypeVerify, Point: verify.PointStop,
+		SpecVerdicts: []verify.CheckpointRuleVerdict{{Rule: "spec:a", Verdict: verify.NoRecordedViolation}}})
+	f := stepAll(hit(3, fence), hit(4, "spec:a"), stop)
+	row := func(id, state string) ObligationRef {
+		return ObligationRef{ID: "rule:" + id, Kind: "spec_rule", State: state}
+	}
+	if want := []ObligationRef{row(fence, owedUnmet), row("spec:a", owedMet)}; !slices.Equal(f.Obligations, want) || len(f.Verdicts) != 1 || f.Verdicts[0].Unmet != 1 {
+		t.Fatalf("after the Stop: %+v, verdicts %+v; want %+v and one unmet", f.Obligations, f.Verdicts, want)
+	}
+	Step(&f, decoded(t, 8, store.NewCodeChecked("s1", "PostToolUse", fence, "sha256:1", 7, 1)))
+	if want := []ObligationRef{row(fence, owedMet), row("spec:a", owedMet)}; !slices.Equal(f.Obligations, want) {
+		t.Errorf("after a clean read: %+v; want %+v", f.Obligations, want)
+	}
+}
+
 // TestStep_Snapshot: a Stop's rows replace the ones before it but for the
-// conflicts, which no verify record holds; its verdict counts the unmet rows
-// of both; a bare checkpoint changes no row and stays without a verdict; and
+// conflicts, which no verify record holds, and the rules it does not name; its
+// verdict counts the unmet rows of all; a bare checkpoint changes no row and stays without a verdict; and
 // every checkpoint is in Verdicts or StopsWithoutVerdict. A Frontier copied
 // before a Step keeps its own lists. SYNTHETIC events.
 func TestStep_Snapshot(t *testing.T) {
@@ -232,7 +256,7 @@ func TestStep_Snapshot(t *testing.T) {
 	if after := mustMarshal(t, f); after != before {
 		t.Errorf("a copy changed; %s", firstDiff(after, before))
 	}
-	if want := []ObligationRef{conflict, {ID: "gate:b", State: owedMet}}; !slices.Equal(g.Obligations, want) || g.ObligationsAt != 20 || g.ObligationsOmitted != 0 {
+	if want := []ObligationRef{conflict, {ID: "rule:r", State: owedOpen}, {ID: "gate:b", State: owedMet}}; !slices.Equal(g.Obligations, want) || g.ObligationsAt != 20 || g.ObligationsOmitted != 0 {
 		t.Errorf("Obligations %+v at %d, omitted %d; want %+v at 20, 0", g.Obligations, g.ObligationsAt, g.ObligationsOmitted, want)
 	}
 	if want := []VerdictRef{{Seq: 10, DoneFlagged: true, Unmet: 2}, {Seq: 20, Unmet: 1}}; !slices.Equal(g.Verdicts, want) || !slices.Equal(g.StopsWithoutVerdict, []int64{9, 30}) {

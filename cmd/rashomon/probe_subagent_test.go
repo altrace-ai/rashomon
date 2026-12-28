@@ -219,6 +219,32 @@ func TestSubagentPreToolFallback_MarksAndAppendsStartOnce(t *testing.T) {
 	}
 }
 
+// TestSubagentStart_AfterItsFirstCallIsNotASecondStart: the two hooks race, so
+// an agent's first tool call can be recorded before its SubagentStart is. The
+// late event adds no start, and the stop is still recorded. Break: append
+// whatever the marker says.
+func TestSubagentStart_AfterItsFirstCallIsNotASecondStart(t *testing.T) {
+	root, _ := benchStarted(t)
+	st, err := store.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := hookio.IntakeBytes([]byte(`{"session_id":"s-late","prompt_id":"p1","agent_id":"agent-1","agent_type":"Explore","tool_name":"Read"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(1_760_000_000_000)
+	if !noteSubagentPreTool(st, p, now) {
+		t.Fatal("premise: the first call recorded no start")
+	}
+	recordSubagentEvent(st, p, "SubagentStart", now)
+	recordSubagentEvent(st, p, "SubagentStop", now)
+	recs := subagentRecords(t, st, "s-late")
+	if len(recs) != 2 || recs[0].Phase != "start" || recs[1].Phase != "stop" {
+		t.Errorf("subagent records %+v; want one start, then one stop", recs)
+	}
+}
+
 // TestWM43_ASubagentEntryStandsAside: an event the entry is not for, a
 // payload that is no JSON, another install's id and a paused machine each
 // exit 0 and mark nothing. Break: drop a guard, and its row marks a session.

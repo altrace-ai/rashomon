@@ -42,7 +42,10 @@ func conflictsOf(file string) string { return conflictPrefix + file + ":" }
 
 // ruleOwed is the obligation id of the spec rule id: a verify record's rule
 // and a spec_event's rule_id are one id, so both name one row.
-func ruleOwed(id string) string { return "rule:" + id }
+func ruleOwed(id string) string { return rulePrefix + id }
+
+// rulePrefix opens the id of every rule obligation.
+const rulePrefix = "rule:"
 
 // The ops of a directive record's item, and the kind that revokes.
 const (
@@ -282,14 +285,17 @@ func unsupportedStrict(c strictClaim) bool {
 	return c.Strict && c.Verdict != "" && c.Verdict != stateGreen && c.Verdict != noGateKnown
 }
 
-// snapshot makes a Stop's rows the frontier's obligations, beside the
-// conflicts already standing, which no verify record holds, and moves the
-// Stop from StopsWithoutVerdict to Verdicts. Both lists it cuts are new, so a
-// Frontier copied before the Step keeps its own.
+// snapshot makes a Stop's rows the frontier's obligations, beside those
+// already standing that a verify record does not speak to: every conflict, and
+// each rule the Stop does not name, as a guardrail's, which only a clean read
+// settles (ruleSeen). It moves the Stop from StopsWithoutVerdict to Verdicts.
+// Both lists it cuts are new, so a Frontier copied before the Step keeps its
+// own.
 func snapshot(f *Frontier, ev Event) {
 	var rows []ObligationRef
 	for _, o := range f.Obligations {
-		if strings.HasPrefix(o.ID, conflictPrefix) {
+		named := slices.ContainsFunc(ev.Obligations, func(q ObligationRef) bool { return q.ID == o.ID })
+		if strings.HasPrefix(o.ID, conflictPrefix) || strings.HasPrefix(o.ID, rulePrefix) && !named {
 			rows = append(rows, o)
 		}
 	}

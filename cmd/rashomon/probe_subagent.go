@@ -62,8 +62,9 @@ func cmdProbeSubagent(args []string, stdin io.Reader, stderr io.Writer) int {
 }
 
 // recordSubagentEvent appends the subagent record of one of the two events
-// and, at a start, takes the agent's marker, so that the agent's first tool
-// call does not say it started again (noteSubagentPreTool). A record that
+// and, at a start, takes the agent's marker, so that an agent starts once
+// whichever comes first, this event or its first tool call
+// (noteSubagentPreTool): a start whose marker is taken is not said again. A record that
 // cannot be written is dropped: the entry has no one to tell. The payload's
 // stop_hook_active is not among the keys an intake keeps (hookio.KeyNames),
 // so the record's is null, which is unknown and not false.
@@ -75,8 +76,8 @@ func recordSubagentEvent(st *store.Store, payload *hookio.Payload, event string,
 	rec := subagentRecord(payload, "stop", now)
 	if event == "SubagentStart" {
 		rec.Phase = "start"
-		if rec.AgentID != nil {
-			_ = st.TakeSubagentSeen(sessionID, store.SubagentMarkerName(st.Key(), *rec.AgentID))
+		if rec.AgentID != nil && !st.TakeSubagentSeen(sessionID, store.SubagentMarkerName(st.Key(), *rec.AgentID)) {
+			return
 		}
 	}
 	_ = st.AppendSubagent(sessionID, rec)

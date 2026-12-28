@@ -127,9 +127,22 @@ type TurnState struct {
 	// the record seq that Stop stood at.
 	Continued   string `json:"continued,omitempty"`
 	ContinuedAt int64  `json:"continued_at,omitempty"`
-	// QueuedOffset is how far the transcript was read for a queued prompt.
-	QueuedOffset int64 `json:"queued_offset,omitempty"`
+	// QueuedOffset is how far the session's own transcript was read for a
+	// queued prompt, and QueuedTranscript which one that is: 16 hex digits of
+	// its path's keyed digest. The offset is into no other file.
+	QueuedOffset     int64  `json:"queued_offset,omitempty"`
+	QueuedTranscript string `json:"queued_transcript,omitempty"`
+	// QueuedSeen are the last MaxQueuedSeen prompts whose directives were
+	// taken in, by keyed digests of 16 hex digits, oldest first: one prompt
+	// can reach both the prompt hook and the transcript's queued rows.
+	QueuedSeen []string `json:"queued_seen,omitempty"`
+	// LastBriefedCut is the uuid of the record that ended the last compaction
+	// whose briefing quoted the person.
+	LastBriefedCut string `json:"last_briefed_cut,omitempty"`
 }
+
+// MaxQueuedSeen is how many digests TurnState.QueuedSeen keeps.
+const MaxQueuedSeen = 32
 
 // Cursor is a position in one record file: the byte offset folded to, the
 // last seq folded, the file size seen at that point (so a file that became

@@ -93,6 +93,16 @@ var standingHeading = [][]string{
 	{"you", "are", "not", "to"}, {"you", "may", "not"}, {"avoid"},
 }
 
+// remindful are the words that make a "do not" before them a reminder or a
+// report ("don't forget to run it", "don't know why it fails"), which forbids
+// nothing, and failing those that make a "cannot" the report of a failure
+// ("can't get it to start"). A clause headed by either is no directive.
+var (
+	remindful = []string{"forget", "hesitate", "worry", "bother", "mind", "know", "understand", "see", "think", "believe",
+		"remember", "recall", "suppose", "expect", "have", "need"}
+	failing = []string{"get", "find", "figure", "reproduce", "see", "tell", "understand", "make", "seem", "remember", "recall"}
+)
+
 // replacing are the words by which a directive replaces an earlier one that
 // shares one content term with it (4.5).
 var replacing = [][]string{{"instead"}, {"rather", "than"}, {"actually"}, {"correction"}}
@@ -133,7 +143,7 @@ func senseOf(c clause) sense {
 		if len(ws) < 2 {
 			return sense{}
 		}
-		return sense{class: classRule, terms: termsOf(ws, [2]int{0, 1}), neg: negative(ws), replacing: holds(ws, replacing)}
+		return sense{class: classRule, terms: termsOf(ws, [2]int{0, 1}), neg: ruleNegative(unq), replacing: holds(ws, replacing)}
 	}
 	op := afterOpener(ws)
 	if addressed(ws, op) {
@@ -141,7 +151,11 @@ func senseOf(c clause) sense {
 	}
 	question := strings.HasSuffix(unq, "?")
 	remember := question && len(ws) > 0 && ws[len(ws)-1] == "remember"
-	st, stn := standingAt(ws, op)
+	st, stn, neg := standingAt(ws, op, unq)
+	ended := -1 // the "no longer" of a prohibition, which takes nothing back
+	if at, n := noLongerMay(ws, op); at >= 0 && !question {
+		st, stn, neg, ended = at, n, true, at+1
+	}
 	cr, crn := find(ws, correcting)
 	if remember && cr < 0 {
 		cr, crn = len(ws)-1, 1
@@ -149,7 +163,7 @@ func senseOf(c clause) sense {
 	if p := earliest(st, cr); p > 0 && reported(ws[:p]) {
 		return sense{class: classReported}
 	}
-	if rv, rvn := find(ws, revoking); rv >= 0 {
+	if rv, rvn := find(ws, revoking); rv >= 0 && rv != ended {
 		return sense{class: classRevoke, terms: termsOf(ws, [2]int{rv, rv + rvn})}
 	}
 	if holds(ws, bounding) {
@@ -161,9 +175,9 @@ func senseOf(c clause) sense {
 		}
 		return sense{}
 	}
-	if st >= 0 && !question {
+	if st >= 0 && !question && !idiom(ws, st, stn) {
 		if t := termsOf(ws, [2]int{0, op}, [2]int{st, st + stn}); len(t) >= 2 {
-			return sense{class: classDirective, terms: t, neg: negative(ws), replacing: holds(ws, replacing)}
+			return sense{class: classDirective, terms: t, neg: neg, replacing: holds(ws, replacing)}
 		}
 	}
 	return sense{}
@@ -197,44 +211,152 @@ func reported(ws []string) bool {
 	return false
 }
 
-// standingAt is the place and length of DIRECTIVE's phrase in ws: a heading
-// phrase at op, or "not" right after an opener ("you must not"), else the
-// first phrase that may sit anywhere; -1 for none.
-func standingAt(ws []string, op int) (int, int) {
+// standingAt is the place and length of DIRECTIVE's phrase in ws, the words
+// of unq, and whether it says not to: a heading phrase at op, or "not" right
+// after an opener ("you must not"), else the first phrase that may sit
+// anywhere; -1 for none. The polarity is the phrase's own, so what a later
+// sub-clause says ("always run it, never skip it") does not turn it; a phrase
+// that has none takes that of the clause it governs (headNegative).
+func standingAt(ws []string, op int, unq string) (at, n int, neg bool) {
 	for _, p := range standingHeading {
 		if hasAt(ws, op, p) {
-			return op, len(p)
+			return op, len(p), p[0] != "always" && !(p[0] == "never" && wordAt(ws, op+1) == "forget")
 		}
 	}
 	if op > 0 && wordAt(ws, op) == "not" {
-		return op, 1
+		return op, 1, true
 	}
-	return find(ws, standingAnywhere)
+	if at, n = find(ws, standingAnywhere); at < 0 {
+		return at, n, false
+	}
+	return at, n, headNegative(unq, ws[at:at+n])
+}
+
+// idiom reports whether the "do not" or "cannot" of n words at st in ws opens
+// a reminder or a report and forbids nothing (remindful, failing).
+func idiom(ws []string, st, n int) bool {
+	next := wordAt(ws, st+n)
+	switch ws[st] {
+	case "cannot", "cant":
+		return slices.Contains(failing, next)
+	case "do", "dont", "not", "must", "should":
+		return slices.Contains(remindful, next)
+	case "you":
+		return wordAt(ws, st+1) == "may" && wordAt(ws, st+2) == "not" && slices.Contains(remindful, next)
+	}
+	return false
+}
+
+// noLongerMay is the place and length of a modal and its "no longer" that
+// forbid ("you may no longer edit it", "you are no longer to run it"), and -1
+// where "no longer" takes a duty back ("you no longer have to") or tells of a
+// thing ("the build may no longer pass"): the modal heads the clause or
+// follows "you", and only must forbids of any other subject.
+func noLongerMay(ws []string, op int) (int, int) {
+	r, _ := find(ws, [][]string{{"no", "longer"}})
+	if r < 1 {
+		return -1, 0
+	}
+	at, next, after := r-1, wordAt(ws, r+2), wordAt(ws, r+3)
+	if next == "need" || next == "have" && after == "to" ||
+		next == "be" && (after == "needed" || after == "required" || after == "necessary") {
+		return -1, 0
+	}
+	you := at > 0 && ws[at-1] == "you"
+	switch ws[at] {
+	case "must":
+		if at == 0 || ws[at-1] != "i" {
+			return at, 3
+		}
+	case "may", "should":
+		if you || at == 0 || at == op {
+			return at, 3
+		}
+	case "can":
+		if you {
+			return at, 3
+		}
+	case "are":
+		if you && next == "to" {
+			return at, 4
+		}
+	}
+	return -1, 0
+}
+
+// headNegative is the polarity of the clause that a phrase which may sit
+// anywhere governs: the first part of s that holds more than the phrase.
+func headNegative(s string, phrase []string) bool {
+	for _, part := range parts(s) {
+		if at, n := find(part, [][]string{phrase}); at >= 0 {
+			part = slices.Concat(part[:at], part[at+n:])
+		}
+		if len(part) > 0 {
+			return negative(part)
+		}
+	}
+	return false
+}
+
+// ruleNegative is the polarity of a rule line: that of the first part after
+// "rule:", which "always" at its head makes positive.
+func ruleNegative(s string) bool {
+	for _, part := range parts(s[strings.IndexByte(s, ':')+1:]) {
+		if len(part) > 0 {
+			return wordAt(part, afterOpener(part)) != "always" && negative(part)
+		}
+	}
+	return false
+}
+
+// parts is the words of each part of s, cut at a comma, a semicolon, "and"
+// and "but".
+func parts(s string) [][]string {
+	var out [][]string
+	for _, piece := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' }) {
+		ws, start := wordsOf(piece), 0
+		for i, w := range ws {
+			if w == "and" || w == "but" {
+				out = append(out, ws[start:i])
+				start = i + 1
+			}
+		}
+		out = append(out, ws[start:])
+	}
+	return out
 }
 
 // negative is the polarity of 4.5's closed pairs: always against never, do
-// against do not, and every other way the closed list says not to.
+// against do not, and every other way the closed list says not to. A reminder
+// or a report (idiom) is none of them, and neither is a "cannot" said of a
+// third thing ("when docker can't start").
 func negative(ws []string) bool {
-	if op := afterOpener(ws); op > 0 && wordAt(ws, op) == "not" {
+	op := afterOpener(ws)
+	if at, _ := noLongerMay(ws, op); at >= 0 {
 		return true
+	}
+	if op > 0 && wordAt(ws, op) == "not" {
+		return !idiom(ws, op, 1)
 	}
 	for i, w := range ws {
 		next, third := wordAt(ws, i+1), wordAt(ws, i+2)
+		no, n := false, 1
 		switch w {
-		case "never", "dont", "cannot", "cant", "avoid":
-			return true
+		case "never":
+			no = next != "forget"
+		case "dont", "avoid":
+			no = true
+		case "cannot", "cant":
+			no = i == op || i > 0 && ws[i-1] == "you"
 		case "do", "must", "should", "may":
-			if next == "not" {
-				return true
-			}
+			no, n = next == "not", 2
 		case "are":
-			if next == "not" && third == "to" {
-				return true
-			}
+			no = next == "not" && third == "to"
 		case "under":
-			if next == "no" && third == "circumstances" {
-				return true
-			}
+			no = next == "no" && third == "circumstances"
+		}
+		if no && !idiom(ws, i, n) {
+			return true
 		}
 	}
 	return false

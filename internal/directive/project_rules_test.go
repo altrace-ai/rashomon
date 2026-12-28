@@ -254,6 +254,63 @@ func TestC5_ProjectRulesProjectsStandingNegativesAlone(t *testing.T) {
 	}
 }
 
+// TestC5_ProjectRulesForbidsNoMoreThanWasSaid: a reminder, a report and an
+// "always ..., never skip it" project no rule; a modal "no longer" protects its
+// path; a directive about a path whose record withheld it (record scope v4)
+// forbids no program it names beside the path; and brackets inside a path are
+// the path's, those around a word are not. Break: read the polarity off a
+// later sub-clause, fall through to the programs of a withheld path, or cut a
+// path at its brackets, and this fails.
+func TestC5_ProjectRulesForbidsNoMoreThanWasSaid(t *testing.T) {
+	root := c5Root(t)
+	for _, f := range []string{"internal/x.go", "app/[id]/page.tsx", "app/(auth)/login.tsx"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, f), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rulesOf := func(prompt string) (got []string) {
+		var ds []session.DirectiveRef
+		for i, it := range c5Classify(root, prompt) {
+			ds = append(ds, c5Ref(it, int64(i+1)))
+		}
+		for _, r := range ProjectRules(ds) {
+			if got = append(got, r.Rule.Paths...); r.Rule.Command != nil {
+				got = append(got, "!"+r.Rule.Command.Argv[0])
+			}
+		}
+		return got
+	}
+	for prompt, want := range map[string][]string{
+		"Don't forget to run npm test":                      nil,
+		"Don't forget to update internal/x.go":              nil,
+		"can't get docker to start":                         nil,
+		"don't know why git fails here":                     nil,
+		"always run npm test, never skip it":                nil,
+		"rule: always run npm test, never skip it":          nil,
+		"You may no longer edit internal/x.go":              {"internal/x.go"},
+		"never edit app/[id]/page.tsx":                      {"app/[id]/page.tsx"},
+		"never edit app/(auth)/login.tsx":                   {"app/(auth)/login.tsx"},
+		"never edit the page (see app/[id]/page.tsx).":      {"app/[id]/page.tsx"},
+		"never edit (internal/x.go) or [app/[id]/page.tsx]": {"app/[id]/page.tsx", "internal/x.go"},
+		"never run (git) push":                              {"!git"},
+	} {
+		if got := rulesOf(prompt); !slices.Equal(got, want) {
+			t.Errorf("%q projects %q, want %q", prompt, got, want)
+		}
+	}
+
+	withheld := c5Ref(c5Classify(root, "never edit internal/x.go with git")[0], 1)
+	withheld.ScopePaths, withheld.ScopePathsWithheld = nil, "no_consent"
+	digests := withheld
+	digests.ScopePathsWithheld = ""
+	if got := ProjectRules([]session.DirectiveRef{withheld, digests}); len(got) != 0 || len(withheld.Programs) == 0 {
+		t.Errorf("a directive whose paths are withheld projects %+v (programs %q)", got, withheld.Programs)
+	}
+}
+
 // TestC5_EveryRuleIDIsASlotRuleID: whatever its digest, a projected rule's id
 // is one the rule-id slot renders, holds no colon, and starts with
 // "directive-" and the digest's first digits. Twelve digits often read as a

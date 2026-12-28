@@ -24,7 +24,7 @@ func TestFoldFileCarriesTheSpecsKeys(t *testing.T) {
 		reflect.TypeOf(TurnOwed{}): {"seq", "stale", "gate", "from", "packages"},
 		reflect.TypeOf(TurnDone{}): {"flagged", "shown", "delivered"},
 		reflect.TypeOf(TurnState{}): {"spoken", "checked", "shown", "unverified", "noted", "owed", "done_evidence",
-			"continued", "continued_at", "queued_offset"},
+			"continued", "continued_at", "queued_offset", "queued_transcript", "queued_seen", "last_briefed_cut"},
 	}
 	for typ, want := range cases {
 		if got := jsonTags(typ); !reflect.DeepEqual(got, want) {

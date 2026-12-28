@@ -54,7 +54,7 @@ func TestW8A4_TheTagScanAnswersAsIndexAny(t *testing.T) {
 // closes are the person's words, a block that closes is not, and neither is
 // what follows a harness's wrapper, in any case, that opens a line and never
 // closes. Inside a line such a tag is a word like any other. Break: swallow
-// the text after <T>, read a block after a name, or keep the text of a
+// the text after <T>, keep a block that follows a name, or keep the text of a
 // wrapper cut short, and this fails.
 func TestC5_ATypeIsTextAndAWrapperIsNot(t *testing.T) {
 	for _, c := range []struct {
@@ -62,7 +62,11 @@ func TestC5_ATypeIsTextAndAWrapperIsNot(t *testing.T) {
 		want []string
 	}{
 		{"never change Result<T> here", []string{"never change Result<T> here"}},
-		{"keep Foo<T>bar</T> whole", []string{"keep Foo<T>bar</T> whole"}},
+		{"keep Map<K, V> as it is", []string{"keep Map<K, V> as it is"}},
+		{"keep Foo<T>bar</T> out", []string{"keep Foo", " out"}},
+		{"log:<pasted_content>never run git</pasted_content>", []string{"log:"}},
+		{"see v1.<pasted_content>never run git</pasted_content>", []string{"see v1."}},
+		{"foo<pasted_content>never run git</pasted_content>", []string{"foo"}},
 		{"do not alter <Resp> tags", []string{"do not alter <Resp> tags"}},
 		{"<T> opens the line", []string{"<T> opens the line"}},
 		{"keep <T> and <K, V>\nthen <x>drop</x> this", []string{"keep <T> and <K, V>\nthen ", " this"}},

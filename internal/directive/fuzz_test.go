@@ -193,7 +193,7 @@ func TestW9_AUUIDPastItsBoundIsNone(t *testing.T) {
 		return `{"type":"user","uuid":"` + id + `","parentUuid":"` + parent + `","origin":{"kind":"human"},"message":{"content":"` + text + `"}}`
 	}
 	ts, c, err := ReadTyped(writeTranscript(t, user(most, "", "one"), user("u2", most+"c", "two")), ctx1Cap)
-	if err != nil || c.End != EndDangling || !slices.Equal(ts, []Typed{{"two", 2}}) {
+	if err != nil || c.End != EndDangling || !slices.Equal(ts, []Typed{{Text: "two", Line: 2}}) {
 		t.Errorf("a parent past the bound: %+v, ends %s, %v; want line 2 alone, dangling", ts, c.End, err)
 	}
 }

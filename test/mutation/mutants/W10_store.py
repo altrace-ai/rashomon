@@ -50,9 +50,9 @@ m("W10 an older evaluation replaces a later one", R, "if s.evaluated && s.LastEv
 m("W10 an evaluation of the same millisecond is dropped", R, "s.LastEvaluatedAtUnixMS >= disk.LastEvaluatedAtUnixMS", "s.LastEvaluatedAtUnixMS > disk.LastEvaluatedAtUnixMS", LATER)
 
 # The turn section, in a file recap shares with the run's fold.
-m("W10 a claim writes a new file over the run's fold", R, "\tif f == nil {\n", "\tif true {\n", KEEPS)
-m("W10 a claim keeps only its own part of the turn", R, "return f, *f.Turn, nil", "return f, fold.TurnState{Spoken: f.Turn.Spoken}, nil", KEEPS)
-m("W10 a claim leaves the turn it read in the file", R, "\tf.Turn = &t\n", "\t_ = t\n", KEEPS)
+m("W10 a claim writes a new file over the run's fold", R, "\t\tf.Turn = &t\n", "\t\t*f = fold.File{Turn: &t}\n", KEEPS)
+m("W10 a claim keeps only its own part of the turn", R, "\t\t\tt = *f.Turn\n", "\t\t\tt = fold.TurnState{Spoken: f.Turn.Spoken}\n", KEEPS)
+m("W10 a claim leaves the turn it read in the file", R, "\t\tf.Turn = &t\n", "\t\t_ = t\n", KEEPS)
 
 # NEW_TEST needed, so no row: writeState's second look (`tries < mergeTries &&
 # s.base.replaced(path)` behind `false &&`) survives. It needs a seam that

@@ -38,7 +38,7 @@ func hdlSession(t *testing.T, name, entrypoint string, optIn bool) (e *lessonEnv
 // writes no origin key, so the default pass refuses its transcript and a
 // compaction there restored nothing. Under steer_headless the start reads
 // the caller's prompts and prints the briefing, both instructions, the later
-// first, logged delivered under the last record, and the default pass is
+// first, logged delivered under the epoch, and the default pass is
 // never called. Without the opt-in the same session and transcript are read
 // by the default pass, once, and nothing is printed or logged, as before.
 // Break: read a claude -p transcript by the default pass under the opt-in,
@@ -51,8 +51,8 @@ func TestHEADLESS2_ACompactStartBriefsAClaudePSessionUnderTheOptIn(t *testing.T)
 		cmpWrite(t, tr, lines...)
 		cmpWantBoth(t, "a claude -p compaction's start", cmpContext(t, e.compactStart(session, tr)))
 		got := e.briefingLines(session)
-		if len(got) != 1 || got[0].Key != "a2" || got[0].Event != "SessionStart" || got[0].State != "delivered" || *calls != 0 {
-			t.Errorf("briefing lines = %+v, the default pass called %d times; want one delivered at SessionStart under a2 and no call", got, *calls)
+		if len(got) != 1 || got[0].Key != "compact:1" || got[0].Event != "SessionStart" || got[0].State != "delivered" || *calls != 0 {
+			t.Errorf("briefing lines = %+v, the default pass called %d times; want one delivered at SessionStart under compact:1 and no call", got, *calls)
 		}
 	})
 	t.Run("not opted in", func(t *testing.T) {

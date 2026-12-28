@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/fold"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 const foldSession = "s1"
@@ -285,6 +286,86 @@ func TestC5_AFoldFileReadsOrSaysWhyNot(t *testing.T) {
 	}
 	if f, err := ReadFoldAt(root, foldSession); err != nil || f.V != fold.Version || f.Writer != "recap" || f.Turn.Spoken != "p" {
 		t.Errorf("after a write over the pipe: %+v, %v", f, err)
+	}
+}
+
+// TestC5_AnUpdateIsMadeUnderTheRunsLock: an update of a session with no file
+// makes one, is handed what is there after, writes nothing where it changed
+// nothing, starts afresh over a file that does not decode, and refuses a
+// named pipe without a call. Over a run's records it waits for their lock,
+// and one not had in time calls nothing. Break: read before the lock.
+func TestC5_AnUpdateIsMadeUnderTheRunsLock(t *testing.T) {
+	spoken := func(want, next string) func(*fold.File) bool {
+		return func(f *fold.File) bool {
+			got := ""
+			if f.Turn != nil {
+				got = f.Turn.Spoken
+			}
+			if got != want {
+				t.Errorf("handed %q, want %q", got, want)
+			}
+			f.Turn = &fold.TurnState{Spoken: next}
+			return next != ""
+		}
+	}
+	root := t.TempDir()
+	path := FoldPathAt(root, foldSession)
+	for _, c := range [][2]string{{"", "p1"}, {"p1", ""}, {"p1", "p2"}} {
+		if err := UpdateFoldAt(root, foldSession, time.Second, spoken(c[0], c[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("{half"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateFoldAt(root, foldSession, time.Second, spoken("", "p3")); err != nil {
+		t.Fatal(err)
+	}
+	never := func(*fold.File) bool { t.Error("called"); return true }
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fifoAt(t, path)
+	returnsWithin(t, 2*time.Second, func() {
+		if err := UpdateFoldAt(root, foldSession, time.Second, never); !errors.Is(err, regfile.ErrNotRegular) {
+			t.Errorf("over a named pipe: %v, want ErrNotRegular", err)
+		}
+	})
+
+	s := foldRunStore(t)
+	f := openForAppend(t, filepath.Join(s.RunDir(foldSession), FileRecords))
+	unlock, _, err := lockCounted(f, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateFoldAt(s.Root(), foldSession, time.Millisecond, never); !errors.Is(err, ErrFoldBusy) {
+		t.Errorf("over a held lock: %v, want ErrFoldBusy", err)
+	}
+	unlock()
+	if err := UpdateFoldAt(s.Root(), foldSession, time.Second, spoken("", "p1")); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestC5_FoldEndsAreAReadsCursors: the ends found from the files' ends are
+// where a whole read gets to, a torn last line left out.
+func TestC5_FoldEndsAreAReadsCursors(t *testing.T) {
+	s := foldRunStore(t)
+	rf, err := s.FoldRunConsistent(foldSession, time.Second, RunVisitor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends, gaps, err := s.FoldEnds(foldSession)
+	if err != nil || gaps != (FileCursor{}) || ends.Dev != rf.Dev || ends.Inode != rf.Inode {
+		t.Fatalf("ends %+v, gaps %+v, %v", ends, gaps, err)
+	}
+	for _, c := range [][2]FileCursor{{ends.Records, rf.Records}, {ends.Spill, rf.Spill}, {ends.Coverage, rf.Coverage}} {
+		if c[0].Offset != c[1].Offset || c[0].Size != c[1].Size {
+			t.Errorf("end %+v, a read's %+v", c[0], c[1])
+		}
+	}
+	if none, _, err := s.FoldEnds("no-such-run"); err != nil || none != (RunFold{}) {
+		t.Errorf("no run: %+v, %v", none, err)
 	}
 }
 

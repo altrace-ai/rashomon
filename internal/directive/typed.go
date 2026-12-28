@@ -36,10 +36,12 @@ const (
 
 // Typed is one typed line of the person's on the live chain whose text goes
 // on to the clause pass: the text, at most 64 KiB, and the number of its
-// line, counted from 1 as LastBoundary counts.
+// line, counted from 1 as LastBoundary counts. UUID is its record's, set by
+// ReadQueuedPromptsFrom alone, whose caller tells by it a row it has read.
 type Typed struct {
 	Text string
 	Line int
+	UUID string
 }
 
 // Counts is what one pass found besides the typed lines it returns. It is

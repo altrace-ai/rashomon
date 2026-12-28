@@ -3,10 +3,13 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // The logs of the file tests: a session with a directive, a compaction and a
@@ -114,9 +117,10 @@ func TestFrontierIO_ACatchEqualsTheFullFold(t *testing.T) {
 	}
 }
 
-// TestFrontierIO_WhatCannotBeContinuedIsAMiss: an offset past the end, a file
-// that is gone, and a steer line written late are each ErrMissed, never a
-// frontier short of an event.
+// TestFrontierIO_WhatCannotBeContinuedIsAMiss: an offset past the end and a
+// file that is gone are each ErrMissed, and a steer line written late, under
+// a record the frontier has passed, is folded in its place by a fold of the
+// whole files: never a frontier short of an event.
 func TestFrontierIO_WhatCannotBeContinuedIsAMiss(t *testing.T) {
 	dir := t.TempDir()
 	rec := ioWrite(t, filepath.Join(dir, "records"), "", ioRecords...)
@@ -133,31 +137,109 @@ func TestFrontierIO_WhatCannotBeContinuedIsAMiss(t *testing.T) {
 	}{
 		{"records cut short", rec, r + 1, s},
 		{"records gone", filepath.Join(dir, "gone"), r, s},
-		{"a line written late", rec, r, s},
 	} {
 		if _, _, _, err := CatchFiles(saved, c.rec, c.r, steer, c.st); !errors.Is(err, ErrMissed) {
 			t.Errorf("%s: %v, want ErrMissed", c.name, err)
 		}
 	}
+	full, fr, fs, err := FoldFiles("s1", rec, steer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, gr, gs, err := CatchFiles(saved, rec, r, steer, s)
+	if err != nil || gr != fr || gs != fs {
+		t.Fatalf("a line written late: ends %d %d, %v; want %d %d", gr, gs, err, fr, fs)
+	}
+	if g, want := mustMarshal(t, got), mustMarshal(t, full); g != want || !json.Valid(got.RawJSON()) {
+		t.Errorf("a line written late: not the full fold; %s", firstDiff(g, want))
+	}
 }
 
-// TestFrontierIO_ContinuedOwesUntilItsOwnStop: what the session before was
-// left owing is owed from the first line on, and this session's first Stop
-// replaces it.
-func TestFrontierIO_ContinuedOwesUntilItsOwnStop(t *testing.T) {
-	dir := t.TempDir()
-	rec := ioWrite(t, filepath.Join(dir, "records"), "", ioRecords[0])
-	seed := Continued("s2", "s1", []ObligationRef{{ID: "gate:unit", Kind: "test", State: owedUnmet}})
-	f, _, _, err := CatchFiles(seed, rec, 0, filepath.Join(dir, "steer"), 0)
-	if err != nil || f.Continues != "s1" || len(f.Obligations) != 1 || len(f.Directives) != 1 {
-		t.Fatalf("%+v, %v; want s1's gate beside this session's directive", f, err)
+// TestFrontierIO_TheSavedFrontierIsOnlyACache: what LoadFrontier saves, and
+// continues at the next record, is the frontier FoldFiles gives over the logs
+// with fold.json gone, byte for byte. A session with no event leaves no run
+// behind, and ReadFrontier saves nothing. Break: seed the fold with anything
+// the logs do not hold.
+func TestFrontierIO_TheSavedFrontierIsOnlyACache(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	ioWrite(t, rec, "", ioRecords[0], `{"type":"verify","seq":2,"point":"stop","record_green":true,"gates":[{"gate":"unit","kind":"test","required":true,"state":"green"}]}`)
-	f, _, _, err = CatchFiles(seed, rec, 0, filepath.Join(dir, "steer"), 0)
-	if err != nil || len(f.Obligations) != 1 || f.Obligations[0].State != owedMet {
-		t.Errorf("%+v, %v; want the gate met by this session's Stop", f.Obligations, err)
+	if fr := LoadFrontier(st, "none"); fr.Through != (Mark{}) {
+		t.Errorf("no run: %+v", fr)
 	}
-	if !json.Valid(f.RawJSON()) {
-		t.Error("RawJSON is not JSON")
+	if _, err := os.Stat(st.RunDir("none")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a read made a run: %v", err)
+	}
+	add := func(rec store.SeqRecord) {
+		t.Helper()
+		if err := st.AppendRecord("s1", rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(store.NewRuleHit("s1", "PostToolUse", "guardrail-a", "sha256:1", 1, 1))
+	if fr := ReadFrontier(st, "s1"); len(fr.Obligations) != 1 {
+		t.Fatalf("premise: %+v", fr.Obligations)
+	}
+	path := store.FoldPathAt(st.Root(), "s1")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ReadFrontier saved: %v", err)
+	}
+	LoadFrontier(st, "s1")
+	add(store.NewCodeChecked("s1", "PostToolUse", "guardrail-a", "sha256:1", 1, 2))
+	LoadFrontier(st, "s1")
+	f, err := store.ReadFoldAt(st.Root(), "s1")
+	if err != nil || f == nil {
+		t.Fatalf("%+v, %v", f, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	full, _, _, err := FoldFiles("s1", filepath.Join(st.RunDir("s1"), store.FileRecords), filepath.Join(st.RunDir("s1"), store.FileSteer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(f.Frontier), string(full.RawJSON()); got != want {
+		t.Errorf("the saved frontier is not the logs'; %s", firstDiff(got, want))
+	}
+}
+
+// TestFrontierIO_LandedStandsWhileAWriteIsAsItWasLeft: a file that still has
+// the hash its last landed write left stands, and so does a deletion of what
+// is still gone; one changed or taken back since, and a write with no hash,
+// do not.
+func TestFrontierIO_LandedStandsWhileAWriteIsAsItWasLeft(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // sha256 of "abc"
+	for i, c := range []struct {
+		name, landed, file string
+		want               bool
+	}{
+		{"as it was left", `{"path":"a.go","op":"modify","content_sha256":"` + sum + `"}`, "abc", true},
+		{"changed since", `{"path":"a.go","op":"modify","content_sha256":"` + sum + `"}`, "abcd", false},
+		{"gone since", `{"path":"a.go","op":"create","content_sha256":"` + sum + `"}`, "", false},
+		{"deleted and gone", `{"path":"a.go","op":"delete","content_sha256":null}`, "", true},
+		{"deleted and back", `{"path":"a.go","op":"delete","content_sha256":null}`, "abc", false},
+		{"no hash", `{"path":"a.go","op":"modify","content_sha256":null}`, "abc", false},
+		{"written, then deleted, and back", `{"path":"a.go","op":"modify","content_sha256":"` + sum + `"},{"path":"a.go","op":"delete"}`, "abc", false},
+		{"outside the project", `{"path":"../a.go","op":"delete"}`, "", false},
+	} {
+		id, root := fmt.Sprintf("s%d", i), t.TempDir()
+		if err := os.MkdirAll(st.RunDir(id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ioWrite(t, filepath.Join(st.RunDir(id), store.FileRecords), "", fmt.Sprintf(`{"type":"execution","schema_version":%d,"seq":1,"landed":[%s]}`, store.CallSchemaVersion, c.landed))
+		if c.file != "" {
+			ioWrite(t, filepath.Join(root, "a.go"), c.file)
+		}
+		if got := LandedStands(st, id, root); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	if LandedStands(st, "no-such-run", t.TempDir()) {
+		t.Error("a session with no run stands")
 	}
 }

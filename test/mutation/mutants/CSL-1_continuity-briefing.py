@@ -144,7 +144,7 @@ m("CSL-1 an arm-off briefing is given again", G,
 m("CSL-1 the briefing at every start source", C,
   "source != \"compact\" && source != \"resume\" || ", "false || ", "TestCSL1_NoBriefingWithoutAKeptRecordOrAQuote")
 m("CSL-1 a briefing given twice for one compaction", C,
-  "\treturn b, !directive.GivenIn(lines, b.UUID, window, \"\")\n", "\t_ = lines\n\treturn b, true\n",
+  "\treturn b, !directive.GivenIn(lines, b.UUID, window, \"\") && !lastBriefedCut(st, sessionID).Covers(b.UUID, window)\n", "\t_ = lines\n\treturn b, true\n",
   "TestCSL1_OneBriefingPerCompaction|TestCSL1_AResumeArmsOnlyAnOwedBoundary")
 m("CSL-1 the briefing's mirror drops the lead", C,
   "\t\tout.SystemMessage = lead + \"\\n\" + out.SystemMessage\n", "", "TestCSL1_TheLeadOpensTheBriefingsMirror")

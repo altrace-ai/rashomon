@@ -279,10 +279,9 @@ func removeStaleTemps(dir string) {
 }
 
 // readTurnState is what recap remembers of sessionID, the turn section of its
-// run's fold.json (fold.TurnState), and the file it is in, for a write to put
-// back whole (writeTurnState). Both are empty where there is none. A file
-// that does not read is an error: a claim starts afresh over it, and a read
-// answers as if nothing were known.
+// run's fold.json (fold.TurnState), and the file it is in. Both are empty
+// where there is none. A file that does not read is an error, which a read
+// answers as if nothing were known. A write reads its own (updateTurn).
 //
 // It is in the session's own run directory so that no session's claim can
 // drop or replace another's, however many there are, and so that a forget or
@@ -295,16 +294,27 @@ func readTurnState(root, sessionID string) (*fold.File, fold.TurnState, error) {
 	return f, *f.Turn, nil
 }
 
-// writeTurnState replaces the turn section of f, readTurnState's file, and
-// leaves every other as it is. No lock is held from that read to this write:
-// two writers of one session leave the later one's claim standing, each file
-// whole.
-func writeTurnState(root, sessionID string, f *fold.File, t fold.TurnState) error {
-	if f == nil {
-		f = &fold.File{}
-	}
-	f.Turn = &t
-	return store.WriteFoldAt(root, sessionID, f)
+// claimWait bounds a claim's wait for the run's lock. It is longer than a
+// fold's (store.LockWaitPerFile): a fold not saved is folded again, and a
+// claim not kept is a line printed twice.
+const claimWait = 500 * time.Millisecond
+
+// updateTurn hands change the turn section of sessionID's fold.json, empty
+// where there is none, and writes it back where change answers true, under the
+// one lock every writer of the file takes (store.UpdateFoldAt): what another
+// hook puts in it meanwhile, in this section or in another, is kept.
+func updateTurn(root, sessionID string, change func(*fold.TurnState) bool) error {
+	return store.UpdateFoldAt(root, sessionID, claimWait, func(f *fold.File) bool {
+		var t fold.TurnState
+		if f.Turn != nil {
+			t = *f.Turn
+		}
+		if !change(&t) {
+			return false
+		}
+		f.Turn = &t
+		return true
+	})
 }
 
 // Claim is recap's one piece of persistent bookkeeping.
@@ -377,14 +387,27 @@ func ClaimStop(root, sessionID, promptID string, now time.Time, wantSpeak bool, 
 	speak = wantSpeak
 	var terr error
 	if sessionID != "" {
+		claim := func(t *fold.TurnState) bool {
+			speak = wantSpeak
+			if wantSpeak && promptID != "" && t.Spoken == promptID && t.Continued != promptID {
+				speak = false
+			}
+			claimTurnState(t, promptID, speak, shown, owed, done, declared)
+			return true
+		}
 		// A corrupt bookkeeping file must not block a real finding, and must
 		// not stop this run from re-establishing a clean one either.
-		f, t, _ := readTurnState(root, sessionID)
-		if wantSpeak && promptID != "" && t.Spoken == promptID && t.Continued != promptID {
-			speak = false
+		terr = updateTurn(root, sessionID, claim)
+		switch {
+		case errors.Is(terr, regfile.ErrNotRegular):
+			var t fold.TurnState
+			claim(&t)
+			terr = store.WriteFoldAt(root, sessionID, &fold.File{Turn: &t})
+		case errors.Is(terr, store.ErrFoldBusy):
+			// Nothing is kept, and what was said is still not said again.
+			_, t, _ := readTurnState(root, sessionID)
+			claim(&t)
 		}
-		claimTurnState(&t, promptID, speak, shown, owed, done, declared)
-		terr = writeTurnState(root, sessionID, f, t)
 	}
 
 	path := statePath(root)
@@ -467,12 +490,21 @@ func TakeUnverified(root, sessionID string) bool {
 	if sessionID == "" || !storeExists(root) {
 		return false
 	}
-	f, t, err := readTurnState(root, sessionID)
-	if err != nil || !untaken(t) {
+	took := false
+	err := updateTurn(root, sessionID, func(t *fold.TurnState) bool {
+		took = take(t)
+		return took
+	})
+	return took && err == nil
+}
+
+// take marks t's last flagged Stop taken, and reports whether it was not.
+func take(t *fold.TurnState) bool {
+	if !untaken(*t) {
 		return false
 	}
 	t.Noted = t.Unverified
-	return writeTurnState(root, sessionID, f, t) == nil
+	return true
 }
 
 // untaken reports a flagged Stop whose note no prompt has taken.
@@ -485,12 +517,14 @@ func NoteDelivered(root, sessionID string) {
 	if sessionID == "" || !storeExists(root) {
 		return
 	}
-	f, t, err := readTurnState(root, sessionID)
-	if err != nil || t.DoneEvidence.Flagged == t.DoneEvidence.Delivered {
-		return
-	}
-	t.DoneEvidence.Delivered = t.DoneEvidence.Flagged
-	_ = writeTurnState(root, sessionID, f, t) // lost, it costs one repeated note
+	// Lost, it costs one repeated note.
+	_ = updateTurn(root, sessionID, func(t *fold.TurnState) bool {
+		if t.DoneEvidence.Flagged == t.DoneEvidence.Delivered {
+			return false
+		}
+		t.DoneEvidence.Delivered = t.DoneEvidence.Flagged
+		return true
+	})
 }
 
 // RecordFailure marks this evaluation as unhealthy, for the one path where

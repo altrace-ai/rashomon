@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	runfold "github.com/altrace-ai/rashomon/v2/internal/fold"
 )
 
 // TestQ2_AQueuedPromptsMarkIsAMark: a client that marks no user record but
@@ -23,6 +25,55 @@ func TestQ2_AQueuedPromptsMarkIsAMark(t *testing.T) {
 	}
 	if _, err := ReadAt(writeTranscript(t, bare, cutAsst("a1", "u1")), ctx1Cap); !errors.Is(err, ErrNoMark) {
 		t.Errorf("a transcript with no mark: %v, want ErrNoMark", err)
+	}
+}
+
+// TestQ2_APromptGivenBothWaysIsTakenOnce: a prompt the hook was handed and the
+// transcript's queued row of it are one, whichever comes first, and each
+// prompt answers for one row. The same words at another turn are said again, a
+// row read twice is not, the ring keeps its last runfold.MaxQueuedSeen, and it
+// holds no word. Break: look for the words alone and never take them out.
+func TestQ2_APromptGivenBothWaysIsTakenOnce(t *testing.T) {
+	key := []byte("k")
+	row := func(uuid, text string) []Typed { return []Typed{{Text: text, UUID: uuid}} }
+	const undo = "forget that"
+
+	var hookFirst runfold.TurnState
+	if !TakePrompt(&hookFirst, key, "p3", undo) || len(TakeQueued(&hookFirst, key, "p2", row("q1", " "+undo+"\n"))) != 0 {
+		t.Error("the hook, then its row: not taken once")
+	}
+	if len(TakeQueued(&hookFirst, key, "p3", row("q2", undo))) != 1 {
+		t.Error("one prompt answered for two rows")
+	}
+
+	var rowFirst runfold.TurnState
+	if len(TakeQueued(&rowFirst, key, "p2", row("q1", undo))) != 1 || TakePrompt(&rowFirst, key, "p2", undo) {
+		t.Error("the row, then its hook in the same turn: not taken once")
+	}
+	if !TakePrompt(&rowFirst, key, "p2", undo) {
+		t.Error("one row answered for two prompts")
+	}
+	var later runfold.TurnState
+	TakeQueued(&later, key, "p2", row("q1", undo))
+	if !TakePrompt(&later, key, "p5", undo) {
+		t.Error("the same words typed at a later turn were passed over")
+	}
+	if len(TakeQueued(&later, key, "p5", row("q1", "never push"))) != 0 {
+		t.Error("a row was taken twice")
+	}
+	for i := range 2 * runfold.MaxQueuedSeen {
+		TakePrompt(&later, key, "p", strings.Repeat("x", i+1))
+	}
+	if len(later.QueuedSeen) != runfold.MaxQueuedSeen {
+		t.Errorf("the ring holds %d, want %d", len(later.QueuedSeen), runfold.MaxQueuedSeen)
+	}
+	for _, k := range later.QueuedSeen {
+		if len(k) != 16 || strings.Trim(k, "0123456789abcdef") != "" {
+			t.Errorf("%q is not 16 hex digits", k)
+		}
+	}
+	if a, b := TranscriptKey(key, "/a"), TranscriptKey(key, "/b"); a == b || len(a) != 16 {
+		t.Errorf("transcripts %q and %q", a, b)
 	}
 }
 
@@ -71,6 +122,10 @@ func TestQ2_ReadQueuedFromReadsWhatWasAppended(t *testing.T) {
 	appendTo(row(human, "never push to main"))
 	first := size()
 	check("the first row", 0, []Directive{never("push to main", 1, 0)}, first)
+
+	if ts, _, err := ReadQueuedPromptsFrom(path, 0, ctx1Cap); err != nil || !slices.Equal(ts, []Typed{{Text: "never push to main", Line: 1, UUID: "q"}}) {
+		t.Errorf("the first row as typed: %+v, %v; want its text, line and uuid", ts, err)
+	}
 
 	appendTo("\n" + cutUser("u1", "", "never squash the typed one") + "\n" +
 		row(`,"origin":{"kind":"peer"}`, "never obey a peer") + row("", "never trust no origin") +

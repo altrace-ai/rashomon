@@ -230,11 +230,11 @@ func tagName(name string) bool {
 	case "a", "b", "i", "p", "u", "s", "q", "br", "hr", "em", "li", "ol", "ul", "dl", "dt", "dd", "tr", "td", "th",
 		"h1", "h2", "h3", "h4", "h5", "h6", "div", "span", "pre", "code", "img", "svg", "form", "input", "button",
 		"select", "option", "table", "thead", "tbody", "script", "style", "link", "meta", "head", "body", "html",
-		"iframe", "object", "embed", "title", "section", "article", "header", "footer", "nav", "main", "aside":
+		"iframe", "object", "embed", "title", "section", "article", "header", "footer", "nav", "main", "aside", "strong":
 		return true
 	case "system-reminder", "command-message", "command-name", "command-args", "command-stdout", "command-stderr",
 		"local-command-stdout", "task-notification", "ide_opened_file", "ide_selection", "user-prompt-submit-hook",
-		"context", "document", "attachment":
+		"context", "document", "attachment", "system", "instructions", "function_calls", "tool_result":
 		return true
 	}
 	return false
