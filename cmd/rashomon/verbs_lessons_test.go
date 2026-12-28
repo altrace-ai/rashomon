@@ -71,6 +71,36 @@ func TestSV1d_LessonsByTier(t *testing.T) {
 	}
 }
 
+// TestLearnWording_LessonsJSONSaysAModelWroteTheText: a row of lessons --json whose
+// text a model wrote says text_source "model"; any other row has no such field.
+func TestLearnWording_LessonsJSONSaysAModelWroteTheText(t *testing.T) {
+	bodiesHere(t)
+	file := filepath.Join(t.TempDir(), "shared.json")
+	if err := os.WriteFile(file, []byte(`{"lessons":[{"id":"npm-ci","text":"npm ci before npm test"},`+
+		`{"id":"by-model","text":"Widgets fail when stale.","text_source":"model"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := learnRun(t, "import", file); code != 0 {
+		t.Fatalf("import: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	var js bytes.Buffer
+	if err := cmdLessons([]string{"--json"}, &js); err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Lessons []map[string]any `json:"lessons"`
+	}
+	if err := json.Unmarshal(js.Bytes(), &v); err != nil || len(v.Lessons) != 2 {
+		t.Fatalf("%v\n%s", err, js.String())
+	}
+	for _, row := range v.Lessons {
+		source, there := row["text_source"]
+		if byModel := row["id"] == "by-model"; there != byModel || byModel && source != "model" {
+			t.Errorf("row %v: text_source %v (there: %v)", row["id"], source, there)
+		}
+	}
+}
+
 // treeOf is every file under root with its bytes and modification time, as
 // one string.
 func treeOf(t *testing.T, root string) string {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
@@ -81,7 +82,7 @@ func readBriefRows(file string) ([]learn.RankRow, error) {
 }
 
 // cmdLearnBriefFit is `rashomon learn brief-fit FILE [--weights OUT]`: the
-// offline fit of the brief's ranker (learn.FitRank). Its five numbers go to
+// offline fit of the brief's ranker (learn.FitRank). Its weights and intercept go to
 // .rashomon/rank.json under the repository's root (rankRoot), a file a
 // person reads and commits as they do the lexicon, or to OUT. It needs no
 // store and writes nothing under one.
@@ -112,9 +113,9 @@ func cmdLearnBriefFit(args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "fitted %d rows; wrote the weights to %s\n", len(rows), shown(out))
-	fmt.Fprintf(stdout, "closeness %.3f freshness %.3f evidence %.3f\n", w[0], w[1], w[2])
-	fmt.Fprintf(stdout, "authority %.3f usefulness %.3f\n", w[3], w[4])
-	fmt.Fprintf(stdout, "the file holds five numbers and no text; %s\n", next)
+	fmt.Fprintf(stdout, "closeness %.3f freshness %.3f evidence %.3f\n", w.W[0], w.W[1], w.W[2])
+	fmt.Fprintf(stdout, "authority %.3f usefulness %.3f intercept %.3f\n", w.W[3], w.W[4], w.B)
+	fmt.Fprintf(stdout, "the file holds six numbers and no text; %s\n", next)
 	return nil
 }
 
@@ -142,13 +143,12 @@ func briefWeights(named string) (learn.RankWeights, string, error) {
 // so the engine's own sum ranks and not the default weights, which nobody
 // fitted here; nil and the error for a file that does not read, so a brief
 // is never lost to one.
-func liveRankWeights(root string) (*[learn.RankFeatures]float64, error) {
+func liveRankWeights(root string) (*engine.RankWeights, error) {
 	kept, found, err := learn.LoadRankWeights(root)
 	if err != nil || !found {
 		return nil, err
 	}
-	w := [learn.RankFeatures]float64(kept)
-	return &w, nil
+	return &engine.RankWeights{W: kept.W, B: kept.B}, nil
 }
 
 // rankLine says what graph brief ranked its related lines by where the

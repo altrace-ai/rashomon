@@ -104,7 +104,7 @@ func TestBRRANK1_ATiedLineIsSettledByWhatItIs(t *testing.T) {
 
 // ranked is the candidates of a neighborhood set by hand: each id a proven
 // file at its distance.
-func ranked(f *fx, at map[graph.ID]int, rows []ScopeRow, outside func(graph.ID) bool, weights *[5]float64) []Candidate {
+func ranked(f *fx, at map[graph.ID]int, rows []ScopeRow, outside func(graph.ID) bool, weights *RankWeights) []Candidate {
 	for id := range at {
 		f.s.AssertNode(graph.Node{ID: id, Kind: "file", Tier: graph.Proven, Conf: 1, Rev: fxC1})
 	}
@@ -137,7 +137,7 @@ func TestBRRANK1_TheRepositorysWeightsScoreTheFeatures(t *testing.T) {
 	prod, doc := graph.FileID("web/app.x"), graph.FileID("docs/app.x")
 	f.edge("les:1", graph.AppliesTo, prod, fxC1, nil)
 	rows := []ScopeRow{{ID: "file:unreached.x", Score: 2}, {ID: prod, Score: 1}}
-	cands := ranked(f, map[graph.ID]int{prod: 1, doc: 0}, rows, func(id graph.ID) bool { return id == prod }, &[5]float64{1, 2, 4, 8, 16})
+	cands := ranked(f, map[graph.ID]int{prod: 1, doc: 0}, rows, func(id graph.ID) bool { return id == prod }, &RankWeights{W: [5]float64{1, 2, 4, 8, 16}})
 	// prod: 1*0.5 + 2*1 + 4*0.5 + 8*1 + 16*1; doc: (1*1 + 2*1 + 4*0 + 8*1 + 16*0) at a documentation file's weight.
 	if len(cands) != 2 || cands[0].ID != prod || !near(cands[0].Score, 28.5) || !near(cands[1].Score, 11*0.45) {
 		t.Errorf("candidates %+v, want %s at 28.5, then %s at %.2f", cands, prod, doc, 11*0.45)
@@ -148,7 +148,7 @@ func TestBRRANK1_TheRepositorysWeightsScoreTheFeatures(t *testing.T) {
 		}
 	}
 	test := graph.FileID("a/tests/app.x")
-	cands = ranked(newFx(), map[graph.ID]int{prod: 0, test: 0}, nil, inReach, &[5]float64{-1})
+	cands = ranked(newFx(), map[graph.ID]int{prod: 0, test: 0}, nil, inReach, &RankWeights{W: [5]float64{-1}})
 	if len(cands) != 2 || cands[0].ID != prod || !near(cands[0].Score, -1) || cands[1].Score >= -1 {
 		t.Errorf("under a negative weight: %+v, want %s at -1 before the test below it", cands, prod)
 	}

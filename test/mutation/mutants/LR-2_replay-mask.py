@@ -71,10 +71,10 @@ m("LR-2 the key's template keeps a later episode's typed word", R,
   "", P)
 m("LR-2 the screen runs over the closing quote", R,
   "\tparts := strings.Split(s, `\"`)\n\tfor i, p := range parts {\n\t\tparts[i], _ = secretshape.Redact(p)\n\t}\n\treturn strings.Join(parts, `\"`)\n",
-  "\tout, _ := secretshape.Redact(s)\n\treturn out\n", P)
+  "\tout, _ := secretshape.Redact(s)\n\treturn out\n", "^TestScreened_KeepsTheClosingQuote$")
 m("LR-2 an episode holds no command words", D,
-  "\t\tWords: commandWords(a.call.Command)}\n",
-  "\t\tWords: nil}\n", W)
+  "Words: commandWords(a.call.Command)}\n",
+  "Words: nil}\n", W)
 m("LR-2 an episode writes its command words", E,
   "\tWords []string `json:\"-\"`\n",
   "\tWords []string\n", W)

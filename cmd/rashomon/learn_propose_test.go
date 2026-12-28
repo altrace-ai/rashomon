@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,31 @@ func respond(t *testing.T, dir, id, body string) {
 	}
 }
 
+// askedDigest runs propose and returns the digest of id's request, which an
+// answer carries back.
+func askedDigest(t *testing.T, dir, id string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := cmdLearnPropose([]string{id}, &out); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, learn.DirRequests, id+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		Digest string `json:"digest"`
+	}
+	if err := json.Unmarshal(b, &req); err != nil || req.Digest == "" {
+		t.Fatalf("no digest: %v\n%s", err, b)
+	}
+	return req.Digest
+}
+
+func answerBody(id, digest, text string) string {
+	return `{"lesson":"` + id + `","digest":"` + digest + `","text":"` + text + `"}`
+}
+
 func TestLearnWording_ProposeWritesARequestForAProposedLesson(t *testing.T) {
 	id, dir := wordingHome(t)
 	var out bytes.Buffer
@@ -59,7 +85,7 @@ func TestLearnWording_ProposeWritesARequestForAProposedLesson(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no request: %v\n%s", err, out.String())
 	}
-	for _, want := range []string{`"lesson": "` + id + `"`, `"template"`, `"episodes"`} {
+	for _, want := range []string{`"lesson": "` + id + `"`, `"template"`, `"episodes"`, `"digest"`, `\"text\"`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("request lacks %s:\n%s", want, b)
 		}
@@ -74,10 +100,13 @@ func TestLearnWording_ProposeWritesARequestForAProposedLesson(t *testing.T) {
 
 func TestLearnWording_IngestReplacesTextAndStaysProposed(t *testing.T) {
 	id, dir := wordingHome(t)
-	respond(t, dir, id, `{"lesson":"`+id+`","text":"Widgets fail until the cache is cleared."}`)
+	respond(t, dir, id, answerBody(id, askedDigest(t, dir, id), "Widgets fail until the cache is cleared."))
 	var out bytes.Buffer
 	if err := cmdLearnIngest(nil, &out); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "removed the answer it took:\n    responses/"+id+".json\n") {
+		t.Errorf("the removal is not said:\n%s", out.String())
 	}
 	l, err := openLedger()
 	if err != nil {
@@ -88,7 +117,7 @@ func TestLearnWording_IngestReplacesTextAndStaysProposed(t *testing.T) {
 		t.Errorf("lesson after ingest: %+v", ls)
 	}
 	out.Reset()
-	if err := cmdLearnIngest(nil, &out); err != nil || !strings.Contains(out.String(), "0 lessons reworded, 1 already so") {
+	if err := cmdLearnIngest(nil, &out); err != nil || !strings.Contains(out.String(), "0 lessons reworded, 0 already so, 0 answers refused") {
 		t.Errorf("a second ingest: %v\n%s", err, out.String())
 	}
 }
@@ -102,13 +131,16 @@ func TestLearnWording_IngestRefusesBadTextByRowNeverByText(t *testing.T) {
 		"empty":      "  ",
 		"long":       strings.Repeat("a fact ", 600),
 	} {
-		respond(t, dir, id, `{"lesson":"`+id+`","text":"`+text+`"}`)
+		respond(t, dir, id, answerBody(id, askedDigest(t, dir, id), text))
 		var out bytes.Buffer
 		if err := cmdLearnIngest(nil, &out); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if !strings.Contains(out.String(), "refused "+id) || !strings.Contains(out.String(), "1 answers refused") {
 			t.Errorf("%s: not refused by row:\n%s", name, out.String())
+		}
+		if strings.Contains(out.String(), "digest") {
+			t.Errorf("%s: refused for its digest and not its text:\n%s", name, out.String())
 		}
 		if t2 := strings.TrimSpace(text); t2 != "" && strings.Contains(out.String(), t2) {
 			t.Errorf("%s: the refusal quotes the text:\n%s", name, out.String())
@@ -152,5 +184,85 @@ func TestLearnWording_BothVerbsRefuseInAnAgentSession(t *testing.T) {
 	}
 	if l.Lessons()[0].TextSource != "" {
 		t.Error("a response was ingested in an agent session")
+	}
+}
+
+// An answer written before requests carried a digest, or to a request the
+// lesson has moved past, is refused by one sentence and left where it is.
+func TestLearnWording_IngestRefusesAnOlderAnswerAndLeavesIt(t *testing.T) {
+	id, dir := wordingHome(t)
+	old := askedDigest(t, dir, id)
+	respond(t, dir, id, answerBody(id, old, "Widgets fail until the cache is cleared."))
+	var out bytes.Buffer
+	if err := cmdLearnIngest(nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, digest := range []string{"", old} {
+		respond(t, dir, id, answerBody(id, digest, "Widgets break."))
+		out.Reset()
+		if err := cmdLearnIngest(nil, &out); err != nil {
+			t.Fatal(err)
+		}
+		want := "0 lessons reworded, 0 already so, 1 answers refused\nrefused " + id + ":\n" +
+			"    the answer does not carry the digest of this lesson's current request; run\n" +
+			"    `rashomon learn propose` and answer the new request\n"
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("digest %q:\n%s", digest, out.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, learn.DirResponses, id+".json")); err != nil {
+			t.Errorf("the refused answer is gone: %v", err)
+		}
+	}
+}
+
+// The approval prompt, the listing and lessons say when a model wrote the
+// words, and say nothing for the miner's own.
+func TestLearnWording_WhoWroteTheWordsIsShown(t *testing.T) {
+	id, dir := wordingHome(t)
+	const line = "    a model wrote these words\n"
+	prompted := func(lesson string) string {
+		p := &person{answer: "no"}
+		atTerminal(t, p, nil)
+		if code, _, errOut := learnRun(t, "approve", lesson); !strings.Contains(errOut, "the code did not match") {
+			t.Fatalf("approve was not asked: exit %d, %q", code, errOut)
+		}
+		return p.shown.String()
+	}
+	shown := func() (list, lessons, js string) {
+		_, list, _ = learnRun(t)
+		var text, j bytes.Buffer
+		if err := cmdLessons(nil, &text); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmdLessons([]string{"--json"}, &j); err != nil {
+			t.Fatal(err)
+		}
+		return list, text.String(), j.String()
+	}
+	list, lessons, js := shown()
+	for _, out := range []string{list, lessons, prompted(id)} {
+		if !strings.Contains(out, id) || strings.Contains(out, "a model") {
+			t.Errorf("before a model's words:\n%s", out)
+		}
+	}
+	if strings.Contains(js, "text_source") {
+		t.Errorf("before a model's words:\n%s", js)
+	}
+	respond(t, dir, id, answerBody(id, askedDigest(t, dir, id), "Widgets fail until the cache is cleared."))
+	var out bytes.Buffer
+	if err := cmdLearnIngest(nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	list, lessons, js = shown()
+	if prompt := prompted(id); !strings.Contains(prompt, "Widgets fail until the cache is cleared.\n"+line+"to let it reach the agent, type ") {
+		t.Errorf("the prompt:\n%s", prompt)
+	}
+	for _, out := range []string{list, lessons} {
+		if !strings.Contains(out, "Widgets fail until the cache is cleared.\n"+line) {
+			t.Errorf("no line under the text:\n%s", out)
+		}
+	}
+	if !strings.Contains(js, `"text_source": "model"`) {
+		t.Errorf("lessons --json:\n%s", js)
 	}
 }

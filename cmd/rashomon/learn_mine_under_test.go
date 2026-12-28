@@ -46,7 +46,7 @@ func TestLearnMine_ASessionBegunBelowTheProjectIsItsOwn(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(nested, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	has(t, mined(t), "4 transcripts: 4 read", "4 transcripts of other projects were not read")
+	has(t, mined(t), "4 transcripts: 4 read", "4 transcripts begun elsewhere were not mined")
 }
 
 // rowsKept is episodes.ndjson as the runs of this test have left it.
@@ -89,8 +89,8 @@ func TestLearnMine_EveryAgentsNestedSessionsAreAnotherProjects(t *testing.T) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	has(t, mined(t, "--agent", "codex"), "1 transcripts: 1 read", "1 transcripts of other projects were not read")
-	has(t, mined(t, "--agent", "all"), "4 transcripts: 3 read, 1 with nothing new", "3 transcripts of other projects were not read")
+	has(t, mined(t, "--agent", "codex"), "1 transcripts: 1 read", "1 transcripts begun elsewhere were not mined")
+	has(t, mined(t, "--agent", "all"), "4 transcripts: 3 read, 1 with nothing new", "3 transcripts begun elsewhere were not mined")
 }
 
 // TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot (W11-A1-M4, H4): a
@@ -112,6 +112,12 @@ func TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour)
 	// Claude Code names the folder with the links resolved.
 	putSession(t, "linked", filepath.Join(root, "api"), run.Replace(mineSessionIn(t, "linked", below, at)))
+	// What a session did before it recorded a directory is placed where it began.
+	putSession(t, "late", filepath.Join(root, "api"), hereSession("late", func(h *hereRecords) {
+		h.passes("")
+		h.fails(below)
+		h.passes(below)
+	}))
 	home := filepath.Join(filepath.Dir(root), "home")
 	putFiles(t, home, map[string]string{
 		".codex/sessions/2026/12/23/rollout-1.jsonl":                                                        run.Replace(widgetFailure("x1", below, at)),
@@ -127,8 +133,8 @@ func TestLearnMine_ASessionThroughALinkIsMinedFromItsRoot(t *testing.T) {
 	}
 	t.Chdir(root)
 	mined(t)
-	if rows := rowsKept(t); strings.Count(rows, `"dir":"api/src"`) != 2 || strings.Contains(rows, `"dir":"src"`) {
-		t.Errorf("the two sessions begun below the root are placed apart:\n%s", rows)
+	if rows := rowsKept(t); strings.Count(rows, `"dir":"api/src"`) != 3 || strings.Contains(rows, `"dir":"src"`) {
+		t.Errorf("the three sessions begun below the root are placed apart:\n%s", rows)
 	}
 }
 
@@ -151,7 +157,7 @@ func TestLearnMine_AFolderOfTheSameNameIsReadForItsDirectory(t *testing.T) {
 	}
 	putSession(t, "none", app, mineSessionIn(t, "none", "", time.Now().UTC().Add(-time.Hour)))
 	t.Chdir(app)
-	has(t, mined(t), "2 transcripts: 2 read", "6 transcripts of other projects were not read")
+	has(t, mined(t), "2 transcripts: 2 read", "6 transcripts begun elsewhere were not mined")
 }
 
 // TestLearnMine_AFirstRecordTooLongIsUnread (L5): a session whose first record
@@ -169,7 +175,7 @@ func TestLearnMine_AFirstRecordTooLongIsUnread(t *testing.T) {
 	putSession(t, "own", root, long(root)+mineSessionIn(t, "own", root, at))
 	putSession(t, "below", sub, long(sub)+mineSessionIn(t, "below", sub, at))
 	putSession(t, "after", root, mineSessionIn(t, "after", root, at)+long(root))
-	has(t, mined(t), "4 transcripts: 4 read", "1 transcripts of other projects were not read", "2 files or folders could not be read")
+	has(t, mined(t), "4 transcripts: 4 read", "1 transcripts begun elsewhere were not mined", "2 files or folders could not be read")
 }
 
 // TestLearnMine_AFolderTooWideIsRefused (M3): a home folder, kept in git or not,

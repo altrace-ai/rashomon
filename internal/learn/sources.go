@@ -301,7 +301,7 @@ func findingEpisode(r SourceRecord) (SourceEpisode, bool) {
 	if r.AuthorRole != "reviewer" || len(r.Paths) == 0 || r.Text == "" {
 		return SourceEpisode{}, false
 	}
-	fp, _ := episode.Fingerprint(episode.ActSig{}, &trace.ResultStep{Output: r.Text}, nil)
+	fp, _ := episode.Fingerprint(&trace.ResultStep{Output: r.Text})
 	if fp == "" {
 		return SourceEpisode{}, false
 	}

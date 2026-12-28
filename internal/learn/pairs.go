@@ -44,6 +44,12 @@ type PairSession struct {
 	Seqs  []int64
 	// Options are the detectors', as the miner that made the keys set them.
 	Options episode.Options
+	// Holds and Root place each step in the session's repository, as the
+	// miner's source does (MineSource): each checkout's steps are read against
+	// that checkout, and a step recorded in none is no part of the pair. Nil
+	// Holds reads every step against Options.Root.
+	Holds func(cwd string) string
+	Root  string
 	// Closed is whether the session is closed (SessionClosed).
 	Closed bool
 	// AtUnixMS is the writer's clock.
@@ -59,6 +65,7 @@ const (
 	WhySteerOff = "the session ran with every note withheld (a lab arm), so its arms do not differ in the lesson alone"
 	WhyUnplaced = "the session's steps do not hold the call the lesson's trigger fired at"
 	WhyNoRule   = "no rule is registered for the kind of the lesson's key"
+	WhyOldKey   = "its failure key is of a rule this build does not know, so a repeat of the mistake cannot be seen"
 )
 
 // IdleClose is how long a session with no recorded end stays open (section
@@ -213,8 +220,13 @@ func (s PairSession) pairRow(ls Lesson, lines []Shown, rows []LabelV3) (row Labe
 	if first.AfterSeq <= 0 || trigger < 0 || trigger >= len(s.Steps) {
 		return row, WhyUnplaced
 	}
+	// Read under such a key, every pair would end confirmed: unknown is not
+	// that the mistake stayed away.
+	if ls.Key != nil && ls.Key.DeadRule() {
+		return row, WhyOldKey
+	}
 	prev, had := latestRow(rows, ls.ID, s.ID)
-	v, err := LabelV2(Pair{Key: *ls.Key, Steps: s.Steps, Trigger: trigger, Options: s.Options, Prev: prev.Label})
+	v, err := s.verdict(*ls.Key, trigger, prev.Label)
 	if err != nil {
 		return row, WhyNoRule
 	}
@@ -238,6 +250,46 @@ func (s PairSession) pairRow(ls Lesson, lines []Shown, rows []LabelV3) (row Labe
 	row.EvidenceSeq = int(s.seqAt(v.EvidenceSeq))
 	row.Seq = s.seqAt(len(s.Steps) - 1)
 	return row, ""
+}
+
+// verdict is LabelV2 of the pair of key k whose first trigger is at step
+// trigger. With Holds it is the rule's reading of each run of steps in one
+// checkout (RunsHere), as the miner reads them, put together: the highest
+// label, where it is first shown, over every opportunity. A mistake made again
+// in another checkout of the repository is the same one; one made in a
+// directory that is none of its is not.
+func (s PairSession) verdict(k episode.Key, trigger int, prev steer.Label) (Verdict, error) {
+	if s.Holds == nil {
+		return LabelV2(Pair{Key: k, Steps: s.Steps, Trigger: trigger, Options: s.Options, Prev: prev})
+	}
+	v, err := LabelV2(Pair{Key: k, Trigger: trigger})
+	if err != nil {
+		return v, err
+	}
+	for _, run := range RunsHere(MineSource{Root: s.Root, Holds: s.Holds}, s.Steps, 0) {
+		// The steps of the run up to the trigger, whichever run holds that.
+		before, _ := slices.BinarySearch(run.Indices, trigger+1)
+		if before == len(run.Steps) {
+			continue
+		}
+		r, err := LabelV2(Pair{Key: k, Steps: run.Steps, Trigger: before - 1, Options: DetectOptions(run.Root, s.Options.Pushback)})
+		if err != nil {
+			return v, err
+		}
+		v.Opportunities += r.Opportunities
+		v.CheckKnown, v.Checked = v.CheckKnown || r.CheckKnown, v.Checked || r.Checked
+		if r.Label == steer.LabelUnresolved {
+			continue
+		}
+		at := run.Indices[r.EvidenceSeq]
+		if up := rank(r.Label) - rank(v.Label); up > 0 || up == 0 && at < v.EvidenceSeq {
+			v.Label, v.EvidenceSeq = r.Label, at
+		}
+	}
+	if v.Moved = rank(v.Label) > rank(prev); !v.Moved && prev != "" {
+		v.Label = prev
+	}
+	return v, nil
 }
 
 // seqAt is the record seq of step i: its own, or that of the nearest step

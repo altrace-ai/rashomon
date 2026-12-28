@@ -36,14 +36,18 @@ const (
 	rankWeightMax = 1e6
 )
 
-// RankWeights is the weight of each feature, in the order Features gives
-// them: closeness, freshness, evidence, authority, usefulness.
-type RankWeights [RankFeatures]float64
+// RankWeights is the ranker's fit: W is the weight of each feature, in the
+// order Features gives them (closeness, freshness, evidence, authority,
+// usefulness), and B is the intercept, what a row scores before any of them.
+type RankWeights struct {
+	W [RankFeatures]float64
+	B float64
+}
 
-// DefaultRankWeights is the weight vector used where no weights file exists:
+// DefaultRankWeights is the weights used where no weights file exists:
 // evidence and closeness lead, then authority, freshness and past usefulness.
 func DefaultRankWeights() RankWeights {
-	return RankWeights{0.30, 0.15, 0.25, 0.20, 0.10}
+	return RankWeights{W: [RankFeatures]float64{0.30, 0.15, 0.25, 0.20, 0.10}}
 }
 
 // RankRow is a candidate line with the raw inputs of its five features, and,
@@ -88,12 +92,13 @@ func (r RankRow) Features() [RankFeatures]float64 {
 	}
 }
 
-// Score is the dot product of the weights and the row's features.
+// Score is the intercept plus the dot product of the weights and the row's
+// features.
 func (w RankWeights) Score(r RankRow) float64 {
 	f := r.Features()
-	var s float64
+	s := w.B
 	for i := range f {
-		s += w[i] * f[i]
+		s += w.W[i] * f[i]
 	}
 	return s
 }
@@ -144,33 +149,60 @@ func ParseRankRows(b []byte) ([]RankRow, error) {
 	return rows, nil
 }
 
-// rankFile is the weights file's shape.
+// rankFile is the weights file's shape as it is read; rankFileOut is it as it
+// is written. Version 1 held no intercept and version 2 always holds one, so
+// one without it is told from one whose intercept is 0.
 type rankFile struct {
 	V int       `json:"v"`
 	W []float64 `json:"w"`
+	B *float64  `json:"b"`
 }
 
-// ParseRankWeights reads a weights file's bytes: version 1 and exactly five
-// weights, each within a million of zero. Its errors name no file: the
-// file may be the repository's or one the person named, and the caller
-// that read it says which.
+type rankFileOut struct {
+	V int       `json:"v"`
+	W []float64 `json:"w"`
+	B float64   `json:"b"`
+}
+
+// rankVersion is the version of the weights file that is written.
+const rankVersion = 2
+
+// whole is whether f is a file of a version that is read: 1 with no
+// intercept, or 2 with one, and exactly five weights in either.
+func (f rankFile) whole() bool {
+	return (f.V == 1 && f.B == nil || f.V == rankVersion && f.B != nil) && len(f.W) == RankFeatures
+}
+
+// ParseRankWeights reads a weights file's bytes (rankFile.whole), each number
+// within a million of zero; a version 1 file's intercept is 0. Its errors name
+// no file: the file may be the repository's or one the person named, and the
+// caller that read it says which.
 func ParseRankWeights(b []byte) (RankWeights, error) {
 	var f rankFile
 	var w RankWeights
 	if err := decode(b, &f); err != nil {
 		return w, fmt.Errorf("learn: the weights do not read: %w", err)
 	}
-	if f.V != 1 || len(f.W) != RankFeatures {
-		return w, fmt.Errorf("learn: the weights are not version 1 with %d numbers", RankFeatures)
+	if !f.whole() {
+		return w, fmt.Errorf("learn: the weights are not version 1 with %d numbers, or version %d with %d and an intercept", RankFeatures, rankVersion, RankFeatures)
+	}
+	if f.B != nil {
+		w.B = *f.B
+	}
+	if outOfRange(w.B) {
+		return RankWeights{}, errors.New("learn: the intercept is out of range")
 	}
 	for i, x := range f.W {
-		if math.IsNaN(x) || math.Abs(x) > rankWeightMax {
+		if outOfRange(x) {
 			return RankWeights{}, fmt.Errorf("learn: weight %d is out of range", i+1)
 		}
-		w[i] = x
+		w.W[i] = x
 	}
 	return w, nil
 }
+
+// outOfRange is whether x is no number a weights file may hold.
+func outOfRange(x float64) bool { return math.IsNaN(x) || math.Abs(x) > rankWeightMax }
 
 // RankRows is the rows by score, highest first, ties by id; the input is not
 // changed.

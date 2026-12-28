@@ -147,11 +147,15 @@ const MaxProbation = 5
 // row, then at most MaxProbation of the probation rows. The offline fit's
 // expected effect would rank them (section 6.1) and is not in this build,
 // so the order is a stable one: the first approved, ties by id, so the same
-// lessons stay on probation until one moves tier.
+// lessons stay on probation until one moves tier. One whose key an earlier
+// fingerprint rule made comes after every one of this rule's: it still fires,
+// and takes a place only where one is left. A lesson whose key this build
+// cannot tell is on no trial (Silent): no session could move its tier, so it
+// would hold its place for good.
 func OnTrial(a Active) []Lesson {
 	var proven, probation []Lesson
 	for _, ls := range a.Lessons {
-		if ls.ApprovedUnixMS == 0 || ls.Key == nil {
+		if ls.ApprovedUnixMS == 0 || ls.Key == nil || ls.Silent() {
 			continue
 		}
 		switch ls.Tier {
@@ -161,10 +165,25 @@ func OnTrial(a Active) []Lesson {
 			probation = append(probation, ls)
 		}
 	}
+	older := func(ls Lesson) int {
+		if ls.Key.OldRule() {
+			return 1
+		}
+		return 0
+	}
 	slices.SortStableFunc(probation, func(x, y Lesson) int {
-		return cmp.Or(cmp.Compare(x.ApprovedUnixMS, y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))
+		return cmp.Or(older(x)-older(y), cmp.Compare(x.ApprovedUnixMS, y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))
 	})
 	return append(proven, probation[:min(len(probation), MaxProbation)]...)
+}
+
+// Silent is whether ls is never given because its key names a failure by a
+// rule this build does not know (episode.Key.DeadRule): a corrective lesson,
+// which waits for that failure, and a preventive one not yet proven, whose
+// effect no session can show. A proven preventive one fires on its act, as
+// before.
+func (ls Lesson) Silent() bool {
+	return ls.Key != nil && ls.Key.DeadRule() && (ls.Mode == ModeCorrective || ls.Tier != TierProven)
 }
 
 // epochMark separates a lesson's id from the compaction it was given after,

@@ -16,6 +16,14 @@ const KnowledgeBonus = 0.5
 // record on it or code the agent cannot open.
 const LexWeight = 0.35
 
+// RankWeights is a repository's own weights: W of the five features in the
+// order rankFeatures gives them, and B, the intercept, what a candidate
+// scores before any of them. learn.RankWeights is their file's shape.
+type RankWeights struct {
+	W [5]float64
+	B float64
+}
+
 // Candidate is one neighborhood node with its ranking terms.
 type Candidate struct {
 	ID       graph.ID
@@ -75,7 +83,7 @@ func IsKnowledge(kind string) bool {
 // set, are the repository's own (.rashomon/rank.json) and score the node in
 // the sum's place (rankFeatures). Knowledge nodes rank with the rest but
 // attach to lines rather than taking them.
-func Rank(g Reader, nb Neighborhood, rows []ScopeRow, outside func(graph.ID) bool, weights *[5]float64) []Candidate {
+func Rank(g Reader, nb Neighborhood, rows []ScopeRow, outside func(graph.ID) bool, weights *RankWeights) []Candidate {
 	lex, best := map[graph.ID]float64{}, 0.0
 	for _, r := range rows {
 		if _, reached := nb.Distance[r.ID]; reached {
@@ -118,13 +126,15 @@ func Rank(g Reader, nb Neighborhood, rows []ScopeRow, outside func(graph.ID) boo
 }
 
 // sum is a candidate's score before its role weighs it, share its lexical
-// score over the best one: the shipped sum, or the dot product of weights and
-// its features where the repository keeps weights.
-func (c Candidate) sum(share float64, weights *[5]float64) float64 {
+// score over the best one: the shipped sum, or the intercept and the dot
+// product of weights and its features where the repository keeps weights. The
+// intercept is the same for every candidate and is in the sum the role
+// weighs, so it counts between a test and other code.
+func (c Candidate) sum(share float64, weights *RankWeights) float64 {
 	if weights != nil {
-		s := 0.0
+		s := weights.B
 		for i, f := range rankFeatures(c, share) {
-			s += weights[i] * f
+			s += weights.W[i] * f
 		}
 		return s
 	}

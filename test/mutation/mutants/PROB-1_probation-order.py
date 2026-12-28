@@ -4,6 +4,6 @@
 # two int64 stamps wraps, and int() of it cuts it again where int is 32 bits,
 # either of which puts a later approval first.
 m("PROB-1 the probation order subtracts the stamps", "internal/learn/trigger.go",
-  "cmp.Or(cmp.Compare(x.ApprovedUnixMS, y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))",
-  "cmp.Or(int(x.ApprovedUnixMS-y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))",
+  "cmp.Compare(x.ApprovedUnixMS, y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))",
+  "int(x.ApprovedUnixMS-y.ApprovedUnixMS), strings.Compare(x.ID, y.ID))",
   "TestLRNT_ProbationOrderHoldsWhereASubtractionWraps")

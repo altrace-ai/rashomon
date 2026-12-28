@@ -21,7 +21,7 @@ type CallFacts struct {
 	Seq int64
 	// Failed is a failure event; Interrupted says the person stopped the
 	// call, which is theirs and not the act's failure. ErrorHead is the
-	// failure's error text (its first errorHeadBytes), "" for a success.
+	// failure's error text (its window, failtext.Window), "" for a success.
 	Failed, Interrupted bool
 	ErrorHead           string
 }

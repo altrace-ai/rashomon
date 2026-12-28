@@ -149,9 +149,9 @@ func TestMine_ProposesACandidateOnceAndOnlyProposes(t *testing.T) {
 	l := open(t, root, t0)
 	ls := l.Lessons()
 	// The text is the statement replay prints (EpisodeText), so a command
-	// word on none of replaymask's lists reads <*>: "tool" and "widgets" are
+	// word on none of replaymask's lists reads "...": "tool" and "widgets" are
 	// what the session typed, "run" is a runner's word.
-	if len(ls) != 1 || ls[0].Tier != TierProposed || !strings.HasPrefix(ls[0].ID, "mined-") || !strings.Contains(ls[0].Text, "<*> run <*> in the whole repository failed with") {
+	if len(ls) != 1 || ls[0].Tier != TierProposed || !strings.HasPrefix(ls[0].ID, "mined-") || !strings.Contains(ls[0].Text, "... run ... in the whole repository failed with") {
 		t.Fatalf("lessons: %+v", ls)
 	}
 	if a := activeOf(t, root); len(a.Lessons) != 0 {

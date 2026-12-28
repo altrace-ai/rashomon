@@ -114,11 +114,12 @@ func (s *session) next(i int, ok func(*act) bool) int {
 
 func (s *session) episode(kind Kind, i int, b Baseline) Episode {
 	a := &s.acts[i]
-	fp, tmpl := Fingerprint(a.sig, a.result, b)
+	fp, tmpl := Fingerprint(a.result)
 	k := key(kind, a.sig, a.scope)
 	k.FP, k.FPV = fp, FingerprintVersion
+	_, common := b[a.sig][tmpl]
 	return Episode{Key: k, Session: a.session, At: a.at, From: a.step, To: a.end, Evidence: []int{a.end}, Template: tmpl,
-		Words: commandWords(a.call.Command)}
+		Common: common, Words: commandWords(a.call.Command)}
 }
 
 // commandWords is a command line's words as the parser reads them: its
@@ -335,9 +336,9 @@ func loops(s *session, b Baseline) []Episode {
 			i++
 			continue
 		}
-		fp, _ := Fingerprint(a.sig, a.result, b)
+		fp, _ := Fingerprint(a.result)
 		j := i + 1
-		for j < len(s.acts) && sameFailure(a, &s.acts[j], fp, b) {
+		for j < len(s.acts) && sameFailure(a, &s.acts[j], fp) {
 			j++
 		}
 		if j-i >= 3 {
@@ -357,11 +358,11 @@ func loops(s *session, b Baseline) []Episode {
 // sameFailure is whether c, a main-session act, is the identical call to a
 // (the same tool with the same input) failing the identical way: the same
 // fingerprint, or, for an output too short to have one, the same output.
-func sameFailure(a, c *act, fp string, b Baseline) bool {
+func sameFailure(a, c *act, fp string) bool {
 	if c.side || !c.failed() || c.call.Tool != a.call.Tool || string(c.call.Input) != string(a.call.Input) {
 		return false
 	}
-	if f, _ := Fingerprint(c.sig, c.result, b); f != fp {
+	if f, _ := Fingerprint(c.result); f != fp {
 		return false
 	}
 	return fp != "" || strings.TrimSpace(c.result.Output) == strings.TrimSpace(a.result.Output)

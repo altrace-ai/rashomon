@@ -4,15 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
-	"github.com/altrace-ai/rashomon/v2/internal/episode"
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/report"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
+	"github.com/altrace-ai/rashomon/v2/internal/xray"
 )
 
 // errNoTranscript is a session whose record names no transcript to read.
@@ -53,9 +55,10 @@ func labelPairs(l *learn.Ledger, st *store.Store, sessionID string, now time.Tim
 	}
 	// The pushback lexicon is the miner's (learn.Mine), so a lesson mined from
 	// a pushback is looked for in the session by the rule that found it.
+	root := sessionRoot(steps)
 	s := learn.PairSession{ID: sessionID, Shown: shown, Steps: steps, Seqs: pairSeqs(run, steps),
-		Options: episode.Options{Pushback: episode.DefaultPushback},
-		Closed:  pairClosed(run, steps, now), AtUnixMS: now.UnixMilli()}
+		Options: learn.DetectOptions(root, nil), Root: root, Holds: holdsOf(root),
+		Closed: pairClosed(run, steps, now), AtUnixMS: now.UnixMilli()}
 	rows, left := learn.PairRows(l.Lessons(), l.LabelRows(), s)
 	if err := l.AppendLabelV3(rows...); err != nil {
 		return 0, fmt.Errorf("learn label: the rows of session %s's pairs: %w", sessionID, err)
@@ -114,6 +117,29 @@ func pairSteps(run *store.Run) ([]trace.Step, error) {
 		return nil, fmt.Errorf("%d record(s) of the session's transcript could not be read whole", skipped)
 	}
 	return steps, nil
+}
+
+// sessionRoot is the checkout the session began in as its steps spell it, ""
+// where no step records a directory.
+func sessionRoot(steps []trace.Step) string {
+	for _, s := range steps {
+		if s.Cwd != "" {
+			return checkoutOf(s.Cwd)
+		}
+	}
+	return ""
+}
+
+// holdsOf is the rule that places a step in the repository root is a checkout
+// of (xray.Repo.Holds), the one the miner reads steps by, so a mistake made
+// again in a linked worktree is found, and one made in another project is not
+// this pair's. It is nil for "", where every step is read.
+func holdsOf(root string) func(cwd string) string {
+	if root == "" {
+		return nil
+	}
+	home, _ := os.UserHomeDir() // "" still refuses a filesystem root
+	return xray.Repository(home, baseline.Resolve(root)).Holds
 }
 
 // pairSeqs is the record seq of each step: a call's is its declaration's

@@ -110,7 +110,7 @@ func TestReplay_ConsistencyIsAgreementOnTheResolution(t *testing.T) {
 		t.Errorf("2 of 4 agree: %+v", rep.Candidates)
 	}
 	rep := build(fix, fix, fix)
-	if got := rep.Candidates[0].Text; !strings.Contains(got, `added "--force"`) || strings.Contains(got, "you") {
+	if got := rep.Candidates[0].Text; !strings.Contains(got, `added --force`) || strings.Contains(got, "you") {
 		t.Errorf("text = %q", got)
 	}
 }
@@ -222,6 +222,7 @@ func TestReplaySample_ScreensSecrets(t *testing.T) {
 // only the screen can find it.
 func TestReplayWrite_ScreensSecrets(t *testing.T) {
 	k := replayKey("a")
+	k.Scope.Dir = "src" // short, so the added words fit the statement
 	const secret = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
 	res := &episode.Resolution{Added: []string{"--token", secret}}
 	var ss []ReplaySession
@@ -241,7 +242,7 @@ func TestReplayWrite_ScreensSecrets(t *testing.T) {
 	if strings.Contains(out.String(), secret) {
 		t.Errorf("the report prints the secret:\n%s", out.String())
 	}
-	for _, want := range []string{"1 candidates pass the gate", "  1. <*> <*> in the whole repository failed with", `the run that passed added "--token <*>"`} {
+	for _, want := range []string{"1 candidates pass the gate", "  1. ... ... in src failed with bad value [redacted] and", "the run that passed added --token ..."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in\n%s", want, out.String())
 		}
@@ -300,7 +301,7 @@ func TestReplayWrite_NamesEverySection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"3 sessions read; 3 episodes", "act_failure", "1 keys: 0 seen in 1 session, 0 in 2 sessions, 1 in 3 or more",
-		"1 candidates pass the gate", "<*> <*> in the whole repository failed with", "base rate: 2 of 2"} {
+		"1 candidates pass the gate", "... in the whole repository failed with", "base rate: 2 of 2"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in\n%s", want, out.String())
 		}

@@ -102,7 +102,7 @@ func TestLearnMine_ProposesFromThisProjectsSessionsOnly(t *testing.T) {
 	if err := cmdLearnMine(nil, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"3 transcripts: 3 read", "3 new episodes kept", "1 candidates pass the gate: 1 new lessons at proposed", "1 transcripts of other projects were not read"} {
+	for _, want := range []string{"3 transcripts: 3 read", "3 new episodes kept", "1 candidates pass the gate: 1 new lessons at proposed", "1 transcripts begun elsewhere were not mined"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in\n%s", want, out.String())
 		}
@@ -218,8 +218,8 @@ func mined(t *testing.T, args ...string) string {
 // naming the default changes nothing.
 func TestLearnMine_TheDefaultReadsClaudeCodeAlone(t *testing.T) {
 	agentsMineHome(t)
-	has(t, mined(t), "3 transcripts: 3 read", "3 new episodes kept", "1 transcripts of other projects were not read")
-	has(t, mined(t, "--agent", "claude-code"), "3 transcripts: 0 read, 3 with nothing new", "1 transcripts of other projects were not read")
+	has(t, mined(t), "3 transcripts: 3 read", "3 new episodes kept", "1 transcripts begun elsewhere were not mined")
+	has(t, mined(t, "--agent", "claude-code"), "3 transcripts: 0 read, 3 with nothing new", "1 transcripts begun elsewhere were not mined")
 }
 
 // TestLearnMine_AgentReadsWhoseSessionsAreAskedFor: each agent's own sessions
@@ -228,12 +228,12 @@ func TestLearnMine_TheDefaultReadsClaudeCodeAlone(t *testing.T) {
 // and so is another project's, whichever agent kept it (W11-A1-L2).
 func TestLearnMine_AgentReadsWhoseSessionsAreAskedFor(t *testing.T) {
 	for agent, wants := range map[string][]string{
-		"codex": {"1 transcripts: 1 read", "1 new episodes kept", "1 transcripts of other projects were not read",
+		"codex": {"1 transcripts: 1 read", "1 new episodes kept", "1 transcripts begun elsewhere were not mined",
 			"1 transcripts older than that were not read"},
 		"gemini": {"2 transcripts: 2 read", "2 new episodes kept"},
 		"cursor": {"0 transcripts: 0 read", "0 new episodes kept"},
 		"all": {"6 transcripts: 6 read", "6 new episodes kept", "1 new lessons at proposed",
-			"2 transcripts of other projects were not read", "1 transcripts older than that were not read"},
+			"2 transcripts begun elsewhere were not mined", "1 transcripts older than that were not read"},
 	} {
 		t.Run(agent, func(t *testing.T) {
 			agentsMineHome(t)

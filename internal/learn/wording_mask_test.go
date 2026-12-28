@@ -60,7 +60,7 @@ func TestPropose_ARequestMasksTheWordsAPassingRunAdded(t *testing.T) {
 		src = append(src, MineSource{Path: p, Session: id})
 	}
 	req, ls := proposeOne(t, src)
-	if !strings.Contains(ls.Text, `the run that passed added "-a <*>"`) {
+	if !strings.Contains(ls.Text, `the run that passed added -a ...`) {
 		t.Fatalf("the lesson's text does not print the added words masked; this test reads the request against it:\n%s", ls.Text)
 	}
 	if len(req.Episodes) != 3 {
@@ -80,7 +80,7 @@ func TestPropose_ARequestMasksWhatAnyEpisodeTyped(t *testing.T) {
 	cmds := []string{"tool run widgets --name first", "tool run widgets --name tigerlily", "tool run widgets --name third"}
 	req, ls := proposeOne(t, mineTypedDir(t, cmds, "Error: bad name tigerlily given"))
 	const want = "Error bad name <*> given"
-	if !strings.Contains(ls.Text, `failed with "`+want+`"`) {
+	if !strings.Contains(ls.Text, "failed with "+plainText(want)+" and") {
 		t.Fatalf("the lesson's text does not print the template masked:\n%s", ls.Text)
 	}
 	if len(req.Episodes) != 3 {

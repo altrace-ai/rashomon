@@ -21,13 +21,15 @@ var errRefusedDelta = errors.New("what resolved the lesson's mistakes is not som
 // names no session, no install and no project, holds no command line, and its
 // date has no time of day. A field added here leaves the machine.
 type ShareBundle struct {
-	Schema    string         `json:"schema"`
-	LessonID  string         `json:"lesson_id"`
-	Scope     ScopeTier      `json:"scope"`
-	Text      string         `json:"text"`
-	Delta     *episode.Delta `json:"delta,omitempty"`
-	Tally     Tally          `json:"tally"`
-	CreatedOn string         `json:"created_on"` // YYYY-MM-DD, UTC
+	Schema   string    `json:"schema"`
+	LessonID string    `json:"lesson_id"`
+	Scope    ScopeTier `json:"scope"`
+	Text     string    `json:"text"`
+	// TextSource is "model" where a model wrote Text, absent otherwise.
+	TextSource string         `json:"text_source,omitempty"`
+	Delta      *episode.Delta `json:"delta,omitempty"`
+	Tally      Tally          `json:"tally"`
+	CreatedOn  string         `json:"created_on"` // YYYY-MM-DD, UTC
 }
 
 // BuildShareBundle is lesson id's bundle, its bytes, and their SHA-256 in hex.
@@ -60,7 +62,7 @@ func BuildShareBundle(l *Ledger, id string, now time.Time) (ShareBundle, []byte,
 	}
 	bundle := ShareBundle{
 		Schema: ShareSchema, LessonID: ls.ID, Scope: ls.EffectiveScope(), Text: masked.Text,
-		Delta: ls.Delta, Tally: l.tallies[id], CreatedOn: now.UTC().Format(time.DateOnly),
+		TextSource: textSourceOf(ls), Delta: ls.Delta, Tally: l.tallies[id], CreatedOn: now.UTC().Format(time.DateOnly),
 	}
 	b, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {

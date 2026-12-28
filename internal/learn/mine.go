@@ -53,6 +53,11 @@ type MineSource struct {
 	// parts, from the mark on, so it says of a step what the part itself does
 	// not: a session a file names on its first line alone is Read's to supply.
 	Read func(r io.Reader, fn func(trace.Step)) (skipped int, err error)
+	// Holds is the checkout of this repository the directory cwd is in, as
+	// cwd spells it, "" for none. Only the steps recorded in one are mined
+	// (RunsHere), and Root places only those before the first directory a step
+	// records. nil mines every step, with Root as their checkout.
+	Holds func(cwd string) string
 }
 
 // MineOptions is what a run was asked for.
@@ -101,6 +106,9 @@ type MineResult struct {
 	// Skipped counts records too long to read; Unmarked the transcripts
 	// whose mark was not kept (writeMarks).
 	Skipped, Unmarked int
+	// Rekeyed is true when the marks kept were of an earlier fingerprint rule,
+	// so every transcript given is read from its start.
+	Rekeyed bool
 	// Forgotten counts the transcripts whose mark did not fit marks.json, the
 	// oldest ones; LabelsCut the old label rows dropped to bring labels.ndjson
 	// back under its cap (boundLabels).
@@ -133,7 +141,14 @@ type marksFile struct {
 	Marks  []mark `json:"marks"`
 }
 
-const marksSchema = "rashomon.learn.marks/1"
+// The marks' schema moves with the fingerprint rule: a mark of an earlier
+// rule is not read, so its transcript is read again from its start and its
+// failures are kept under this rule's keys. Rows and lessons of the earlier
+// rule stay (rowCandidates, Ledger.heldOlder).
+const (
+	marksSchema       = "rashomon.learn.marks/2"
+	marksSchemaByRule = "rashomon.learn.marks/1"
+)
 
 // Mine reads what the sources hold past their marks, keeps the episodes found,
 // moves the marks, and adds to l, at proposed, each lesson the episodes kept
@@ -152,15 +167,13 @@ func Mine(l *Ledger, sources []MineSource, o MineOptions) (MineResult, error) {
 	if m.now == nil {
 		m.now = time.Now
 	}
-	if m.o.Pushback == nil {
-		m.o.Pushback = episode.DefaultPushback
-	}
 	m.began = m.now()
 	var err error
 	if m.res.LabelsCut, err = l.boundLabels(); err != nil {
 		return m.res, err
 	}
 	oldMarks, oldBytes := readMarks(filepath.Join(l.root, DirLearn, l.project, FileMarks))
+	m.res.Rekeyed = bytes.Contains(oldBytes, []byte(`"`+marksSchemaByRule+`"`))
 	if err := m.load(); err != nil {
 		return m.res, err
 	}
@@ -286,7 +299,7 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 		src.Read = m.o.Read
 	}
 	steps, pre := m.readTail(f, &cur, src.Read)
-	fit, err := m.keep(fileRows(src, steps, pre, episode.Options{Root: src.Root, Baseline: m.base, Pushback: m.o.Pushback}))
+	fit, err := m.keep(fileRows(src, steps, pre, withBaseline(DetectOptions("", m.o.Pushback), m.base)))
 	if err != nil {
 		return err
 	}
@@ -299,6 +312,23 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 	return nil
 }
 
+// DetectOptions is how the detectors are run for a lesson's key, by the miner
+// that makes it and the labeller that looks for it again, so both give one
+// failure one key. root is the checkout the steps were recorded in, as they
+// spell it (StepRun); a nil pushback is episode.DefaultPushback.
+func DetectOptions(root string, pushback func(string) bool) episode.Options {
+	if pushback == nil {
+		pushback = episode.DefaultPushback
+	}
+	return episode.Options{Root: root, Pushback: pushback}
+}
+
+// withBaseline is o marking the lines passing runs print too.
+func withBaseline(o episode.Options, b episode.Baseline) episode.Options {
+	o.Baseline = b
+	return o
+}
+
 // fileRows is the rows of the episodes found in one transcript's new steps.
 //
 // The first pre steps are look-back, read before the mark: an episode that
@@ -308,28 +338,125 @@ func (m *miner) source(src MineSource, old mark, had bool) error {
 // the row kept says whether it holds that resolution yet (miner.keep).
 //
 // Every episode found is counted under its row's id, the look-back's too, so
-// that the second of two that come to one id is told from the first (nthID).
+// that the second of two that come to one id is told from the first (nthID). o
+// names no checkout: each run of steps is read against its own (RunsHere).
 func fileRows(src MineSource, steps []trace.Step, pre int, o episode.Options) []episodeRow {
 	if len(steps) == pre {
 		return nil
 	}
 	var out []episodeRow
 	found := map[string]int{}
-	for _, e := range episode.Detect(steps, o) {
-		session := e.Session
-		if session == "" {
-			session = src.Session
+	runs := RunsHere(src, steps, pre)
+	for _, run := range runs {
+		o.Root = run.Root
+		for _, e := range episode.Detect(run.Steps, o) {
+			session := e.Session
+			if session == "" {
+				session = src.Session
+			}
+			r := newEpisodeRow(session, e)
+			found[r.ID]++
+			r.ID = nthID(r.ID, found[r.ID])
+			if e.To < run.Pre && e.Resolution == nil {
+				continue
+			}
+			out = append(out, r)
 		}
-		r := newEpisodeRow(session, e)
-		found[r.ID]++
-		r.ID = nthID(r.ID, found[r.ID])
-		if e.To < pre && e.Resolution == nil {
+	}
+	// Learned once every run is read, so that none of a transcript's passing
+	// outputs counts against its own failures.
+	for _, run := range runs {
+		o.Baseline.Learn(run.Steps, run.Root)
+	}
+	return out
+}
+
+// StepRun is steps recorded one after another in one checkout: Root is that
+// checkout, the first Pre of the steps are look-back, and Indices is the place
+// each step has in the session, which only ever goes up.
+type StepRun struct {
+	Root    string
+	Steps   []trace.Step
+	Pre     int
+	Indices []int
+}
+
+// RunsHere is the steps of src recorded in this repository, cut into runs
+// wherever the session went elsewhere or to another of its checkouts, so that
+// a failure is paired with a fix in neither case. A call's result goes where
+// its call went, whatever directory the result records, so the steps that only
+// say a record is there (Entry, Message) end no run: a result's record names
+// the directory the call left the session in. A step that records no directory
+// is where the one before it was, and before any, at src.Root.
+func RunsHere(src MineSource, steps []trace.Step, pre int) []StepRun {
+	if src.Holds == nil {
+		all := make([]int, len(steps))
+		for i := range all {
+			all[i] = i
+		}
+		return []StepRun{{Root: src.Root, Steps: steps, Pre: pre, Indices: all}}
+	}
+	var runs []StepRun
+	open, at := -1, src.Root
+	calls := map[string]int{} // the run each call is in, -1 for one elsewhere
+	add := func(run, i int) {
+		r := &runs[run]
+		r.Steps, r.Indices = append(r.Steps, steps[i]), append(r.Indices, i)
+		if i < pre {
+			r.Pre++
+		}
+	}
+	for i, st := range steps {
+		if st.Kind == trace.Result && st.Result != nil {
+			if run, ok := calls[st.Result.CallID]; ok {
+				if run >= 0 {
+					add(run, i)
+				}
+				continue
+			}
+		}
+		place := at
+		if st.Cwd != "" {
+			place = src.Holds(st.Cwd)
+		}
+		goesOn := open >= 0 && place != "" && sameDir(place, runs[open].Root)
+		if st.Kind != trace.Entry && st.Kind != trace.Message {
+			at = place
+		} else if open >= 0 || place == "" {
+			if goesOn {
+				add(open, i)
+			}
 			continue
 		}
-		out = append(out, r)
+		if place == "" {
+			open = -1
+		} else {
+			if !goesOn {
+				runs = append(runs, StepRun{Root: place})
+				open = len(runs) - 1
+			}
+			add(open, i)
+		}
+		if st.Kind == trace.Call && st.Call != nil && st.Call.ID != "" {
+			calls[st.Call.ID] = open
+		}
 	}
-	o.Baseline.Learn(steps, o.Root)
-	return out
+	return runs
+}
+
+// sameDir is whether a and b name one directory: spelled the same, or, through
+// a link or on a disk that does not tell the case of letters apart, one
+// directory there.
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	y, err := os.Stat(b)
+	return err == nil && os.SameFile(x, y)
 }
 
 // propose adds to the ledger, at proposed, a lesson for each key the episodes
@@ -340,22 +467,28 @@ func fileRows(src MineSource, steps []trace.Step, pre int, o episode.Options) []
 // the lessons it adds, and where it is not the mode of one there already the
 // run counts it (ModeKept) and Write says so. Counted as present and no more,
 // a run with --mode read as if it had set the mode of every lesson it named
-// (HD6-7).
+// (HD6-7). A key whose mistake a lesson of an earlier fingerprint rule already
+// names (heldOlder) is Present too: that lesson fires on it as before.
 func propose(l *Ledger, rows []episodeRow, res *MineResult, now time.Time, modeOpt string) error {
 	mode := cmp.Or(modeOpt, ModePreventive)
 	shared := sharedTemplates(rows)
 	cands := rowCandidates(rows, shared)
 	res.Candidates = len(cands)
+	older := olderNames(rows)
 	for _, c := range cands {
-		key, err := json.Marshal(c.Key)
-		if err != nil {
-			return err
+		id, holds, present := l.heldOlder(c.Key, older[c.Key])
+		if !present {
+			key, err := json.Marshal(c.Key)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(key)
+			id, present = l.minedID(c.Key, sum[:])
+			holds = c.Key
 		}
-		sum := sha256.Sum256(key)
-		id, present := l.minedID(c.Key, sum[:])
 		if present {
 			res.Present++
-			if modeOpt != "" && l.otherMode(id, c.Key, mode) {
+			if modeOpt != "" && l.otherMode(id, holds, mode) {
 				res.ModeKept++
 			}
 			continue
@@ -396,11 +529,14 @@ func (l *Ledger) otherMode(id string, k episode.Key, mode string) bool {
 	return held != nil && *held == k && l.file.Lessons[i].Mode != mode
 }
 
-// Write prints what a run did, each line within 80 columns.
+// Write prints what a run did, each line but Rekeyed's within 80 columns.
 func (r MineResult) Write(w io.Writer) error {
 	bw := bufio.NewWriter(w)
 	fmt.Fprintf(bw, "%d transcripts: %d read, %d with nothing new, %d unreadable\n",
 		r.Files, r.Read, r.Unchanged, r.Unread)
+	if r.Rekeyed {
+		fmt.Fprintln(bw, "the rule that names a failure changed: transcripts within --days N are read from the start")
+	}
 	if r.Restarted > 0 {
 		fmt.Fprintf(bw, "%d were rewritten and read again from the start\n", r.Restarted)
 	}

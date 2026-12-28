@@ -6,17 +6,22 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/altrace-ai/rashomon/v2/internal/failtext"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
-// FingerprintVersion is the version of the masking rule and of how a line is
-// chosen. A change to either is a new version, and keys of two versions never
-// compare equal.
-const FingerprintVersion = 2
+// FingerprintVersion is the version of the masking rule, of what text is read
+// and of how a line is chosen. A change to any is a new version. Version 2
+// masked a line as version 3 does and chose it against the history the reader
+// had seen, so where both chose one line a key of version 2 is told by its own
+// digest of that line (DigestFor, Key.Names).
+const FingerprintVersion = 3
 
-// Baseline is the templates seen in passing outputs, per kind of act. A
-// failure's fingerprint never picks a line a passing run of the same act also
-// prints (a banner, a progress line, a summary heading).
+// Baseline is the templates seen in passing outputs, per kind of act. It is
+// no part of a fingerprint, which has to be the same for a reader that has
+// seen no history; it is a judgment on one (Episode.Common): a line that
+// passing runs of the act print too (a banner, a progress line) says little
+// about the failure.
 type Baseline map[ActSig]map[string]struct{}
 
 // AddPassing adds a passing output's templates under sig. b must not be nil.
@@ -26,7 +31,7 @@ func (b Baseline) AddPassing(sig ActSig, output string) {
 		m = map[string]struct{}{}
 		b[sig] = m
 	}
-	for _, l := range lines(output) {
+	for _, l := range lines(stripToolUseError(output)) {
 		if t, n := mask(l); n >= minFixed {
 			m[t] = struct{}{}
 		}
@@ -103,31 +108,50 @@ func stripEscapes(s string) string {
 	return b.String()
 }
 
-// Fingerprint reduces a failed act's output to its key: the digest of the
-// fixed words of one line, under a masking rule that replaces every word
-// that varies between occurrences of the same failure (numbers, paths, quoted
-// text, hex ids). It returns the digest and the masked line.
+// The tags a transcript puts around the text of a call that was refused
+// before it ran. The hook's payload holds the same text without them.
+const (
+	toolErrorOpen  = "<tool_use_error>"
+	toolErrorClose = "</tool_use_error>"
+)
+
+// stripToolUseError is out without the tags around it, so a transcript's copy
+// of a failure and the hook's are the same bytes before the window is taken.
+// Only a text the opening tag begins is wrapped: one that quotes the tags
+// elsewhere is as it was printed.
+func stripToolUseError(out string) string {
+	in, wrapped := strings.CutPrefix(strings.TrimSpace(out), toolErrorOpen)
+	if !wrapped {
+		return out
+	}
+	return strings.TrimSpace(strings.TrimSuffix(in, toolErrorClose))
+}
+
+// Fingerprint reduces a failure's text to its key: the digest of the fixed
+// words of one line, under a masking rule that replaces every word that varies
+// between occurrences of the same failure (numbers, paths, quoted text, hex
+// ids). It returns the digest and the masked line. It reads the failed result
+// and nothing else, so the miner, the hook and the labeller, which have seen
+// different amounts of history, give one failure one key.
 //
-// The line is the candidate with the most fixed words, counted up to
-// rankCap, among those no passing run of the same act printed; a tie goes to
-// the later line. More fixed words is a more specific line: an error's own
-// sentence ("No module named <*>", "Cannot read properties of undefined
-// reading <*>") outranks a count summary ("<*> error in <*>"), which would
-// join unrelated failures. Past rankCap a line is only longer, not more
-// specific, and an error's sentence comes after the long lines that lead to
-// it (a traceback's echoed source line), so the later line wins. A long
-// notice printed after the error (a tool announcing its own update) still
-// wins when its count reaches the cap and the error's does not, and the
-// closing line of a wrapper (a package manager's notice after the script it
-// ran) wins a tie at the cap as the later line: both are known gaps, pinned
-// by tests. With no baseline for the act (its first run, or a reader that
-// has none) no line is excluded, and the rule is the same for every reader,
-// so two readers of one output agree.
+// The text is read without the tags a transcript puts around it
+// (stripToolUseError), through failtext.Window. The line is the candidate with
+// the most fixed words, counted up to rankCap; a tie goes to the later line.
+// More fixed words is a more specific line: an error's own sentence ("No
+// module named <*>", "Cannot read properties of undefined reading <*>")
+// outranks a count summary ("<*> error in <*>"), which would join unrelated
+// failures. Past rankCap a line is only longer, not more specific, and an
+// error's sentence comes after the long lines that lead to it (a traceback's
+// echoed source line), so the later line wins. A long notice printed after the
+// error (a tool announcing its own update) still wins when its count reaches
+// the cap and the error's does not, and the closing line of a wrapper (a
+// package manager's notice after the script it ran) wins a tie at the cap as
+// the later line: both are known gaps, pinned by tests.
 //
 // Lines are read as a terminal shows them (lines).
 //
 // A tool error the adapter named is fingerprinted by that name alone.
-func Fingerprint(sig ActSig, r *trace.ResultStep, b Baseline) (fp, template string) {
+func Fingerprint(r *trace.ResultStep) (fp, template string) {
 	if r.Error != trace.ErrorNone {
 		t := "tool error " + toolErrorWord(r.Error)
 		return digest(t), t
@@ -136,14 +160,10 @@ func Fingerprint(sig ActSig, r *trace.ResultStep, b Baseline) (fp, template stri
 	if out == "" {
 		out = r.Text
 	}
-	seen := b[sig]
 	pick, most := "", 0
-	for _, l := range lines(out) {
+	for _, l := range lines(failtext.Window(stripToolUseError(out))) {
 		t, n := mask(l)
 		if n < minFixed || min(n, rankCap) < most {
-			continue
-		}
-		if _, ok := seen[t]; ok {
 			continue
 		}
 		pick, most = t, min(n, rankCap)
@@ -155,8 +175,26 @@ func Fingerprint(sig ActSig, r *trace.ResultStep, b Baseline) (fp, template stri
 }
 
 func digest(template string) string {
-	h := sha256.Sum256([]byte("episode-fp/2\x00" + template))
-	return hex.EncodeToString(h[:8])
+	d, _ := DigestFor(FingerprintVersion, template)
+	return d
+}
+
+// DigestFor is the digest the fingerprint rule of version fpv gives the masked
+// line template, and whether this build knows that rule: versions 2 and 3 mask
+// a line the same way and differ in their salt. A key of version 1, or of a
+// later build's, is not one this build can tell.
+func DigestFor(fpv int, template string) (string, bool) {
+	var salt string
+	switch fpv {
+	case 2:
+		salt = "episode-fp/2\x00"
+	case 3:
+		salt = "episode-fp/3\x00"
+	default:
+		return "", false
+	}
+	h := sha256.Sum256([]byte(salt + template))
+	return hex.EncodeToString(h[:8]), true
 }
 
 // mask is a line's template and how many fixed words it kept. A word is

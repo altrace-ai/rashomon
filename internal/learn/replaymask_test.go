@@ -143,9 +143,9 @@ func TestEpisodeText_KeepsWhatNoOneTyped(t *testing.T) {
 }
 
 // TestEpisodeText_FiveRoutes is the five routes by which a typed password
-// reached a statement in 1.2, one row each: was is what 1.2 printed (the
-// statement under the secret screen, as its Write and Sample screened it),
-// now is what prints.
+// reached a statement in 1.2, one row each: was is the statement with no
+// mask, under the secret screen as 1.2's Write and Sample screened it, now is
+// what prints.
 func TestEpisodeText_FiveRoutes(t *testing.T) {
 	const tail = " and the same kind of act was run again"
 	for _, c := range []struct {
@@ -153,42 +153,41 @@ func TestEpisodeText_FiveRoutes(t *testing.T) {
 		was, now string
 	}{
 		{maskRow{name: "1, the added words", program: "redis-cli", verb: "ping",
-			template: "error NOAUTH Authentication required",
+			template: "error NOAUTH required",
 			words:    []string{"redis-cli", "ping"}, added: []string{"-a", maskPW}},
-			`redis-cli ping in the whole repository failed with "error NOAUTH Authentication required"` + tail +
-				`; the run that passed added "-a marigoldvessel"`,
-			`redis-cli <*> in the whole repository failed with "error NOAUTH Authentication required"` + tail +
-				`; the run that passed added "-a <*>"`},
+			"redis-cli ping in the whole repository failed with error NOAUTH required" + tail +
+				"; the run that passed added -a marigoldvessel",
+			"redis-cli ... in the whole repository failed with error NOAUTH required" + tail +
+				"; the run that passed added -a ..."},
 		{maskRow{name: "2, the verb", program: "curl", verb: "admin:" + maskPW,
-			template: "curl <*> The requested URL returned error <*>",
+			template: "curl <*> returned error <*>",
 			words:    []string{"curl", "-u", "admin:" + maskPW, "https://api.example.test/v1/items"}, added: []string{"-L"}},
-			`curl admin:marigoldvessel in the whole repository failed with "curl <*> The requested URL returned error <*>"` +
-				tail + `; the run that passed added "-L"`,
-			`curl <*> in the whole repository failed with "curl <*> The requested URL returned error <*>"` +
-				tail + `; the run that passed added "-L"`},
-		{maskRow{name: "3, the program", program: maskPW, template: "unauthorized authentication required",
+			"curl admin:marigoldvessel in the whole repository failed with curl ... returned error ..." +
+				tail + "; the run that passed added -L",
+			"curl ... in the whole repository failed with curl ... returned error ..." +
+				tail + "; the run that passed added -L"},
+		{maskRow{name: "3, the program", program: maskPW, template: "unauthorized",
 			words: []string{"TOKEN=$(echo", maskPW, "base64)", "docker", "push", "registry.example.test/app"},
 			added: []string{"--all-tags"}},
-			`marigoldvessel in the whole repository failed with "unauthorized authentication required"` + tail +
-				`; the run that passed added "--all-tags"`,
-			`<*> in the whole repository failed with "unauthorized authentication required"` + tail +
-				`; the run that passed added "--all-tags"`},
+			"marigoldvessel in the whole repository failed with unauthorized" + tail +
+				"; the run that passed added --all-tags",
+			"... in the whole repository failed with unauthorized" + tail +
+				"; the run that passed added --all-tags"},
 		{maskRow{name: "4, an error line that names the secret", program: "make", verb: "deploy",
 			template: "deploy error wrong password " + maskPW, words: []string{"make", "deploy"}},
-			`make deploy in the whole repository failed with "deploy error wrong password marigoldvessel"` + tail,
-			`make deploy in the whole repository failed with "deploy error wrong password <*>"` + tail},
+			"make deploy in the whole repository failed with deploy error wrong password marigoldvessel" + tail,
+			"make deploy in the whole repository failed with deploy error wrong password ..." + tail},
+		// Here the added words do not fit whole beside the line, and are left out.
 		{maskRow{name: "5, an error line that repeats the command", program: "python", verb: "deploy",
 			template: "deploy error unrecognized arguments pass " + maskPW,
 			words:    []string{"python", "-m", "deploy", "--pass", maskPW}, added: []string{"--password"}},
-			`python deploy in the whole repository failed with "deploy error unrecognized arguments pass marigoldvessel"` +
-				tail + `; the run that passed added "--password"`,
-			`python deploy in the whole repository failed with "deploy error unrecognized arguments pass <*>"` +
-				tail + `; the run that passed added "--password"`},
+			"python deploy in the whole repository failed with deploy error unrecognized arguments pass marigoldvessel" + tail,
+			"python deploy in the whole repository failed with deploy error unrecognized arguments pass ..." + tail},
 	} {
 		k := c.row.key("r")
 		was, _ := secretshape.Redact(statement(k, c.row.template, c.row.res()))
 		if was != c.was || !strings.Contains(was, maskPW) {
-			t.Errorf("route %s: 1.2 printed\n %s\nwant one that holds the password:\n %s", c.row.name, was, c.was)
+			t.Errorf("route %s: unmasked it prints\n %s\nwant one that holds the password:\n %s", c.row.name, was, c.was)
 		}
 		if now := EpisodeText(k, c.row.template, c.row.words, c.row.res()); now != c.now {
 			t.Errorf("route %s: prints\n %s\nwant\n %s", c.row.name, now, c.now)
@@ -279,15 +278,15 @@ func TestReplay_CandidateHidesALaterEpisodesWord(t *testing.T) {
 			Template: r.template, Words: words[day]}))
 	}
 	cs := Replay(ss).Candidates
-	const want = `docker login in the whole repository failed with "login rejected for <*>" and the same kind of act was run again`
+	const want = `docker login in the whole repository failed with login rejected for ... and the same kind of act was run again`
 	if len(cs) != 1 || cs[0].Text != want {
 		t.Errorf("candidates %+v, want one whose text is %s", cs, want)
 	}
 }
 
 // TestReplayWrite_KeepsTheClosingQuote: the screen redacts a secret at the
-// end of the template and keeps the quote after it, in the report and in
-// the sampled rows.
+// end of the template and keeps what stands after it, in the report and in
+// the sampled rows, and the closing quote of a text that quotes one.
 func TestReplayWrite_KeepsTheClosingQuote(t *testing.T) {
 	const secret = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
 	r := maskRow{program: "git", verb: "push", template: "bad value " + secret}
@@ -301,7 +300,10 @@ func TestReplayWrite_KeepsTheClosingQuote(t *testing.T) {
 	if err := rep.Write(&out); err != nil {
 		t.Fatal(err)
 	}
-	const want = `git push in the whole repository failed with "bad value [redacted]" and the same kind of act was run again`
+	if got, want := screened(`failed with "bad value `+secret+`" and again`), `failed with "bad value [redacted]" and again`; got != want {
+		t.Errorf("a quoted secret: %s, want %s", got, want)
+	}
+	const want = `git push in the whole repository failed with bad value [redacted] and the same kind of act was run again`
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("missing %s in\n%s", want, out.String())
 	}

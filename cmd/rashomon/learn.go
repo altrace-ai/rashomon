@@ -315,11 +315,38 @@ func printLessons(w io.Writer, lessons []learn.Lesson, tally func(id string) lea
 		}
 		fmt.Fprintf(w, "%s %s: %d fires, %d confirmed, %d refuted, %d unresolved; %s%s\n    %s\n",
 			ls.ID, ls.Tier, t.Fires, t.Confirmed, t.Refuted, t.Unresolved, bound, tag, safeText(ls.Text))
+		fmt.Fprint(w, modelLine(ls))
 		if lb, ok := last(ls.ID); ok && lb.Basis != "" {
 			fmt.Fprintf(w, "    last label %s in session %s: %s\n", lb.Label, lb.SessionID, lb.Basis)
 		}
-		fmt.Fprint(w, notSentLine(ls))
+		fmt.Fprint(w, notSentLine(ls), oldKeyLine(ls))
 	}
+}
+
+// modelLine is the line under a lesson's text where a model wrote it, "" for
+// any other: a person weighs such words knowing that, above all where they
+// are asked to approve them.
+func modelLine(ls learn.Lesson) string {
+	if !ls.ByModel() {
+		return ""
+	}
+	return "    a model wrote these words\n"
+}
+
+// oldKeyLine is the line under a lesson whose failure key is of a rule this
+// build does not know, "" for any other, one of version 2 among them, which
+// works as it did: the lesson stays in the ledger and is no longer sent
+// (learn.Lesson.Silent), or, preventive and proven, is sent with no repeat of
+// the failure counted.
+func oldKeyLine(ls learn.Lesson) string {
+	if ls.Key == nil || !ls.Key.DeadRule() {
+		return ""
+	}
+	effect := "repeats not counted"
+	if ls.Silent() {
+		effect = "no longer fires"
+	}
+	return fmt.Sprintf("    old failure key: %s; `rashomon learn mine` may propose anew\n", effect)
 }
 
 // notSentLine is the line under a lesson past proposed that is not sent, ""
@@ -493,7 +520,7 @@ func typedAtTerminal(ls learn.Lesson, to, done, does string) error {
 		return err
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
-	fmt.Fprintf(out, "lesson %s:\n    %s\n%s, type %s: ", ls.ID, ls.Text, to, code)
+	fmt.Fprintf(out, "lesson %s:\n    %s\n%s%s, type %s: ", ls.ID, ls.Text, modelLine(ls), to, code)
 	line, _ := bufio.NewReader(in).ReadString('\n')
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(line)), []byte(code)) != 1 {
 		return fmt.Errorf("the code did not match, so nothing was %s", done)

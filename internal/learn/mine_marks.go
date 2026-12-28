@@ -18,16 +18,17 @@ import (
 // marksCap bounds the marks file a run reads back.
 const marksCap = 4 << 20
 
-// readMarks reads marks.json: a file that is not there, or not marks, holds
-// none, and every transcript is then read from its beginning (the rows it
-// gives are known by their ids). The bytes are returned to see a change.
+// readMarks reads marks.json: a file that is not there, not marks, or of an
+// earlier fingerprint rule (marksSchema) holds none, and every transcript is
+// then read from its beginning (the rows it gives are known by their ids). The
+// bytes are returned to see a change.
 func readMarks(path string) (map[string]mark, []byte) {
 	b, err := regfile.ReadCapped(path, marksCap)
 	if err != nil {
 		return nil, nil
 	}
 	var f marksFile
-	if decode(b, &f) != nil {
+	if decode(b, &f) != nil || f.Schema == marksSchemaByRule {
 		return nil, b
 	}
 	m := make(map[string]mark, len(f.Marks))
