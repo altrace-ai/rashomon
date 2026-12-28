@@ -176,8 +176,16 @@ func (r rig) unitBriefPost(t *testing.T, size int) (mk func(i int) []byte, contr
 			run([]string{"recap", "pending"}, prompt(sid, "make CountRows return 2"))
 		} else {
 			run([]string{"recap", "pending"}, prompt(sid, "tidy the wording of the readme"))
-			if _, err := os.Stat(graph.UnitBriefDir(r.home, sid)); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("control: the prompt that names nothing stored a unit brief (%v)", err)
+			ents, err := os.ReadDir(graph.UnitBriefDir(r.home, sid))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("control: reading unit-brief dir: %v", err)
+			}
+			headName := graph.IndexHeadFileName(mod)
+			conflictName := graph.ConflictBaseFileName(mod)
+			for _, ent := range ents {
+				if ent.Name() != headName && ent.Name() != conflictName {
+					t.Fatalf("control: the prompt that names nothing stored unexpected unit brief entry %q", ent.Name())
+				}
 			}
 		}
 		run([]string{"hook"}, event(sid, "PreToolUse", id, ""))

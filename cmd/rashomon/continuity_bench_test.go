@@ -87,6 +87,7 @@ func BenchmarkCompact(b *testing.B) {
 			b.Fatal(err)
 		}
 		steerLog := filepath.Join(st.RunDir(benchSessionID), store.FileSteer)
+		foldLog := store.FoldPathAt(st.Root(), benchSessionID)
 		input := benchJSON(b, struct {
 			benchHead
 			Source string `json:"source"`
@@ -99,6 +100,9 @@ func BenchmarkCompact(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			b.StopTimer()
 			if err := os.Remove(steerLog); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				b.Fatal(err)
+			}
+			if err := os.Remove(foldLog); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				b.Fatal(err)
 			}
 			rd.Reset(input)

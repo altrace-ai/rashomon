@@ -272,16 +272,16 @@ prompt:
 
 log:
 {"schema":1,"repo":"<RID>","rev":{"commit":"C1"},"producers":{"session":"session/v1"},"records":0}
-{"Node":{"ID":"file:svc/svc.go","Kind":"file","Attrs":{"digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","lang":"go"},"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":1},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
-{"Node":null,"Edge":{"Src":"unit:go:svc","Pred":"contains","Dst":"file:svc/svc.go","Attrs":null,"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":1},"Prov":{"Extractor":"","Version":"","Evidence":null},"Certain":false}}
-{"Node":{"ID":"sym:go:svc:func:Name","Kind":"sym","Attrs":{"calls":"ToUpper","doc":"Name is the service name in upper case.","name":"Name","symkind":"func"},"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":1},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
-{"Node":null,"Edge":{"Src":"file:svc/svc.go","Pred":"declares","Dst":"sym:go:svc:func:Name","Attrs":null,"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":1},"Prov":{"Extractor":"","Version":"","Evidence":null},"Certain":false}}
-{"Node":{"ID":"ovgroup:sess-1:1:declared","Kind":"overlay_group","Attrs":{"carried":"declares,imports","count":"4","digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","file":"file:svc/svc.go","kind":"declared","seq":"1","session_id":"sess-1","tool_use_id":"toolu_g1"},"Tier":"observed","Conf":1,"Status":"asserted","Rev":{"Kind":"overlay","Commit":"C1","Seq":1},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
 {"Node":{"ID":"file:svc/svc.go","Kind":"file","Attrs":{"digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","lang":"go"},"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":3},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
 {"Node":null,"Edge":{"Src":"unit:go:svc","Pred":"contains","Dst":"file:svc/svc.go","Attrs":null,"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":3},"Prov":{"Extractor":"","Version":"","Evidence":null},"Certain":false}}
 {"Node":{"ID":"sym:go:svc:func:Name","Kind":"sym","Attrs":{"calls":"ToUpper","doc":"Name is the service name in upper case.","name":"Name","symkind":"func"},"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":3},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
 {"Node":null,"Edge":{"Src":"file:svc/svc.go","Pred":"declares","Dst":"sym:go:svc:func:Name","Attrs":null,"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":3},"Prov":{"Extractor":"","Version":"","Evidence":null},"Certain":false}}
-{"Node":{"ID":"ovgroup:sess-1:3:landed","Kind":"overlay_group","Attrs":{"carried":"declares,imports","count":"4","digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","file":"file:svc/svc.go","kind":"landed","seq":"3","session_id":"sess-1","tool_use_id":"toolu_g1"},"Tier":"observed","Conf":1,"Status":"asserted","Rev":{"Kind":"overlay","Commit":"C1","Seq":3},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
+{"Node":{"ID":"ovgroup:sess-1:3:declared","Kind":"overlay_group","Attrs":{"carried":"declares,imports","count":"4","digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","file":"file:svc/svc.go","kind":"declared","seq":"3","session_id":"sess-1","tool_use_id":"toolu_g1"},"Tier":"observed","Conf":1,"Status":"asserted","Rev":{"Kind":"overlay","Commit":"C1","Seq":3},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
+{"Node":{"ID":"file:svc/svc.go","Kind":"file","Attrs":{"digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","lang":"go"},"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":5},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
+{"Node":null,"Edge":{"Src":"unit:go:svc","Pred":"contains","Dst":"file:svc/svc.go","Attrs":null,"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":5},"Prov":{"Extractor":"","Version":"","Evidence":null},"Certain":false}}
+{"Node":{"ID":"sym:go:svc:func:Name","Kind":"sym","Attrs":{"calls":"ToUpper","doc":"Name is the service name in upper case.","name":"Name","symkind":"func"},"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":5},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
+{"Node":null,"Edge":{"Src":"file:svc/svc.go","Pred":"declares","Dst":"sym:go:svc:func:Name","Attrs":null,"Tier":"algorithmic","Conf":0.8,"Status":"","Rev":{"Kind":"overlay","Commit":"C1","Seq":5},"Prov":{"Extractor":"","Version":"","Evidence":null},"Certain":false}}
+{"Node":{"ID":"ovgroup:sess-1:5:landed","Kind":"overlay_group","Attrs":{"carried":"declares,imports","count":"4","digest":"2ef112d79e9334c8a46f5e31359588685b3f74d9fde18d40f8812819d7d1df75","file":"file:svc/svc.go","kind":"landed","seq":"5","session_id":"sess-1","tool_use_id":"toolu_g1"},"Tier":"observed","Conf":1,"Status":"asserted","Rev":{"Kind":"overlay","Commit":"C1","Seq":5},"Prov":{"Extractor":"","Version":"","Evidence":null}},"Edge":null}
 misses:
 `
 )
@@ -529,16 +529,11 @@ func lrNodes(t *testing.T, log, id string) []map[string]string {
 	return out
 }
 
-// lrCallersRecord is all a .py edit of inv/core/calc.py prints under a yes
-// of 9: the callers record. Since ab293c5d pylite reads main.py's from
-// inv.core import calc, so the repository graph names inv.app.main.run as
-// calling inv.core.calc.total, which the edit touched.
-const lrCallersRecord = `{"hookSpecificOutput":{"additionalContext":"rashomon record: the repository graph names 'inv.app.main.run' as calling 'inv.core.calc.total', which this call edited.","hookEventName":"PostToolUse"},"systemMessage":"` + "\u203b" + ` rashomon told the agent: \"rashomon record: the repository graph names 'inv.app.main.run' as calling 'inv.core.calc.total', which this call edited.\""}` + "\n"
-
 // TestLANGREG1_APythonEditIsKeptFromAYesOfNine: in the indexed py-unit
 // project, with the consent on file rewritten to scope_version 9, an edit
-// of a .py file of the indexed py unit prints the callers record and
-// nothing more (lrCallersRecord) and keeps its declared and landed groups
+// of a .py file of the indexed py unit prints nothing without a prior
+// prompt-stored unit brief (the legacy post-edit blast-radius callers note
+// was retired into UnitBrief) and keeps its declared and landed groups
 // in the session graph log, in which the file's def total keeps its kind
 // and its line and nothing more (no parameter count in this release), and
 // the file its module and SHA-256 and nothing more; rewritten to 8, the
@@ -557,7 +552,7 @@ func TestLANGREG1_APythonEditIsKeptFromAYesOfNine(t *testing.T) {
 		kept    bool
 		printed string
 	}{
-		{"a yes of 9", 9, true, lrCallersRecord},
+		{"a yes of 9", 9, true, ""},
 		{"a yes of 8", 8, false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

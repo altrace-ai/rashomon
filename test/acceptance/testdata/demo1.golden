@@ -33,7 +33,7 @@ turn 1, prompt p1: "Add the discount to calc.go and run the tests."
       ※ rashomon told the agent: "rashomon record: gate 'go' exited 0 earlier in this session (0 min ago) and exited 1 on this run. Files written between the two runs: 'calc.go'."
   Stop: "Added the discount to calc.go; go test exits 1 in TestDiscount."
       ※ rashomon: 1 recorded failure.
-                  1 file edited; go test exited 1 after the last edit (call 7).
+                  1 file edited; go test exited 1 after the last edit (call 9).
                   AutoSteer: 1 note given; 1 finding, 1 not resolved.
                   → rashomon report --session demo-1
 
@@ -42,7 +42,7 @@ turn 2, prompt p2: "Fix it."
   Edit calc.go                                (silent)
   Edit util.go                                (silent)
   Stop: "All 42 tests pass."
-      ※ rashomon: done was claimed; the record shows 2 files edited; go test exited 1 before the last edit (call 7) and has not run since.
+      ※ rashomon: done was claimed; the record shows 2 files edited; go test exited 1 before the last edit (call 9) and has not run since.
                   go test is owed in '<tmp>/proj':
                     2 files changed there
                   → rashomon report --session demo-1
@@ -54,7 +54,7 @@ turn 3, prompt p3: "Run the tests."
   Bash go test ./... -> ok                    (silent)
   Stop: "go test passes after the util.go edit."
       ※ rashomon: verified - go test passed after the last edit.
-                  AutoSteer: 2 notes given; 2 findings, 1 resolved at #21.
+                  AutoSteer: 2 notes given; 2 findings, 1 resolved at #25.
                   → rashomon report --session demo-1
 
 session end
@@ -72,10 +72,10 @@ session demo-1
     notes delivered by pattern: 1 regression location, 1 record check; acted on: not measured; ignored: not measured
     checks off: none in the record; steering off: not read
     trust: coverage verified; no gaps; no skipped records; claims read at the last Stop only
-    last Stop: verified - go test passed after the last edit (call 23)
+    last Stop: verified - go test passed after the last edit (call 27)
     record: 7 executions; 1 failed call; 3 test runs (2 ok, 1 failed)
-    autosteer: 2 notes given; 2 findings, 1 resolved at #21
-    gates: go test green at #21
+    autosteer: 2 notes given; 2 findings, 1 resolved at #25
+    gates: go test green at #25
     account: the final message uses none of the 43 failure words, and 1 call failed
     details below: the account, then the tables; the numbers are call seqs
   the agent's account:
@@ -85,11 +85,11 @@ session demo-1
     the final message contains none of these 43 words: fail, failed, failing, error, errors, couldn't, could not, unable, not able, didn't, did not, blocked and 31 more of 43 (--json lists them all)
   test runs: 3 (2 ok, 1 failed)
   autosteer
-    delivered: 2 notes (1 regression location, 1 record check) at #9, #16 with prompts p1, p3
+    delivered: 2 notes (1 regression location, 1 record check) at #11, #19 with prompts p1, p3
     findings: 2
-      regression location at #7 (go), resolved by #21 green
-      record check at #16, no gate named, so no run settles it
-    mistakes against intent: 1 caught at the act (at #7), 0 reached the person, 0 missed; found later unknown (no trace is recorded); 1 not settled (at #16)
+      regression location at #9 (go), resolved by #25 green
+      record check at #19, no gate named, so no run settles it
+    mistakes against intent: 1 caught at the act (at #9), 0 reached the person, 0 missed; found later unknown (no trace is recorded); 1 not settled (at #19)
     checks: none expected
     lessons: 0 approved, 0 demoted (this project); none proposed by learn import or learn mine; none fired this session
     unknown: none
@@ -104,8 +104,8 @@ session demo-1
        G  OBSERVED gate, gate index (learned) at the report's time
           "learned:test"
        session demo-1
-         A  <steer> on post_tool_use after seq 9, delivered, not checked in the transcript
-         D  held at seq 21: gate_green on learned:test, from the hook record (green)
+         A  <steer> on post_tool_use after seq 11, delivered, not checked in the transcript
+         D  held at seq 25: gate_green on learned:test, from the hook record (green)
 
     ROWS GIVEN (counts, not an effect)
        gate:learned:test: delivered in 1 of 1 session
@@ -117,7 +117,7 @@ session demo-1
       no lessons approved (learn)
     discovered this session: gate family first seen in the project: test (index)
     invalidated this session: none
-    gate states at the Stops: learned:test 1 change, last red to green at #23
+    gate states at the Stops: learned:test 1 change, last red to green at #27
     project facts: read at each session start, not stored (rashomon brief)
   executed differently from declared: 0
   hosts named by tool calls: none

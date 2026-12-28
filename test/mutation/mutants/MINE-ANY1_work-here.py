@@ -75,7 +75,7 @@ m("MINE-ANY1 the closing line says other projects", C,
 
 # The labeller.
 m("MINE-ANY1 the labeller reads every step", B,
-  "Root: root, Holds: holds,", "Root: root, Holds: nil,", LABEL)
+  "Root: root, Holds: holds,", "Root: func() string { _ = holds; return root }(), Holds: nil,", LABEL)
 m("MINE-ANY1 the labeller anchors on where the session began", B,
   "\tfired := triggerDirs(l, shown, steps, seqs)\n",
   "\tfired := triggerDirs(l, shown, steps, seqs)\n\tfired = []string{steps[first].Cwd}\n\tl, storeRoot = &learn.Ledger{}, \"\"\n",
