@@ -127,7 +127,11 @@ func scriptFile(program string) bool {
 // bashRuns is the Bash calls that landed at or before at, in declaration
 // order, each with the execution it is judged on.
 func bashRuns(run *store.Run, at int64) []checkRun {
-	picked := pickExecutions(run)
+	return bashRunsPicked(run, pickExecutions(run), at)
+}
+
+// bashRunsPicked is bashRuns over picked, pickExecutions(run).
+func bashRunsPicked(run *store.Run, picked map[string]*store.Execution, at int64) []checkRun {
 	var out []checkRun
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
@@ -153,7 +157,8 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 	if run == nil {
 		return nil
 	}
-	runs := bashRuns(run, pt.Seq)
+	picked := pickExecutions(run)
+	runs := bashRunsPicked(run, picked, pt.Seq)
 	last := -1
 	for i := range runs {
 		if runs[i].d.ToolUseID == toolUseID {
@@ -171,16 +176,15 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 	if first < 0 || !runs[first].failed() {
 		return nil // no earlier run, or one that passed
 	}
-	picked := pickExecutions(run)
 	skipDelete := func(d *store.Declaration) bool {
 		_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
 		return pure
 	}
-	paths, edits := editsBetweenWithSkip(run, runs[first].d.Seq, runs[last].d.Seq, skipDelete)
+	paths, edits := editsBetweenPicked(run, picked, runs[first].d.Seq, runs[last].d.Seq, skipDelete)
 	if edits == 0 {
 		return nil
 	}
-	chain := failureChain(run, runs, last, skipDelete)
+	chain := failureChain(run, picked, runs, last, skipDelete)
 	if th := crossedThreshold(chain, pt); th > 0 {
 		pass := otherPassBetween(runs, chain[0].d.Seq, runs[last].d.Seq, runs[last])
 		return againFinding(chain, pt, script, th, pass)
@@ -195,8 +199,8 @@ func FailedLoop(run *store.Run, pt Point, toolUseID, script string) []steer.Find
 // failureChain is the failed runs of one check that end at runs[last], oldest
 // first, with no pass of runs[last]'s command between them: one for each state
 // of the files, so a re-run with no edit before it is the failure it repeats.
-// A call skip reports is no edit.
-func failureChain(run *store.Run, runs []checkRun, last int, skip func(d *store.Declaration) bool) []checkRun {
+// A call skip reports is no edit. picked is pickExecutions(run).
+func failureChain(run *store.Run, picked map[string]*store.Execution, runs []checkRun, last int, skip func(d *store.Declaration) bool) []checkRun {
 	chain := []checkRun{runs[last]}
 	at := last
 	for i := last - 1; i >= 0; i-- {
@@ -209,7 +213,7 @@ func failureChain(run *store.Run, runs []checkRun, last int, skip func(d *store.
 		if !runs[i].failed() {
 			continue
 		}
-		if _, e := editsBetweenWithSkip(run, runs[i].d.Seq, runs[at].d.Seq, skip); e == 0 {
+		if _, e := editsBetweenPicked(run, picked, runs[i].d.Seq, runs[at].d.Seq, skip); e == 0 {
 			chain[len(chain)-1] = runs[i] // the first failure of that state of the files
 		} else {
 			chain = append(chain, runs[i])
@@ -245,42 +249,58 @@ func crossedThreshold(chain []checkRun, pt Point) int {
 }
 
 // otherPassBetween is the last call strictly between two seqs that passed the
-// runner or the program target ran, on another command line in its directory,
-// 0 for none.
+// runner target ran, on another command line in its directory, 0 for none.
+// Both must name a recognised runner: the record says of no other line whether
+// its status was hidden (`python3 scripts/check.py | tail`) or that it was of
+// the same check (`python3 -c 'print(1)'`), so no pass is claimed for one.
 func otherPassBetween(runs []checkRun, loSeq, hiSeq int64, target checkRun) int64 {
+	family := runnerFamily(target)
+	if target.runner() == "" || family == "" {
+		return 0
+	}
 	var seq int64
 	for _, r := range runs {
-		if r.d.Seq <= loSeq || r.d.Seq >= hiSeq || r.d.CWDDigest != target.d.CWDDigest ||
-			!r.unmaskedPass() || sameCommand(r, target) {
-			continue
-		}
-		p, q := r.d.Shape.Program, target.d.Shape.Program
-		same := p != nil && q != nil && *p == *q
-		if r.runner() != "" || target.runner() != "" {
-			f := runnerFamily(r)
-			same = f != "" && f == runnerFamily(target)
-		}
-		if same {
+		if r.d.Seq > loSeq && r.d.Seq < hiSeq && r.d.CWDDigest == target.d.CWDDigest && r.runner() != "" &&
+			r.unmaskedPass() && !sameCommand(r, target) && runnerFamily(r) == family {
 			seq = max(seq, r.d.Seq)
 		}
 	}
 	return seq
 }
 
-// editsBetweenWithSkip is the files the calls declared strictly between two
+// editsBetweenPicked is the files the calls declared strictly between two
 // seqs wrote in the project, distinct and in order, where the record names
 // them, and how many such edits there were, one for each file or, where the
-// scope withholds the path, for each file tool's call. A write outside the
-// project is no edit of it, and a shell line that may have written and names
-// nothing is not counted: the note says files were edited, so each one is
-// shown. The calls skip reports are passed over, nil passing over none.
-func editsBetweenWithSkip(run *store.Run, lo, hi int64, skip func(d *store.Declaration) bool) (paths []slot.Path, edits int) {
-	picked := pickExecutions(run)
+// scope withholds the path, for each file tool's call. A shell call's landed
+// list is read whatever its outcome, since a line that failed may have written
+// first; the files a call only names count where it ended ok. A write outside
+// the project is no edit of it, nor is a removal, and a shell line that may
+// have written and names nothing is not counted: the note says files were
+// edited, so each one is shown. The calls skip reports are passed over, nil
+// passing over none. picked is pickExecutions(run).
+func editsBetweenPicked(run *store.Run, picked map[string]*store.Execution, lo, hi int64, skip func(d *store.Declaration) bool) (paths []slot.Path, edits int) {
 	seen := map[string]bool{}
+	add := func(rel string) {
+		if seen[rel] {
+			return
+		}
+		seen[rel] = true
+		edits++
+		if PathSlot(rel).Valid() {
+			paths = append(paths, slot.Path(rel))
+		}
+	}
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
 		x := picked[d.ToolUseID]
-		if d.Seq <= lo || d.Seq >= hi || x == nil || x.Outcome != store.ExecOK || skip != nil && skip(d) {
+		if d.Seq <= lo || d.Seq >= hi || x == nil || skip != nil && skip(d) {
+			continue
+		}
+		wrote, gone := landedEdits(d, x)
+		for _, rel := range wrote {
+			add(rel)
+		}
+		if x.Outcome != store.ExecOK {
 			continue
 		}
 		file, shell := writeTargets(d)
@@ -291,18 +311,33 @@ func editsBetweenWithSkip(run *store.Run, lo, hi int64, skip func(d *store.Decla
 			continue
 		}
 		for _, p := range shell {
-			rel, inside := projectPath(relativise(p, d.Project, d.CWD))
-			if !inside || seen[rel] {
-				continue
-			}
-			seen[rel] = true
-			edits++
-			if PathSlot(rel).Valid() {
-				paths = append(paths, slot.Path(rel))
+			if rel, inside := projectPath(relativise(p, d.Project, d.CWD)); inside && !slices.Contains(gone, rel) {
+				add(rel)
 			}
 		}
 	}
 	return paths, edits
+}
+
+// landedEdits is the project's files a shell call's landed list says it wrote,
+// and those it says it removed; neither where the post landed none for it. A
+// landed path is relative to the project already, whatever folder the call ran
+// in (store.LandedWrite), so it is not joined to the call's cwd.
+func landedEdits(d *store.Declaration, x *store.Execution) (wrote, gone []string) {
+	if d.ToolName != "Bash" || x.LandedComplete == nil {
+		return nil, nil
+	}
+	for _, w := range x.Landed {
+		rel, inside := projectPath(slashed(w.Path))
+		switch {
+		case !inside:
+		case w.Op == store.MutDelete:
+			gone = append(gone, rel)
+		default:
+			wrote = append(wrote, rel)
+		}
+	}
+	return wrote, gone
 }
 
 // loopKey is the check's steer key.

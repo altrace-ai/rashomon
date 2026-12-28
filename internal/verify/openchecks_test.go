@@ -11,15 +11,16 @@ import (
 const openScript = "scripts/check.py"
 
 // openNamed proves the plain run of openScript, and no other command.
-func openNamed(program, digest string) string {
+func openNamed(program, digest, _ string) string {
 	if program == "python3" && digest == "d1d1" {
 		return openScript
 	}
 	return ""
 }
 
-// openRun is chainRun with two more steps: r removes the script and n another
-// file, each by an rm line that names its file.
+// openRun is chainRun with four more steps: r removes the script and n another
+// file, each by an rm line that names its file; l changes a file and c makes
+// the script, each by a shell line that names none, as its landed list says.
 func openRun(t *testing.T, steps string) *store.Run {
 	t.Helper()
 	calls := make([]call, len(steps))
@@ -46,12 +47,17 @@ func openRun(t *testing.T, steps string) *store.Run {
 	}
 	r := runOf(t, calls...)
 	for i, step := range steps {
-		digest := map[rune]string{'f': "d1d1", 'p': "d1d1", 'm': "d1d1m", 'P': "d2d2", 'x': "s1s1"}[step]
+		digest := map[rune]string{'f': "d1d1", 'p': "d1d1", 'm': "d1d1m", 'P': "d2d2", 'x': "s1s1", 'l': "l1l1", 'c': "c1c1"}[step]
 		if digest != "" {
 			r.Declarations[i].Shape.Digest, r.Executions[i].ExecutedDigest = digest, digest
 		}
-		if step == 'r' || step == 'n' {
+		switch step {
+		case 'r', 'n':
 			r.Declarations[i].Shape.MayWrite = false // as shape reads a plain rm line
+		case 'l':
+			shellLanded(r, i, store.MutModify, "api/approved.txt")
+		case 'c':
+			shellLanded(r, i, store.MutCreate, openScript)
 		}
 	}
 	return r
@@ -77,6 +83,8 @@ func TestFailFix_OpenScripts(t *testing.T) {
 		{"the script removed", "fr", true, false, true},
 		{"removed and written again", "frw", true, true, false},
 		{"removed before it failed", "rf", true, false, false},
+		{"failed, then a shell line landed a write", "fl", true, true, false},
+		{"removed and made again by a shell line", "frc", true, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := openRun(t, c.steps)
@@ -98,7 +106,24 @@ func TestFailFix_OpenScripts(t *testing.T) {
 	}
 }
 
-// TestFailFix_AWriteWithNoOutcomeIsUnsettled: an edit declared after the
+// TestFailFix_AScriptIsProvenWhereItRan: the folder a failed command ran in is
+// asked about with it, so the same words run in another folder are no run of
+// the project's script.
+func TestFailFix_AScriptIsProvenWhereItRan(t *testing.T) {
+	r := openRun(t, "ff")
+	r.Declarations[0].CWDDigest, r.Declarations[1].CWDDigest = "d:repo", "d:repo/sub"
+	got := OpenChecks(r, nil, lastSeqOf(r), func(program, digest, cwdDigest string) string {
+		if cwdDigest != "d:repo" {
+			return ""
+		}
+		return openNamed(program, digest, cwdDigest)
+	})
+	if len(got) != 1 || got[0].Seq != r.Declarations[0].Seq {
+		t.Errorf("open: %+v, want the run in the project's folder alone", got)
+	}
+}
+
+// TestFailFix_AWriteWithNoOutcomeIsUnsettled:an edit declared after the
 // failure with no execution on record is neither an edit nor none.
 func TestFailFix_AWriteWithNoOutcomeIsUnsettled(t *testing.T) {
 	r := openRun(t, "fe")

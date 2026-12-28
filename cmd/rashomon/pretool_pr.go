@@ -297,11 +297,23 @@ func provenScripts(root string, key []byte) func(program, digest string) string 
 
 // provenCheckScripts is provenScripts for the checks a turn ends with open,
 // which it must not guess at: the files are scripts alone (repoCheckScripts),
-// and a command that reads or writes files is a run of none (isPlainCheckRun).
-// gone is files the record says were removed: one that was a check still names
-// the run of it.
-func provenCheckScripts(root string, key []byte, gone ...string) func(program, digest string) string {
-	return provenBy(root, key, func() []string { return repoCheckScripts(root, gone) }, isPlainCheckRun)
+// a command that only names a file is a run of none (isPlainCheckRun), and so
+// is one that ran in another folder than the project's, where the same words
+// name another file. A location not known ("") is not held against a run. gone
+// is files the record says were removed: one that was a check still names the
+// run of it.
+func provenCheckScripts(root string, key []byte, gone ...string) func(program, digest, cwdDigest string) string {
+	named := provenBy(root, key, func() []string { return repoCheckScripts(root, gone) }, isPlainCheckRun)
+	rootCWD := ""
+	return func(program, digest, cwdDigest string) string {
+		if rootCWD == "" {
+			rootCWD = shape.CWDDigest(key, root)
+		}
+		if cwdDigest != "" && cwdDigest != rootCWD {
+			return ""
+		}
+		return named(program, digest)
+	}
 }
 
 // provenBy is the answer both give: the first file of list, asked for once and
@@ -338,12 +350,26 @@ func isPlainRun(root string, key []byte, program, file, digest string) bool {
 	return ok
 }
 
-// isPlainCheckRun is isPlainRun for a command that can be a check: not one
-// whose program reads or writes files, such as `cat x` and `rm x`, which fail
-// on a missing file and run nothing.
+// isPlainCheckRun is isPlainRun for a command that can be a check: the file
+// itself or what runs a script (mayRunScript), on a line read as a launch.
+// Another program, such as a linter, `cat` or `rm`, only names the file, and
+// no digest is made for it.
 func isPlainCheckRun(root string, key []byte, program, file, digest string) bool {
+	base := path.Base(program)
+	if base != path.Base(file) && !mayRunScript(base) {
+		return false
+	}
 	s, ok := plainRunShape(root, key, program, file, digest)
-	return ok && s.VerbClass != shape.VerbRead && s.VerbClass != shape.VerbWrite
+	return ok && (s.HookLaunch() || base == "node" || base == "perl")
+}
+
+// mayRunScript reports a program that runs the file its first word names.
+func mayRunScript(base string) bool {
+	switch base {
+	case "sh", "bash", "zsh", "dash", "ksh", "node", "perl":
+		return true
+	}
+	return strings.HasPrefix(base, "pyt")
 }
 
 // plainRunShape is the shape of the plain run of file by program that has
@@ -365,14 +391,14 @@ func plainRunShape(root string, key []byte, program, file, digest string) (shape
 
 // repoCheckScripts is the script files in the places a project keeps its
 // checks, and those of gone that were in a folder of scripts. A file in such a
-// folder is a script by having an extension or by its first two bytes; one in
-// the project's own folder by its first two bytes alone, since anything may
-// stand there. bin is not among the places: what it holds is built, or is the
-// program itself.
+// folder is a script by an extension that is not a document's or data's
+// (isNonScriptExt), or with none by its first two bytes; one in the project's
+// own folder by its first two bytes alone (rootScripts). bin is not among the
+// places: what it holds is built, or is the program itself.
 func repoCheckScripts(root string, gone []string) []string {
 	var out []string
 	dirs := []string{"scripts", "script", "tools", "ci"}
-	for _, dir := range slices.Concat(dirs, []string{"."}) {
+	for _, dir := range dirs {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
 			continue
@@ -381,18 +407,65 @@ func repoCheckScripts(root string, gone []string) []string {
 			if len(out) == checkScriptsMax {
 				return out
 			}
-			file := path.Join(dir, e.Name())
-			if e.Type().IsRegular() && (dir != "." && path.Ext(e.Name()) != "" || hasShebang(filepath.Join(root, file))) {
+			file, ext := path.Join(dir, e.Name()), path.Ext(e.Name())
+			if e.Type().IsRegular() && (ext != "" && !isNonScriptExt(ext) || ext == "" && hasShebang(filepath.Join(root, file))) {
 				out = append(out, file)
 			}
 		}
 	}
+	out = append(out, rootScripts(root)...)
 	for _, file := range gone {
-		if len(out) < checkScriptsMax && slices.Contains(dirs, path.Dir(file)) && !slices.Contains(out, file) {
+		if slices.Contains(dirs, path.Dir(file)) && !isNonScriptExt(path.Ext(file)) && !slices.Contains(out, file) {
 			out = append(out, file)
 		}
 	}
+	return out[:min(len(out), checkScriptsMax)]
+}
+
+// rootEntriesMax and rootOpensMax bound what rootScripts looks at: the files
+// of the project's own folder, and those of them it opens.
+const (
+	rootEntriesMax = 32
+	rootOpensMax   = 16
+)
+
+// rootScripts is the files of the project's own folder whose first two bytes
+// name an interpreter, the one sign read there, since anything may stand in it.
+func rootScripts(root string) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen, opened := 0, 0
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if seen == rootEntriesMax || opened == rootOpensMax {
+			break
+		}
+		seen++
+		if isNonScriptExt(path.Ext(e.Name())) {
+			continue
+		}
+		opened++
+		if hasShebang(filepath.Join(root, e.Name())) {
+			out = append(out, e.Name())
+		}
+	}
 	return out
+}
+
+// isNonScriptExt reports the extension of a document or of data, which no
+// interpreter runs.
+func isNonScriptExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".json", ".md", ".txt", ".yaml", ".yml", ".toml", ".xml", ".csv", ".ini", ".cfg", ".conf", ".lock", ".html", ".css",
+		".sql", ".svg", ".png", ".jpg", ".gif", ".golden", ".sum", ".mod", ".log":
+		return true
+	}
+	return false
 }
 
 // hasShebang reports a file whose first two bytes name an interpreter.

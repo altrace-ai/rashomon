@@ -14,11 +14,18 @@ import (
 
 // liveRegistry is the live-session registry in memory, as the store's is
 // specified: an entry per session, dropped at the TTL and at the session's
-// end, at most 32 of them and 16 files in each.
+// end, at most 32 of them and 16 files in each, every file with the time of
+// its own last write.
 type liveRegistry struct {
-	entries []peerLiveSession
+	entries []liveEntry
 	// asked is how many times the other sessions were asked for.
 	asked int
+}
+
+// liveEntry is a session's entry with the time each of its Paths was written.
+type liveEntry struct {
+	peerLiveSession
+	wrote map[string]int64
 }
 
 const (
@@ -27,18 +34,33 @@ const (
 )
 
 func (l *liveRegistry) touch(_ string, e peerLiveSession, now time.Time) error {
-	e.Paths = slices.Clone(e.Paths[:min(len(e.Paths), liveMaxPaths)])
-	kept := []peerLiveSession{e}
+	mine := liveEntry{e, map[string]int64{}}
+	mine.Paths = slices.Clone(e.Paths[:min(len(e.Paths), liveMaxPaths)])
+	for _, p := range mine.Paths {
+		mine.wrote[p] = e.LastMutUnixMS
+	}
+	var kept []liveEntry
 	for _, x := range l.entries {
-		if x.Session != e.Session && now.Sub(time.UnixMilli(x.UpdatedUnixMS)) <= peerEditTTL {
+		switch {
+		case now.Sub(time.UnixMilli(x.UpdatedUnixMS)) > peerEditTTL:
+		case x.Session != e.Session:
 			kept = append(kept, x)
+		default: // the session's earlier files keep their own times
+			for _, p := range x.Paths {
+				if _, again := mine.wrote[p]; !again && len(mine.Paths) < liveMaxPaths {
+					mine.Paths, mine.wrote[p] = append(mine.Paths, p), x.wrote[p]
+				}
+			}
 		}
 	}
-	slices.SortStableFunc(kept, func(a, b peerLiveSession) int { return int(b.UpdatedUnixMS - a.UpdatedUnixMS) })
+	kept = append(kept, mine)
+	slices.SortStableFunc(kept, func(a, b liveEntry) int { return int(b.UpdatedUnixMS - a.UpdatedUnixMS) })
 	l.entries = kept[:min(len(kept), liveMaxSessions)]
 	return nil
 }
 
+// peers is the other sessions that wrote one of paths, each with the time of
+// its newest write among them.
 func (l *liveRegistry) peers(_, commonDir, exclude string, paths []string, now, deadline time.Time) []peerLiveSession {
 	l.asked++
 	if peerDeadlineNow().After(deadline) {
@@ -46,9 +68,14 @@ func (l *liveRegistry) peers(_, commonDir, exclude string, paths []string, now, 
 	}
 	var out []peerLiveSession
 	for _, x := range l.entries {
-		overlaps := slices.ContainsFunc(x.Paths, func(p string) bool { return slices.Contains(paths, p) })
-		if x.Session != exclude && overlaps && sameLiveDir(x.CommonDir, commonDir) && now.Sub(time.UnixMilli(x.UpdatedUnixMS)) <= peerEditTTL {
-			out = append(out, x)
+		var newest int64
+		for _, p := range paths {
+			newest = max(newest, x.wrote[p])
+		}
+		if x.Session != exclude && newest > 0 && sameLiveDir(x.CommonDir, commonDir) && now.Sub(time.UnixMilli(x.UpdatedUnixMS)) <= peerEditTTL {
+			peer := x.peerLiveSession
+			peer.LastMutUnixMS = newest
+			out = append(out, peer)
 		}
 	}
 	return out
@@ -65,11 +92,11 @@ func sameLiveDir(a, b string) bool {
 
 // end is the session's SessionEnd.
 func (l *liveRegistry) end(session string) {
-	l.entries = slices.DeleteFunc(l.entries, func(x peerLiveSession) bool { return x.Session == session })
+	l.entries = slices.DeleteFunc(l.entries, func(x liveEntry) bool { return x.Session == session })
 }
 
 // of is the session's entry, nil for none.
-func (l *liveRegistry) of(session string) *peerLiveSession {
+func (l *liveRegistry) of(session string) *liveEntry {
 	for i := range l.entries {
 		if l.entries[i].Session == session {
 			return &l.entries[i]
@@ -106,6 +133,11 @@ func (r *peerRig) as(session, dir string, ago time.Duration, act func()) {
 	e := r.live.of(session)
 	if e == nil {
 		r.t.Fatalf("the write of %s was not recorded", session)
+	}
+	for p, at := range e.wrote {
+		if at == e.LastMutUnixMS { // written by act, not before it
+			e.wrote[p] = at - ago.Milliseconds()
+		}
 	}
 	e.LastMutUnixMS -= ago.Milliseconds()
 	e.UpdatedUnixMS -= ago.Milliseconds()
@@ -314,15 +346,69 @@ func TestPeerEdit_OnceAPromptAndOnceAWrite(t *testing.T) {
 	}
 }
 
+// TestPeerEdit_AFailedCallThatWroteIsRecorded: a shell line that changed a file
+// and then failed is told nothing of the other sessions, and they are told of
+// it at their own change of the file.
+func TestPeerEdit_AFailedCallThatWroteIsRecorded(t *testing.T) {
+	failed := func(r *peerRig) prNote {
+		return r.call("Bash", map[string]any{"command": "echo x > " + peerFile + " && false"}, 1, func() { r.grow(peerFile) })
+	}
+	r := newPeerRig(t, store.RecordScopeV5)
+	r.as("peer", r.project, 4*time.Minute, func() { failed(r) })
+	if got, want := r.edit(peerFile).Specific.Context, peerNote(peerFile, "4 minutes ago", "the same checkout"); got != want {
+		t.Errorf("after a peer's failed call: told %q, want %q", got, want)
+	}
+
+	r = newPeerRig(t, store.RecordScopeV5)
+	r.peer("peer", peerFile, time.Minute)
+	asked := r.live.asked
+	nothingOf(t, "the failed call", failed(r).Specific.Context, "another session")
+	if e := r.live.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{peerFile}) || r.live.asked != asked {
+		t.Errorf("the failed call was recorded as %+v, and asked for the others %d times", e, r.live.asked-asked)
+	}
+}
+
+// TestPeerEdit_ARemovalIsNoWrite: a call that only removed the file another
+// session wrote is not told it wrote it, and is not recorded as having.
+func TestPeerEdit_ARemovalIsNoWrite(t *testing.T) {
+	r := newPeerRig(t, store.RecordScopeV5)
+	r.peer("peer", peerFile, time.Minute)
+	n := r.call("Bash", map[string]any{"command": "rm " + peerFile}, 0, func() {
+		if err := os.Remove(r.at(peerFile)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Contains(n.Specific.Context, "another session") || r.live.of(benchSessionID) != nil {
+		t.Errorf("told %q, recorded %+v", n.Specific.Context, r.live.of(benchSessionID))
+	}
+}
+
+// TestPeerEdit_EachFileHasItsOwnTime: of two files one session wrote at two
+// times, both changed by one call here, each is told with the time of its own
+// write: the newer first, the older at the next prompt.
+func TestPeerEdit_EachFileHasItsOwnTime(t *testing.T) {
+	r := newPeerRig(t, store.RecordScopeV5)
+	r.peer("peer", "a.txt", 25*time.Minute)
+	r.peer("peer", "b.txt", time.Minute)
+	for _, step := range []struct{ prompt, file, ago string }{{"p1", "b.txt", "1 minute ago"}, {"p2", "a.txt", "25 minutes ago"}} {
+		r.prompt = step.prompt
+		if got, want := r.shell("a.txt", "b.txt").Specific.Context, peerNote(step.file, step.ago, "the same checkout"); got != want {
+			t.Errorf("in %s: told %q, want %q", step.prompt, got, want)
+		}
+	}
+}
+
 // TestPeerEdit_PastItsDeadlineItSaysNothing: a deadline that passes before the
-// call is recorded stops there, and one that passes after it stops before the
-// other sessions are asked for.
+// call is recorded stops there, one that passes after it stops before the
+// other sessions are asked for, and one that passes while the session's own
+// notes are read says nothing of the answer.
 func TestPeerEdit_PastItsDeadlineItSaysNothing(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		inTime   int // the reads of the clock before the deadline passes
 		recorded bool
-	}{{"before the record", 1, false}, {"after the record", 2, true}} {
+		asked    int
+	}{{"before the record", 1, false, 0}, {"after the record", 2, true, 0}, {"at the steer log", 5, true, 1}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPeerRig(t, store.RecordScopeV5)
 			r.peer("peer", peerFile, time.Minute)
@@ -336,8 +422,8 @@ func TestPeerEdit_PastItsDeadlineItSaysNothing(t *testing.T) {
 			if got := r.edit(peerFile).Specific.Context; got != "" {
 				t.Errorf("told %q", got)
 			}
-			if r.live.asked != asked || (r.live.of(benchSessionID) != nil) != c.recorded {
-				t.Errorf("asked %d times more, recorded %t", r.live.asked-asked, r.live.of(benchSessionID) != nil)
+			if r.live.asked != asked+c.asked || (r.live.of(benchSessionID) != nil) != c.recorded || reads != c.inTime+1 {
+				t.Errorf("asked %d times more, recorded %t, the clock read %d times", r.live.asked-asked, r.live.of(benchSessionID) != nil, reads)
 			}
 		})
 	}

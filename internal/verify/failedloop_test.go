@@ -161,7 +161,8 @@ func chainTold(t *testing.T, r *store.Run) (told, last string) {
 // fifth and ninth failure and at none between. A re-run with no edit before it
 // is no new failure, a pass of the command ends the chain, and a pass whose
 // status is hidden, that was backgrounded or that had other arguments does not.
-// A plain rm is no edit. A subagent's failures count, and its own calls are told
+// No runner is named here, so no pass of another line is claimed for the check
+// (`python3 -c 'print(1)'` is one such line). A plain rm is no edit. A subagent's failures count, and its own calls are told
 // no count.
 func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 	for _, c := range []struct {
@@ -172,8 +173,8 @@ func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 		{"re-run with no edit", "feffef", "-l-3", "has failed 3 times"},
 		{"passed between", "fefpef", "-l-", ""},
 		{"a hidden pass between", "fefmef", "-l3", "has failed 3 times with no passing run between them"},
-		{"other arguments passed, at the loop", "fePf", "-l", "No passing run of this command is recorded between them (call 5 passed on another command line)."},
-		{"other arguments passed, at the third", "fefPef", "-l3", " (call 7 passed on another command line); a file was written before each re-run."},
+		{"another line passed, at the loop", "fePf", "-l", "No passing run of it is recorded between them."},
+		{"another line passed, at the third", "fefPef", "-l3", "has failed 3 times with no passing run between them, at calls "},
 		{"a backgrounded pass between", "fefbef", "-l3", "has failed 3 times"},
 		{"only an rm between", "fefrf", "-l-", ""},
 		{"a subagent's third", "fefes", "-l-", ""},
@@ -184,7 +185,7 @@ func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 			if told != c.told || !strings.Contains(last, c.last) {
 				t.Errorf("%s was told %s, last %q; want %s, a note with %q", c.steps, told, last, c.told, c.last)
 			}
-			if c.last == "" && last != "" {
+			if c.last == "" && last != "" || strings.Contains(last, "another command line") {
 				t.Errorf("%s: the last failure was told %q", c.steps, last)
 			}
 		})
@@ -193,7 +194,7 @@ func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 
 // TestFailedLoop_ANarrowerPassIsNamed: `go test ./sub` passing between two
 // failures of `go test ./...` is no pass of it, and the note says which call
-// passed.
+// passed, unless a pipe hid its status.
 func TestFailedLoop_ANarrowerPassIsNamed(t *testing.T) {
 	gate := func(seq int64, words, outcome string) call {
 		c := gateCall(seq, words, outcome)
@@ -206,5 +207,79 @@ func TestFailedLoop_ANarrowerPassIsNamed(t *testing.T) {
 	if told != "-l3" || !strings.Contains(last, "has failed 3 times with no passing run of this command between them, at calls ") ||
 		!strings.Contains(last, " (call 5 passed on another command line)") {
 		t.Errorf("told %s, last %q", told, last)
+	}
+	sub := gate(3, "sub", store.ExecOK)
+	piped := sub
+	piped.class, piped.masked = shape.VerbExecute, shape.MaskedTest
+	for _, c := range []struct {
+		name  string
+		pass  call
+		named bool
+	}{{"in view", sub, true}, {"behind a pipe", piped, false}} {
+		told, last := chainTold(t, runOf(t, gate(1, "all", store.ExecFailed), edit(2, "a.go"), c.pass, gate(4, "all", store.ExecFailed)))
+		if told != "-l" || strings.Contains(last, "(call 5 passed on another command line)") != c.named ||
+			strings.Contains(last, "another command line") != c.named {
+			t.Errorf("a pass %s: told %s, last %q; want it named %t", c.name, told, last, c.named)
+		}
+	}
+}
+
+// shellLanded records on r's i-th call, a shell line that names no file, that
+// it changed path by op.
+func shellLanded(r *store.Run, i int, op, path string) {
+	deleted := 0
+	if op == store.MutDelete {
+		deleted = 1
+	}
+	r.Executions[i].Landed = []store.LandedWrite{{Path: path, Op: op, Source: store.MutSourceTreeDiff}}
+	r.Executions[i].LandedComplete, r.Executions[i].LandedDeleted = ptr(true), &deleted
+}
+
+// TestFailedLoop_AShellLineThatNamesNoFileEdits: a file a shell line is only
+// recorded to have landed (`python3 -c "..."`) was edited, though the line then
+// failed, and is named by its path in the project whatever folder the line ran
+// in. A removal is no edit. Break: read written_paths alone, or an ok outcome
+// alone.
+func TestFailedLoop_AShellLineThatNamesNoFileEdits(t *testing.T) {
+	const wrote = "api/approved.txt"
+	for _, c := range []struct {
+		name, op, outcome string
+		told              string // of each failed run, the shell line's own among them
+	}{
+		{"it ended ok", store.MutModify, store.ExecOK, "-l3"},
+		{"it failed after it wrote", store.MutModify, store.ExecFailed, "--l-3"},
+		{"it made the file", store.MutCreate, store.ExecOK, "-l3"},
+		{"it removed the file", store.MutDelete, store.ExecOK, "---"},
+		{"it removed the file and failed", store.MutDelete, store.ExecFailed, "-----"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			check := func(seq int64) call {
+				return call{seq: seq, tool: "Bash", prog: "python3", class: shape.VerbExecute, outcome: store.ExecFailed, exit: 1}
+			}
+			line := func(seq int64) call {
+				l := check(seq)
+				if l.outcome = c.outcome; c.outcome == store.ExecOK {
+					l.exit = 0
+				}
+				return l
+			}
+			r := runOf(t, check(1), line(2), check(3), line(4), check(5))
+			for i := range r.Declarations {
+				digest := "d1d1"
+				if i%2 == 1 {
+					digest = "e1e1"
+					shellLanded(r, i, c.op, wrote)
+					r.Declarations[i].Project, r.Declarations[i].CWD = ptr("/repo"), ptr("/repo/sub")
+				}
+				r.Declarations[i].Shape.Digest, r.Executions[i].ExecutedDigest = digest, digest
+			}
+			if told, _ := chainTold(t, r); told != c.told {
+				t.Errorf("told %s, want %s", told, c.told)
+			}
+			got := FailedLoop(r, Point{Seq: *r.Executions[2].Seq}, r.Declarations[2].ToolUseID, "scripts/check.py")
+			if edited := c.op != store.MutDelete; len(got) == 1 != edited || edited && !strings.Contains(got[0].Message.Text(), "edited since: '"+wrote+"'") {
+				t.Errorf("the second failure was told %+v, want the file named %t", got, edited)
+			}
+		})
 	}
 }

@@ -29,26 +29,27 @@ type OpenFailure struct {
 
 // OpenChecks is the open checks of run at seq: the failed gates of gates, the
 // latest first, then the failed scripts, the latest first. script names the
-// project's script a recorded program and command digest are a plain run of,
-// "" where none is proven, and is asked only for a failed call no runner
-// names. A failure it does not name is left out.
-func OpenChecks(run *store.Run, gates []GateState, seq int64, script func(program, digest string) string) []OpenFailure {
+// project's script a recorded program and command digest are a plain run of in
+// the directory whose digest is cwdDigest, "" where none is proven, and is
+// asked only for a failed call no runner names. A failure it does not name is
+// left out.
+func OpenChecks(run *store.Run, gates []GateState, seq int64, script func(program, digest, cwdDigest string) string) []OpenFailure {
 	if run == nil {
 		return nil
 	}
-	runs := bashRuns(run, seq)
+	picked := pickExecutions(run)
+	runs := bashRunsPicked(run, picked, seq)
 	open := slices.Concat(openFailedGates(gates, runs), openProvenScripts(runs, script))
 	if len(open) == 0 {
 		return nil
 	}
-	picked := pickExecutions(run)
 	skipDelete := func(d *store.Declaration) bool {
 		_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
 		return pure
 	}
 	for i := range open {
 		f := &open[i]
-		_, edits := editsBetweenWithSkip(run, f.Seq, seq+1, skipDelete)
+		_, edits := editsBetweenPicked(run, picked, f.Seq, seq+1, skipDelete)
 		f.Edited = edits > 0
 		f.Unsettled = unsettledWrite(run, picked, f.Seq, seq)
 		if f.Script == "" {
@@ -56,7 +57,7 @@ func OpenChecks(run *store.Run, gates []GateState, seq int64, script func(progra
 		}
 		f.Deleted = deletedAt(run, picked, f.Script, f.Seq, seq)
 		if f.Deleted > 0 {
-			if again, _ := editsBetweenWithSkip(run, f.Deleted, seq+1, skipDelete); slices.Contains(again, slot.Path(f.Script)) {
+			if again, _ := editsBetweenPicked(run, picked, f.Deleted, seq+1, skipDelete); slices.Contains(again, slot.Path(f.Script)) {
 				f.Deleted = 0 // written anew
 			}
 		}
@@ -138,7 +139,7 @@ func gateMatchesRun(g *GateState, last, r checkRun) bool {
 
 // openProvenScripts is the project's own scripts on no runner list whose last
 // run failed, the latest first.
-func openProvenScripts(runs []checkRun, script func(program, digest string) string) []OpenFailure {
+func openProvenScripts(runs []checkRun, script func(program, digest, cwdDigest string) string) []OpenFailure {
 	if script == nil {
 		return nil
 	}
@@ -148,7 +149,7 @@ func openProvenScripts(runs []checkRun, script func(program, digest string) stri
 		if !c.failed() || c.runner() != "" || c.d.Shape.Program == nil || clearedOrRanSince(runs[i+1:], c) {
 			continue
 		}
-		name := script(*c.d.Shape.Program, c.digest())
+		name := script(*c.d.Shape.Program, c.digest(), c.d.CWDDigest)
 		if name == "" || ranAsScript(runs[i+1:], c, name, script) {
 			continue // no check that is proven, or one a later run speaks for
 		}
@@ -168,10 +169,10 @@ func clearedOrRanSince(later []checkRun, c checkRun) bool {
 // ranAsScript reports a later run in c's directory proven to be of the script
 // name too, spelled another way (`./a.sh` and `bash a.sh`), that failed or
 // passed: script proves a run with no arguments alone, so it is one command.
-func ranAsScript(later []checkRun, c checkRun, name string, script func(program, digest string) string) bool {
+func ranAsScript(later []checkRun, c checkRun, name string, script func(program, digest, cwdDigest string) string) bool {
 	return slices.ContainsFunc(later, func(l checkRun) bool {
 		return l.d.CWDDigest == c.d.CWDDigest && l.runner() == "" && l.d.Shape.Program != nil &&
-			(l.failed() || l.unmaskedPass()) && script(*l.d.Shape.Program, l.digest()) == name
+			(l.failed() || l.unmaskedPass()) && script(*l.d.Shape.Program, l.digest(), l.d.CWDDigest) == name
 	})
 }
 

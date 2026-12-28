@@ -205,16 +205,38 @@ func TestFailFix_ARerunWithNoEditIsNoNewFailure(t *testing.T) {
 	says(t, "the last", told[3], "has failed 3 times")
 }
 
-// TestFailFix_APassWithOtherArgumentsIsNamed: it does not clear the command
-// that failed, and each note says which call passed.
+// TestFailFix_APassWithOtherArgumentsIsNamed: a narrower run of a known runner
+// does not clear the command that failed, and each note says which call passed.
 func TestFailFix_APassWithOtherArgumentsIsNamed(t *testing.T) {
-	const line, other = "./scripts/check.sh", " passed on another command line)"
+	const other = " passed on another command line)"
 	s := newTrailSession(t, store.RecordScopeV5)
-	s.steps(line, "fe")
-	s.bash(line+" --quick", 0)
-	says(t, "the second failure", s.bash(line, 1), "No passing run of this command is recorded between them (call ", other)
+	s.steps(trailTests, "fe")
+	s.bash(trailTests+" test_one", 0)
+	says(t, "the second failure", s.bash(trailTests, 1), "No passing run of this command is recorded between them (call ", other)
 	s.edit(prApproved)
-	says(t, "the third failure", s.bash(line, 1), "has failed 3 times with no passing run of this command between them, at calls ", other)
+	says(t, "the third failure", s.bash(trailTests, 1), "has failed 3 times with no passing run of this command between them, at calls ", other)
+}
+
+// TestFailFix_APassThatIsNotProvenIsNotNamed: the loop is told, and no pass is
+// claimed, where the line between hid its status or names no known runner, so
+// that it was a pass of the same check is not on record.
+func TestFailFix_APassThatIsNotProvenIsNotNamed(t *testing.T) {
+	const script = "./scripts/check.sh"
+	for _, c := range []struct{ name, line, between string }{
+		{"a runner behind a pipe", trailTests, trailTests + " test_one | tail -n 5"},
+		{"another program of the interpreter", prCheck, "python3 -c 'print(1)'"},
+		{"a script behind a pipe", script, script + " | tail -n 5"},
+		{"a script with other arguments", script, script + " --quick"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newTrailSession(t, store.RecordScopeV5)
+			s.steps(c.line, "fe")
+			s.bash(c.between, 0)
+			got := s.bash(c.line, 1)
+			says(t, "the second failure", got, "the same check failed again at call ")
+			nothingOf(t, "the second failure", got, "another command line")
+		})
+	}
 }
 
 // lastGreenFlag is the record-green flag of the session's last checkpoint.
@@ -257,6 +279,14 @@ func TestFailFix_TheTurnsLine(t *testing.T) {
 		{"failed, then another file removed", func(s *trailSession) { s.bash(prCheck, 1); s.remove("rm -f notes.md", "notes.md") }, still},
 		{"failed, then passed", func(s *trailSession) { s.bash(prCheck, 1); s.bash(prCheck, 0) }, ""},
 		{"a server that exited", func(s *trailSession) { s.bash("./bin/server", 1) }, ""},
+		{"a linter that named a script", func(s *trailSession) { s.bash("shellcheck scripts/check.sh", 1) }, ""},
+		{"the same words in a folder below", func(s *trailSession) {
+			putFiles(s.t, s.dir, map[string]string{"sub/notes.md": "notes\n"})
+			root := s.dir
+			s.dir = s.at("sub")
+			s.bash(prCheck, 1)
+			s.dir = root
+		}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newTrailSession(t, store.RecordScopeV5)
@@ -316,23 +346,62 @@ func TestFailFix_AHiddenGateRunIsNoPass(t *testing.T) {
 }
 
 // TestFailFix_WhatIsTriedAsACheck: which files a failed command is tried
-// against, and that a command which only names one is no run of it.
+// against, none of them a document or data, and that a command which only
+// names one, or that ran in another folder, is no run of it.
 func TestFailFix_WhatIsTriedAsACheck(t *testing.T) {
 	root := t.TempDir()
 	putFiles(t, root, map[string]string{"scripts/a.py": "x\n", "scripts/plain": "words\n", "tools/run": "#!/bin/sh\n",
+		"scripts/data.json": "{}\n", "scripts/README.md": "words\n", "tools/NOTES.TXT": "#!/bin/sh\n", "notes.md": "#!/bin/sh\n",
 		"bin/server": "#!/bin/sh\n", "check.sh": "#!/bin/sh\n", "setup.py": "x\n", "Makefile": "all:\n"})
-	got := strings.Join(repoCheckScripts(root, []string{"ci/gone.sh", "ci/gone", "lib/gone.py", "gone.sh", "gone.txt", "scripts/a.py"}), " ")
+	got := strings.Join(repoCheckScripts(root, []string{"ci/gone.sh", "ci/gone", "ci/gone.json", "lib/gone.py", "gone.sh", "gone.txt", "scripts/a.py"}), " ")
 	if want := "scripts/a.py tools/run check.sh ci/gone.sh ci/gone"; got != want {
 		t.Errorf("tried %q, want %q", got, want)
 	}
 	key := []byte("a key of this test")
 	name := provenCheckScripts(root, key)
-	for program, want := range map[string]string{"python3": "scripts/a.py", "bash": "scripts/a.py", "rm": "", "cat": "", "ls": ""} {
+	at, below := shape.CWDDigest(key, root), shape.CWDDigest(key, filepath.Join(root, "sub"))
+	for program, want := range map[string]string{"python3": "scripts/a.py", "bash": "scripts/a.py", "node": "scripts/a.py",
+		"rm": "", "cat": "", "ls": "", "shellcheck": ""} {
 		for _, line := range []string{program + " scripts/a.py", "cd " + root + " && " + program + " scripts/a.py"} {
-			in := benchJSON(t, map[string]any{"command": line})
-			if got := name(program, shape.Derive("Bash", in, key).Digest); got != want {
+			digest := shape.Derive("Bash", benchJSON(t, map[string]any{"command": line}), key).Digest
+			if got := name(program, digest, at); got != want {
 				t.Errorf("%q is a run of %q, want %q", line, got, want)
 			}
+			if got := name(program, digest, below); got != "" {
+				t.Errorf("%q in a folder below is a run of %q", line, got)
+			}
+		}
+	}
+	for _, file := range []string{"scripts/data.json", "scripts/README.md"} {
+		in := benchJSON(t, map[string]any{"command": "bash " + file})
+		if got := name("bash", shape.Derive("Bash", in, key).Digest, at); got != "" {
+			t.Errorf("a run of %s is one of the check %q", file, got)
+		}
+	}
+}
+
+// TestFailFix_TheProjectsFolderIsReadToABound: at most rootOpensMax of its
+// files are opened and rootEntriesMax looked at, those of a document's name
+// not opened.
+func TestFailFix_TheProjectsFolderIsReadToABound(t *testing.T) {
+	for _, c := range []struct {
+		name, before string // the name's form of the files listed before the script
+		n            int
+		found        bool
+	}{
+		{"the last file opened", "a%02d", rootOpensMax - 1, true},
+		{"one past it", "a%02d", rootOpensMax, false},
+		{"the last file looked at", "a%02d.md", rootEntriesMax - 1, true},
+		{"one past it, unopened", "a%02d.md", rootEntriesMax, false},
+	} {
+		root := t.TempDir()
+		files := map[string]string{"z.sh": "#!/bin/sh\n"}
+		for i := range c.n {
+			files[fmt.Sprintf(c.before, i)] = "words\n"
+		}
+		putFiles(t, root, files)
+		if got := rootScripts(root); (len(got) == 1) != c.found {
+			t.Errorf("%s: %q, want the script found %t", c.name, got, c.found)
 		}
 	}
 }

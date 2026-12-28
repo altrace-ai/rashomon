@@ -62,23 +62,25 @@ var (
 
 // peerEditJoin records what the call changed for the repository's other
 // sessions, and is the call's agent-interference note where one of them
-// changed the same file. Every landed change is recorded, a shell line's and a
-// subagent's among them. The other sessions are asked for only where the
+// changed the same file. Every landed write is recorded, a shell line's and a
+// subagent's among them, and that of a call that failed after it wrote, which
+// is told nothing itself. The other sessions are asked for only where the
 // policy would send the note (peerEditHeard), so a call whose note reaches no
 // one reads nothing of them.
 func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hookio.Payload) []steer.Finding {
 	call, ok := p.Call()
-	if !ok || call.Failed || call.Interrupted || !p.ScopeV5() {
+	if !ok || !p.ScopeV5() {
 		return nil // below v5 no record holds a path
 	}
 	muts := p.LandedMutations()
-	if len(muts) == 0 {
+	paths := peerPaths(muts)
+	if len(paths) == 0 {
 		return nil
 	}
 	deadline := peerDeadlineNow().Add(peerEditDeadline)
 	late := func() bool { return !peerDeadlineNow().Before(deadline) }
 	worktree := muts[0].ProjectRoot
-	commonDir, paths := peerCommonDir(worktree), peerPaths(muts)
+	commonDir := peerCommonDir(worktree)
 	if late() {
 		return nil
 	}
@@ -86,14 +88,45 @@ func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hoo
 	// A write that is not recorded is one a peer is not told of, and no more.
 	_ = touchLiveSessionHook(st.Root(), peerLiveSession{Session: call.Session, CommonDir: commonDir, Worktree: worktree,
 		UpdatedUnixMS: nowMS, LastMutUnixMS: nowMS, Paths: paths}, env.Now)
-	if !peerEditHeard(p, env, payload, call, string(muts[0].FactID)) || late() {
+	if call.Failed || call.Interrupted || !peerEditHeard(p, env, payload, call, string(muts[0].FactID)) || late() {
 		return nil
 	}
-	peers := livePeersHook(st.Root(), commonDir, call.Session, paths, env.Now, deadline)
+	ask := func(files []string) []peerLiveSession {
+		return livePeersHook(st.Root(), commonDir, call.Session, files, env.Now, deadline)
+	}
+	peers := ask(paths)
 	if len(peers) == 0 || late() {
 		return nil
 	}
-	return peerEditFinding(st, call, payload, worktree, paths, peers, env.Now)
+	return peerEditFinding(st, call, payload, worktree, peerWrites(paths, peers, ask, late), late, env.Now)
+}
+
+// peerWrite is another session's write of one file, at by.LastMutUnixMS.
+type peerWrite struct {
+	file string
+	by   peerLiveSession
+}
+
+// peerWrites is each write of paths by one of peers, the sessions that wrote
+// any of them. A session's time is that of the newest file it was asked for
+// by, so where there are more files than one each is asked for alone, and none
+// is told with another's time. nil once late.
+func peerWrites(paths []string, peers []peerLiveSession, ask func(files []string) []peerLiveSession, late func() bool) []peerWrite {
+	var out []peerWrite
+	for _, file := range paths {
+		if len(paths) > 1 {
+			if late() {
+				return nil
+			}
+			peers = ask([]string{file})
+		}
+		for _, peer := range peers {
+			if slices.Contains(peer.Paths, file) {
+				out = append(out, peerWrite{file, peer})
+			}
+		}
+	}
+	return out
 }
 
 // peerEditHeard reports whether the policy sends the note at this call: a
@@ -125,59 +158,57 @@ func peerCommonDir(worktree string) string {
 	return common
 }
 
-// peerPaths is the first peerEditMaxPaths distinct files muts name.
+// peerPaths is the first peerEditMaxPaths distinct files muts wrote: a file
+// that was removed was not written.
 func peerPaths(muts []events.LandedMutation) []string {
 	var out []string
 	for _, m := range muts {
 		if len(out) == peerEditMaxPaths {
 			break
 		}
-		if m.RelPath != "" && !slices.Contains(out, m.RelPath) {
+		if m.Op != store.MutDelete && m.RelPath != "" && !slices.Contains(out, m.RelPath) {
 			out = append(out, m.RelPath)
 		}
 	}
 	return out
 }
 
-// peerEditFinding is the note for the one write of peers the session is owed:
-// not one it was told of, in any prompt, and none where the prompt has had its
-// note. A write in the same checkout is told before one in another worktree,
-// and the newest first.
-func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Payload, worktree string, paths []string,
-	peers []peerLiveSession, now time.Time) []steer.Finding {
+// peerEditFinding is the note for the one of writes the session is owed: not
+// one it was told of, in any prompt, none where the prompt has had its note,
+// and none once late. A write in the same checkout is told before one in
+// another worktree, and the newest first.
+func peerEditFinding(st *store.Store, call hook.CallFacts, payload *hookio.Payload, worktree string, writes []peerWrite,
+	late func() bool, now time.Time) []steer.Finding {
+	if len(writes) == 0 {
+		return nil
+	}
 	prompt, _ := payload.Str(hookio.PromptID)
 	lines, _, _ := st.ReadSteer(call.Session)
-	if len(peerEditGiven(peerPromptLines(lines, prompt))) >= peerEditPerPrompt {
+	if late() || len(peerEditGiven(peerPromptLines(lines, prompt))) >= peerEditPerPrompt {
 		return nil
 	}
 	ever, key := peerEditGiven(lines), st.Key()
-	var rel, rest string
-	var best peerLiveSession
+	var best peerWrite
+	var rest string
 	bestSame := false
-	for _, peer := range peers {
-		if peer.Session == "" || peer.Session == call.Session || peer.LastMutUnixMS <= 0 ||
-			now.Sub(time.UnixMilli(peer.LastMutUnixMS)) > peerEditTTL {
+	for _, w := range writes {
+		at := w.by.LastMutUnixMS
+		if w.by.Session == "" || w.by.Session == call.Session || at <= 0 || now.Sub(time.UnixMilli(at)) > peerEditTTL {
 			continue
 		}
-		same := peerSameCheckout(peer.Worktree, worktree)
-		if rel != "" && (bestSame && !same || bestSame == same && peer.LastMutUnixMS <= best.LastMutUnixMS) {
+		same := peerSameCheckout(w.by.Worktree, worktree)
+		if best.file != "" && (bestSame && !same || bestSame == same && at <= best.by.LastMutUnixMS) {
 			continue
 		}
-		for _, file := range paths {
-			if !slices.Contains(peer.Paths, file) {
-				continue
-			}
-			told := intent.PathDigest(key, file) + ":" + intent.PathDigest(key, peer.Session) + ":" + strconv.FormatInt(peer.LastMutUnixMS, 10)
-			if !slices.Contains(ever, told) {
-				rel, rest, best, bestSame = file, told, peer, same
-				break
-			}
+		told := intent.PathDigest(key, w.file) + ":" + intent.PathDigest(key, w.by.Session) + ":" + strconv.FormatInt(at, 10)
+		if !slices.Contains(ever, told) {
+			best, bestSame, rest = w, same, told
 		}
 	}
-	if rel == "" {
+	if best.file == "" {
 		return nil
 	}
-	m, ok := peerEditMessage(rel, bestSame, best.LastMutUnixMS, now)
+	m, ok := peerEditMessage(best.file, bestSame, best.by.LastMutUnixMS, now)
 	if !ok {
 		return nil
 	}
