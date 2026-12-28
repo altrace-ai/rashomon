@@ -77,11 +77,13 @@ const (
 )
 
 // The declared-fact classes that no graph line carries, so GraphKinds does not
-// list them: a check that failed again after an edit, and a spec's
-// declared_fact rule.
+// list them: a check that failed again after an edit, one that has failed three
+// times or more with an edit before each re-run, and a spec's declared_fact
+// rule.
 const (
-	KindFailedLoop Kind = "failed-loop"
-	KindFactRule   Kind = "fact-rule"
+	KindFailedLoop  Kind = "failed-loop"
+	KindFailedAgain Kind = "failed.again"
+	KindFactRule    Kind = "fact-rule"
 )
 
 // GraphKinds is the closed list, a fresh slice each call.

@@ -69,6 +69,14 @@ type EndParts struct {
 	// Summary is the summary switch: off, parts 3 and 5 do not print (R2).
 	Summary bool
 
+	// Open is the checks the turn ends with open (openLines), named with the
+	// summary switch on. With one, the state sentence does not say verified.
+	Open []OpenCheck
+
+	// verified is whether State was the verified row's sentence before Fill
+	// took that word off it (unverified).
+	verified bool
+
 	// Speaks is whether the Stop speaks (a Stop, or its catch-up).
 	// StopFailure does not, and there part 2 prints alone, as in 1.0.
 	Speaks bool
@@ -149,16 +157,38 @@ func (p *EndParts) Fill(shown string) (evidence string) {
 	if p.State = fitted(v, prefix); p.State == "" {
 		return evidence
 	}
+	p.State, p.verified = p.stateWords(p.State)
 	p.Declare, p.Confirmed = declareLines(v), confirmedLine(v, p.ContinuedAt)
 	p.StateOwed, p.GitIgnored, p.Unbound, p.Untrusted = valueOwed(v), ignoredLine(v), unboundLines(v), untrustedLine(v)
 	return evidence
 }
 
+// stateWords is a state sentence as the line prints it, and whether it is the
+// verified row's. The line says verified only with no check open: beside one
+// the word goes and the rest, which says what passed, stays. The record's
+// green flag is not read: the row may be verified without it (ruling 185).
+func (p EndParts) stateWords(state string) (words string, verified bool) {
+	verified = strings.HasPrefix(state, "verified") || state != "" && p.verified
+	if verified && len(p.Open) > 0 {
+		if rest, ok := strings.CutPrefix(state, "verified - "); ok {
+			state = rest
+		} else {
+			state = strings.TrimPrefix(state, "verified")
+		}
+	}
+	return state, verified
+}
+
 // compose is p's line with sentences as part 2 and state as part 3, ""
-// where none of parts 1 to 3 and no rule head prints (R5); counts is whether
-// the counts printed. tail is the pointer.
+// where none of parts 1 to 3, no rule head and no open check prints (R5);
+// counts is whether the counts printed. tail is the pointer. With the summary
+// switch on the open checks' sentences (openLines) follow everything else but
+// the counts and the pointer; they open the line only on the verified row, a
+// problem sentence ahead of its sentence or not, or where nothing else prints.
 func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line string, counts bool) {
 	v := p.View
+	state, wasVerified := p.stateWords(state)
+	first := wasVerified
 	var b strings.Builder
 	if p.Flag != "" {
 		b.WriteString(prefix + p.Flag + "\n" + p.FlagOwed)
@@ -172,9 +202,12 @@ func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line 
 	if b.Len() == 0 {
 		head := ruleHead(len(v.Violations), len(liveConflicts(v)))
 		if head == "" {
-			return "", false
+			if first = p.Summary && len(p.Open) > 0; !first {
+				return "", false
+			}
+		} else {
+			b.WriteString(prefix + head + ".\n")
 		}
-		b.WriteString(prefix + head + ".\n")
 	}
 	holds := p.Flag != "" || state != ""
 	if holds {
@@ -195,6 +228,18 @@ func (p EndParts) compose(sentences, state, tail string, fromPlugin bool) (line 
 		if c := clause(p.Impact); c != "" {
 			tail = continuation() + c + "\n" + tail
 			counts = true
+		}
+		switch open := openLines(p.Open, wasVerified, b.String()); {
+		case open != "" && first:
+			rest, led := strings.CutPrefix(b.String(), prefix)
+			if b.Reset(); led {
+				rest = continuation() + rest
+			}
+			b.WriteString(prefix + open + rest)
+		case open != "":
+			tail = continuation() + open + tail
+		case !strings.HasPrefix(b.String(), prefix):
+			return "", false // every open check was left out, and nothing else opens the line
 		}
 	}
 	b.WriteString(conflictLines(v, fromPlugin, b.String()+tail))

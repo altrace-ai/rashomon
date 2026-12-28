@@ -49,6 +49,10 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			err = put(s.Name, json.RawMessage(strconv.Itoa(int(v))))
 		case slot.Minutes:
 			err = put(s.Name, json.RawMessage(strconv.Itoa(int(v))))
+		case slot.Age:
+			err = put(s.Name, json.RawMessage(strconv.Itoa(int(v))))
+		case slot.Calls:
+			err = putJSON(put, s.Name, []int(v))
 		case slot.USD:
 			err = put(s.Name, json.RawMessage(strconv.FormatFloat(float64(v), 'f', 2, 64)))
 		case slot.PathList:

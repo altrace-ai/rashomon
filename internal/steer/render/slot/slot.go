@@ -131,11 +131,26 @@ type Program string
 
 var programRE = &lazyRegexp{pattern: `^[A-Za-z0-9._+-]{1,64}$`}
 
+// Validate reads the bytes rather than compiling programRE: every gate named
+// on a Stop line asks it, and the hook then compiles no pattern for one.
 func (p Program) Validate() error {
-	if err := charset("program", string(p), programRE); err != nil {
-		return err
+	if !programBytes(string(p)) {
+		return fmt.Errorf("slot: program does not match %s", programRE.pattern)
 	}
 	return screened("program", string(p))
+}
+
+// programBytes is programRE's rule, read byte by byte.
+func programBytes(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isAlnum(s[i]) && strings.IndexByte("._+-", s[i]) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (p Program) Text() string         { return quoted(string(p)) }
@@ -400,6 +415,22 @@ const maxMinutes = 10_080
 func (m Minutes) Validate() error      { return inRange("minutes", int(m), 0, maxMinutes) }
 func (m Minutes) Text() string         { return strconv.Itoa(int(m)) }
 func (m Minutes) bind() (Value, error) { return checked(m, m.Validate()) }
+
+// Age is how long ago something was, in whole minutes, said as a phrase so
+// that none and one read as English.
+type Age int
+
+func (a Age) Validate() error { return inRange("age", int(a), 0, maxMinutes) }
+func (a Age) Text() string {
+	switch a {
+	case 0:
+		return "less than a minute ago"
+	case 1:
+		return "1 minute ago"
+	}
+	return strconv.Itoa(int(a)) + " minutes ago"
+}
+func (a Age) bind() (Value, error) { return checked(a, a.Validate()) }
 
 // TaskID names a task (archive 40.3.8: `^[A-Za-z0-9._-]{1,64}$`).
 type TaskID string

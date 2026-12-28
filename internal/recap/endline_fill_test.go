@@ -14,6 +14,7 @@ import (
 // prints too.
 func flaggedView() verify.StopView {
 	v := viewOf(verify.RowVerified, wrote, gateAt("go:test", "test", verify.Green, verify.OK, 3, nil))
+	v.Snap.RecordGreen = true
 	v.Scan = doneClaim(verify.Green)
 	v.Expected = []verify.Expected{{Kind: "real_data_run", State: verify.ObligationUnmet, Reason: "no gate declares it"}}
 	return withRows(v)
@@ -52,6 +53,35 @@ func TestENDLINE1a_FillTakesTheFlagsPartsUntilItsEvidenceIsShown(t *testing.T) {
 	}
 	if p.Flag != "" || p.FlagOwed != "" || p.State != state {
 		t.Errorf("Fill(evidence) set flag %q, owed %q, state %q; want no flag and the state %q", p.Flag, p.FlagOwed, p.State, state)
+	}
+}
+
+// TestENDLINE1e_VerifiedNeedsNoOpenCheck: the end line's state sentence says
+// verified on the verified row with no open check, whatever the record's green
+// flag (ruling 185), and beside an open check says what passed and nothing
+// more. Break: read the row alone.
+func TestENDLINE1e_VerifiedNeedsNoOpenCheck(t *testing.T) {
+	const passed = "go passed after the last edit"
+	open := []OpenCheck{{Script: "scripts/a.py", Program: "python3", Seq: 7, Exit: 1}}
+	for _, c := range []struct {
+		name  string
+		green bool
+		open  []OpenCheck
+		want  string
+	}{
+		{"green, none open", true, nil, prefix + "verified - " + passed + ".\n"},
+		{"not green, none open", false, nil, prefix + "verified - " + passed + ".\n"},
+		{"green, one open", true, open, prefix + "still failing: 'scripts/a.py' (call 7, exit 1).\n" + indent + passed + ".\n"},
+		{"not green, one open", false, open, prefix + "still failing: 'scripts/a.py' (call 7, exit 1).\n" + indent + passed + ".\n"},
+	} {
+		v := viewOf(verify.RowVerified, wrote, gateAt("go:test", "test", verify.Green, verify.OK, 3, nil))
+		v.Snap.RecordGreen = c.green
+		p := EndParts{Digest: &digest.Digest{}, View: v, Speaks: true, Summary: true, Open: c.open}
+		p.Fill("")
+		line, _, _ := EndLine(p, "sess-1", false)
+		if !strings.HasPrefix(line, c.want) || strings.Contains(line, "verified") != (c.open == nil) {
+			t.Errorf("%s: EndLine =\n%s\nwant it to open\n%s", c.name, line, c.want)
+		}
 	}
 }
 

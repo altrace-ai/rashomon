@@ -24,11 +24,11 @@ const (
 // spec, so it can fire five patterns. Every other id it refuses before the
 // store is read: exit 1, nothing on stdout, one stderr line that names the
 // refused id and the five a backtest measures, and no count. The line gives
-// one of three reasons. Ten ids are raised live, at an event or through a
+// one of three reasons. Eleven ids are raised live, at an event or through a
 // port the replay does not run: their line says the replay never fires them.
 // stale-evidence is raised only for a gate that a learned project index or
 // a trusted or managed spec requires, and a replay holds neither: its line
-// says so. Four ids are reserved and no code raises them, live or replayed:
+// says so. Three ids are reserved and no code raises them, live or replayed:
 // their line says so, and never that the replay is the reason. The unknown
 // sensor line and the usage screen's backtest entry name the five and no
 // other id. The four lists are literal and must equal pattern.All() with no
@@ -43,9 +43,9 @@ func TestRH7b_BacktestRefusesPatternNoReplayFires(t *testing.T) {
 		"ordering-rule", "masked-status"}
 	replayNever := []string{"subtask-gate", "continuity-briefing", "declared-fact",
 		"learned-fact", "subagent-claim", "claim-vs-record", "sequence-risk",
-		"task-preflight", "blast-radius", "plan-check"}
+		"task-preflight", "blast-radius", "plan-check", "agent-interference"}
 	stale := []string{"stale-evidence"}
-	reserved := []string{"identical-retry", "cred-spray", "agent-interference", "model-switch"}
+	reserved := []string{"identical-retry", "cred-spray", "model-switch"}
 	notMeasured := slices.Concat(replayNever, stale, reserved)
 
 	t.Run("split", func(t *testing.T) {
@@ -56,9 +56,9 @@ func TestRH7b_BacktestRefusesPatternNoReplayFires(t *testing.T) {
 		union := append(slices.Clone(measured), notMeasured...)
 		slices.Sort(union)
 		slices.Sort(all)
-		if len(measured) != 5 || len(replayNever) != 10 || len(stale) != 1 || len(reserved) != 4 ||
+		if len(measured) != 5 || len(replayNever) != 11 || len(stale) != 1 || len(reserved) != 3 ||
 			len(slices.Compact(slices.Clone(union))) != len(union) || !slices.Equal(union, all) {
-			t.Errorf("measured %d, replay-never %d, stale %d, reserved %d, union %v; want 5, 10, 1 and 4, "+
+			t.Errorf("measured %d, replay-never %d, stale %d, reserved %d, union %v; want 5, 11, 1 and 3, "+
 				"no overlap, union pattern.All() %v", len(measured), len(replayNever), len(stale), len(reserved), union, all)
 		}
 	})

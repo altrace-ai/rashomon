@@ -412,6 +412,23 @@ func (r rig) args(command []string) []string {
 	return append(append([]string(nil), command...), install.Marker, r.installID)
 }
 
+// end records the SessionEnd of session sid in cwd, unmeasured. A case whose
+// runs are each a session of its own editing one file ends each before the
+// next: left live, they are the other sessions the post's agent-interference
+// note is about, and the case would measure that note's read with its own.
+func (r rig) end(t *testing.T, sid, cwd string) {
+	t.Helper()
+	in, err := json.Marshal(map[string]any{"hook_event_name": "SessionEnd", "session_id": sid, "cwd": cwd, "reason": "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(rashomonBin, r.args([]string{"probe", store.PhaseEnd})...)
+	cmd.Stdin, cmd.Env = bytes.NewReader(in), r.env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("rashomon probe end: %v\n%s", err, out)
+	}
+}
+
 // lines maps every file under the store named name to its lines.
 func (r rig) lines(t *testing.T, name string) map[string][][]byte {
 	t.Helper()

@@ -70,6 +70,7 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		foldPostQueued(st, payload, transcript)
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
 		env.Join = append(env.Join, guardrailJoin(st, p, env)...)
+		env.Join = append(env.Join, peerEditJoin(st, p, env, payload)...)
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
 		}

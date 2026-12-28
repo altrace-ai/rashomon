@@ -70,29 +70,31 @@ func factChecks(st *store.Store, p *hook.Post, env hook.SteerEnv) []factCheck {
 	if !ok || call.Failed || call.Interrupted {
 		return nil
 	}
+	switch call.Tool {
+	case "Edit", "MultiEdit", "Write", "Bash":
+	default:
+		return nil
+	}
 	root := baseline.Key(call.Cwd)
 	if root == "" {
 		return nil
 	}
-	r := newRail(st, p, env, call, root)
-	defer r.close()
-	var files []string
-	switch call.Tool {
-	case "Edit", "MultiEdit", "Write":
+	rel := ""
+	if call.Tool != "Bash" {
 		name := shape.DeclaredPath(call.Tool, call.Input)
 		if name == nil {
 			return nil
 		}
-		rel, ok := projectRel(root, call.Cwd, *name)
-		if !ok || !lang.WireConcerns(rel) || r.headCommit() == "" {
+		if rel, ok = projectRel(root, call.Cwd, *name); !ok || !lang.WireConcerns(rel) {
 			return nil
 		}
-		files = []string{rel}
-	case "Bash":
-		if r.headCommit() == "" {
-			return nil
-		}
-	default:
+	}
+	// HEAD alone is read here, no object: with no commit no spec is looked for.
+	gitDir, common, ok := baseline.GitDirs(root)
+	if !ok {
+		return nil
+	}
+	if _, commit := lang.GitHead(gitDir, common); commit == "" {
 		return nil
 	}
 	projectDir, managedDir := specDirs()
@@ -100,6 +102,12 @@ func factChecks(st *store.Store, p *hook.Post, env hook.SteerEnv) []factCheck {
 	if len(facts) == 0 {
 		return nil
 	}
+	r := newRail(st, p, env, call, root)
+	defer r.close()
+	if r.headCommit() == "" { // factCheck reads r.commit, which this sets
+		return nil
+	}
+	files := []string{rel}
 	if call.Tool == "Bash" {
 		targets, complete := shape.WrittenPaths(call.Tool, call.Input)
 		files = r.wrote(p.LandedMutations(), targets, complete)

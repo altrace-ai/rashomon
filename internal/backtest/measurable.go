@@ -24,5 +24,5 @@ func Measurable(id pattern.ID) bool {
 // the reason.
 func Reserved(id pattern.ID) bool {
 	return id == pattern.IdenticalRetry || id == pattern.CredSpray ||
-		id == pattern.AgentInterference || id == pattern.ModelSwitch
+		id == pattern.ModelSwitch
 }
