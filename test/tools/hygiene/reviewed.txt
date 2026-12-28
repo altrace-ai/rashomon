@@ -99,7 +99,6 @@ internal/gateout/testdata/pest/pest4-risky.txt ae6638ab58d3c1e5 pest's result he
 internal/gateout/testdata/pest/pest4-risky.txt e16d90c225904f69 pest's line for a risky test with the colour sequences the reader must take: prose; no credential and no account value
 internal/gateout/testdata/pest/pest4-skip.txt f55ac7dd18007b30 pest's summary line with the colour sequences the reader must take: a count of tests and assertions; no credential and no account value
 internal/graph/lang/scip/testdata/real-ts/index.scip c0ab059c91a41deb a protobuf index scip-typescript 0.5.2 wrote of the workspace beside it: symbols, positions and doc comments; no credential and no account value
-test/perf/budgets.json b742ca1adafa278e benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
 test/perf/budgets.json 540d7b2123e7ccfa benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
 test/perf/budgets.json c61b6c7edbe46318 benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
 test/perf/budgets.json 8c90d565261907b0 benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
@@ -193,3 +192,5 @@ test/perf/budgets.json 1968176e749c6976 benchmark provenance prose the re-anchor
 test/perf/budgets.json c20145e0b09ef1b1 benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
 test/perf/budgets.json 5ec5ee7fa2c1d8ad benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
 test/perf/budgets.json 589576a2a9d50c78 benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
+test/perf/budgets.json e1627886609b786a benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value
+test/perf/budgets.json 546e33faa2d7f7a8 benchmark provenance prose the re-anchor tool wrote (run, runner, toolchain, old and new figures): it holds no credential and no account value

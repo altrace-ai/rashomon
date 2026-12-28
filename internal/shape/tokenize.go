@@ -46,7 +46,7 @@ var errTokenBound = errors.New("token bound")
 // word, runs to a few thousand.
 const (
 	shapeBudget   = 16 << 20
-	bytesPerToken = 253
+	bytesPerToken = 254
 	maxTokens     = shapeBudget / bytesPerToken
 )
 
