@@ -110,7 +110,9 @@ func TestC5_AnOversizeStartKeyIsWithheld(t *testing.T) {
 // TestW2_ProbeTouchesAndRemovesLiveSession: a start in a repository enters the
 // session under its common directory and worktree, links resolved, and its end
 // takes it out. A start outside a repository, and one below record scope v5,
-// enter nothing. Break: enter it whatever the scope, or leave it at the end.
+// enter nothing; below v5 a start removes a file from before. Break: enter it
+// whatever the scope, leave it at the end, or return below v5 before the store
+// is asked.
 func TestW2_ProbeTouchesAndRemovesLiveSession(t *testing.T) {
 	repo, plain := t.TempDir(), t.TempDir()
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
@@ -159,6 +161,41 @@ func TestW2_ProbeTouchesAndRemovesLiveSession(t *testing.T) {
 			}
 			if b, err := os.ReadFile(file); !os.IsNotExist(err) {
 				t.Errorf("the end left %q, %v; want no file", b, err)
+			}
+		})
+	}
+
+	// A file from before the scope was lowered goes at the next start, in a
+	// repository or not. At v5 a start outside one takes out its own session.
+	for _, tc := range []struct {
+		name, scope, cwd string
+		left             bool
+	}{{"v4 in a repository", store.RecordScopeV4, sub, false}, {"v4 outside one", store.RecordScopeV4, plain, false},
+		{"v4 with no directory", store.RecordScopeV4, "", false}, {"v5 outside one", store.RecordScopeV5, plain, true}} {
+		t.Run("a file from before, "+tc.name, func(t *testing.T) {
+			st, _ := sessionRecordsAfter(t, store.RecordScopeV5, startPayload("startup", sub, ""))
+			now := time.UnixMilli(at)
+			if err := store.TouchLiveSession(st.Root(), store.LiveSessionEntry{Session: "s2", CommonDir: "/r/.git"}, now); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(st.Root(), store.FileLiveSessions)
+			if b, err := os.ReadFile(file); err != nil || !bytes.Contains(b, []byte(`"s1"`)) || !bytes.Contains(b, []byte(`"s2"`)) {
+				t.Fatalf("premise: the file is %q, %v; want s1 and s2 in it", b, err)
+			}
+			ConsentRecordScope = func(string) (string, error) { return tc.scope, nil } // sessionRecordsAfter puts it back
+			p, err := hookio.IntakeBytes([]byte(startPayload("resume", tc.cwd, "")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := RunProbeFromPayload(&Signals{ch: make(chan os.Signal, 1)}, store.PhaseStart, p, st, func() time.Time { return now }); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(file)
+			if !tc.left && !os.IsNotExist(err) {
+				t.Errorf("the start left %q, %v; want no file", b, err)
+			}
+			if tc.left && (err != nil || bytes.Contains(b, []byte(`"s1"`)) || !bytes.Contains(b, []byte(`"s2"`))) {
+				t.Errorf("the start left %q, %v; want s2 alone", b, err)
 			}
 		})
 	}

@@ -46,7 +46,7 @@ const (
 	// maxLiveSessionsBytes bounds the file. One entry at every cap fits in it.
 	maxLiveSessionsBytes = 512 << 10
 	// liveMergeTries is how often one write starts over because the file was
-	// replaced while its own was synced. Each costs a sync on a hook's time.
+	// replaced while its own was written. Each costs a write on a hook's time.
 	liveMergeTries = 2
 	// liveTempAge is how old a temporary file is when no write still holds it.
 	liveTempAge = time.Minute
@@ -55,7 +55,9 @@ const (
 // LiveSessionEntry is one live session. CommonDir is its repository's common
 // git directory, the same for every worktree of it, Worktree the root of the
 // one it is in, and Paths the paths it changed, relative to that root with
-// forward slashes, the last changed last.
+// forward slashes, the last changed last. LastMutUnixMS is when the latest of
+// them was changed, and pathMut when each was: the file has it as path_mut_ms,
+// beside paths, and a path with no time there has the entry's (mutTime).
 type LiveSessionEntry struct {
 	Session       string   `json:"session"`
 	CommonDir     string   `json:"common_dir"`
@@ -63,11 +65,14 @@ type LiveSessionEntry struct {
 	UpdatedUnixMS int64    `json:"updated_unix_ms"`
 	LastMutUnixMS int64    `json:"last_mut_unix_ms,omitempty"`
 	Paths         []string `json:"paths,omitempty"`
+	pathMut       []int64
 }
 
 // TouchLiveSession enters the session as live now, or adds what entry says to
-// what is held of it: its paths join the ones it has, and what entry leaves
-// empty stays. A session that is in another repository than before starts over.
+// what is held of it: its paths, changed at entry's LastMutUnixMS or else its
+// UpdatedUnixMS, join the ones it has, which keep their own times, and what
+// entry leaves empty stays. A session that is in another repository than
+// before starts over, and one in another worktree of it does with its paths.
 // It drops every other session past LiveSessionTTL and the oldest past
 // MaxLiveSessions. An entry that names no session, or one too long to keep, is
 // passed over.
@@ -94,9 +99,7 @@ func TouchLiveSession(root string, entry LiveSessionEntry, now time.Time) error 
 		entry.UpdatedUnixMS = now.UnixMilli()
 	}
 	entry.Paths = cleanLivePaths(entry.Paths, MaxLiveSessionPaths)
-	if len(entry.Paths) > 0 && entry.LastMutUnixMS <= 0 {
-		entry.LastMutUnixMS = entry.UpdatedUnixMS
-	}
+	entry.pathMut = slices.Repeat([]int64{entry.mutTime()}, len(entry.Paths))
 	return updateLiveSessions(root, func(cur []LiveSessionEntry) []LiveSessionEntry {
 		return touchedLive(cur, entry, now)
 	})
@@ -121,8 +124,10 @@ func RemoveLiveSession(root, session string, now time.Time) error {
 
 // LivePeers is the live sessions other than excludeSession, the last updated
 // first, that are in the repository whose common directory is commonDir and
-// changed one of paths. It writes nothing. The zero deadline is none; past
-// one, it stops, and answers with the peers it is already sure of.
+// changed one of paths within LiveSessionTTL. A peer's LastMutUnixMS is when
+// it last changed one of those, whatever else it changed since; its Paths are
+// all it has. It writes nothing. The zero deadline is none; past one, it
+// stops, and answers with the peers it is already sure of.
 //
 // The paths are compared first, in memory, so a directory is looked at only
 // for a peer that shares one.
@@ -147,9 +152,11 @@ func LivePeers(root, commonDir, excludeSession string, paths []string, now, dead
 	looked := false
 	var peers []LiveSessionEntry
 	for _, e := range liveAt(cur, now) {
-		if e.Session == excludeSession || e.CommonDir == "" || !sharesLivePath(e.Paths, wantPaths) {
+		last, shares := e.lastShared(wantPaths)
+		if e.Session == excludeSession || e.CommonDir == "" || !shares {
 			continue
 		}
+		e.LastMutUnixMS = last
 		if filepath.Clean(e.CommonDir) != cleanCommon {
 			if late() {
 				break
@@ -193,22 +200,36 @@ func touchedLive(cur []LiveSessionEntry, entry LiveSessionEntry, now time.Time) 
 			continue
 		}
 		entry.CommonDir = cmp.Or(entry.CommonDir, prev.CommonDir)
-		entry.Worktree = cmp.Or(entry.Worktree, prev.Worktree)
 		entry.UpdatedUnixMS = max(entry.UpdatedUnixMS, prev.UpdatedUnixMS)
-		entry.LastMutUnixMS = max(entry.LastMutUnixMS, prev.LastMutUnixMS)
-		entry.Paths = mergeLivePaths(prev.Paths, entry.Paths)
+		// Paths are relative to the worktree, so another's are other files.
+		if entry.Worktree == "" || prev.Worktree == "" || filepath.Clean(entry.Worktree) == filepath.Clean(prev.Worktree) {
+			entry.Paths = slices.Concat(prev.Paths, entry.Paths)
+			entry.pathMut = slices.Concat(prev.pathMut, entry.pathMut)
+		}
+		entry.Worktree = cmp.Or(entry.Worktree, prev.Worktree)
 	}
-	next = append(next, entry)
+	next = append(next, entry.keptPaths(now))
 	sortLive(next)
 	return next[:min(len(next), MaxLiveSessions)]
 }
 
-// liveAt is the entries of cur that name a session and are live at now.
+// liveAt is the entries of cur that name a session and are live at now, each
+// with the paths that are (keptPaths).
 func liveAt(cur []LiveSessionEntry, now time.Time) []LiveSessionEntry {
-	cutoff := now.Add(-LiveSessionTTL).UnixMilli()
-	return slices.DeleteFunc(slices.Clone(cur), func(e LiveSessionEntry) bool {
-		return e.Session == "" || e.UpdatedUnixMS < cutoff
-	})
+	var live []LiveSessionEntry
+	for _, e := range cur {
+		if e.Session != "" && liveTime(e.UpdatedUnixMS, now) {
+			live = append(live, e.keptPaths(now))
+		}
+	}
+	return live
+}
+
+// liveTime reports whether ms is within LiveSessionTTL of now. One further
+// ahead was written before the clock was set back, and would else stay until
+// the clock is there again.
+func liveTime(ms int64, now time.Time) bool {
+	return ms >= now.Add(-LiveSessionTTL).UnixMilli() && ms <= now.Add(LiveSessionTTL).UnixMilli()
 }
 
 // sortLive orders es by their last update, the latest first, and by session
@@ -261,19 +282,49 @@ func cleanLivePaths(ps []string, limit int) []string {
 	return out
 }
 
-// mergeLivePaths is the paths a session has with the ones it changed since
-// after them, the last MaxLiveSessionPaths.
-func mergeLivePaths(prev, add []string) []string {
-	return cleanLivePaths(slices.Concat(prev, add), MaxLiveSessionPaths)
+// mutTime is the time of a path that has none of its own.
+func (e *LiveSessionEntry) mutTime() int64 {
+	if e.LastMutUnixMS > 0 {
+		return e.LastMutUnixMS
+	}
+	return e.UpdatedUnixMS
 }
 
-// sharesLivePath reports whether a path of have is one of want, which is
-// clean.
-func sharesLivePath(have, want []string) bool {
-	return slices.ContainsFunc(have, func(p string) bool {
-		p = cleanLivePath(p)
-		return p != "" && slices.Contains(want, p)
-	})
+// keptPaths is e with the paths a file at now keeps: clean, changed within
+// LiveSessionTTL, each once, where it is last and with the latest of its
+// times, and only the last MaxLiveSessionPaths. LastMutUnixMS is the latest
+// time of those, 0 for none. e has a time for each path.
+func (e LiveSessionEntry) keptPaths(now time.Time) LiveSessionEntry {
+	var paths []string
+	var times []int64
+	for i, p := range slices.Backward(e.Paths) {
+		if p = cleanLivePath(p); p == "" || !liveTime(e.pathMut[i], now) {
+			continue
+		}
+		if at := slices.Index(paths, p); at >= 0 {
+			times[at] = max(times[at], e.pathMut[i])
+		} else if len(paths) < MaxLiveSessionPaths {
+			paths, times = append(paths, p), append(times, e.pathMut[i])
+		}
+	}
+	slices.Reverse(paths)
+	slices.Reverse(times)
+	e.Paths, e.pathMut, e.LastMutUnixMS = paths, times, 0
+	for _, t := range times {
+		e.LastMutUnixMS = max(e.LastMutUnixMS, t)
+	}
+	return e
+}
+
+// lastShared is the latest time e changed one of want, and whether it changed
+// one at all. Both are clean.
+func (e *LiveSessionEntry) lastShared(want []string) (last int64, ok bool) {
+	for i, p := range e.Paths {
+		if slices.Contains(want, p) {
+			last, ok = max(last, e.pathMut[i]), true
+		}
+	}
+	return last, ok
 }
 
 // updateLiveSessions replaces the file by what change makes of its entries, or
@@ -282,9 +333,9 @@ func sharesLivePath(have, want []string) bool {
 //
 // No lock is held from the read to the rename. A write over a file another
 // process replaced since its read would drop what that one entered, so it
-// looks once more when its own is synced, which is where the time goes, and
-// starts over at most liveMergeTries times. That narrows the window and does
-// not close it: what is lost there is an entry, which its session's next touch
+// looks once more when its own is written, just before the rename, and starts
+// over at most liveMergeTries times. That narrows the window and does not
+// close it: what is lost there is an entry, which its session's next touch
 // enters again.
 func updateLiveSessions(root string, change func([]LiveSessionEntry) []LiveSessionEntry) error {
 	file := filepath.Join(root, FileLiveSessions)
@@ -338,20 +389,33 @@ func liveReplaced(file string, base fs.FileInfo) bool {
 // encodeLiveSessions is the file's text for es, in order, without the last of
 // them where all are more than a read takes.
 func encodeLiveSessions(es []LiveSessionEntry) ([]byte, error) {
+	type onDisk struct {
+		LiveSessionEntry
+		PathMutMS []int64 `json:"path_mut_ms,omitempty"`
+	}
+	out := make([]onDisk, 0, len(es))
+	for _, e := range es {
+		out = append(out, onDisk{e, e.pathMut})
+	}
 	for {
 		b, err := json.Marshal(struct {
-			V        int                `json:"v"`
-			Sessions []LiveSessionEntry `json:"sessions"`
-		}{1, es})
-		if err != nil || len(b) <= maxLiveSessionsBytes || len(es) <= 1 {
+			V        int      `json:"v"`
+			Sessions []onDisk `json:"sessions"`
+		}{1, out})
+		if err != nil || len(b) <= maxLiveSessionsBytes || len(out) <= 1 {
 			return b, err
 		}
-		es = es[:len(es)-1]
+		out = out[:len(out)-1]
 	}
 }
 
-// stageLiveSessions writes encoded, synced, to a temporary file of its own
-// under root, whose name it returns. Nothing is left behind where it fails.
+// stageLiveSessions writes encoded to a temporary file of its own under root,
+// whose name it returns. Nothing is left behind where it fails.
+//
+// It is not synced: a full sync takes longer than a post-tool hook has, and
+// what a crash can cost is a view of the last LiveSessionTTL that no record
+// rests on. A torn or empty file reads as no entries, and the next touch
+// writes over it.
 func stageLiveSessions(root string, encoded []byte) (name string, err error) {
 	removeStaleLiveTemps(root)
 	tmp, err := os.CreateTemp(root, TempLiveSessionsPrefix+"*")
@@ -366,9 +430,6 @@ func stageLiveSessions(root string, encoded []byte) (name string, err error) {
 	err = tmp.Chmod(fileMode)
 	if err == nil {
 		_, err = tmp.Write(encoded)
-	}
-	if err == nil {
-		err = syncFull(tmp)
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
@@ -425,6 +486,7 @@ const (
 	leUpdated
 	leLastMut
 	lePaths
+	lePathMut
 	leCount
 )
 
@@ -448,7 +510,7 @@ func liveTopKeys() *jsonscan.KeySet {
 
 func liveEntryKeys() *jsonscan.KeySet {
 	liveEntryKeysOnce.Do(func() {
-		liveEntryKeysOnce.v = jsonscan.NewKeySet("session", "common_dir", "worktree", "updated_unix_ms", "last_mut_unix_ms", "paths")
+		liveEntryKeysOnce.v = jsonscan.NewKeySet("session", "common_dir", "worktree", "updated_unix_ms", "last_mut_unix_ms", "paths", "path_mut_ms")
 	})
 	return liveEntryKeysOnce.v
 }
@@ -468,9 +530,22 @@ func parseLiveSessions(b []byte) []LiveSessionEntry {
 		}
 		e := LiveSessionEntry{Session: liveText(b, sp[leSession]), CommonDir: liveText(b, sp[leCommonDir]), Worktree: liveText(b, sp[leWorktree]),
 			UpdatedUnixMS: liveInt(b, sp[leUpdated]), LastMutUnixMS: liveInt(b, sp[leLastMut])}
+		var times []int64
+		_ = jsonscan.Elements(b, sp[lePathMut], func(t jsonscan.Span) bool {
+			times = append(times, liveInt(b, t))
+			return true
+		})
+		// A path keeps its place in the array, so that one passed over does
+		// not give its time to the next.
+		at := -1
 		_ = jsonscan.Elements(b, sp[lePaths], func(p jsonscan.Span) bool {
+			at++
 			if s := liveText(b, p); s != "" {
-				e.Paths = append(e.Paths, s)
+				mut := e.mutTime()
+				if at < len(times) && times[at] > 0 {
+					mut = times[at]
+				}
+				e.Paths, e.pathMut = append(e.Paths, s), append(e.pathMut, mut)
 			}
 			return len(e.Paths) < MaxLiveSessionPaths
 		})

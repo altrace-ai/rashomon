@@ -180,7 +180,8 @@ func TestLive_PathsAccumulateLastChangedLast(t *testing.T) {
 	}
 	touchLive(t, root, LiveSessionEntry{Session: "s1", CommonDir: "/r/.git", Worktree: "/r"}, at(3))
 	want := LiveSessionEntry{Session: "s1", CommonDir: "/r/.git", Worktree: "/r", UpdatedUnixMS: at(3).UnixMilli(),
-		LastMutUnixMS: at(2).UnixMilli(), Paths: []string{"b.go", "c.go", "a.go"}}
+		LastMutUnixMS: at(2).UnixMilli(), Paths: []string{"b.go", "c.go", "a.go"},
+		pathMut: []int64{at(1).UnixMilli(), at(1).UnixMilli(), at(2).UnixMilli()}}
 	if got := liveEntries(root); !reflect.DeepEqual(got, []LiveSessionEntry{want}) {
 		t.Errorf("after a start: %+v\nwant %+v", got, want)
 	}
@@ -198,6 +199,184 @@ func TestLive_PathsAccumulateLastChangedLast(t *testing.T) {
 	touchLive(t, root, LiveSessionEntry{Session: "s1", CommonDir: "/other/.git", Paths: []string{"z.go"}}, at(6))
 	if got := liveEntries(root); len(got) != 1 || got[0].CommonDir != "/other/.git" || got[0].Worktree != "" || !slices.Equal(got[0].Paths, []string{"z.go"}) {
 		t.Errorf("after a move: %+v", got)
+	}
+}
+
+// TestLive_APathKeepsItsOwnTime: a change to one path does not make another
+// look fresh. What a peer changed longer than LiveSessionTTL ago is not
+// shared, and LastMutUnixMS is the time of the paths asked for alone. Break:
+// answer with the entry's own LastMutUnixMS, or match a path past its time.
+func TestLive_APathKeepsItsOwnTime(t *testing.T) {
+	at := func(m int) time.Time { return liveNow.Add(time.Duration(m) * time.Minute) }
+	for _, tc := range []struct {
+		touches  []int // of b.go, in minutes after a.go's
+		now      int
+		path     string
+		wantLast int // -1 for no peer
+	}{
+		{[]int{20}, 25, "a.go", 0},
+		{[]int{20}, 25, "b.go", 20},
+		{[]int{20, 40}, 40, "a.go", -1},
+		{[]int{20, 40}, 40, "b.go", 40},
+		{[]int{20}, 40, "a.go", -1}, // past its time on a read, with no touch since to drop it
+	} {
+		root := liveRoot(t)
+		touchLive(t, root, LiveSessionEntry{Session: "B", CommonDir: "/r/.git", Paths: []string{"a.go"}}, at(0))
+		for _, m := range tc.touches {
+			touchLive(t, root, LiveSessionEntry{Session: "B", CommonDir: "/r/.git", Paths: []string{"b.go"}}, at(m))
+		}
+		got := LivePeers(root, "/r/.git", "A", []string{tc.path}, at(tc.now), time.Time{})
+		if tc.wantLast < 0 {
+			if len(got) != 0 {
+				t.Errorf("%+v: %+v, want no peer", tc, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0].Session != "B" || got[0].LastMutUnixMS != at(tc.wantLast).UnixMilli() {
+			t.Errorf("%+v: %+v, want B at %d", tc, got, at(tc.wantLast).UnixMilli())
+		}
+	}
+
+	// A touch late to arrive does not take a path's time back, and one with no
+	// path left has no time.
+	root := liveRoot(t)
+	touchLive(t, root, LiveSessionEntry{Session: "B", CommonDir: "/r/.git", Paths: []string{"a.go"}}, at(5))
+	touchLive(t, root, LiveSessionEntry{Session: "B", LastMutUnixMS: at(1).UnixMilli(), Paths: []string{"a.go"}}, at(6))
+	if got := liveEntries(root)[0]; got.LastMutUnixMS != at(5).UnixMilli() || !slices.Equal(got.pathMut, []int64{at(5).UnixMilli()}) {
+		t.Errorf("after a late touch: %+v, want a.go at %d", got, at(5).UnixMilli())
+	}
+	touchLive(t, root, LiveSessionEntry{Session: "B"}, at(36))
+	if got := liveEntries(root)[0]; len(got.Paths) != 0 || len(got.pathMut) != 0 || got.LastMutUnixMS != 0 {
+		t.Errorf("after a.go's time was up: %+v, want no path and no time", got)
+	}
+}
+
+// TestLive_AnotherWorktreesPathsAreDropped: a session that moves to another
+// worktree of its repository starts over with its paths. A touch that names no
+// worktree, or the same one, keeps them. Break: merge whatever the worktree.
+func TestLive_AnotherWorktreesPathsAreDropped(t *testing.T) {
+	root := liveRoot(t)
+	at := func(s int) time.Time { return liveNow.Add(time.Duration(s) * time.Second) }
+	for i, tc := range []struct {
+		worktree, path string
+		want           []string
+		wantLast       int
+	}{
+		{"/w1", "a.go", []string{"a.go"}, 0},
+		{"", "b.go", []string{"a.go", "b.go"}, 1},
+		{"/w1/", "", []string{"a.go", "b.go"}, 1},
+		{"/w2", "c.go", []string{"c.go"}, 3},
+		{"/w1", "", nil, -1},
+	} {
+		e := LiveSessionEntry{Session: "s1", CommonDir: "/r/.git", Worktree: tc.worktree}
+		if tc.path != "" {
+			e.Paths = []string{tc.path}
+		}
+		touchLive(t, root, e, at(i))
+		last := int64(0)
+		if tc.wantLast >= 0 {
+			last = at(tc.wantLast).UnixMilli()
+		}
+		if got := liveEntries(root); len(got) != 1 || !slices.Equal(got[0].Paths, tc.want) || got[0].LastMutUnixMS != last {
+			t.Errorf("touch %d, in %q: %+v, want paths %v at %d", i, tc.worktree, got, tc.want, last)
+		}
+	}
+}
+
+// TestLive_PathTimesAreReadAsWritten: each path's time comes back from the
+// file, and one the file does not give is the entry's last change, or else its
+// last update. A path passed over does not give its time to the next.
+func TestLive_PathTimesAreReadAsWritten(t *testing.T) {
+	root := liveRoot(t)
+	at := func(s int) int64 { return liveNow.UnixMilli() + int64(s)*1000 }
+	for s, p := range []string{"a.go", "b.go", "c.go"} {
+		touchLive(t, root, LiveSessionEntry{Session: "s1", CommonDir: "/r/.git", Paths: []string{p}}, time.UnixMilli(at(s)))
+	}
+	b, err := os.ReadFile(filepath.Join(root, FileLiveSessions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`"paths":["a.go","b.go","c.go"],"path_mut_ms":[%d,%d,%d]`, at(0), at(1), at(2)); !strings.Contains(string(b), want) {
+		t.Errorf("the file is %s\nwant %s in it", b, want)
+	}
+	got := parseLiveSessions(b)
+	if len(got) != 1 || !slices.Equal(got[0].pathMut, []int64{at(0), at(1), at(2)}) {
+		t.Fatalf("read back: %+v", got)
+	}
+	if again, err := encodeLiveSessions(got); err != nil || string(again) != string(b) {
+		t.Errorf("written again: %s, %v\nwant %s", again, err, b)
+	}
+
+	for more, want := range map[string][]int64{
+		`"last_mut_unix_ms":5,"paths":["a","b"]`:                         {5, 5},
+		`"paths":["a","b"]`:                                              {9, 9},
+		`"last_mut_unix_ms":5,"paths":["a","b"],"path_mut_ms":[3]`:       {3, 5},
+		`"last_mut_unix_ms":5,"paths":["a","b"],"path_mut_ms":["x",4,2]`: {5, 4},
+		`"last_mut_unix_ms":5,"paths":["a",7,"b"],"path_mut_ms":[1,2,3]`: {1, 3},
+		`"last_mut_unix_ms":5,"paths":["a","b"],"path_mut_ms":{"a":1}`:   {5, 5},
+		`"last_mut_unix_ms":-5,"paths":["a","b"],"path_mut_ms":[-1,0]`:   {9, 9},
+		`"last_mut_unix_ms":5,"path_mut_ms":[1,2]`:                       nil,
+	} {
+		got := parseLiveSessions([]byte(`{"v":1,"sessions":[{"session":"s1","updated_unix_ms":9,` + more + `}]}`))
+		if len(got) != 1 || !slices.Equal(got[0].pathMut, want) || len(got[0].Paths) != len(want) {
+			t.Errorf("%s: %+v, want times %v", more, got, want)
+		}
+	}
+}
+
+// TestLive_WhatIsDatedAheadIsDropped: an entry or a path dated further ahead
+// than LiveSessionTTL was written before the clock was set back, and goes. One
+// just LiveSessionTTL ahead stays. Break: bound the past alone.
+func TestLive_WhatIsDatedAheadIsDropped(t *testing.T) {
+	root := liveRoot(t)
+	now, ahead := liveNow.UnixMilli(), liveNow.Add(LiveSessionTTL).UnixMilli()
+	text := fmt.Sprintf(`{"v":1,"sessions":[`+
+		`{"session":"far","common_dir":"/r/.git","updated_unix_ms":%d,"paths":["a.go"],"path_mut_ms":[%d]},`+
+		`{"session":"near","common_dir":"/r/.git","updated_unix_ms":%d,"paths":["a.go"]},`+
+		`{"session":"path","common_dir":"/r/.git","updated_unix_ms":%d,"paths":["a.go","b.go"],"path_mut_ms":[%d,%d]}]}`,
+		ahead+1, now, ahead, now, ahead+1, now)
+	if err := os.WriteFile(filepath.Join(root, FileLiveSessions), []byte(text), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string][]string{"a.go": {"near"}, "b.go": {"path"}} {
+		if got := liveIDs(LivePeers(root, "/r/.git", "", []string{path}, liveNow, time.Time{})); !slices.Equal(got, want) {
+			t.Errorf("peers on %s: %v, want %v", path, got, want)
+		}
+	}
+	touchLive(t, root, LiveSessionEntry{Session: "s1", CommonDir: "/r/.git"}, liveNow)
+	got := liveEntries(root)
+	if !slices.Equal(liveIDs(got), []string{"near", "path", "s1"}) || !slices.Equal(got[1].Paths, []string{"b.go"}) {
+		t.Errorf("after a touch the file holds %+v, want near, path with b.go alone, and s1", got)
+	}
+}
+
+// TestLive_ATouchFitsAHooksDeadline: a touch of a full file is a small write
+// and no full sync, which alone can take longer than a post-tool hook has. The
+// bound is loose, for a busy machine.
+func TestLive_ATouchFitsAHooksDeadline(t *testing.T) {
+	root := liveRoot(t)
+	var paths []string
+	for i := range MaxLiveSessionPaths {
+		paths = append(paths, fmt.Sprintf("internal/some/package/file%02d.go", i))
+	}
+	touch := func(i int) {
+		touchLive(t, root, LiveSessionEntry{Session: fmt.Sprintf("s%02d", i%MaxLiveSessions), CommonDir: "/r/.git", Paths: paths}, liveNow.Add(time.Duration(i)*time.Millisecond))
+	}
+	for i := range MaxLiveSessions {
+		touch(i)
+	}
+	if got := len(liveEntries(root)); got != MaxLiveSessions {
+		t.Fatalf("premise: the file holds %d sessions, want %d", got, MaxLiveSessions)
+	}
+	const runs = 20
+	start := time.Now()
+	for i := range runs {
+		touch(MaxLiveSessions + i)
+	}
+	mean := time.Since(start) / runs
+	t.Logf("a touch of %d sessions: %v on average", MaxLiveSessions, mean)
+	if mean > 50*time.Millisecond {
+		t.Errorf("a touch of %d sessions takes %v on average, want under 50ms", MaxLiveSessions, mean)
 	}
 }
 

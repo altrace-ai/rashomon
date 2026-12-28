@@ -241,20 +241,19 @@ func recordSessionStart(st *store.Store, payload *hookio.Payload, sessionID, cwd
 // touchLiveSessionStart enters a starting session among the store's live ones,
 // under the common directory of the repository it is in, so that a peer in
 // another worktree of it is found by the same directory. A start outside a
-// repository has no peers and enters nothing, and below record scope v5 no
-// path may be kept.
+// repository has no peers: it enters nothing, and takes out what the session
+// entered before it moved there. Below record scope v5 no path may be kept,
+// and either call removes a file left from before instead.
 func touchLiveSessionStart(root, sessionID, cwd string, now time.Time) error {
-	if sessionID == "" || sessionID == store.UnattributedSession || cwd == "" {
+	if sessionID == "" || sessionID == store.UnattributedSession {
 		return nil
 	}
-	if scope, _ := store.RecordScopeMarker(root); scope != store.RecordScopeV5 {
-		return nil
+	if cwd != "" {
+		wt := baseline.Key(cwd)
+		if _, common, ok := baseline.GitDirs(wt); ok {
+			common = baseline.Resolve(filepath.Clean(common))
+			return store.TouchLiveSession(root, store.LiveSessionEntry{Session: sessionID, CommonDir: common, Worktree: wt, UpdatedUnixMS: now.UnixMilli()}, now)
+		}
 	}
-	wt := baseline.Key(cwd)
-	_, common, ok := baseline.GitDirs(wt)
-	if !ok {
-		return nil
-	}
-	common = baseline.Resolve(filepath.Clean(common))
-	return store.TouchLiveSession(root, store.LiveSessionEntry{Session: sessionID, CommonDir: common, Worktree: wt, UpdatedUnixMS: now.UnixMilli()}, now)
+	return store.RemoveLiveSession(root, sessionID, now)
 }
