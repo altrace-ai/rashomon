@@ -17,7 +17,7 @@ func liveSessionsFiles() []FileRule {
 			Pattern:    store.FileLiveSessions,
 			Mode:       "0600",
 			Purpose:    "at record scope v5, a bounded index of up to 32 live sessions active in the last 30 minutes, read within a 10 ms budget after a landed write to note when another live session of the same repository wrote the file",
-			Holds:      "per active session (at most 32, pruned after 30 minutes): the session id, git common directory, worktree directory, last-updated and last-mutation Unix-millisecond timestamps, and up to 16 relative paths the session wrote",
+			Holds:      "per active session (at most 32, pruned after 30 minutes): the session id, git common directory, worktree directory, last-updated and last-mutation Unix-millisecond timestamps, and up to 16 relative paths the session wrote with each path's write timestamp",
 			NeverHolds: liveSessionsNever,
 			RemovedBy:  "SessionEnd (its session's entry); 30-minute TTL pruning on the next write; purge",
 			Owner:      "store",

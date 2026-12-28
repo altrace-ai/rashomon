@@ -18,9 +18,11 @@ import (
 // this machine's: FileRank under the repository's root, as the graph's
 // configuration and the lexicon are, or a file at a path the person names.
 // Nothing is written under the store, so the store's inventory has no row
-// for them, purge has nothing of theirs to remove, and no consent screen
-// names them. A weights file holds a version and six numbers in range and
-// no text, so there is no word in it to check for the shape of a secret.
+// for them and purge has nothing of theirs to remove; the consent screen's
+// learning section names .rashomon/rank.json as a file of the repository,
+// outside the store (internal/disclose/paragraphs.go). A weights file holds a
+// version and six numbers in range and no text, so there is no word in it to
+// check for the shape of a secret.
 
 // LoadRankWeights is the weights of the repository at root, and whether a
 // file there gave them. FileRank is read through a root opened at root, so

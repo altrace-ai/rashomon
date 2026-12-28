@@ -254,6 +254,9 @@ type Post struct {
 	// before-call file and left none: none ran, or it declared nothing
 	// (readBefore), so declSeq looks for no declaration.
 	undeclared bool
+	// beforeWalkUnixMS is when a Bash call's before-call file was written
+	// (BeforeWalkUnixMS), 0 for a call that kept none.
+	beforeWalkUnixMS int64
 }
 
 // NewPost builds a Post. now is injectable for the same reason it is on

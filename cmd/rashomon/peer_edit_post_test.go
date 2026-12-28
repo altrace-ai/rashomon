@@ -403,6 +403,87 @@ func TestPeerEdit_EachFileHasItsOwnTime(t *testing.T) {
 	}
 }
 
+// walkFound fails unless the session's last call landed exactly rels, each
+// found by the tree diff alone.
+func (r *peerRig) walkFound(rels ...string) {
+	r.t.Helper()
+	var got []string
+	if xs := r.run().Executions; len(xs) > 0 {
+		for _, w := range xs[len(xs)-1].Landed {
+			got = append(got, w.Source+" "+w.Path)
+		}
+	}
+	var want []string
+	for _, rel := range rels {
+		want = append(want, store.MutSourceTreeDiff+" "+rel)
+	}
+	if !slices.Equal(got, want) {
+		r.t.Fatalf("premise: the call landed %v, want %v", got, want)
+	}
+}
+
+// TestPeerEdit_APeersEditDuringAScriptIsNotTheScripts: a file another session
+// of the checkout edits while a script runs here is in the script's tree diff,
+// and is not recorded as this session's write: this session is told nothing,
+// and neither is the other at its own next edit. Break: record every file the
+// tree diff found, or date the walk after its file is removed.
+func TestPeerEdit_APeersEditDuringAScriptIsNotTheScripts(t *testing.T) {
+	const file = "handlers.py"
+	r := newPeerRig(t, store.RecordScopeV5)
+	n := r.call("Bash", map[string]any{"command": "./scripts/check.sh"}, 0, func() {
+		r.acting("peer", r.dir, func() { r.edit(file) })
+	})
+	r.walkFound(file)
+	if e := r.of("peer"); e == nil || !slices.Equal(e.Paths, []string{file}) {
+		t.Fatalf("premise: the peer's edit was recorded as %+v", e)
+	}
+	nothingOf(t, "the script's call", n.Specific.Context+n.System, "another session")
+	if e := r.of(benchSessionID); e != nil && slices.Contains(e.Paths, file) {
+		t.Errorf("the peer's edit was recorded as this session's: %+v", e)
+	}
+	r.acting("peer", r.dir, func() {
+		r.prompt = "peer-prompt-2"
+		n := r.edit(file)
+		nothingOf(t, "the peer's next edit", n.Specific.Context+n.System, "another session")
+	})
+}
+
+// TestPeerEdit_AScriptsOwnWriteIsRecorded: a file another session edited
+// before a script ran here, and the script then changed, is this session's
+// write, recorded and told. Break: drop every tree diff's file a peer wrote.
+func TestPeerEdit_AScriptsOwnWriteIsRecorded(t *testing.T) {
+	const file = "handlers.py"
+	r := newPeerRig(t, store.RecordScopeV5)
+	putFiles(t, r.dir, map[string]string{"scripts/fmt.sh": "#!/bin/sh\n"})
+	r.peer("peer", file, 2*time.Minute)
+	n := r.call("Bash", map[string]any{"command": "./scripts/fmt.sh"}, 0, func() { r.grow(file) })
+	r.walkFound(file)
+	says(t, "the script's call", n.Specific.Context, peerNote(file, "2 minutes ago", "the same checkout"))
+	if e := r.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{file}) {
+		t.Errorf("the script's write was recorded as %+v", e)
+	}
+}
+
+// TestPeerEdit_AScriptsFilesAreJudgedOneByOne: of two files the tree diff
+// found, both written by one other session, the one it wrote before the script
+// is the script's and the one it wrote meanwhile is not. Break: judge both by
+// the session's newest write.
+func TestPeerEdit_AScriptsFilesAreJudgedOneByOne(t *testing.T) {
+	const own, theirs = "gen.py", "handlers.py"
+	r := newPeerRig(t, store.RecordScopeV5)
+	putFiles(t, r.dir, map[string]string{"scripts/fmt.sh": "#!/bin/sh\n", own: "x = 1\n"})
+	r.peer("peer", own, 2*time.Minute)
+	n := r.call("Bash", map[string]any{"command": "./scripts/fmt.sh"}, 0, func() {
+		r.grow(own)
+		r.acting("peer", r.dir, func() { r.edit(theirs) })
+	})
+	r.walkFound(own, theirs)
+	says(t, "the script's call", n.Specific.Context, peerNote(own, "2 minutes ago", "the same checkout"))
+	if e := r.of(benchSessionID); e == nil || !slices.Equal(e.Paths, []string{own}) {
+		t.Errorf("the script's writes were recorded as %+v", e)
+	}
+}
+
 // TestPeerEdit_PastItsDeadlineItSaysNothing: a deadline that passes before the
 // call is recorded stops there, one that passes after it stops before the
 // other sessions are asked for, and one that passes while the session's own

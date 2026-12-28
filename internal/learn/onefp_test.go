@@ -447,6 +447,15 @@ func ranAt(dir, id string, failed bool) []trace.Step {
 	}
 }
 
+// seqRange is the seqs 1 to n, one per step.
+func seqRange(n int) []int64 {
+	out := make([]int64, n)
+	for i := range out {
+		out[i] = int64(i + 1)
+	}
+	return out
+}
+
 // TestMineAny_APairIsReadInEveryCheckout (mine-any1): with Holds a pair's
 // opportunities are those of every checkout of the repository and of no other
 // directory, a repeat in one outranks a pass in another, and the evidence is
@@ -455,7 +464,7 @@ func TestMineAny_APairIsReadInEveryCheckout(t *testing.T) {
 	steps := slices.Concat(ranAt("/w", "1", true), ranAt("/w", "2", false), ranAt("/else", "3", true), ranAt("/else", "4", false),
 		ranAt("/wt", "5", true), ranAt("/wt", "6", false))
 	k := episode.Detect(steps[:4], DetectOptions("/w", nil))[0].Key
-	seqs := []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	seqs := seqRange(12)
 	holds := func(cwd string) string { return map[string]string{"/w": "/w", "/wt": "/wt"}[cwd] }
 	for name, c := range map[string]struct {
 		steps         int
@@ -488,7 +497,7 @@ func TestOneFP_AVersionTwoPairIsLabelled(t *testing.T) {
 		key := eps[i].Key
 		key.FPV = 2
 		key.FP, _ = episode.DigestFor(2, eps[i].Template)
-		seqs := []int64{1, 2, 3, 4, 5, 6, 7, 8}
+		seqs := seqRange(8)
 		rows, left := PairRows([]Lesson{{ID: "l1", Key: &key, Mode: ModeCorrective}}, nil,
 			PairSession{ID: "s", Shown: []Shown{{Key: "l1", AfterSeq: 2}}, Steps: steps, Seqs: seqs, Options: DetectOptions("", nil), Closed: true})
 		if len(left) != 0 || len(rows) != 1 || rows[0].Label != want {

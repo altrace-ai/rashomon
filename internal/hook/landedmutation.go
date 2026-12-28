@@ -208,7 +208,9 @@ func (h *Handler) beforeLine(p *Payload, s *shape.Shape, key []byte, root string
 // readBefore is the call's before-call file and its name, read before
 // takeRunTable, which removes it: "" where the call keeps none (takeBefore)
 // or none is there, so nothing is removed. Below record scope v5 a file an
-// earlier scope left is named, to be removed, and not read back.
+// earlier scope left is named, to be removed, and not read back. A Bash call's
+// file is dated here too (BeforeWalkUnixMS): takeRunTable has removed a gate
+// run's and a script's before their landed files are known.
 func (p *Post) readBefore(pl *PostPayload) (before []byte, name string) {
 	if pl.ToolUseID == "" || pl.ToolName != "Bash" && !mayCreate(pl.ToolName, pl.ToolInput) {
 		return nil, ""
@@ -222,8 +224,17 @@ func (p *Post) readBefore(pl *PostPayload) (before []byte, name string) {
 	case err != nil || !p.scopeV5:
 		return nil, name
 	}
+	if pl.ToolName == "Bash" {
+		p.beforeWalkUnixMS = p.st.TreeStateModUnixMS(p.sessionID, name)
+	}
 	return before, name
 }
+
+// BeforeWalkUnixMS is when the state of the project's files from before a Bash
+// call was written, in Unix milliseconds, 0 where none was kept: a change a
+// tree diff found (store.MutSourceTreeDiff) was made after it, by the call or
+// by another process while the call ran.
+func (p *Post) BeforeWalkUnixMS() int64 { return p.beforeWalkUnixMS }
 
 // landedChange is one file a call changed: its path, and the store's Op and
 // Source words.

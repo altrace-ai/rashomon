@@ -49,8 +49,10 @@ var (
 // subagent's among them, and that of a call that failed after it wrote, which
 // is told nothing itself. The other sessions are asked for only where the
 // policy would send the note (peerEditHeard), so a call whose note reaches no
-// one reads nothing of them. A write outside a repository has no peers, and is
-// not recorded, as such a session's start is not (hook.RunProbe).
+// one reads nothing of them, but for a call with files a tree diff alone
+// found, which asks whose those are before it records them (peerOwnPaths). A
+// write outside a repository has no peers, and is not recorded, as such a
+// session's start is not (hook.RunProbe).
 func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hookio.Payload) []steer.Finding {
 	call, ok := p.Call()
 	if !ok || !p.ScopeV5() {
@@ -66,6 +68,12 @@ func peerEditJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, payload *hoo
 	commonDir := peerCommonDir(worktree)
 	if commonDir == "" || peerLate(deadline) {
 		return nil
+	}
+	if walked, beforeMS := peerWalked(muts, paths), p.BeforeWalkUnixMS(); len(walked) > 0 && beforeMS > 0 {
+		paths = peerOwnPaths(st.Root(), commonDir, call.Session, worktree, paths, walked, beforeMS, env.Now, deadline)
+		if len(paths) == 0 || peerLate(deadline) {
+			return nil // none is its own, or whose they are was not read in time
+		}
 	}
 	nowMS := env.Now.UnixMilli()
 	// A write that is not recorded is one a peer is not told of, and no more.
@@ -161,6 +169,42 @@ func peerPaths(muts []events.LandedMutation) []string {
 		}
 	}
 	return out
+}
+
+// peerWalked is those of paths, the files muts wrote, that a tree diff alone
+// says the call wrote: neither its tool nor its line names them.
+func peerWalked(muts []events.LandedMutation, paths []string) []string {
+	var out []string
+	for _, file := range paths {
+		if !slices.ContainsFunc(muts, func(m events.LandedMutation) bool {
+			return m.RelPath == file && m.Op != store.MutDelete && m.Source != store.MutSourceTreeDiff
+		}) {
+			out = append(out, file)
+		}
+	}
+	return out
+}
+
+// peerOwnPaths is paths less each of walked (peerWalked) that another session
+// wrote in the same checkout since beforeMS, when the call's own walk before
+// it was kept: the tree diff found that session's write, not the call's. A
+// write from before the walk is in it, so a file changed since is the call's.
+// The walked files are asked for together first, and each alone only where one
+// of them is such a write, since a session's time is that of the newest file
+// it was asked for by.
+func peerOwnPaths(root, commonDir, session, worktree string, paths, walked []string, beforeMS int64, now, deadline time.Time) []string {
+	resolvedWT := baseline.Resolve(worktree)
+	theirs := func(files []string) bool {
+		return slices.ContainsFunc(livePeersHook(root, commonDir, session, files, now, deadline), func(peer store.LiveSessionEntry) bool {
+			return peer.LastMutUnixMS >= beforeMS && peerSameCheckout(peer.Worktree, worktree, resolvedWT)
+		})
+	}
+	if !theirs(walked) {
+		return paths
+	}
+	return slices.DeleteFunc(paths, func(file string) bool {
+		return slices.Contains(walked, file) && (len(walked) == 1 || theirs([]string{file}))
+	})
 }
 
 // peerEditFinding is the note for the one of writes the session is owed: not
