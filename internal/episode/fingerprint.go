@@ -183,10 +183,52 @@ func failureLines(r *trace.ResultStep) []string {
 	return lines(failtext.Window(stripToolUseError(out)))
 }
 
-// Templates are the masked lines a fingerprint of r could be of, each once and
-// in the order the rule prefers them: the first is the one Fingerprint picks.
-// Version 2 left out the lines it had seen passing runs print, so its key can
-// be of any of them.
+// FingerprintV2 is the key version 2 gave the failure r, and its masked line:
+// the line Fingerprint would pick among those not in common, the templates
+// passing runs of the act had printed, and the one it picks among all where
+// each of them is. It is for the miner, which has seen the history; a reader
+// that has not asks DigestsFor.
+func FingerprintV2(r *trace.ResultStep, common map[string]struct{}) (fp, template string) {
+	pick, fallback, most, top := "", "", 0, 0
+	if r.Error != trace.ErrorNone {
+		pick = "tool error " + toolErrorWord(r.Error)
+	} else {
+		for _, l := range failureLines(r) {
+			t, n := mask(l)
+			if n < minFixed {
+				continue
+			}
+			rank := min(n, rankCap)
+			if rank >= top {
+				fallback, top = t, rank
+			}
+			if _, seen := common[t]; !seen && rank >= most {
+				pick, most = t, rank
+			}
+		}
+	}
+	if pick == "" {
+		pick = fallback
+	}
+	if pick == "" {
+		return "", ""
+	}
+	fp, _ = DigestFor(historyVersion, pick)
+	return fp, pick
+}
+
+// isLowSignalV2 is whether tmpl is a line that opens failures of every sort:
+// the exit status an agent's shell tool puts first, or a stack trace's heading.
+// A version 2 key of one says which failure it is only where no other line does.
+func isLowSignalV2(tmpl string) bool {
+	return tmpl == "Exit code <*>" || tmpl == "Traceback most recent call last"
+}
+
+// Templates are the masked lines a version 2 key of r may be of, each once and
+// in the order the rule prefers them. That version left out the lines it had
+// seen passing runs print, so its key can be of any of them, but a line that
+// opens every failure (isLowSignalV2) is one only where r has no other: a key
+// of it would otherwise name each failure of its act.
 func Templates(r *trace.ResultStep) []string {
 	if r.Error != trace.ErrorNone {
 		_, t := Fingerprint(r)
@@ -207,6 +249,9 @@ func Templates(r *trace.ResultStep) []string {
 				out = append(out, t)
 			}
 		}
+	}
+	if slices.ContainsFunc(out, func(t string) bool { return !isLowSignalV2(t) }) {
+		out = slices.DeleteFunc(out, isLowSignalV2)
 	}
 	return out
 }

@@ -38,18 +38,12 @@ type episodeRow struct {
 	// Delta is what resolved the episode, typed (ClassifyEpisode): absent on a
 	// row kept before it was, and no part of ID.
 	Delta *episode.Delta `json:"delta,omitempty"`
-	// OldFP is the fingerprint rule olderFPV gives the line Key.FP is of, by
-	// which a lesson of that rule is known (heldOlder). Template cannot give it
-	// back: what the command typed is masked in it. No part of ID.
+	// OldFP is the one fingerprint rule olderFPV gave the failure, by which a
+	// lesson of that rule is known (heldOlder): that of the line it chose, which
+	// may not be Key.FP's (episode.FingerprintV2). Template cannot give it back:
+	// what the command typed is masked in it. No part of ID.
 	OldFP string `json:"old_fp,omitempty"`
-	// OldFPs are the fingerprints that rule gives the failure's other lines,
-	// any of which it may have chosen (episode.DigestsFor), at most oldFPsMax.
-	OldFPs []string `json:"old_fps,omitempty"`
 }
-
-// oldFPsMax is the most of a failure's other lines a row names: the first are
-// the ones the older rule preferred.
-const oldFPsMax = 32
 
 // olderFPV is the one earlier fingerprint rule this build can tell a failure
 // by (episode.DigestFor).
@@ -65,11 +59,8 @@ const olderFPV = 2
 // one before its fix and after (supersedes).
 func newEpisodeRow(session string, e episode.Episode) episodeRow {
 	r := episodeRow{Session: session, Key: e.Key}
-	if e.Key.FP != "" {
-		r.OldFP, _ = episode.DigestFor(olderFPV, e.Template)
-		if len(e.OldFPs) > 1 { // the first is OldFP's line
-			r.OldFPs = e.OldFPs[1:min(len(e.OldFPs), 1+oldFPsMax)]
-		}
+	if r.OldFP = e.OldFP; e.Key.FP != "" && r.OldFP == "" {
+		r.OldFP, _ = episode.DigestFor(olderFPV, e.Template) // an episode no detector made
 	}
 	// A line passing runs print too is not kept, and a row with a fingerprint
 	// and no line says so to every later run, which may not have read the
@@ -177,12 +168,12 @@ func rowCandidates(rows []episodeRow, shared map[episode.Key]string) []Proposal 
 }
 
 // olderNames is, for each key the rows hold, the fingerprints the earlier rule
-// may have named its failures by.
+// gave its failures, one a row.
 func olderNames(rows []episodeRow) map[episode.Key][]string {
 	names := map[episode.Key][]string{}
 	for _, r := range rows {
-		if r.OldFP != "" {
-			names[r.Key] = append(append(names[r.Key], r.OldFP), r.OldFPs...)
+		if r.OldFP != "" && !slices.Contains(names[r.Key], r.OldFP) {
+			names[r.Key] = append(names[r.Key], r.OldFP)
 		}
 	}
 	return names

@@ -407,6 +407,85 @@ func TestOneFP_VersionTwoMatchesBehindAPassingBannerLine(t *testing.T) {
 	}
 }
 
+// TestOneFP_VersionTwoExitCodeDoesNotMatchRealErrorLines (one-fp1, #191): a
+// version 2 key of a line that opens every failure names a failure with no
+// other line to tell it by, at the hook and in a session read later, and none
+// that has one, though it be the line this rule picks. Break: digest every line.
+func TestOneFP_VersionTwoExitCodeDoesNotMatchRealErrorLines(t *testing.T) {
+	const exit, trail = "Exit code <*>", "Traceback most recent call last"
+	for _, c := range []struct {
+		out, line string
+		named     bool
+	}{
+		{"Exit code 1", exit, true},
+		{"Exit code 2\n\n42", exit, true},
+		{"Exit code 1\nFAIL: timeout talking to db", exit, false},
+		{"Exit code 1\nFAIL: timeout talking to db", "FAIL timeout talking to db", true},
+		{"Traceback (most recent call last):\nKeyError: 'x'", trail, true},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: 'x'", exit, true},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: no such account", trail, false},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: no such account", exit, false},
+		{"Exit code 1\nTraceback (most recent call last):\nKeyError: no such account", "KeyError no such account", true},
+	} {
+		s := newSession("/w")
+		s.exec("tool run widgets", c.out, false)
+		s.exec("tool run widgets", "all widgets ran", true)
+		k := only(t, Detect(s.steps, Options{}), ActFailure)[0].Key
+		k.FPV = 2
+		k.FP, _ = DigestFor(2, c.line)
+		fires := slices.ContainsFunc(Views(s.steps, "/w"), func(v StepView) bool { return FailureMatch(k, v) })
+		if _, again := Recurred(k, s.steps, -1, Options{}); fires != c.named || again != c.named {
+			t.Errorf("a key of %q on %q: fires %v, recurs %v, want %v", c.line, c.out, fires, again, c.named)
+		}
+	}
+}
+
+// TestFingerprintV2_PicksOneLineAgainstTheHistory (one-fp1, #191): the line
+// version 2 keyed a failure on is the best one passing runs had not printed,
+// the best of all where they had printed each, and a named tool error's name.
+// The miner's episode holds that one.
+func TestFingerprintV2_PicksOneLineAgainstTheHistory(t *testing.T) {
+	const banner, cause = "running all the checks in suite", "assertion failed expected balance"
+	set := func(ts ...string) map[string]struct{} {
+		m := map[string]struct{}{}
+		for _, s := range ts {
+			m[s] = struct{}{}
+		}
+		return m
+	}
+	out := "Exit code 1\n" + banner + "\n" + cause
+	for name, c := range map[string]struct {
+		r      trace.ResultStep
+		common map[string]struct{}
+		want   string
+	}{
+		"no history":        {trace.ResultStep{Output: out}, nil, banner},
+		"a banner":          {trace.ResultStep{Output: out}, set(banner), cause},
+		"all but the first": {trace.ResultStep{Output: out}, set(banner, cause), "Exit code <*>"},
+		"every line":        {trace.ResultStep{Output: out}, set(banner, cause, "Exit code <*>"), banner},
+		"a tie":             {trace.ResultStep{Output: "first bad thing\nsecond bad thing"}, nil, "second bad thing"},
+		"no candidate":      {trace.ResultStep{Output: "FAIL\n42"}, nil, ""},
+		"a tool error":      {trace.ResultStep{Error: trace.ErrorStaleWrite, Output: out}, set("tool error stale-write"), "tool error stale-write"},
+	} {
+		want := ""
+		if c.want != "" {
+			want, _ = DigestFor(2, c.want)
+		}
+		if fp, line := FingerprintV2(&c.r, c.common); line != c.want || fp != want {
+			t.Errorf("%s: %q (%s), want %q (%s)", name, line, fp, c.want, want)
+		}
+	}
+	s := newSession("/w")
+	s.exec("tool run widgets", out, false)
+	s.exec("tool run widgets", "all widgets ran", true)
+	b := Baseline{}
+	b.AddPassing(only(t, Detect(s.steps, Options{}), ActFailure)[0].Key.Act, banner)
+	want, _ := DigestFor(2, cause)
+	if e := only(t, Detect(s.steps, Options{Baseline: b}), ActFailure)[0]; e.OldFP != want {
+		t.Errorf("the episode's version 2 fingerprint is %q, want %q", e.OldFP, want)
+	}
+}
+
 // TestFingerprint_Ties: the most fixed words wins, ties to the later line; a
 // named tool error is keyed by its name; an output with no candidate line has
 // no fingerprint.

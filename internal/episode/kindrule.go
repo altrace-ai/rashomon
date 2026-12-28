@@ -182,12 +182,14 @@ func (k Key) unprinted() Key {
 // NamesEpisode is whether e is the mistake k names (Names), or, for a key of
 // version 2, whether that rule could have named e so: it chose its line among
 // those no passing run had printed, so its key may be of another line of the
-// same failure than e's.
+// same failure than e's. Where e holds those lines they alone decide, as they
+// do at the hook (FailureMatch): e's own line may be one that opens every
+// failure (isLowSignalV2).
 func (k Key) NamesEpisode(e Episode) bool {
-	if k.Names(e.Key, e.Template) {
-		return true
+	if k.FPV == historyVersion && k.FP != "" && len(e.OldFPs) > 0 {
+		return k.unprinted() == e.Key.unprinted() && slices.Contains(e.OldFPs, k.FP)
 	}
-	return k.FPV == historyVersion && k.FP != "" && k.unprinted() == e.Key.unprinted() && slices.Contains(e.OldFPs, k.FP)
+	return k.Names(e.Key, e.Template)
 }
 
 // FailureMatch is whether s is the answer to a failed act (not a refusal,

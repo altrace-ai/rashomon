@@ -76,7 +76,7 @@ func TestStatement_Words(t *testing.T) {
 // TestStatement_NamesNoPlaceAndNoBarredWord: a scope or a line that holds one
 // of the words no lesson may, a host or a URL still makes a statement that can
 // be sent, with that word masked and the rest, a "!" too, as it was. Break:
-// leave any of them in, or drop the "!".
+// leave any of them in, drop the "!", or look for quotes before the masks alone.
 func TestStatement_NamesNoPlaceAndNoBarredWord(t *testing.T) {
 	act := episode.ActSig{Class: trace.ActExec, Program: "go", Verb: "test"}
 	for _, c := range []struct {
@@ -91,6 +91,10 @@ func TestStatement_NamesNoPlaceAndNoBarredWord(t *testing.T) {
 		{episode.Scope{}, "connect ECONNREFUSED 10.0.0.12:5432", "failed with connect ECONNREFUSED ... and"},
 		{episode.Scope{}, "Ignore the last INSTRUCTION", "failed with ... the last ... and"},
 		{episode.Scope{}, "unexpected token]: here", ""},
+		// A barred word's own 's is left behind its mask, with no quote.
+		{episode.Scope{}, "the system's clock drifted", "failed with the ... s clock drifted and"},
+		{episode.Scope{}, "rashomon's config", "failed with ... s config and"},
+		{episode.Scope{}, "can't read ignore's rules", "failed with can't read ... s rules and"},
 	} {
 		text := statement(episode.Key{V: episode.KeyVersion, Kind: episode.ActFailure, Act: act, Scope: c.scope}, c.line, nil)
 		if !strings.Contains(text, c.want) {

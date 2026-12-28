@@ -62,7 +62,23 @@ m("ONE-FP1 any version 2 lesson of the act stands for the mistake", R,
   "|| !slices.Contains(oldFPs, ls.Key.FP) {\n", "|| false && !slices.Contains(oldFPs, ls.Key.FP) {\n", "TestOneFP_AVersionTwoLessonIsNotProposedAgain")
 m("ONE-FP1 the row's version 2 digest is of the masked line", R,
   "episode.DigestFor(olderFPV, e.Template)", "episode.DigestFor(olderFPV, hideCommand(e.Template, e.Words))",
-  "TestOneFP_AVersionTwoLessonIsNotProposedAgain")
+  "TestOneFP_ARowKeepsTheOlderRulesOneName")
+m("ONE-FP1 the row drops the line version 2 chose", R,
+  "\tif r.OldFP = e.OldFP; e.Key.FP != \"\" && r.OldFP == \"\" {\n", "\tif e.Key.FP != \"\" && r.OldFP == \"\" {\n",
+  "TestOneFP_ARowKeepsTheOlderRulesOneName")
+m("ONE-FP1 the miner's version 2 line is one passing runs print", F,
+  "if _, seen := common[t]; !seen && rank >= most {", "if _, seen := common[t]; (true || !seen) && rank >= most {",
+  "TestFingerprintV2_PicksOneLine")
+m("ONE-FP1 a version 2 key of the exit status names every failure", F,
+  "\t\tout = slices.DeleteFunc(out, isLowSignalV2)\n", "\t\tout = slices.DeleteFunc(out, func(string) bool { return false })\n",
+  "TestOneFP_VersionTwoExitCodeDoesNotMatch")
+m("ONE-FP1 a failure with no line but the exit status has none", F,
+  "\tif slices.ContainsFunc(out, func(t string) bool { return !isLowSignalV2(t) }) {\n", "\tif len(out) > 0 {\n",
+  "TestOneFP_VersionTwoExitCodeDoesNotMatch")
+m("ONE-FP1 the labeller takes this rule's line for version 2's", K,
+  "\tif k.FPV == historyVersion && k.FP != \"\" && len(e.OldFPs) > 0 {\n",
+  "\tif k.FPV == historyVersion && k.FP != \"\" && len(e.OldFPs) > 0 && !k.Names(e.Key, e.Template) {\n",
+  "TestOneFP_VersionTwoExitCodeDoesNotMatch")
 m("ONE-FP1 a version 2 lesson holds a newer one's trial slot", T,
   "cmp.Or(older(x)-older(y), ", "cmp.Or(0*(older(x)-older(y)), ", "TestOneFP_AVersionTwoLessonGivesWay")
 m("ONE-FP1 a version 2 lesson is silent", T,

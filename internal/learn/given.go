@@ -229,7 +229,9 @@ func OfProject(lines [][]byte, project string) [][]byte {
 // project's repository, in order: a line written in a linked worktree names
 // the worktree, not the checkout the sweep runs in. holds is the rule that
 // places a directory in the repository (xray.Repo.Holds), "" for one outside
-// it; a nil one places none. The lines OfProject returns are not among them.
+// it; a nil one places none. A checkout can have a ledger of its own
+// (ProjectDir), so a caller that labels one ledger gives a holds that is "" for
+// a checkout of another. The lines OfProject returns are not among them.
 func OfWorktrees(lines [][]byte, project string, holds func(string) string) [][]byte {
 	if holds == nil {
 		return nil

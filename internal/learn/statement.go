@@ -27,18 +27,27 @@ const plainMask = "..."
 func plainText(s string) string {
 	// Before the characters go as well as after: a URL cut at its ? or its @
 	// would leave the rest of it as words of its own.
-	b := []byte(strings.Map(func(r rune) rune {
+	s = apostrophesOnly(strings.Map(func(r rune) rune {
 		if plainRune(r) {
 			return r
 		}
 		return ' '
 	}, maskWords(strings.ReplaceAll(s, hiddenWord, plainMask), namesPlace)))
+	s = maskBarred(maskWords(s, func(w string) bool { return namesPlace(w) || unsendable(w) }))
+	// Again: a barred word masked before its 's leaves a quote after the dots.
+	return apostrophesOnly(s)
+}
+
+// apostrophesOnly is s with each quote that is not between two letters or
+// digits a blank, and one blank between its words.
+func apostrophesOnly(s string) string {
+	b := []byte(s)
 	for i, c := range b {
 		if c == '\'' && (i == 0 || i+1 == len(b) || !asciiAlnum(b[i-1]) || !asciiAlnum(b[i+1])) {
 			b[i] = ' '
 		}
 	}
-	return maskBarred(maskWords(string(b), func(w string) bool { return namesPlace(w) || unsendable(w) }))
+	return strings.Join(strings.Fields(string(b)), " ")
 }
 
 func plainRune(r rune) bool {

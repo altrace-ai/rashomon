@@ -8,6 +8,7 @@ M = "internal/learn/mine.go"
 P = "internal/learn/pairs.go"
 C = "cmd/rashomon/learn_mine.go"
 B = "cmd/rashomon/learn_pairs.go"
+S = "cmd/rashomon/learn_closed.go"
 R = "internal/xray/repository.go"
 HERE = "TestLearnMine_OnlyWorkRecordedHereIsMined"
 TREE = "TestLearnMine_ALinkedWorktreeIsThisProject"
@@ -85,6 +86,12 @@ m("MINE-ANY1 a removed worktree's paths are the main checkout's", R,
 m("MINE-ANY1 a worktree git no longer records was none", R,
   "\treturn removedWorktreeUnder(at, dir)\n", "\t_ = removedWorktreeUnder\n\treturn \"\"\n",
   "TestMineAny_LabellerPreservesScope")
+m("MINE-ANY1 the sweep takes a worktree that keeps its own ledger", S,
+  "\t\tif !shared {\n", "\t\tif false && !shared {\n", "TestMineAny_LabelClosedSweeps")
+m("MINE-ANY1 the sweep takes a removed worktree's sessions with no origin", S,
+  "\tbyOrigin := !ephemeral && rid", "\tbyOrigin := true || !ephemeral && rid", "TestMineAny_LabelClosedSweeps")
+m("MINE-ANY1 the sweep passes over a removed worktree", S,
+  "at, shared := holds(dir), byOrigin\n", "at, shared := holds(dir), byOrigin && false\n", "TestMineAny_LabelClosedSweeps")
 m("MINE-ANY1 the labeller reads the first checkout's steps alone", P,
   "\t\tif before == len(run.Steps) {\n", "\t\tif before == 0 || before == len(run.Steps) {\n", LABEL)
 m("MINE-ANY1 a repeat in one checkout loses to a pass in another", P,

@@ -252,6 +252,85 @@ func TestOneFP_AVersionTwoLessonIsNotProposedAgain(t *testing.T) {
 	}
 }
 
+// TestOneFP_ARowKeepsTheOlderRulesOneName (one-fp1, #191): a row names its
+// failure by the one line version 2 chose, and, for an episode that does not
+// say which, by its own line as it was printed, before what the command typed
+// is masked in it. Break: digest the masked line, or drop the choice.
+func TestOneFP_ARowKeepsTheOlderRulesOneName(t *testing.T) {
+	e := episode.Episode{Key: *ofRule(episode.FingerprintVersion), Template: "Error no such widgets here", Words: []string{"tool", "widgets"}}
+	want, _ := episode.DigestFor(2, e.Template)
+	if r := newEpisodeRow("s", e); r.OldFP != want || strings.Contains(r.Template, "widgets") {
+		t.Errorf("a row of its own line: %+v, want old_fp %s", r, want)
+	}
+	e.OldFP, e.OldFPs = "0011223344556677", []string{want}
+	if r := newEpisodeRow("s", e); r.OldFP != e.OldFP {
+		t.Errorf("a row of the line chosen: %+v, want old_fp %s", r, e.OldFP)
+	}
+	if r := newEpisodeRow("s", episode.Episode{Key: episode.Key{Kind: episode.Correction}}); r.OldFP != "" {
+		t.Errorf("a row with no fingerprint: %+v", r)
+	}
+}
+
+// TestOneFP_VersionTwoExitCodeDoesNotMatchRealErrorLines (one-fp1, #191): a
+// version 2 lesson keyed on the exit status that opens every failure stands for
+// a failure that printed nothing else, and for no other of its act: one with an
+// error's line is proposed beside it, and leaves its words as they were. Break:
+// name a row by each line of the output.
+func TestOneFP_VersionTwoExitCodeDoesNotMatchRealErrorLines(t *testing.T) {
+	const old = `grep foo in the whole repository failed with "Exit code <*>" and the same kind of act was run again`
+	for name, c := range map[string]struct {
+		printed, line string
+		stands        bool
+	}{
+		"an error's line": {`Exit code 1\nFAIL: timeout talking to db`, "FAIL timeout talking to db", false},
+		"nothing else":    {`Exit code 1`, "Exit code <*>", true},
+	} {
+		src := mineDir(t, 3)
+		for i := range src {
+			body := strings.ReplaceAll(mineSession(src[i].Session, replayT0.AddDate(0, 0, i)), "Error: no such widget in the registry", c.printed)
+			if err := os.WriteFile(src[i].Path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fresh := t.TempDir()
+		mineRun(t, fresh, src, MineOptions{})
+		now := *open(t, fresh, t0).Lessons()[0].Key
+		if fp, _ := episode.DigestFor(episode.FingerprintVersion, c.line); now.FP != fp {
+			t.Fatalf("%s: premise: the failure is not keyed on %q", name, c.line)
+		}
+		two := now
+		two.FPV = 2
+		two.FP, _ = episode.DigestFor(2, "Exit code <*>")
+		root := t.TempDir()
+		l := open(t, root, t0)
+		in, err := json.Marshal(lessonsFile{Schema: l.file.Schema, Lessons: []Lesson{{ID: "mined-old", Text: old, Key: &two, Mode: ModeCorrective}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if added, _, err := l.Import(bytes.NewReader(in), t0, ""); err != nil || added != 1 {
+			t.Fatalf("import: %d, %v", added, err)
+		}
+		if err := l.Save(); err != nil {
+			t.Fatal(err)
+		}
+		res, got := mineRun(t, root, src, MineOptions{}), open(t, root, t0).Lessons()
+		if c.stands {
+			if res.Proposed != 0 || res.Present != 1 || len(got) != 1 || got[0].Text == old {
+				t.Errorf("%s: %+v, lessons %+v; want the old one alone, refreshed", name, res, got)
+			}
+			continue
+		}
+		if res.Proposed != 1 || res.Present != 0 || len(got) != 2 {
+			t.Fatalf("%s: %+v, %d lessons; want one proposed beside the old one", name, res, len(got))
+		}
+		for _, ls := range got {
+			if ls.ID == "mined-old" && (ls.Text != old || *ls.Key != two) || ls.ID != "mined-old" && *ls.Key != now {
+				t.Errorf("%s: %+v", name, ls)
+			}
+		}
+	}
+}
+
 // TestOneFP_AnOldQuotedProposedLessonIsRefreshedAndApproves (one-fp1): a
 // lesson an earlier build mined quotes the line and keeps its masks, which no
 // approval takes. Mined again it is the same lesson, with this build's words
