@@ -9,7 +9,7 @@
 # RK_RUNS or a folder above it holds CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md or .claude/rules.
 # Required:  RK_BIN (rashomon), RK_PGRAPH (pgraph), RK_CONFIG_DIR (a logged-in Claude configuration of its own).
 # Optional:  RK_ALTRACE_BIN (a folder with altrace-witness, altrace-teampack and altrace-action; else ALTRACE_BIN, else
-#            /private/tmp/v200/bin), RK_RUNS (/tmp/rk-autosteer/v200), RK_CLAUDE_BIN (claude), RK_MODEL (opus),
+#            ../bin beside this checkout), RK_RUNS (/tmp/rk-autosteer/v200), RK_CLAUDE_BIN (claude), RK_MODEL (opus),
 #            RK_MAX_TURNS (40), RK_BUDGET_USD (5, for each turn), RK_CLAUDE_VERSION (2-1-400: read by hook.sh only where
 #            Claude Code sets no AI_AGENT; a Stop is held from 2.1.354 on, and an older client cannot pass J7).
 #
@@ -31,7 +31,8 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 UP=$(dirname "$HERE")
 [ -f "$UP/hook.sh" ] && [ -f "$UP/wrap.sh" ] || die "hook.sh and wrap.sh are not in $UP; copy this folder to test/live/autosteer/v200"
 [ -x "$UP/hook.sh" ] || die "$UP/hook.sh is not executable"
-RK_ALTRACE_BIN=${RK_ALTRACE_BIN:-${ALTRACE_BIN:-/private/tmp/v200/bin}}
+BESIDE_BIN=$(cd "$HERE/../../../.." && pwd -P)/bin
+RK_ALTRACE_BIN=${RK_ALTRACE_BIN:-${ALTRACE_BIN:-$BESIDE_BIN}}
 for v in RK_BIN RK_PGRAPH RK_ALTRACE_BIN RK_CONFIG_DIR; do
   eval "x=\${$v:-}"
   [ -n "$x" ] || die "$v is unset"

@@ -1,6 +1,8 @@
 package acceptance
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -255,7 +257,7 @@ type lv2World struct {
 	t        *testing.T
 	e, clean *env
 	a, b     string
-	bin      string // the altrace commands; "" for the RSS twin
+	bin      string // the altrace commands; "" for the RSS twin and a checkout with no altrace
 
 	// What one step leaves for a later one.
 	pack                 string // Step 8's team pack
@@ -321,52 +323,79 @@ func (w *lv2World) seeded() *env {
 	return e
 }
 
-const (
-	lv2AltraceBuilt    = "/private/tmp/v200/bin"
-	lv2AltraceCheckout = "/private/tmp/v200/altrace"
-)
-
 var lv2AltraceCommands = []string{"altrace-witness", "altrace-teampack", "altrace-action"}
 
-// lv2AltraceBin is a folder with the three altrace commands: the one ALTRACE_BIN
-// names, else built from the checkout RASHOMON_ALTRACE_ROOT names, else the
-// gate's own built ones, else built from the checkout beside this module or the
-// gate's. A folder or checkout that is named and not usable fails the test, and
-// so does finding none: a suite that skipped its last step would pass the gate.
+// lv2AltraceBin is a folder with the three altrace commands, "" where this
+// checkout stands alone (lv2ResolveAltrace). What is named and not usable, or
+// required and not there, fails the test.
 func lv2AltraceBin(t *testing.T) string {
 	t.Helper()
+	dir, err := lv2ResolveAltrace(moduleRoot, t.TempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir == "" {
+		t.Log("no altrace here: the steps that run its commands are skipped")
+	}
+	return dir
+}
+
+// lv2ResolveAltrace is the folder ALTRACE_BIN names, else one built from the
+// checkout RASHOMON_ALTRACE_ROOT names, else the bin beside module, else one
+// built from the altrace checkout beside module, else "": a clone of rashomon
+// alone has none. scratch makes a folder to build into. ALTRACE_DISABLED=1
+// looks for none, and CI_REQUIRE_ALTRACE=1 makes "" an error, so that a gate
+// that has altrace cannot pass by losing it.
+func lv2ResolveAltrace(module string, scratch func() string) (string, error) {
+	required := os.Getenv("CI_REQUIRE_ALTRACE") == "1"
+	if os.Getenv("ALTRACE_DISABLED") == "1" {
+		if required {
+			return "", errors.New("CI_REQUIRE_ALTRACE=1 requires altrace, and ALTRACE_DISABLED=1 turns it off")
+		}
+		return "", nil
+	}
 	if named := os.Getenv("ALTRACE_BIN"); named != "" {
 		dir, err := filepath.Abs(named) // the commands are run from billing-go
 		if err != nil || !lv2HasAltrace(dir) {
-			t.Fatalf("ALTRACE_BIN is %q, which does not hold %s (%v)", named, strings.Join(lv2AltraceCommands, ", "), err)
+			return "", fmt.Errorf("ALTRACE_BIN is %q, which does not hold %s (%v)", named, strings.Join(lv2AltraceCommands, ", "), err)
 		}
-		return dir
+		return dir, nil
 	}
-	roots := []string{os.Getenv("RASHOMON_ALTRACE_ROOT")}
-	if roots[0] == "" {
-		if lv2HasAltrace(lv2AltraceBuilt) {
-			return lv2AltraceBuilt
+	if root := os.Getenv("RASHOMON_ALTRACE_ROOT"); root != "" {
+		if !lv2AltraceCheckout(root) {
+			return "", fmt.Errorf("RASHOMON_ALTRACE_ROOT is %q, which has no cmd/altrace-action", root)
 		}
-		roots = []string{filepath.Join(moduleRoot, "..", "altrace"), lv2AltraceCheckout}
+		return lv2BuildAltrace(root, scratch())
 	}
-	for _, root := range roots {
-		if _, err := os.Stat(filepath.Join(root, "cmd", "altrace-action")); err != nil {
-			continue
-		}
-		dir := t.TempDir()
-		args := []string{"build", "-o", dir + string(filepath.Separator)}
-		for _, name := range lv2AltraceCommands {
-			args = append(args, "./cmd/"+name)
-		}
-		cmd := exec.Command("go", args...)
-		cmd.Dir, cmd.Env = root, append(os.Environ(), "GOWORK=off")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("building altrace from %s: %v\n%s", root, err, out)
-		}
-		return dir
+	if built := filepath.Join(module, "..", "bin"); lv2HasAltrace(built) {
+		return built, nil
 	}
-	t.Fatalf("no altrace commands in %s and no checkout at %s; set ALTRACE_BIN or RASHOMON_ALTRACE_ROOT", lv2AltraceBuilt, strings.Join(roots, " or "))
-	return ""
+	if root := filepath.Join(module, "..", "altrace"); lv2AltraceCheckout(root) {
+		return lv2BuildAltrace(root, scratch())
+	}
+	if required {
+		return "", fmt.Errorf("CI_REQUIRE_ALTRACE=1, and there is no bin or altrace beside %s; set ALTRACE_BIN or RASHOMON_ALTRACE_ROOT", module)
+	}
+	return "", nil
+}
+
+func lv2AltraceCheckout(root string) bool {
+	info, err := os.Stat(filepath.Join(root, "cmd", "altrace-action"))
+	return err == nil && info.IsDir()
+}
+
+// lv2BuildAltrace builds the three commands of the checkout at root into dir.
+func lv2BuildAltrace(root, dir string) (string, error) {
+	args := []string{"build", "-o", dir + string(filepath.Separator)}
+	for _, name := range lv2AltraceCommands {
+		args = append(args, "./cmd/"+name)
+	}
+	cmd := exec.Command("go", args...)
+	cmd.Dir, cmd.Env = root, append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("building altrace from %s: %w\n%s", root, err, out)
+	}
+	return dir, nil
 }
 
 // lv2HasAltrace says whether dir holds all three commands, each executable.

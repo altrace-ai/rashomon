@@ -17,11 +17,11 @@ var refusedSHA string
 // at PreToolUse with no landed seq, and the hook that wrote it had just written
 // its call's declaration and then its terminal. So it is the refusal of the
 // last call declared before it, where that call's terminal is the last one
-// before it too and no execution of the call is in picked. Two hooks at once may
-// interleave their records: where the call declared just before that one never
-// ran either, and no refusal is its own, either may be the one refused and
-// neither is named. A call not named stays one that never ran and nothing
-// says why (unrunSHA), which reads unknown.
+// before it too and no execution of the call is in picked. Hooks at once may
+// interleave their records: where any call declared before that one never ran
+// either, and no refusal is its own, either may be the one refused and neither
+// is named, whatever ran between them. A call not named stays one that never
+// ran and nothing says why (unrunSHA), which reads unknown.
 func refusedCalls(run *store.Run, picked map[string]*store.Execution) map[string]bool {
 	var hits []int64
 	for i := range run.SpecEvents {
@@ -36,14 +36,20 @@ func refusedCalls(run *store.Run, picked map[string]*store.Execution) map[string
 	slices.Sort(hits)
 	refused := make(map[string]bool, len(hits))
 	open := func(d *store.Declaration) bool { return picked[d.ToolUseID] == nil && !refused[d.ToolUseID] }
+	openBefore := func(seq int64) bool {
+		for i := range run.Declarations {
+			if d := &run.Declarations[i]; d.Seq < seq && open(d) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, at := range hits {
 		d := declaredBefore(run, at)
-		if d == nil || !open(d) || terminalBefore(run, at) != d.ToolUseID {
+		if d == nil || !open(d) || terminalBefore(run, at) != d.ToolUseID || openBefore(d.Seq) {
 			continue
 		}
-		if p := declaredBefore(run, d.Seq); p == nil || !open(p) {
-			refused[d.ToolUseID] = true
-		}
+		refused[d.ToolUseID] = true
 	}
 	return refused
 }

@@ -2,6 +2,9 @@ package acceptance
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,9 +13,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 )
 
 // lv2Client is the hooks' environment: a terminal's Claude Code at a version
@@ -306,8 +312,15 @@ func lv2Given(l record) bool {
 	return l.str("state") == "delivered" && l.str("delivery") == "delivered"
 }
 
-// delivered fails unless a steer line that was given carries the rule, and none
-// that carries it was held back. There is no held_back key: see lv2Given.
+// lv2Opening says whether l is of the preflight at the session's first prompt:
+// no call is recorded yet.
+func lv2Opening(l record) bool {
+	return l.str("pattern") == string(pattern.TaskPreflight) && lv2Num(l, "after_seq") == 0
+}
+
+// delivered fails unless the first prompt's preflight was given and carries the
+// rule, and no line of the session that carries it was held back. There is no
+// held_back key: see lv2Given.
 func (s *lv2Session) delivered(rule, words string) {
 	s.w.t.Helper()
 	given := false
@@ -316,13 +329,13 @@ func (s *lv2Session) delivered(rule, words string) {
 		if id != rule && !strings.Contains(l.str("model_text"), words) {
 			continue
 		}
-		given = given || lv2Given(l)
+		given = given || lv2Given(l) && lv2Opening(l)
 		if l.str("delivery") == "holdout" || l.str("notice") == "holdout" {
 			s.w.t.Errorf("%s: rule %s was held back: %s", s.id, rule, l.raw)
 		}
 	}
 	if !given {
-		s.w.t.Errorf("%s: no delivered steer line carries rule %s (%q)", s.id, rule, words)
+		s.w.t.Errorf("%s: no preflight delivered at the first prompt carries rule %s (%q)", s.id, rule, words)
 	}
 }
 
@@ -410,6 +423,54 @@ func (w *lv2World) backtested(e *env, file string) {
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || r.exitCode != 0 || out.FalseBlocks == nil || *out.FalseBlocks != 0 {
 		w.t.Fatalf("backtest of %s: exit %d, %q, %s", filepath.Base(file), r.exitCode, r.stdout, r.stderr)
 	}
+}
+
+// lv2Pack is a team pack's members in the order its digest is over
+// (internal/graph/knowledge/teampack.go), of rules alone.
+type lv2Pack struct {
+	Schema    int             `json:"schema"`
+	Repo      string          `json:"repo"`
+	ExpiresAt string          `json:"expires_at"`
+	Digest    string          `json:"digest"`
+	Rows      []knowledge.Row `json:"rows"`
+	Spec      *spec.File      `json:"spec"`
+	Artifacts []struct{}      `json:"artifacts"`
+}
+
+// sealPack writes to path the pack `altrace-teampack promote` makes of the spec
+// at draft: each rule approved from now for the longest an approval may last,
+// and the whole sealed. It stands in where there is no altrace, and rashomon's
+// own verifier has to take it.
+func (w *lv2World) sealPack(draft, path string) {
+	w.t.Helper()
+	f, _, err := spec.Parse([]byte(lv2Read(w.t, draft)))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	from, until := now.Format(time.RFC3339), now.Add(knowledge.MaxPackTTL).Format(time.RFC3339)
+	for i := range f.Rules {
+		var o spec.RuleOrigin
+		if had := f.Rules[i].Origin; had != nil {
+			o = *had
+		}
+		o.SourceKind, o.ValidFrom, o.InvalidAt = cmp.Or(o.SourceKind, spec.OriginDiagnose), from, until
+		f.Rules[i].Origin = &o
+	}
+	p := lv2Pack{Schema: knowledge.Schema, Repo: "github.com/acme/billing-go", ExpiresAt: until, Rows: []knowledge.Row{}, Spec: f, Artifacts: []struct{}{}}
+	body, err := json.Marshal(p) // the digest is over the pack with none
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	p.Digest = "sha256:" + hex.EncodeToString(sum[:])
+	if body, err = json.Marshal(p); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, _, err := knowledge.ParsePackSpecFor(body, time.Now(), p.Repo); err != nil {
+		w.t.Fatalf("the pack sealed here does not verify: %v", err)
+	}
+	lv2Write(w.t, path, string(body)+"\n")
 }
 
 // trustLocal binds the spec at path to billing-go in e's store. env.trust

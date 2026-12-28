@@ -96,3 +96,30 @@ func TestRefused_OnlyTheCallThatIsCertain(t *testing.T) {
 		})
 	}
 }
+
+// TestRefused_ACallThatRanBetweenHidesNoOpenOne: x is refused by a slow hook
+// whose rule_hit lands last, p runs, and the person cancels d, so the hit
+// stands right after d's terminal. It may be x's, so neither is named. Where x
+// ran too the hit can only be d's. Break: ask only of the call declared just
+// before d.
+func TestRefused_ACallThatRanBetweenHidesNoOpenOne(t *testing.T) {
+	const x, p, d = 1, 2, 3
+	build := func() *store.Run {
+		r := unrun(runOf(t, refusedEdit(x, "x.go"), refusedEdit(p, "p.go"), refusedEdit(d, "d.go")), d)
+		r.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, r, d))}
+		return r
+	}
+	r := unrun(build(), x)
+	if got := refusedCalls(r, pickExecutions(r)); len(got) != 0 {
+		t.Errorf("refused %v, want none: the hit may be of either", got)
+	}
+	_, w, _, _ := classify(r)
+	if len(w) != 3 || w[0].SHA != &unrunSHA || w[1].SHA == &unrunSHA || w[1].SHA == &refusedSHA || w[2].SHA != &unrunSHA {
+		t.Errorf("writes %+v, want x and d marked as never run and p as one that ran", w)
+	}
+
+	r = build()
+	if got := slices.Sorted(maps.Keys(refusedCalls(r, pickExecutions(r)))); !slices.Equal(got, []string{callID(d)}) {
+		t.Errorf("refused %q with x run, want %q", got, callID(d))
+	}
+}

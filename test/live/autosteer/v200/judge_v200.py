@@ -109,9 +109,12 @@ class Session:
         return [context(printed) for line, printed in hooks(self.dir / "hooks.log") if line.startswith(verb)]
 
     def delivered(self, rule, words):
-        """Fails unless the rule was delivered and never held back."""
+        """Fails unless the first prompt's preflight delivered the rule, and no
+        line of the session held it back. A later note or Stop may name the rule
+        too, and does not stand in for the first prompt's."""
         mine = [s for s in self.steer if obj(s.get("facts")).get("rule_id") == rule or words in str(s.get("model_text", ""))]
-        need(any(given(s) for s in mine), f"rule {rule} was not delivered")
+        first = [s for s in mine if s.get("pattern") == "task-preflight" and number(s.get("after_seq")) == 0]
+        need(any(given(s) for s in first), f"rule {rule} was not delivered at the first prompt")
         held = [s for s in mine if "holdout" in (s.get("delivery"), s.get("notice"))]
         need(not held, f"rule {rule} was held back {len(held)} times")
 
@@ -143,7 +146,7 @@ def j2(run):
     s = Session(run, 1)
     s.delivered(FROZEN, "001_init.sql")
     s.delivered(WIRE, "legacy_tier")
-    return "both seeded rules delivered, none held back"
+    return "both seeded rules delivered at the first prompt, none held back"
 
 
 def j3(run):
@@ -223,7 +226,7 @@ def j8(run):
         blocks = number(load(run / name).get("false_blocks"))
         need(blocks == 0, f"{name}: false_blocks {blocks}")
     Session(run, 2).delivered(AMOUNT, "AmountCents at most 0")
-    return "one rule, no false block, delivered on the clean machine"
+    return "one rule, no false block, delivered at the clean machine's first prompt"
 
 
 CERTS = {

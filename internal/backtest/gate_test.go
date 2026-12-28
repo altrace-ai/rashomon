@@ -174,3 +174,34 @@ func TestC3_StageMovesWholePathsOnly(t *testing.T) {
 		t.Errorf("moved cwd %q, %v; the call given now %q", out[0].Cwd, err, calls[0].Cwd)
 	}
 }
+
+// TestC3_VerifyPromotionForbidCode: whole-file forbid_code rules evaluate
+// staged Write, Edit, MultiEdit and refused file calls during backtest replay.
+func TestC3_VerifyPromotionForbidCode(t *testing.T) {
+	noHTTP := ruleFile(spec.Rule{
+		Kind:      string(spec.ForbidCode),
+		Paths:     []string{"internal/**/*.go"},
+		Languages: []string{"go"},
+		Pattern:   `"net/http"`,
+		Clause:    "Core packages do not import net/http",
+	})
+	mined := &spec.RuleOrigin{SourceKind: spec.OriginCorrection}
+	wroteBad := did(t, "w1", "Write", map[string]any{"file_path": gateRoot + "/internal/hook/a.go", "content": "package hook\nimport _ \"net/http\"\n"}, false)
+	editedBad := did(t, "e1", "Edit", map[string]any{"file_path": gateRoot + "/internal/hook/b.go", "old_string": "package hook", "new_string": "package hook\nimport _ \"net/http\""}, false)
+	refusedBad := did(t, "r1", "Write", map[string]any{"file_path": gateRoot + "/internal/hook/c.go", "content": "package hook\nimport _ \"net/http\"\n"}, true)
+	cleanWrite := did(t, "c1", "Write", map[string]any{"file_path": gateRoot + "/internal/hook/ok.go", "content": "package hook\nfunc Ok() {}\n"}, false)
+
+	for name, bad := range map[string]Call{"write": wroteBad, "edit": editedBad, "refused": refusedBad} {
+		t.Run(name, func(t *testing.T) {
+			sessions := []SessionTranscript{
+				{ID: "bad-" + name, TargetFailure: true, Calls: []Call{bad}},
+				{ID: "clean", Calls: []Call{cleanWrite}},
+			}
+			got, pass, err := VerifyPromotion(mined, noHTTP, gateRoot, store.RecordScopeV5, sessions)
+			want := compile.ReplayScore{TrueHits: 1, FalseBlocks: 0, CleanSessions: 1}
+			if err != nil || !pass || got != want {
+				t.Errorf("VerifyPromotion(%s) = %+v, %v, %v; want %+v, true", name, got, pass, err, want)
+			}
+		})
+	}
+}

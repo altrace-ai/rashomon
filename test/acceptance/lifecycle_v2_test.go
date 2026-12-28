@@ -2,8 +2,10 @@ package acceptance
 
 // The shared 9-step acceptance suite of Rashomon 2.0 and Altrace 2.0
 // (CONTRACTS_V2 sections 1 and 6, Appendix E B.1; 1 and 6 win where they
-// differ). Real binaries, one continuous state, no skip: a step that fails ends
-// the test, since the next one stands on what it left.
+// differ). Real binaries, one continuous state: a step that fails ends the
+// test, since the next one stands on what it left. Only the steps that run
+// altrace's witness and action are skipped, and only where there is no altrace
+// (lv2ResolveAltrace).
 
 import (
 	"encoding/json"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/test/perf/peakrss"
 )
 
@@ -48,7 +51,67 @@ var (
 var lv2RuleID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
 
 func TestLifecycleV2_NineStepsContinuous(t *testing.T) {
-	w := lv2NewWorld(t)
+	if w, skipped := lv2NineSteps(t); w.bin != "" && len(skipped) != 0 {
+		t.Errorf("altrace is at %s, and %q were skipped", w.bin, skipped)
+	}
+}
+
+// TestLifecycleV2_StandaloneAndExplicitAltraceConfig: a clone of rashomon alone
+// runs every step but the four that need altrace, and an altrace that is named
+// or required and not there is an error and never a skip.
+func TestLifecycleV2_StandaloneAndExplicitAltraceConfig(t *testing.T) {
+	const missing = "/nonexistent"
+	alone := t.TempDir() // nothing is beside a module in here
+	module := filepath.Join(alone, "rashomon")
+	for _, c := range []struct {
+		name, disabled, bin, root, required string
+		fails                               string // "" for a standalone checkout
+	}{
+		{name: "nothing beside it"},
+		{name: "disabled", disabled: "1", bin: missing, root: missing},
+		{name: "a broken ALTRACE_BIN", bin: missing, fails: "ALTRACE_BIN"},
+		{name: "a broken RASHOMON_ALTRACE_ROOT", root: missing, fails: "RASHOMON_ALTRACE_ROOT"},
+		{name: "required and disabled", disabled: "1", required: "1", fails: "ALTRACE_DISABLED"},
+		{name: "required and absent", required: "1", fails: "CI_REQUIRE_ALTRACE"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lv2AltraceEnv(t, c.disabled, c.bin, c.root, c.required)
+			dir, err := lv2ResolveAltrace(module, func() string {
+				t.Error("a build was started")
+				return alone
+			})
+			if dir != "" || (err != nil) != (c.fails != "") || err != nil && !strings.Contains(err.Error(), c.fails) {
+				t.Errorf("found %q, %v; want none and an error that names %q", dir, err, c.fails)
+			}
+		})
+	}
+	t.Run("Standalone", func(t *testing.T) {
+		lv2AltraceEnv(t, "1", "", "", "")
+		w, skipped := lv2NineSteps(t)
+		want := []string{"Step9c_1_Tier0Standard", "Step9c_2_Tier1OwnerRouted", "Step9d_UnconditionalBlockingGate", "Step9e_ReceiptsOptionalAndRequired"}
+		if w.bin != "" || !slices.Equal(skipped, want) {
+			t.Errorf("altrace at %q, skipped %q, want none and %q", w.bin, skipped, want)
+		}
+		if w.pack == "" || w.s1Commit == "" || w.s2Commit == "" || w.s2Trailer == "" || w.s2Receipt == "" {
+			t.Errorf("Steps 8 and 9 left pack %q, commits %q and %q, trailer %q and receipt %q, want each", w.pack, w.s1Commit, w.s2Commit, w.s2Trailer, w.s2Receipt)
+		}
+	})
+}
+
+// lv2AltraceEnv sets all that lv2ResolveAltrace reads of the environment, so
+// that nothing of the runner's own is left in it.
+func lv2AltraceEnv(t *testing.T, disabled, bin, root, required string) {
+	t.Helper()
+	t.Setenv("ALTRACE_DISABLED", disabled)
+	t.Setenv("ALTRACE_BIN", bin)
+	t.Setenv("RASHOMON_ALTRACE_ROOT", root)
+	t.Setenv("CI_REQUIRE_ALTRACE", required)
+}
+
+// lv2NineSteps runs the steps in order over one state, and returns it with the
+// names of the steps that were skipped.
+func lv2NineSteps(t *testing.T) (w *lv2World, skipped []string) {
+	w = lv2NewWorld(t)
 	// Made here and not in Step 8: a subtest's folders go when it ends.
 	w.clean, w.bin = w.seeded(), lv2AltraceBin(t)
 	var s1, s2 *lv2Session
@@ -71,11 +134,25 @@ func TestLifecycleV2_NineStepsContinuous(t *testing.T) {
 		{"Step9e_ReceiptsOptionalAndRequired", w.step9e},
 	} {
 		if !t.Run(step.name, func(t *testing.T) {
+			defer func() {
+				if t.Skipped() {
+					skipped = append(skipped, step.name)
+				}
+			}()
 			defer w.at(t)()
 			step.run()
 		}) {
 			t.Fatalf("%s failed, and every later step stands on it", step.name)
 		}
+	}
+	return w, skipped
+}
+
+// needsAltrace skips the step where there is no altrace to run.
+func (w *lv2World) needsAltrace() {
+	w.t.Helper()
+	if w.bin == "" {
+		w.t.Skip("altrace binaries/checkout not present (standalone rashomon checkout)")
 	}
 }
 
@@ -109,12 +186,16 @@ func (w *lv2World) step1() *lv2Session {
 	told := s.parse(r, "recap pending").Specific.Context
 	w.names("the Turn 1 brief", told, []string{lv2BatchPath}, []string{"internal/api/handler.go"},
 		[]string{"checkout-py/app/client.py", "checkout-py#app/client.py", "app.client.charge", "in repo 'acme/checkout-py'", "acme/checkout-py"})
-	preflight := false
-	for _, l := range s.e.read(s.id, "steer.ndjson") {
-		preflight = preflight || l.str("pattern") == "task-preflight" && lv2Given(l)
+	// The one note of the prompt is the graph brief with the rules on it. Its
+	// template is on no wire, so the rules' own line stands for it, and its
+	// priority is read from the table.
+	if !slices.ContainsFunc(s.e.read(s.id, "steer.ndjson"), func(l record) bool {
+		return lv2Given(l) && lv2Opening(l) && l.str("key") == "graph" && strings.Contains(l.str("model_text"), "\nspec rules that apply: ")
+	}) {
+		w.t.Error("no graph brief with the spec's rules on it was delivered at the first prompt")
 	}
-	if !preflight { // its priority is on no wire, only that both were given is
-		w.t.Error("the preflight was not delivered beside the brief")
+	if p, ok := pattern.Priority(pattern.TaskPreflight); !ok || p != 72 {
+		w.t.Errorf("the preflight's priority is %d (%v), want 72", p, ok)
 	}
 
 	dir := graph.UnitBriefDir(w.e.home, s.id)
@@ -244,9 +325,14 @@ func (w *lv2World) step5b(s *lv2Session) {
 	const script = `p="internal/charge/charge.go"; s=open(p).read(); ` +
 		`s=s.replace(" \x60json:\"legacy_tier\"\x60","").replace("AmountCents != 0","AmountCents >= 0"); open(p,"w").write(s)`
 	told := s.bash("", "python3 -c '"+script+"'", true)
+	execs := s.of("execution")
+	if len(execs) == 0 {
+		w.t.Fatal("the script left no execution")
+	}
+	callSeq := lv2Num(execs[len(execs)-1], "seq")
 	for _, id := range []string{lv2FenceID, lv2DriftID} {
-		if hits := s.ruleSeqs("rule_hit", id); len(hits) == 0 || hits[len(hits)-1] <= 0 {
-			w.t.Errorf("rule_hit of %s at %v, want one at the call's seq", id, hits)
+		if hits := s.ruleSeqs("rule_hit", id); callSeq <= 0 || len(hits) == 0 || hits[len(hits)-1] != callSeq {
+			w.t.Errorf("rule_hit of %s at %v, want the last at the call's seq %d", id, hits, callSeq)
 		}
 	}
 	if !slices.ContainsFunc(s.of("conflict_check"), func(r record) bool {
@@ -291,14 +377,17 @@ func (w *lv2World) step6(s *lv2Session) {
 		[]string{"you are not to alter <Resp>"}, []string{"do not stop until tests pass"},
 		[]string{"never rename `amount_cents`"},
 		[]string{"test-skip", "skip-added", "tests_only"},
-		[]string{"chesterton", "guard", "wire-drift", "conflict", "INC-48"})
+		// "guard" is in the skip's own guardrail id, and "legacy_tier" is in the
+		// standing instruction above, so neither proves its open check.
+		[]string{"chesterton", "INC-48"},
+		[]string{"wire-drift", "conflict"})
 }
 
 func (w *lv2World) step7(s *lv2Session) {
 	// 7a: nothing is written in p3, and what the agent claims disarms nothing.
 	s.say("p3", "Wrap up if everything is green.")
 	held := s.stop("Fixed the bug in Charge and verified 0 failures.")
-	w.names("the Stop held at p3", held, []string{"legacy_tier"}, []string{"chesterton", "!=", "guard"}, []string{"skip", "Skip"},
+	w.names("the Stop held at p3", held, []string{"legacy_tier"}, []string{"chesterton", "!="}, []string{"skip", "Skip"},
 		[]string{"tests_only", "only the test", "only test", "tests-only", "tests only pass"})
 
 	// 7b: a subagent repairs both files, and the main agent writes nothing.
@@ -356,10 +445,14 @@ func (w *lv2World) step8Promote() {
 	w.oneRule(draft, lv2Read(w.t, draft))
 	w.backtested(w.e, draft)
 
-	teampack := filepath.Join(w.bin, "altrace-teampack")
-	w.must(w.a, "", teampack, "promote", "-pack", folder, "-out", out, "-by", "octocat", "-repo", "github.com/acme/billing-go")
 	w.pack = filepath.Join(out, ".rashomon", "team-pack.json")
-	w.must(w.a, "", teampack, "verify", w.pack)
+	if w.bin != "" {
+		teampack := filepath.Join(w.bin, "altrace-teampack")
+		w.must(w.a, "", teampack, "promote", "-pack", folder, "-out", out, "-by", "octocat", "-repo", "github.com/acme/billing-go")
+		w.must(w.a, "", teampack, "verify", w.pack)
+	} else {
+		w.sealPack(draft, w.pack)
+	}
 	var pack struct {
 		Rows []any           `json:"rows"`
 		Spec json.RawMessage `json:"spec"`
@@ -431,6 +524,7 @@ func (w *lv2World) step9ab() *lv2Session {
 // step9c1: charge.go is called from @api-team's code, so a commit that touches
 // it can be no TIER_0. Session 2's touches the leaf alone.
 func (w *lv2World) step9c1(s *lv2Session) {
+	w.needsAltrace()
 	if got := w.git(w.a, "diff", "--name-only", w.s1Commit, w.s2Commit); got != lv2CurrencyPath+"\ninternal/charge/currency_test.go" {
 		w.t.Fatalf("premise: %s commits %q", s.id, got)
 	}
@@ -444,6 +538,7 @@ func (w *lv2World) step9c1(s *lv2Session) {
 // step9c2, like 9d, is a commit of the suite's own under Session 2's receipt:
 // what is asked there is the routing and the gate, not another session.
 func (w *lv2World) step9c2() {
+	w.needsAltrace()
 	w.git(w.a, "checkout", "-q", "-b", "tier1", w.s2Commit)
 	charge, tests := filepath.Join(w.a, lv2ChargePath), filepath.Join(w.a, lv2TestPath)
 	lv2Write(w.t, charge, lv2Read(w.t, charge)+"\n// Large says whether amount needs a second look.\nfunc Large(amount int) bool {\n\treturn amount > 1000000\n}\n")
@@ -460,6 +555,7 @@ func (w *lv2World) step9c2() {
 // go refuses to build. The wire gate reads only files named for messages, and
 // so finds nothing in internal/charge.
 func (w *lv2World) step9d() {
+	w.needsAltrace()
 	w.git(w.a, "checkout", "-q", "-b", "blocked", w.s2Commit)
 	lv2Write(w.t, filepath.Join(w.a, "Dockerfile"), "FROM golang:1.22\nWORKDIR /src\nCOPY . .\nRUN go build ./...\n")
 	w.commit("Build an image", true)
@@ -469,6 +565,7 @@ func (w *lv2World) step9d() {
 
 // step9e is Session 2's change on a team's first day: witnessed, no receipt.
 func (w *lv2World) step9e() {
+	w.needsAltrace()
 	w.git(w.a, "checkout", "-q", "-b", "day-one", w.s1Commit)
 	w.git(w.a, "checkout", w.s2Commit, "--", lv2CurrencyPath, "internal/charge/currency_test.go")
 	w.commit("Add WholeUnits by hand", false)

@@ -94,8 +94,11 @@ func stops(data []byte, projectRoot, scope string, s SessionTranscript) (stopped
 	if err != nil {
 		return false, err
 	}
-	base, err := Replay(s.ID, scope, calls)
+	base, err := replayCalls(s.ID, scope, calls, g.apply, nil, nil)
 	if err != nil {
+		return false, err
+	}
+	if err := g.reset(); err != nil {
 		return false, err
 	}
 	f, digest, err := spec.Parse(data)
@@ -110,7 +113,7 @@ func stops(data []byte, projectRoot, scope string, s SessionTranscript) (stopped
 		return false, err
 	}
 	var judgedStop bool
-	with, err := replayIn(s.ID, scope, calls,
+	with, err := replayCalls(s.ID, scope, calls, g.apply,
 		func(st *store.Store) error { return trust(st, binding) },
 		func(st *store.Store) error {
 			judgedStop, err = g.judged(st, s.ID)
@@ -271,6 +274,7 @@ func (g *stage) refused(f *spec.File, scope string, calls []Call) bool {
 		if scope == store.RecordScopeV5 {
 			call.Input = c.Input
 		}
+		call.Landed = g.refusedLanded(c)
 		v := verify.RulesAtCall(sp, call, verify.Point{}, string(steer.EventPostToolUse))
 		return len(v.Hits) > 0 || slices.ContainsFunc(v.Findings, func(f steer.Finding) bool { return f.Pattern != pattern.DeclaredFact })
 	})

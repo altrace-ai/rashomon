@@ -44,6 +44,10 @@ func Replay(session, scope string, calls []Call) ([]Fire, error) {
 // first call, and to after, once the last one is recorded; nil for neither.
 // An error of either ends the replay.
 func replayIn(session, scope string, calls []Call, before, after func(*store.Store) error) ([]Fire, error) {
+	return replayCalls(session, scope, calls, nil, before, after)
+}
+
+func replayCalls(session, scope string, calls []Call, act func(Call), before, after func(*store.Store) error) ([]Fire, error) {
 	if len(calls) == 0 {
 		return nil, nil
 	}
@@ -98,6 +102,9 @@ func replayIn(session, scope string, calls []Call, before, after func(*store.Sto
 		}
 		if !c.Done {
 			continue
+		}
+		if !c.IsError && act != nil {
+			act(c)
 		}
 		event, more := "PostToolUse", map[string]any{"tool_response": json.RawMessage(nonEmpty(c.Response))}
 		if c.IsError {
