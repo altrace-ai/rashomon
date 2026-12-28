@@ -368,6 +368,45 @@ func TestNames_AKeyOfAnotherRuleIsToldByItsOwnDigest(t *testing.T) {
 	}
 }
 
+// TestOneFP_VersionTwoMatchesBehindAPassingBannerLine (one-fp1): version 2
+// could key a failure on any of its lines, so its key is the failure's by each,
+// at the hook and in a session read later. This rule's key is by its one line,
+// one of a version this build does not know by none, and a failure without the
+// line is another. Break: digest the line Fingerprint picks alone.
+func TestOneFP_VersionTwoMatchesBehindAPassingBannerLine(t *testing.T) {
+	const banner, cause = "running all the checks in suite", "assertion failed expected balance"
+	s, other := newSession("/w"), newSession("/w")
+	s.exec("tool run widgets", banner+"\n"+cause, false)
+	s.exec("tool run widgets", "all widgets ran", true)
+	other.exec("tool run widgets", banner+"\nanother bad thing", false)
+	other.exec("tool run widgets", "all widgets ran", true)
+	now := only(t, Detect(s.steps, Options{}), ActFailure)[0].Key
+	fires := func(k Key, steps []trace.Step) bool {
+		return slices.ContainsFunc(Views(steps, "/w"), func(v StepView) bool { return FailureMatch(k, v) })
+	}
+	for _, c := range []struct {
+		fpv   int
+		line  string
+		named bool
+	}{{2, banner, true}, {2, cause, true}, {2, "no such line", false}, {3, banner, true}, {3, cause, false}, {1, cause, false}} {
+		k := now
+		k.FPV = c.fpv
+		if k.FP, _ = DigestFor(c.fpv, c.line); k.FP == "" {
+			k.FP = "0011223344556677"
+		}
+		if _, again := Recurred(k, s.steps, -1, Options{}); fires(k, s.steps) != c.named || again != c.named {
+			t.Errorf("version %d of %q: fires %v, recurs %v, want %v", c.fpv, c.line, fires(k, s.steps), again, c.named)
+		}
+		if _, again := Recurred(k, other.steps, -1, Options{}); c.line == cause && (fires(k, other.steps) || again) {
+			t.Errorf("version %d of %q: another failure is taken for it", c.fpv, c.line)
+		}
+	}
+	r := &trace.ResultStep{Failed: true, Output: "a tie one\nFAIL\n" + banner + "\na tie two\na tie one"}
+	if got, want := Templates(r), []string{banner, "a tie one", "a tie two"}; !slices.Equal(got, want) {
+		t.Errorf("templates %q, want %q", got, want)
+	}
+}
+
 // TestFingerprint_Ties: the most fixed words wins, ties to the later line; a
 // named tool error is keyed by its name; an output with no candidate line has
 // no fingerprint.

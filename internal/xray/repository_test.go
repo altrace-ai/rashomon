@@ -165,6 +165,58 @@ func TestRepository_ADirectoryIsKnownHoweverItIsSpelled(t *testing.T) {
 	}
 }
 
+// TestMineAny_LabellerPreservesScopeAfterNestedWorktreeRemoved (mine-any1): a
+// worktree gone from the disk is still the checkout of what was recorded in it,
+// inside the main checkout and beside it, while git records it, and, in the
+// places agents keep theirs, once git does not. A directory that is there, or
+// that is no such place, is the checkout's around it. Break: give a removed
+// worktree's paths to the checkout that is left.
+func TestMineAny_LabellerPreservesScopeAfterNestedWorktreeRemoved(t *testing.T) {
+	root, link := repoAt(t)
+	agents := filepath.Join(root, ".claude", "worktrees")
+	beside, other := root+"-wt", filepath.Join(root, "trees", "z")
+	trees := map[string]string{"x": filepath.Join(agents, "x"), "y": filepath.Join(root, ".worktrees", "y"), "wt": beside, "z": other}
+	want := map[string]string{
+		filepath.Dir(agents): root, agents: root, filepath.Join(root, "worktrees", "x"): root,
+		filepath.Join(root, "a", ".claude", "worktrees", "x"): root, filepath.Join(agents, "there"): root,
+	}
+	repoFile(t, filepath.Join(agents, "there", "notes"), "none\n")
+	for name, dir := range trees {
+		link(dir, name)
+		want[dir], want[filepath.Join(dir, "tests")] = dir, dir
+	}
+	check := func(when string) {
+		t.Helper()
+		r := Repository(t.TempDir(), root)
+		for dir, at := range want {
+			if got := r.Holds(dir); got != at {
+				t.Errorf("%s: Holds(%q) = %q, want %q", when, dir, got, at)
+			}
+		}
+	}
+	check("all there")
+	for _, dir := range trees {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("gone, and recorded")
+	if r := Repository(t.TempDir(), root); !slices.Contains(r.Checkouts, beside) {
+		t.Errorf("checkouts %v lack %s", r.Checkouts, beside)
+	}
+	// A record that names the home folder's place, gone too, takes nothing in.
+	if r := Repository(filepath.Join(beside, "home"), root); slices.Contains(r.Checkouts, beside) {
+		t.Errorf("checkouts %v hold what encloses home", r.Checkouts)
+	}
+	if err := os.RemoveAll(filepath.Join(root, ".git", "worktrees")); err != nil {
+		t.Fatal(err)
+	}
+	for dir, at := range map[string]string{beside: "", other: root} {
+		want[dir], want[filepath.Join(dir, "tests")] = at, at
+	}
+	check("gone, and not recorded")
+}
+
 // TestSameDir: one directory under two names, and none for a name with no
 // directory but its own spelling.
 func TestSameDir(t *testing.T) {

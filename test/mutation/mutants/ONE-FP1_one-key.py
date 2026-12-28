@@ -51,7 +51,7 @@ m("ONE-FP1 the salt moved", F,
 m("ONE-FP1 a rule nobody knows is known", F,
   "\t\treturn \"\", false\n", "\t\treturn \"\", true\n", DUAL)
 m("ONE-FP1 the hook looks for this rule's fingerprint alone", K,
-  "\td, known := DigestFor(k.FPV, tmpl)\n", "\td, known := DigestFor(FingerprintVersion, tmpl)\n",
+  "slices.Contains(DigestsFor(k.FPV, a.result), k.FP)", "slices.Contains(DigestsFor(FingerprintVersion, a.result), k.FP)",
   "TestOneFP_MinerHookAndLabeller")
 m("ONE-FP1 the labeller looks for this rule's fingerprint alone", K,
   "\td, known := DigestFor(k.FPV, template)\n", "\td, known := DigestFor(FingerprintVersion, template)\n",
@@ -59,7 +59,7 @@ m("ONE-FP1 the labeller looks for this rule's fingerprint alone", K,
 m("ONE-FP1 the miner proposes a version 2 lesson's mistake again", R,
   "\t\tif *ls.Key == was {\n", "\t\tif false && *ls.Key == was {\n", "TestOneFP_AVersionTwoLessonIsNotProposedAgain")
 m("ONE-FP1 any version 2 lesson of the act stands for the mistake", R,
-  "\t\t\twas.FP = oldFP\n", "\t\t\twas.FP = ls.Key.FP\n", "TestOneFP_AVersionTwoLessonIsNotProposedAgain")
+  "|| !slices.Contains(oldFPs, ls.Key.FP) {\n", "|| false && !slices.Contains(oldFPs, ls.Key.FP) {\n", "TestOneFP_AVersionTwoLessonIsNotProposedAgain")
 m("ONE-FP1 the row's version 2 digest is of the masked line", R,
   "episode.DigestFor(olderFPV, e.Template)", "episode.DigestFor(olderFPV, hideCommand(e.Template, e.Words))",
   "TestOneFP_AVersionTwoLessonIsNotProposedAgain")
@@ -98,4 +98,5 @@ m("ONE-FP1 a fix is dropped where the line is marked since", R,
 m("ONE-FP1 a marked line's mark is lost with its fix", R,
   "\t\tif late && m.rows[at].Template == \"\" {\n", "\t\tif late && m.rows[at].ID == \"\" {\n", "TestOneFP_AFixReadLater")
 m("ONE-FP1 the labeller reads paths from where the session began", B,
-  "\t\t\treturn checkoutOf(s.Cwd)\n", "\t\t\treturn s.Cwd\n", "TestOneFP_TheLabellerReadsASession")
+  "\t\t\tif at := of(dir); at != \"\" {\n\t\t\t\treturn at\n", "\t\t\tif at := of(dir); at != \"\" {\n\t\t\t\treturn dir\n",
+  "TestOneFP_TheLabellerReadsASession")

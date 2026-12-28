@@ -3,6 +3,7 @@ package episode
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -13,9 +14,12 @@ import (
 // FingerprintVersion is the version of the masking rule, of what text is read
 // and of how a line is chosen. A change to any is a new version. Version 2
 // masked a line as version 3 does and chose it against the history the reader
-// had seen, so where both chose one line a key of version 2 is told by its own
-// digest of that line (DigestFor, Key.Names).
+// had seen, so a key of version 2 is told by its own digest of any line it
+// could have chosen (DigestsFor, Key.NamesEpisode).
 const FingerprintVersion = 3
+
+// historyVersion is the rule that chose a line against the history seen.
+const historyVersion = 2
 
 // Baseline is the templates seen in passing outputs, per kind of act. It is
 // no part of a fingerprint, which has to be the same for a reader that has
@@ -156,12 +160,8 @@ func Fingerprint(r *trace.ResultStep) (fp, template string) {
 		t := "tool error " + toolErrorWord(r.Error)
 		return digest(t), t
 	}
-	out := r.Output
-	if out == "" {
-		out = r.Text
-	}
 	pick, most := "", 0
-	for _, l := range lines(failtext.Window(stripToolUseError(out))) {
+	for _, l := range failureLines(r) {
 		t, n := mask(l)
 		if n < minFixed || min(n, rankCap) < most {
 			continue
@@ -172,6 +172,62 @@ func Fingerprint(r *trace.ResultStep) (fp, template string) {
 		return "", ""
 	}
 	return digest(pick), pick
+}
+
+// failureLines are the lines of r a fingerprint is chosen among.
+func failureLines(r *trace.ResultStep) []string {
+	out := r.Output
+	if out == "" {
+		out = r.Text
+	}
+	return lines(failtext.Window(stripToolUseError(out)))
+}
+
+// Templates are the masked lines a fingerprint of r could be of, each once and
+// in the order the rule prefers them: the first is the one Fingerprint picks.
+// Version 2 left out the lines it had seen passing runs print, so its key can
+// be of any of them.
+func Templates(r *trace.ResultStep) []string {
+	if r.Error != trace.ErrorNone {
+		_, t := Fingerprint(r)
+		return []string{t}
+	}
+	var ranked [rankCap + 1][]string
+	for _, l := range slices.Backward(failureLines(r)) {
+		if t, n := mask(l); n >= minFixed {
+			ranked[min(n, rankCap)] = append(ranked[min(n, rankCap)], t)
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, ts := range slices.Backward(ranked[:]) {
+		for _, t := range ts {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// DigestsFor are the fingerprints a key of rule fpv may name the failure r by:
+// this rule's one, for version 2 that of each line it could have chosen
+// (Templates), in their order, and none for a rule this build does not know.
+func DigestsFor(fpv int, r *trace.ResultStep) []string {
+	var out []string
+	switch fpv {
+	case FingerprintVersion:
+		if fp, _ := Fingerprint(r); fp != "" {
+			out = append(out, fp)
+		}
+	case historyVersion:
+		for _, t := range Templates(r) {
+			d, _ := DigestFor(fpv, t)
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func digest(template string) string {

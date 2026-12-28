@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/xray"
 )
 
 // closedSweep counts what `rashomon learn label --closed` did with the
-// sessions it looked at.
+// sessions it looked at. holds places a directory in the project's repository
+// (xray.Repo.Holds); it is nil where there is no project.
 type closedSweep struct {
 	labeled, before, none, open, unread int
+	holds                               func(string) string
 }
 
 // labelClosed is `rashomon learn label --closed`: label SESSION for every
@@ -21,7 +25,9 @@ type closedSweep struct {
 // pastes session ids one by one. project is the working directory's key, the
 // one a steer line names (steer.Line.Project): the store holds the sessions
 // of every project, and a mined lesson has one id in two projects that made
-// the same mistake, so a session of another project is passed over.
+// the same mistake, so a session of another project is passed over. One
+// recorded in another checkout of the repository, a linked worktree that is
+// there or one since removed, is this project's (learn.OfWorktrees).
 //
 // A session still open is left and counted (learn.SessionClosed, as the
 // pair writer reads it): a record's label is written once, and one written
@@ -35,6 +41,10 @@ func labelClosed(l *learn.Ledger, st *store.Store, project string, now time.Time
 		return err
 	}
 	var c closedSweep
+	if project != "" {
+		home, _ := os.UserHomeDir() // "" still refuses a filesystem root
+		c.holds = xray.Repository(home, project).Holds
+	}
 	for _, name := range names {
 		if err := c.session(l, st, project, name, now, stdout); err != nil {
 			return err
@@ -59,6 +69,7 @@ func (c *closedSweep) session(l *learn.Ledger, st *store.Store, project, name st
 		return err
 	}
 	mine := learn.OfProject(lines, project)
+	mine = append(mine, learn.OfWorktrees(lines, project, c.holds)...)
 	given := learn.GivenGraph(mine)
 	if len(given) == 0 && len(learn.ShownAt(mine)) == 0 {
 		return nil

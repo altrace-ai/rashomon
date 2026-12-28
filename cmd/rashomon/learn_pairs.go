@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
@@ -55,9 +57,10 @@ func labelPairs(l *learn.Ledger, st *store.Store, sessionID string, now time.Tim
 	}
 	// The pushback lexicon is the miner's (learn.Mine), so a lesson mined from
 	// a pushback is looked for in the session by the rule that found it.
-	root := sessionRoot(steps)
-	s := learn.PairSession{ID: sessionID, Shown: shown, Steps: steps, Seqs: pairSeqs(run, steps),
-		Options: learn.DetectOptions(root, nil), Root: root, Holds: holdsOf(root),
+	seqs := pairSeqs(run, steps)
+	root, holds := pairPlaces(l, st.Root(), shown, steps, seqs)
+	s := learn.PairSession{ID: sessionID, Shown: shown, Steps: steps, Seqs: seqs,
+		Options: learn.DetectOptions(root, nil), Root: root, Holds: holds,
 		Closed: pairClosed(run, steps, now), AtUnixMS: now.UnixMilli()}
 	rows, left := learn.PairRows(l.Lessons(), l.LabelRows(), s)
 	if err := l.AppendLabelV3(rows...); err != nil {
@@ -119,27 +122,123 @@ func pairSteps(run *store.Run) ([]trace.Step, error) {
 	return steps, nil
 }
 
-// sessionRoot is the checkout the session began in as its steps spell it, ""
-// where no step records a directory.
-func sessionRoot(steps []trace.Step) string {
-	for _, s := range steps {
-		if s.Cwd != "" {
-			return checkoutOf(s.Cwd)
+// pairPlaces is the rule that places a step of the session in the repository
+// of the ledger l (xray.Repo.Holds), the one the miner reads steps by, and the
+// checkout the steps before the first that records a directory are in. The
+// repository is the one the lessons' triggers fired in and the one the command
+// runs in, never the directory the session began in: a session can begin at
+// home, or in another project, and go on to this one. So a mistake made again
+// in a linked worktree is found, and one made in another project is not this
+// pair's. Where no step records a directory the rule is nil, and every step
+// is read.
+func pairPlaces(l *learn.Ledger, storeRoot string, shown []learn.Shown, steps []trace.Step, seqs []int64) (string, func(string) string) {
+	first := slices.IndexFunc(steps, func(s trace.Step) bool { return s.Cwd != "" })
+	if first < 0 {
+		return "", nil
+	}
+	fired := triggerDirs(l, shown, steps, seqs)
+	home, _ := os.UserHomeDir() // "" still refuses a filesystem root
+	var in []func(string) string
+	holds := func(dir string) string {
+		for _, of := range in {
+			if at := of(dir); at != "" {
+				return at
+			}
+		}
+		return ""
+	}
+	for _, dir := range projectDirs(l.Project(), storeRoot, fired) {
+		if holds(dir) == "" {
+			in = append(in, xray.Repository(home, baseline.Key(dir)).Holds)
 		}
 	}
-	return ""
+	for _, dir := range fired {
+		if root := goneRoot(home, dir); root != "" && holds(dir) == "" {
+			in = append(in, func(path string) string {
+				if path = filepath.Clean(path); path == root || baseline.Encloses(root, path) {
+					return root
+				}
+				return ""
+			})
+		}
+	}
+	return holds(steps[first].Cwd), holds
 }
 
-// holdsOf is the rule that places a step in the repository root is a checkout
-// of (xray.Repo.Holds), the one the miner reads steps by, so a mistake made
-// again in a linked worktree is found, and one made in another project is not
-// this pair's. It is nil for "", where every step is read.
-func holdsOf(root string) func(cwd string) string {
-	if root == "" {
-		return nil
+// triggerDirs are the directories the session was in where a lesson of l with
+// a key was given, or held back: that of the call the trigger fired at, whose
+// result may record the one the call left the session in.
+func triggerDirs(l *learn.Ledger, shown []learn.Shown, steps []trace.Step, seqs []int64) []string {
+	keyed := map[string]bool{}
+	for _, ls := range l.Lessons() {
+		keyed[ls.ID] = ls.Key != nil
 	}
-	home, _ := os.UserHomeDir() // "" still refuses a filesystem root
-	return xray.Repository(home, baseline.Resolve(root)).Holds
+	var out []string
+	for _, sh := range shown {
+		i := slices.Index(seqs, sh.AfterSeq)
+		if sh.AfterSeq <= 0 || i < 0 || !keyed[learn.BaseID(sh.Key)] {
+			continue
+		}
+		if r := steps[i].Result; r != nil {
+			if c := slices.IndexFunc(steps[:i], func(s trace.Step) bool { return s.Call != nil && s.Call.ID == r.CallID }); c >= 0 {
+				i = c
+			}
+		}
+		for i > 0 && steps[i].Cwd == "" {
+			i--
+		}
+		if dir := steps[i].Cwd; filepath.IsAbs(dir) && !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// projectDirs are the directories to find the ledger's repository from: those
+// of fired, each at the nearest directory above it still on the disk, and the
+// one the command runs in, where its ledger is the project's. Where it is that
+// of none, a checkout has been given another origin since, and they are those
+// of fired that are on the disk.
+func projectDirs(project, storeRoot string, fired []string) []string {
+	var own, there []string
+	add := func(dir string) {
+		if learn.ProjectDir(storeRoot, dir) == project {
+			own = append(own, dir)
+		}
+	}
+	for _, dir := range fired {
+		at := xray.Standing(dir)
+		add(at)
+		if at == filepath.Clean(dir) {
+			there = append(there, dir)
+		}
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		add(cwd)
+	}
+	if len(own) == 0 {
+		return there
+	}
+	return own
+}
+
+// goneRoot is what stands for the checkout a lesson was given in where dir is
+// gone from the disk with nothing left to say which that was: the highest
+// directory above dir that is gone. It is "" where dir is there, or was inside
+// a checkout that is.
+func goneRoot(home, dir string) string {
+	dir = filepath.Clean(dir)
+	at := xray.Standing(dir)
+	if at == dir {
+		return ""
+	}
+	if repo := baseline.Key(at); baseline.IsCheckout(repo) && baseline.WideRoot(repo, baseline.Resolve(home)) == "" {
+		return ""
+	}
+	for filepath.Dir(dir) != at {
+		dir = filepath.Dir(dir)
+	}
+	return dir
 }
 
 // pairSeqs is the record seq of each step: a call's is its declaration's

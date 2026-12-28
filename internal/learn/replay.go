@@ -314,28 +314,30 @@ func EpisodeText(k episode.Key, template string, words []string, res *episode.Re
 // went wrong, and what the run that passed had added. It is made of the key,
 // the fingerprint's template and the resolution alone, with no advice and no
 // address to the reader. It is text a lesson may hold (plainText), so a mined
-// lesson can be approved as it is. What the passing run added is left out
-// where it does not fit whole: half of a fix states another one.
+// lesson can be approved as it is, and no longer than one (stating.text).
 func statement(k episode.Key, template string, res *episode.Resolution) string {
 	added := ""
 	if res != nil {
 		added = strings.Join(res.Added, " ")
 	}
-	text, fix := stated(k, template, added, plainText)
-	if len(text)+len(fix) <= statementMax {
-		text += fix
-	}
-	text = cutText(text)
+	st := stated(k, template, added, plainText)
+	text := st.text()
 	asRead := func(s string) string { return s }
-	if raw, rawFix := stated(k, template, added, asRead); keepsSecret(raw+rawFix, text) {
-		return raw + rawFix
+	raw := stated(k, template, added, asRead).whole()
+	if keepsSecret(raw, text) {
+		return raw
+	}
+	// A character made a blank can also give a word the look of a secret's name
+	// ("token]:" is "token :"): what the failure printed is then left out.
+	if secretshape.Secretish(text) && !secretshape.Secretish(raw) {
+		st.detail, st.fix = "", ""
+		return st.text()
 	}
 	return text
 }
 
-// stated is the statement and, apart from it, the clause that says what the
-// passing run added ("" for nothing), each part of them as clean gives it.
-func stated(k episode.Key, template, added string, clean func(string) string) (text, fix string) {
+// stated is the statement in its parts, each as clean gives it.
+func stated(k episode.Key, template, added string, clean func(string) string) stating {
 	act := classWord(k.Act.Class)
 	if k.Act.Program != "" {
 		act = strings.TrimSpace(clean(k.Act.Program + " " + k.Act.Verb))
@@ -347,29 +349,27 @@ func stated(k episode.Key, template, added string, clean func(string) string) (t
 	if where == "" {
 		where = "the whole repository"
 	}
-	with := clean(template)
-	if with != "" {
-		with = " with " + with
-	}
 	var what string
+	var st stating
 	switch k.Kind {
 	case episode.ActFailure:
-		what = "failed" + with + " and the same kind of act was run again"
+		what, st.detail, st.tail = "failed", clean(template), " and the same kind of act was run again"
 	case episode.CheckRegression:
-		what = "passed, then failed" + with + " after files in scope were edited"
+		what, st.detail, st.tail = "passed, then failed", clean(template), " after files in scope were edited"
 	case episode.Correction:
 		what = "was corrected (" + clean(k.Detail) + ")"
 	case episode.SelfRevert:
 		what = "had an edit put back by a later edit"
 	case episode.RetryLoop:
-		what = "was retried unchanged after failing" + with
+		what, st.detail = "was retried unchanged after failing", clean(template)
 	default:
 		what = "went wrong"
 	}
+	st.head = act + " in " + where + " " + what
 	if added = clean(added); added != "" {
-		fix = "; the run that passed added " + added
+		st.fix = "; the run that passed added " + added
 	}
-	return act + " in " + where + " " + what, fix
+	return st
 }
 
 // Write prints the report. A candidate's text is screened by secretshape, as

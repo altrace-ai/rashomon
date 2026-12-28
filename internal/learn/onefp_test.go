@@ -252,6 +252,67 @@ func TestOneFP_AVersionTwoLessonIsNotProposedAgain(t *testing.T) {
 	}
 }
 
+// TestOneFP_AnOldQuotedProposedLessonIsRefreshedAndApproves (one-fp1): a
+// lesson an earlier build mined quotes the line and keeps its masks, which no
+// approval takes. Mined again it is the same lesson, with this build's words
+// where it is still proposed in the miner's; what a model wrote, and what a
+// person approved, stays. Break: leave a lesson that is present as it is.
+func TestOneFP_AnOldQuotedProposedLessonIsRefreshedAndApproves(t *testing.T) {
+	const old = `pytest in the whole repository failed with "ValueError: ledger <*>" and the same kind of act was run again`
+	src, fresh := mineDir(t, 3), t.TempDir()
+	mineRun(t, fresh, src, MineOptions{})
+	mined := open(t, fresh, t0).Lessons()[0]
+	two := *mined.Key
+	two.FPV = 2
+	two.FP, _ = episode.DigestFor(2, "Error no such widget in the registry")
+	for name, c := range map[string]struct {
+		id        string
+		key       episode.Key
+		source    string
+		tier      Tier
+		refreshed bool
+	}{
+		"version 2, proposed":  {"mined-old", two, "", TierProposed, true},
+		"this rule, proposed":  {mined.ID, *mined.Key, "", TierProposed, true},
+		"a model's words":      {"mined-old", two, textSourceModel, TierProposed, false},
+		"approved on its text": {"mined-old", two, "", TierProbation, false},
+	} {
+		root := t.TempDir()
+		l := open(t, root, t0)
+		in, err := json.Marshal(lessonsFile{Schema: l.file.Schema, Lessons: []Lesson{{ID: c.id, Text: old, Key: &c.key, Mode: ModePreventive, TextSource: c.source}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if added, _, err := l.Import(bytes.NewReader(in), t0, ""); err != nil || added != 1 {
+			t.Fatalf("import: %d, %v", added, err)
+		}
+		if l.file.Lessons[0].Tier = c.tier; c.tier != TierProposed {
+			l.file.Lessons[0].ApprovedUnixMS = t0.UnixMilli()
+		}
+		if err := l.Save(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Message(l.Lessons()[0]); err == nil {
+			t.Fatal("premise: the old text can be approved")
+		}
+		res := mineRun(t, root, src, MineOptions{})
+		got := open(t, root, t0).Lessons()
+		if res.Present != 1 || res.Proposed != 0 || len(got) != 1 {
+			t.Fatalf("%s: %+v, %d lessons", name, res, len(got))
+		}
+		want := old
+		if c.refreshed {
+			want = mined.Text
+		}
+		if got[0].Text != want || got[0].Tier != c.tier || got[0].TextSource != c.source || *got[0].Key != c.key {
+			t.Errorf("%s: %+v, want the text %q", name, got[0], want)
+		}
+		if _, err := Message(got[0]); (err == nil) != c.refreshed {
+			t.Errorf("%s: can be sent: %v", name, err)
+		}
+	}
+}
+
 // TestOneFP_AFixReadLaterIsKeptWhereTheLineIsMarked (one-fp1): an episode kept
 // open is resolved by the run that reads its fix, though that run saw a passing
 // run print the line, or an earlier one did; and a line once marked stays so.

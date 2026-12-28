@@ -147,7 +147,7 @@ func editInScope(k Key, a *act) bool { return a != nil && a.edits() && inScope(a
 
 // OldRule is whether k names a failure by the fingerprint of another rule than
 // this build's. It still fires and recurs where this build knows that rule
-// (Names); DeadRule is the rest.
+// (NamesEpisode); DeadRule is the rest.
 func (k Key) OldRule() bool { return k.FP != "" && k.FPV != FingerprintVersion }
 
 // DeadRule is whether k names a failure by a rule this build does not know: no
@@ -163,11 +163,7 @@ func (k Key) DeadRule() bool {
 // fingerprint, or, where the two are of different rules, k's own rule's digest
 // of the line. Two keys with no fingerprint are of no rule.
 func (k Key) Names(e Key, template string) bool {
-	bare := func(k Key) Key {
-		k.FP, k.FPV = "", 0
-		return k
-	}
-	if bare(k) != bare(e) {
+	if k.unprinted() != e.unprinted() {
 		return false
 	}
 	if k.FPV == e.FPV || k.FP == "" || e.FP == "" {
@@ -177,10 +173,27 @@ func (k Key) Names(e Key, template string) bool {
 	return known && template != "" && d == k.FP
 }
 
+// unprinted is k without its fingerprint.
+func (k Key) unprinted() Key {
+	k.FP, k.FPV = "", 0
+	return k
+}
+
+// NamesEpisode is whether e is the mistake k names (Names), or, for a key of
+// version 2, whether that rule could have named e so: it chose its line among
+// those no passing run had printed, so its key may be of another line of the
+// same failure than e's.
+func (k Key) NamesEpisode(e Episode) bool {
+	if k.Names(e.Key, e.Template) {
+		return true
+	}
+	return k.FPV == historyVersion && k.FP != "" && k.unprinted() == e.Key.unprinted() && slices.Contains(e.OldFPs, k.FP)
+}
+
 // FailureMatch is whether s is the answer to a failed act (not a refusal,
 // which is a correction's) of the kind k names, in k's scope, and, when k
 // carries a fingerprint of the failure, with that fingerprint under the rule
-// k is of (DigestFor; a key of a rule this build does not know never
+// k is of (DigestsFor; a key of a rule this build does not know never
 // matches). It is the corrective mode's trigger (section 4.4): the first
 // failure matching the key.
 func FailureMatch(k Key, s StepView) bool {
@@ -188,12 +201,7 @@ func FailureMatch(k Key, s StepView) bool {
 	if a == nil || !a.failed() || !actInScope(k, a) {
 		return false
 	}
-	if k.FP == "" {
-		return true
-	}
-	_, tmpl := Fingerprint(a.result)
-	d, known := DigestFor(k.FPV, tmpl)
-	return known && tmpl != "" && d == k.FP
+	return k.FP == "" || slices.Contains(DigestsFor(k.FPV, a.result), k.FP)
 }
 
 // Kinds registered by other packages (a kind that reads a richer source
@@ -267,13 +275,13 @@ func Kinds() []Kind {
 }
 
 // Recurred is whether the kind's detector, run over steps, emits an episode
-// that is the mistake k names (Names) and which begins after the step trigger,
+// that is the mistake k names (NamesEpisode) and which begins after the step trigger,
 // and the step that shows it (its first evidence). It is the recurrence of
 // every kind in section 4.4: a key of another V, or of a fingerprint rule this
 // build does not know, never recurs.
 func Recurred(k Key, steps []trace.Step, trigger int, o Options) (int, bool) {
 	for _, e := range Detect(steps, o) {
-		if e.From <= trigger || !k.Names(e.Key, e.Template) {
+		if e.From <= trigger || !k.NamesEpisode(e) {
 			continue
 		}
 		if len(e.Evidence) > 0 {

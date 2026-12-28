@@ -119,7 +119,7 @@ func (s *session) episode(kind Kind, i int, b Baseline) Episode {
 	k.FP, k.FPV = fp, FingerprintVersion
 	_, common := b[a.sig][tmpl]
 	return Episode{Key: k, Session: a.session, At: a.at, From: a.step, To: a.end, Evidence: []int{a.end}, Template: tmpl,
-		Common: common, Words: commandWords(a.call.Command)}
+		OldFPs: DigestsFor(historyVersion, a.result), Common: common, Words: commandWords(a.call.Command)}
 }
 
 // commandWords is a command line's words as the parser reads them: its

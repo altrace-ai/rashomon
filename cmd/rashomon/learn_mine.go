@@ -369,11 +369,6 @@ func namedBeside(c, folder string, checkouts []string, name func(string) string)
 	return false
 }
 
-// checkoutOf is the checkout cwd is in, spelled as cwd spells it.
-func checkoutOf(cwd string) string {
-	return xray.Spelled(cwd, baseline.KeyOf(baseline.Resolve(cwd)))
-}
-
 // untilReader is r up to the read after done is true, so a reader with no way to
 // stop early stops there.
 type untilReader struct {

@@ -152,7 +152,7 @@ const (
 
 // Mine reads what the sources hold past their marks, keeps the episodes found,
 // moves the marks, and adds to l, at proposed, each lesson the episodes kept
-// make a candidate of; it saves l when it added any. The ledger must be one
+// make a candidate of; it saves l when it added or refreshed any. The ledger must be one
 // opened for writing.
 func Mine(l *Ledger, sources []MineSource, o MineOptions) (MineResult, error) {
 	var m miner
@@ -468,13 +468,14 @@ func sameDir(a, b string) bool {
 // run counts it (ModeKept) and Write says so. Counted as present and no more,
 // a run with --mode read as if it had set the mode of every lesson it named
 // (HD6-7). A key whose mistake a lesson of an earlier fingerprint rule already
-// names (heldOlder) is Present too: that lesson fires on it as before.
+// names (heldOlder) is Present too: that lesson fires on it as before. A
+// Present lesson whose text can never be approved gets this build's (refresh).
 func propose(l *Ledger, rows []episodeRow, res *MineResult, now time.Time, modeOpt string) error {
 	mode := cmp.Or(modeOpt, ModePreventive)
 	shared := sharedTemplates(rows)
 	cands := rowCandidates(rows, shared)
 	res.Candidates = len(cands)
-	older := olderNames(rows)
+	older, refreshed := olderNames(rows), false
 	for _, c := range cands {
 		id, holds, present := l.heldOlder(c.Key, older[c.Key])
 		if !present {
@@ -488,6 +489,7 @@ func propose(l *Ledger, rows []episodeRow, res *MineResult, now time.Time, modeO
 		}
 		if present {
 			res.Present++
+			refreshed = l.refresh(id, holds, c, shared[c.Key] != "") || refreshed
 			if modeOpt != "" && l.otherMode(id, holds, mode) {
 				res.ModeKept++
 			}
@@ -511,7 +513,7 @@ func propose(l *Ledger, rows []episodeRow, res *MineResult, now time.Time, modeO
 			res.Present++
 		}
 	}
-	if res.Proposed == 0 {
+	if res.Proposed == 0 && !refreshed {
 		return nil
 	}
 	return l.Save()

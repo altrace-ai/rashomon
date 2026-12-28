@@ -96,6 +96,9 @@ type Episode struct {
 	// Template is the masked line the fingerprint was taken of. It is made
 	// of the output's own words and is never part of the key.
 	Template string
+	// OldFPs are the fingerprints a key of version 2 may name this failure by
+	// (DigestsFor), Template's first. They are no part of the key.
+	OldFPs []string `json:"-"`
 	// Common is set where passing runs of the same act print Template too
 	// (Options.Baseline). Such a key makes no lesson (learn.Replay).
 	Common bool

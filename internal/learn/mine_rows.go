@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,7 +42,14 @@ type episodeRow struct {
 	// which a lesson of that rule is known (heldOlder). Template cannot give it
 	// back: what the command typed is masked in it. No part of ID.
 	OldFP string `json:"old_fp,omitempty"`
+	// OldFPs are the fingerprints that rule gives the failure's other lines,
+	// any of which it may have chosen (episode.DigestsFor), at most oldFPsMax.
+	OldFPs []string `json:"old_fps,omitempty"`
 }
+
+// oldFPsMax is the most of a failure's other lines a row names: the first are
+// the ones the older rule preferred.
+const oldFPsMax = 32
 
 // olderFPV is the one earlier fingerprint rule this build can tell a failure
 // by (episode.DigestFor).
@@ -59,6 +67,9 @@ func newEpisodeRow(session string, e episode.Episode) episodeRow {
 	r := episodeRow{Session: session, Key: e.Key}
 	if e.Key.FP != "" {
 		r.OldFP, _ = episode.DigestFor(olderFPV, e.Template)
+		if len(e.OldFPs) > 1 { // the first is OldFP's line
+			r.OldFPs = e.OldFPs[1:min(len(e.OldFPs), 1+oldFPsMax)]
+		}
 	}
 	// A line passing runs print too is not kept, and a row with a fingerprint
 	// and no line says so to every later run, which may not have read the
@@ -165,13 +176,13 @@ func rowCandidates(rows []episodeRow, shared map[episode.Key]string) []Proposal 
 	return Replay(sessions).Candidates
 }
 
-// olderNames is, for each key the rows hold, the fingerprint the earlier rule
-// gives its line.
-func olderNames(rows []episodeRow) map[episode.Key]string {
-	names := map[episode.Key]string{}
+// olderNames is, for each key the rows hold, the fingerprints the earlier rule
+// may have named its failures by.
+func olderNames(rows []episodeRow) map[episode.Key][]string {
+	names := map[episode.Key][]string{}
 	for _, r := range rows {
 		if r.OldFP != "" {
-			names[r.Key] = r.OldFP
+			names[r.Key] = append(append(names[r.Key], r.OldFP), r.OldFPs...)
 		}
 	}
 	return names
@@ -179,9 +190,10 @@ func olderNames(rows []episodeRow) map[episode.Key]string {
 
 // heldOlder is the lesson of an earlier fingerprint rule that already names
 // k's mistake, where l has one, and the key it holds: k but for the
-// fingerprint, which is oldFP, the older rule's of the same line. Where neither
-// has a fingerprint no rule made either, and the version alone differs.
-func (l *Ledger) heldOlder(k episode.Key, oldFP string) (id string, was episode.Key, held bool) {
+// fingerprint, which is one of oldFPs, the older rule's of the same failures.
+// Where neither has a fingerprint no rule made either, and the version alone
+// differs.
+func (l *Ledger) heldOlder(k episode.Key, oldFPs []string) (id string, was episode.Key, held bool) {
 	for _, ls := range l.file.Lessons {
 		if ls.Key == nil || ls.Key.FPV == k.FPV {
 			continue
@@ -189,16 +201,43 @@ func (l *Ledger) heldOlder(k episode.Key, oldFP string) (id string, was episode.
 		was = k
 		was.FPV = ls.Key.FPV
 		if k.FP != "" {
-			if oldFP == "" || was.FPV != olderFPV {
+			if was.FPV != olderFPV || !slices.Contains(oldFPs, ls.Key.FP) {
 				continue
 			}
-			was.FP = oldFP
+			was.FP = ls.Key.FP
 		}
 		if *ls.Key == was {
 			return ls.ID, was, true
 		}
 	}
 	return "", episode.Key{}, false
+}
+
+// refresh gives the lesson under id c's text where the one it has cannot be
+// approved, and says whether it did: a build before 2.0 quoted the line and
+// kept its masks, which Message refuses, and mining again only found the lesson
+// there. It has to be this miner's own, still proposed: words a model wrote,
+// and any a person approved, stay. k is the key the lesson has to hold, since an
+// id can be another key's (minedID). A text Message refuses replaces nothing.
+func (l *Ledger) refresh(id string, k episode.Key, c Proposal, tainted bool) bool {
+	i := l.index(id)
+	if i < 0 {
+		return false
+	}
+	ls := l.file.Lessons[i]
+	if ls.Key == nil || *ls.Key != k || ls.Tier != TierProposed || ls.ByModel() {
+		return false
+	}
+	if _, err := Message(ls); err == nil {
+		return false
+	}
+	ls.Text, ls.Tainted, ls.TaintScrubbed = c.Text, tainted, false
+	if _, err := Message(ls); err != nil {
+		return false
+	}
+	held := &l.file.Lessons[i]
+	held.Text, held.Tainted, held.TaintScrubbed = ls.Text, ls.Tainted, ls.TaintScrubbed
+	return true
 }
 
 // resolved is whether the row holds what resolved its episode: the words the

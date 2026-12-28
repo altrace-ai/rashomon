@@ -225,8 +225,30 @@ func OfProject(lines [][]byte, project string) [][]byte {
 	return out
 }
 
-// projectKeys is the KeySet OfProject reads a line with, built on its first
-// call and never at init (RES-2), as deliveredKeys is.
+// OfWorktrees returns the lines of a steer log that name another checkout of
+// project's repository, in order: a line written in a linked worktree names
+// the worktree, not the checkout the sweep runs in. holds is the rule that
+// places a directory in the repository (xray.Repo.Holds), "" for one outside
+// it; a nil one places none. The lines OfProject returns are not among them.
+func OfWorktrees(lines [][]byte, project string, holds func(string) string) [][]byte {
+	if holds == nil {
+		return nil
+	}
+	var out [][]byte
+	var sp [1]jsonscan.Span
+	for _, b := range lines {
+		if jsonscan.Top(b, projectKeys(), sp[:]) != nil {
+			continue
+		}
+		if p := spanText(b, sp[0]); p != "" && p != project && holds(p) != "" {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// projectKeys is the KeySet OfProject and OfWorktrees read a line with, built
+// on its first call and never at init (RES-2), as deliveredKeys is.
 func projectKeys() *jsonscan.KeySet {
 	projectKeysOnce.Do(func() { projectKeysOnce.v = jsonscan.NewKeySet("project") })
 	return projectKeysOnce.v
