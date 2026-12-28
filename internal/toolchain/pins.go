@@ -34,8 +34,9 @@ const (
 // it is good for one hook call and not for a process that outlives an edit. It
 // is not safe for concurrent use.
 type Tree struct {
-	root string
-	read map[string][]byte
+	root  string
+	read  map[string][]byte
+	hooks Hooks
 }
 
 // Tree is what the language package asks of a project.
