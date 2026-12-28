@@ -155,6 +155,123 @@ func TestFileDependencies_EachOnceInOrder(t *testing.T) {
 		FileDependency{Declares: "z/decl.x", UsedBy: "m/use.x"})
 }
 
+// goCheckout is the graph of one checkout of a Go module: each directory of
+// units a package with its files, and each file of imports importing the
+// package of the directory it names.
+func goCheckout(t *testing.T, units map[string][]string, imports map[string]string) *impactGraph {
+	t.Helper()
+	b := newImpactGraph(t)
+	for dir, files := range units {
+		unit := b.node(graph.UnitID("go", dir), "unit")
+		for _, f := range files {
+			b.file(f, "types")
+			b.edge(unit, graph.Contains, graph.FileID(f), graph.Proven)
+		}
+	}
+	for file, dir := range imports {
+		b.edge(graph.FileID(file), graph.Imports, graph.UnitID("go", dir), graph.Algorithmic)
+	}
+	return b
+}
+
+// across checks the depth-1 dependencies between the files a, changed in the
+// checkout whose graph is gA, and the files b, changed in gB's, and that the
+// answer is the same asked from the other checkout.
+func across(t *testing.T, what string, gA *impactGraph, a []string, gB *impactGraph, b []string, want ...FileDependency) {
+	t.Helper()
+	if got := FileDependenciesAcross(gA.s, gA.rev, a, gB.s, gB.rev, b); !slices.Equal(got, want) {
+		t.Errorf("%s: %+v, want %+v", what, got, want)
+	}
+	if got := FileDependenciesAcross(gB.s, gB.rev, b, gA.s, gA.rev, a); !slices.Equal(got, want) {
+		t.Errorf("%s, asked from the other checkout: %+v, want %+v", what, got, want)
+	}
+}
+
+// TestFileDependenciesAcross_AUseIsReadWhereItsFileChanged: between two
+// checkouts, a use is what the checkout that changed the using file holds now.
+// An import that file dropped there is no dependency, though the other
+// checkout's older copy of the file still imports; a file one checkout added
+// to a package is used by the other's importer of that package; and so is a
+// file one checkout deleted, which only the other's graph still holds. Break:
+// read the uses in the declaring checkout's graph as well, and the dropped
+// import is a dependency; read what a file declares in the using checkout's
+// graph alone, and the added file is in no package; in the declaring one's
+// alone, and the deleted file is in none.
+func TestFileDependenciesAcross_AUseIsReadWhereItsFileChanged(t *testing.T) {
+	base := map[string][]string{"a": {"a/config.go"}, "b": {"b/use.go"}}
+	imports := map[string]string{"b/use.go": "a"}
+	use := FileDependency{Declares: "a/config.go", UsedBy: "b/use.go"}
+	config, user := []string{"a/config.go"}, []string{"b/use.go"}
+
+	across(t, "two checkouts alike", goCheckout(t, base, imports), config, goCheckout(t, base, imports), user, use)
+
+	// (a) The checkout that changed b/use.go took its import out.
+	stale, dropped := goCheckout(t, base, imports), goCheckout(t, base, nil)
+	if got := FileDependenciesBetween(stale.s, stale.rev, config, user); !slices.Equal(got, []FileDependency{use}) {
+		t.Fatalf("premise: the other checkout's copy still imports, %+v", got)
+	}
+	across(t, "an import dropped where its file changed", stale, config, dropped, user)
+
+	// (b) a/extra.go is in the first checkout alone.
+	added := goCheckout(t, map[string][]string{"a": {"a/config.go", "a/extra.go"}, "b": {"b/use.go"}}, imports)
+	across(t, "a file added to an imported package", added, []string{"a/extra.go"}, goCheckout(t, base, imports), user,
+		FileDependency{Declares: "a/extra.go", UsedBy: "b/use.go"})
+
+	// (c) a/config.go is gone from the first checkout, whose graph holds no
+	// file of that name; the second's still has it in the package.
+	both := map[string][]string{"a": {"a/config.go", "a/other.go"}, "b": {"b/use.go"}}
+	deleted := goCheckout(t, map[string][]string{"a": {"a/other.go"}, "b": {"b/use.go"}}, imports)
+	if _, ok := deleted.s.Node(graph.FileID("a/config.go"), deleted.rev); ok {
+		t.Fatal("premise: the checkout that deleted a/config.go holds it")
+	}
+	across(t, "a file deleted from an imported package", deleted, config, goCheckout(t, both, imports), user, use)
+
+	// A file of the package itself that imports it, as changed in the second
+	// checkout, is no importer from outside, by that checkout's own graph.
+	inside := goCheckout(t, both, map[string]string{"a/other.go": "a"})
+	across(t, "an import from inside the package", goCheckout(t, both, nil), config, inside, []string{"a/other.go"})
+}
+
+// TestFileDependenciesAcross_WhatAFileHoldsIsReadInBoth: a symbol only one
+// checkout's copy of a file declares, and a route only one's exposes, are
+// each what the other checkout's changed file may use; and a graph that could
+// not be read (nil) leaves the uses of the other's files to be found, and
+// says nothing of its own. Break: read a file's symbols in one graph alone,
+// and one of the first two rows finds nothing.
+func TestFileDependenciesAcross_WhatAFileHoldsIsReadInBoth(t *testing.T) {
+	const declFile, useFile = "lib/decl.x", "app/use.x"
+	want := FileDependency{Declares: declFile, UsedBy: useFile}
+	decl, user := []string{declFile}, []string{useFile}
+
+	// The first checkout took a function out that the second's file calls.
+	gone, calls := newImpactGraph(t), newImpactGraph(t)
+	gone.file(declFile, "types")
+	old := calls.file(declFile, "types", "old")
+	calls.edge(calls.file(useFile, "types", "caller"), graph.Calls, old, graph.Proven)
+	across(t, "a symbol only the using checkout's copy declares", gone, decl, calls, user, want)
+
+	// The first checkout's file exposes a route its older copy did not, and
+	// the second's file consumes it.
+	const route = graph.ID("contract:http:comp:c:GET:/new")
+	serves, consumes := newImpactGraph(t), newImpactGraph(t)
+	serves.edge(serves.file(declFile, "types", "serve"), graph.Exposes, serves.node(route, "contract"), graph.Algorithmic)
+	consumes.file(declFile, "types")
+	consumes.edge(consumes.file(useFile, "types", "client"), graph.Consumes, consumes.node(route, "contract"), graph.Algorithmic)
+	across(t, "a route only the declaring checkout's copy exposes", serves, decl, consumes, user, want)
+
+	// With one graph unread, the other's files are still read for their uses
+	// of the file as that graph has it.
+	if got := FileDependenciesAcross(nil, graph.Rev{}, decl, calls.s, calls.rev, user); !slices.Equal(got, []FileDependency{want}) {
+		t.Errorf("with the declaring checkout unread: %+v, want %+v", got, want)
+	}
+	if got := FileDependenciesAcross(gone.s, gone.rev, decl, nil, graph.Rev{}, user); len(got) != 0 {
+		t.Errorf("with the using checkout unread: %+v, want none", got)
+	}
+	if got := FileDependenciesAcross(nil, graph.Rev{}, decl, nil, graph.Rev{}, user); got != nil {
+		t.Errorf("with neither read: %+v", got)
+	}
+}
+
 // TestFileDependencies_AGoFileThatCallsNothing: over a Go module read from its
 // source, a file that names another package's type and constant, and calls
 // nothing of it, is a dependent of the file that declares them, by its import

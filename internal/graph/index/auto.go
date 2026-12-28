@@ -33,8 +33,13 @@ const (
 	// well under Condition 4's 450 ms single-process wall-time ceiling.
 	TurnPreflightBudget = 275 * time.Millisecond
 
-	autoMaxSeen          = 2500
-	autoMaxFiles         = 1200
+	autoMaxSeen  = 2500
+	autoMaxFiles = 1200
+	// cliMaxSeen and cliMaxFiles bound the walk of a build a typed verb asks
+	// for whole (BuildFullInMemory): no hook waits on it, so it reads past the
+	// two above, which hold a prompt's build to its wall time and its memory.
+	cliMaxSeen           = 100_000
+	cliMaxFiles          = 20_000
 	autoExtractChunk     = 96
 	autoSiblingSeen      = 600
 	autoSiblingFiles     = 300
@@ -70,12 +75,31 @@ func BuildAutoInMemory(root, commit string, budget time.Duration) (Result, error
 // collected before it returns, so the process is left holding the graph and
 // not the reading of it.
 func BuildAutoInMemoryFocused(root, commit string, budget time.Duration, focusDir string) (Result, error) {
+	defer tightGC()()
+	return buildInMemory(root, commit, autoMaxSeen, autoMaxFiles, budget, focusDir)
+}
+
+// BuildFullInMemory is BuildAutoInMemory for a typed verb that must say what
+// the repository holds and not what a prompt's budget reaches: its walk sees
+// up to cliMaxSeen entries and claims up to cliMaxFiles files, with no focus.
+// The collector is left at the process's own setting, since the bound
+// tightGC holds is a hook's and a build this size would spend its budget
+// collecting under it. What the walk or the budget still left out is named
+// in the header as any build names it.
+func BuildFullInMemory(root, commit string, budget time.Duration) (Result, error) {
+	return buildInMemory(root, commit, cliMaxSeen, cliMaxFiles, budget, "")
+}
+
+// buildInMemory is the build both of the above are: root's graph and its
+// sibling workspace's, read within budget (AutoIndexBudget when budget <= 0)
+// by a walk that sees at most maxWalk entries and claims at most maxClaimed
+// files, and sealed.
+func buildInMemory(root, commit string, maxWalk, maxClaimed int, budget time.Duration, focusDir string) (Result, error) {
 	if budget <= 0 {
 		budget = AutoIndexBudget
 	}
-	defer tightGC()()
 	deadline := time.Now().Add(budget)
-	res, err := buildAutoRepo(root, commit, autoMaxSeen, autoMaxFiles, deadline, true, focusDir)
+	res, err := buildAutoRepo(root, commit, maxWalk, maxClaimed, deadline, true, focusDir)
 	if err != nil {
 		return Result{}, err
 	}
@@ -85,6 +109,19 @@ func BuildAutoInMemoryFocused(root, commit string, budget time.Duration, focusDi
 	}
 	res.Store.Seal()
 	return res, nil
+}
+
+// budgetOf is the budget an index is built to for req.
+func budgetOf(req OpenRequest) time.Duration {
+	switch {
+	case req.Budget > 0:
+		return req.Budget
+	case req.Mode == OpenMidTurnFast:
+		return MidTurnBudget
+	case req.Mode == OpenTurnPreflight:
+		return TurnPreflightBudget
+	}
+	return AutoIndexBudget
 }
 
 // autoGC is how many builds hold the collector at autoGCPercent, and the
