@@ -267,14 +267,17 @@ type write struct {
 	Class PathClass
 	Tool  string
 	// SHA is the sha256 the post recorded for the file a non-Bash named
-	// write names, as the call left it (ContentSHA256); nil where it has
-	// none, and for every other write (P5A); &unrunSHA where such a call has
-	// no execution at all. bind is its one reader.
+	// write names, as the call left it (ContentSHA256), or for a file the
+	// post saw a shell line land (LandedWrite.ContentSHA256); nil where it has
+	// none, and for every other write (P5A); &unrunSHA where a non-Bash call
+	// has no execution at all, and &refusedSHA where the hook refused the
+	// call. bind and TreeTargets read it.
 	SHA *string
 }
 
 // unrunSHA is the sha, by its address, of a hashed write whose call the record
-// holds no execution for: declared and refused, or not landed yet. It is never
+// holds no execution for and no refusal of the hook's own (refusedSHA):
+// refused by the person or the harness, or not landed yet. It is never
 // read, and it stands where a ninth word would grow the write past 64 bytes.
 // Such a call left no file as it is, so bind keeps the sha an earlier write
 // of the path recorded, and reads the path unknown where there is none.
@@ -393,6 +396,7 @@ func pickExecutions(run *store.Run) map[string]*store.Execution {
 func classifyWith(run *store.Run, picked map[string]*store.Execution) (runs []gateRun, writes []write, unnamed []int64, rewritten []int64, keys projectKeys) {
 	var pending []int // indexes into runs whose kind waits on the inference
 	ended := taskEnds(run)
+	refused := refusedCalls(run, picked)
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
 		n := len(writes)
@@ -402,6 +406,11 @@ func classifyWith(run *store.Run, picked map[string]*store.Execution) (runs []ga
 			writes[n].SHA = e.ContentSHA256
 		} else if hashed(d) {
 			writes[n].SHA = &unrunSHA
+		}
+		if e == nil && refused[d.ToolUseID] {
+			for j := range writes[n:] {
+				writes[n+j].SHA = &refusedSHA
+			}
 		}
 		if e == nil || d.ToolName != "Bash" {
 			continue
@@ -695,7 +704,7 @@ func appendWrites(writes []write, unnamed []int64, d *store.Declaration, x *stor
 	case d.ToolName == "Bash" && ar == nil && x != nil && x.LandedComplete != nil:
 		for _, lw := range x.Landed {
 			rel := path.Clean(slashed(lw.Path))
-			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName})
+			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName, SHA: lw.ContentSHA256})
 		}
 		for _, p := range shell {
 			if rel := relativise(p, d.Project, d.CWD); strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {

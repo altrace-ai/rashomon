@@ -96,6 +96,90 @@ func TestC4_TheToolchainRiderKeepsTheLineCap(t *testing.T) {
 	}
 }
 
+// TestGraphRules_TheRulesRideTheBrief: the spec's rules are a graph brief's last
+// line in place of its fifth, the toolchain constraint then takes the fourth's,
+// and the six lines pass the briefing check. A brief in its record form keeps
+// its digests. No rules, another note, or a brief that has them already gives
+// the zero Message.
+func TestGraphRules_TheRulesRideTheBrief(t *testing.T) {
+	var lines, digests []slot.GraphLine
+	for _, p := range []slot.RelPath{"a.py", "b.py", "c.py", "d.py", "e.py"} {
+		l := slot.NewCodeLine(slot.CodeFact{Path: p, Names: []slot.Ident{"run"}})
+		lines, digests = append(lines, l), append(digests, l.Record(func(string) string { return strings.Repeat("ab", 32) }))
+	}
+	rules := slot.NewRuleRefs([]slot.RuleRef{{ID: "r1", Trust: slot.NewEnum(slot.EnumTrust, "trusted"), Why: "it is frozen"}}, 0, 0, 0)
+	const rulesLine = "spec rules that apply: 'r1' (trusted) 'it is frozen'"
+	full := mustNew(t, NewGraphBinding("C1", 5, 5, lines))
+	own := strings.Split(full.Text(), "\n")
+
+	got, rec, ok := AttachGraphRules(full, mustNew(t, NewGraphBinding("C1", 5, 5, digests)), rules)
+	if want := strings.Join(own[:5], "\n") + "\n" + rulesLine; !ok || got.Text() != want || got.Template() != "task-preflight-graph-rules/v1" {
+		t.Fatalf("with the rules, %v, %s:\n got %q\nwant %q", ok, got.Template(), got.Text(), want)
+	}
+	both, ok := AttachToolchainRider(got, rider)
+	if want := strings.Join(own[:4], "\n") + "\n" + rulesLine + "\n" + riderLine; !ok || both.Text() != want || both.Template() != "task-preflight-graph-rules-rider/v1" {
+		t.Errorf("with both, %v, %s:\n got %q\nwant %q", ok, both.Template(), both.Text(), want)
+	}
+	for _, m := range []Message{got, both} {
+		if err := ValidateBriefing(m.Text()); err != nil {
+			t.Errorf("%s: %v", m.Template(), err)
+		}
+	}
+	if strings.Contains(rec.Text(), ".py") || !strings.HasSuffix(rec.Text(), "\n"+rulesLine) {
+		t.Errorf("the record form with the rules: %q", rec.Text())
+	}
+	for name, m := range map[string]Message{"another note": mustNew(t, preflightNone()), "rules already": got, "zero": {}} {
+		if _, _, ok := AttachGraphRules(m, Message{}, rules); ok {
+			t.Errorf("%s took the rules", name)
+		}
+		if out, _, ok := AttachGraphRules(full, m, rules); m.Template() != "" && (ok || out.Template() != "") {
+			t.Errorf("a brief whose record is %s took the rules", name)
+		}
+	}
+	if _, _, ok := AttachGraphRules(full, Message{}, slot.NewRuleRefs(nil, 0, 2, 1)); ok {
+		t.Error("a brief took a rules line that lists none")
+	}
+}
+
+// TestGraphRules_ALineTheUnitTellsGoesFirst: of five lines, the one given up for
+// the rules is the file that only declares what the unit's line says is declared
+// there, and the next, for the toolchain constraint, a file that line names as a
+// consumer; the caller only the last line names stands. The record form gives
+// up the same lines.
+func TestGraphRules_ALineTheUnitTellsGoesFirst(t *testing.T) {
+	code := func(p slot.RelPath, name slot.Ident, calls ...slot.Ident) slot.GraphLine {
+		return slot.NewCodeLine(slot.CodeFact{Path: p, Names: []slot.Ident{name}, Calls: calls})
+	}
+	lines := []slot.GraphLine{
+		slot.NewUnitLine(slot.UnitFact{Path: "charge", Names: []slot.Ident{"Charge"}, Consumers: []slot.RelPath{"api/handler.go"}}),
+		code("charge/charge.go", "Charge"),
+		code("api/handler.go", "Handle", "Charge"),
+		slot.NewTableLine(slot.TableFact{Table: "charges", Writers: []slot.Ident{"Save"}}),
+		code("charge/batch.go", "Batch", "Charge"),
+	}
+	digest := func(p string) string { return strings.Repeat(string("0123456789abcdef"[len(p)%16]), 64) }
+	var digests []slot.GraphLine
+	for _, l := range lines {
+		digests = append(digests, l.Record(digest))
+	}
+	full, rec := mustNew(t, NewGraphBinding("C1", 5, 5, lines)), mustNew(t, NewGraphBinding("C1", 5, 5, digests))
+	rules := slot.NewRuleRefs([]slot.RuleRef{{ID: "r1", Trust: slot.NewEnum(slot.EnumTrust, "trusted")}}, 0, 0, 0)
+	got, gotRec, ok := AttachGraphRules(full, rec, rules)
+	if !ok || strings.Contains(got.Text(), "charge/charge.go") {
+		t.Fatalf("with the rules, %v: %q", ok, got.Text())
+	}
+	both, ok := AttachToolchainRider(got, rider)
+	if !ok || !strings.Contains(both.Text(), "charge/batch.go") || !strings.Contains(both.Text(), "'charges'") || strings.Contains(both.Text(), "'Handle'") {
+		t.Errorf("with both, %v: %q", ok, both.Text())
+	}
+	r := slotReader{slots: gotRec.slots}
+	for name, p := range map[string]string{"line3": "charge/batch.go", "line4": "api/handler.go"} {
+		if l := slotAs[slot.GraphLine](&r, name); l.Digest() != digest(p) {
+			t.Errorf("the record form's %s is keyed %q, want %s", name, l.Digest(), p)
+		}
+	}
+}
+
 // TestC4_AnUnfitToolchainRiderLeavesTheNote: a rider Approved refuses, a note
 // that has no rider row, the zero Message, and a note the rider would take
 // over the cap give the zero Message and false.

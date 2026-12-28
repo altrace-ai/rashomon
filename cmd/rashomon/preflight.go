@@ -212,6 +212,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	if graphNote {
 		found = append(found, graphFound)
 	}
+	found = withOpeningRules(found, run.LastSeq() == 0 && len(lines) == 0, sp, in)
 	if f, ok := owedFinding(p.owed, run.LastSeq(), lines); ok {
 		found = append(found, f)
 	}

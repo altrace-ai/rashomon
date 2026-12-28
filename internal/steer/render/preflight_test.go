@@ -83,7 +83,8 @@ func TestPF1r_PreflightRowsRenderUnderTheBriefingCheck(t *testing.T) {
 // later without unknowns, later with a lesson, and the first prompt's; then
 // the three graph rows: the prompt's graph brief and the unit brief's plain
 // and record rows; then the four that carry the toolchain constraint (C4):
-// alone, on the later note, on the first prompt's and on the graph brief. The
+// alone, on the later note, on the first prompt's and on the graph brief; then
+// the graph brief with the spec's rules, with the constraint and without it. The
 // first prompt's note carries no lesson.
 func TestPF1r_PreflightRowsAreStatementsOfFact(t *testing.T) {
 	n := 0
@@ -101,13 +102,14 @@ func TestPF1r_PreflightRowsAreStatementsOfFact(t *testing.T) {
 		// the toolchain line alone. Every other preflight note has one.
 		noAside := tmpl.id == "task-preflight-graph/v1" || tmpl.id == "task-preflight-unitbrief/v1" ||
 			tmpl.id == "task-preflight-unitbrief-record/v1" || tmpl.id == "task-preflight-graph-rider/v1" ||
-			tmpl.id == "task-preflight-toolchain/v1"
+			tmpl.id == "task-preflight-toolchain/v1" || tmpl.id == "task-preflight-graph-rules/v1" ||
+			tmpl.id == "task-preflight-graph-rules-rider/v1"
 		if err := CheckTemplate(tmpl.aside); tmpl.aside == "" && !noAside || err != nil {
 			t.Errorf("%s: aside %q: %v", tmpl.id, tmpl.aside, err)
 		}
 	}
-	if n != 15 {
-		t.Errorf("task-preflight has %d rows, want 15", n)
+	if n != 17 {
+		t.Errorf("task-preflight has %d rows, want 17", n)
 	}
 	long := make([]slot.Path, 3)
 	for i := range long {

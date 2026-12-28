@@ -7,7 +7,9 @@ package render
 // the graph brief. Kept apart from render.go for Law 10.
 
 import (
+	"path"
 	"reflect"
+	"slices"
 
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
@@ -70,9 +72,42 @@ type TaskPreflightGraphRiderBinding struct {
 	ToolchainRider slot.Approved  `slot:"toolchain"`
 }
 
+// TaskPreflightGraphRulesBinding is the graph brief of a session's first prompt
+// with the project's spec rules as its last line: four graph lines, so with the
+// header they are the briefing cap's six.
+type TaskPreflightGraphRulesBinding struct {
+	Rev     slot.Revision  `slot:"rev"`
+	Matched slot.Count     `slot:"matched"`
+	Reached slot.Count     `slot:"reached"`
+	Line1   slot.GraphLine `slot:"line1"`
+	Line2   slot.GraphLine `slot:"line2"`
+	Line3   slot.GraphLine `slot:"line3"`
+	Line4   slot.GraphLine `slot:"line4"`
+	Rules   slot.RuleRefs  `slot:"rules"`
+}
+
+// TaskPreflightGraphRulesRiderBinding is that brief with the toolchain
+// constraint after the rules, and one graph line fewer for it.
+type TaskPreflightGraphRulesRiderBinding struct {
+	Rev            slot.Revision  `slot:"rev"`
+	Matched        slot.Count     `slot:"matched"`
+	Reached        slot.Count     `slot:"reached"`
+	Line1          slot.GraphLine `slot:"line1"`
+	Line2          slot.GraphLine `slot:"line2"`
+	Line3          slot.GraphLine `slot:"line3"`
+	Rules          slot.RuleRefs  `slot:"rules"`
+	ToolchainRider slot.Approved  `slot:"toolchain"`
+}
+
+// graphRulesRide is the line the rules take there, the words of the request
+// note's own rules line.
+const graphRulesRide = "\nspec rules that apply: {rules}"
+
 // templatesRide is the task-preflight rows with a rider. The two that carry a
 // lesson (LEARN-RIDE1) are the later prompts' note, with its unknowns line and
-// without it; the first prompt's note has none.
+// without it; the first prompt's note has none. A row's id ends in "-rider/v1"
+// where it carries the toolchain constraint and nowhere else: that is how the
+// prompt path knows the session was given it.
 func templatesRide() map[templateKey]template {
 	return map[templateKey]template{
 		{pattern.TaskPreflight, reflect.TypeOf(TaskPreflightLessonBinding{})}: {
@@ -109,7 +144,106 @@ func templatesRide() map[templateKey]template {
 			format: graphHead + "{line1}\n{line2}\n{line3}\n{line4}" + toolchainRide,
 			sparse: true,
 		},
+		{pattern.TaskPreflight, reflect.TypeOf(TaskPreflightGraphRulesBinding{})}: {
+			id:     "task-preflight-graph-rules/v1",
+			format: graphHead + "{line1}\n{line2}\n{line3}\n{line4}" + graphRulesRide,
+			sparse: true,
+		},
+		{pattern.TaskPreflight, reflect.TypeOf(TaskPreflightGraphRulesRiderBinding{})}: {
+			id:     "task-preflight-graph-rules-rider/v1",
+			format: graphHead + "{line1}\n{line2}\n{line3}" + graphRulesRide + toolchainRide,
+			sparse: true,
+		},
 	}
+}
+
+// AttachGraphRules is the graph brief m with rules as its last line, and rec, its
+// record form or the zero Message where it has none, with the same, each rebuilt
+// from its own slots, and true; or zero Messages and false where rules lists
+// none, either is no graph brief, or either is over the briefing cap with them.
+// A brief of five lines gives up one for the rules. The lines the unit's line
+// already tells (toldByUnit) are put last, so that they are what is given up,
+// here and to the toolchain constraint after (AttachToolchainRider), before a
+// line that alone names a caller. The order is read from m, whose lines hold
+// their paths, and is rec's too.
+func AttachGraphRules(m, rec Message, rules slot.RuleRefs) (Message, Message, bool) {
+	order := lineOrder(m)
+	out, ok := withGraphRules(m, order, rules)
+	if !ok || rec.template == "" {
+		return out, Message{}, ok
+	}
+	outRec, ok := withGraphRules(rec, order, rules)
+	if !ok {
+		return Message{}, Message{}, false
+	}
+	return out, outRec, true
+}
+
+func withGraphRules(m Message, order [GraphLineSlots]int, rules slot.RuleRefs) (Message, bool) {
+	if m.template != "task-preflight-graph/v1" || !rules.Lists() {
+		return Message{}, false
+	}
+	r := slotReader{slots: m.slots}
+	lines := graphLinesOf(&r)
+	binding := TaskPreflightGraphRulesBinding{
+		Rev: slotAs[slot.Revision](&r, "rev"), Matched: slotAs[slot.Count](&r, "matched"), Reached: slotAs[slot.Count](&r, "reached"),
+		Line1: lines[order[0]], Line2: lines[order[1]], Line3: lines[order[2]], Line4: lines[order[3]],
+		Rules: rules,
+	}
+	if r.missing {
+		return Message{}, false
+	}
+	out, err := New(pattern.TaskPreflight, binding)
+	return out, err == nil
+}
+
+// graphLinesOf is the five line slots of a graph brief.
+func graphLinesOf(r *slotReader) [GraphLineSlots]slot.GraphLine {
+	return [...]slot.GraphLine{slotAs[slot.GraphLine](r, "line1"), slotAs[slot.GraphLine](r, "line2"),
+		slotAs[slot.GraphLine](r, "line3"), slotAs[slot.GraphLine](r, "line4"), slotAs[slot.GraphLine](r, "line5")}
+}
+
+// lineOrder is m's lines by index: those that tell something of their own as
+// they are ranked, then those of files only related to the unit, then those the
+// unit's line tells, the ones that tell least last, and the empty ones after all.
+func lineOrder(m Message) [GraphLineSlots]int {
+	lines := graphLinesOf(&slotReader{slots: m.slots})
+	var unit slot.UnitFact
+	for _, l := range lines {
+		if u, ok := l.Unit(); ok {
+			unit = u
+			break
+		}
+	}
+	order := [GraphLineSlots]int{0, 1, 2, 3, 4}
+	slices.SortStableFunc(order[:], func(a, b int) int { return toldByUnit(unit, lines[a]) - toldByUnit(unit, lines[b]) })
+	return order
+}
+
+// toldByUnit is how readily l is given up beside the unit's line u: 0 for a line
+// of the unit, or of a role, with something of its own to tell, 1 for a file
+// outside the unit that is only related to it, 2 for a file u names among its
+// consumers, 3 for a file of the unit that only declares what u says is declared
+// there, 4 for no line. With no unit's line every line is 0.
+func toldByUnit(u slot.UnitFact, l slot.GraphLine) int {
+	if !l.Lists() {
+		return 4
+	}
+	c, ok := l.Code()
+	if !ok || u.Path == "" || len(c.Lessons) > 0 {
+		return 0
+	}
+	more := l.More() != (slot.Counts{}) || len(c.Consts)+len(c.Writes)+len(c.Reads)+len(c.Imports) > 0
+	switch inUnit := path.Dir(string(c.Path)) == string(u.Path); {
+	case !more && slices.Contains(u.Consumers, c.Path):
+		return 2
+	case !inUnit && c.Role == "":
+		return 1
+	case !more && inUnit && len(c.Names) > 0 && len(c.Calls) == 0 &&
+		!slices.ContainsFunc(c.Names, func(n slot.Ident) bool { return !slices.Contains(u.Names, n) }):
+		return 3
+	}
+	return 0
 }
 
 // NewToolchainPreflight is the note for a prompt that has no other: the
@@ -120,10 +254,11 @@ func NewToolchainPreflight(rider slot.Approved) (Message, error) {
 
 // AttachToolchainRider is m with the toolchain constraint as its last line,
 // rebuilt from m's own slots, and true; or the zero Message and false where
-// Approved refuses rider, m is not one of the three notes that carry one (the
-// graph brief, a later prompt's note, the first prompt's), or the two together
-// are over the briefing cap, so the caller keeps m as it was. A graph brief of
-// five lines gives up its fifth, the lowest ranked, for the rider.
+// Approved refuses rider, m is not one of the four notes that carry one (the
+// graph brief, alone or with the spec's rules, a later prompt's note, the first
+// prompt's), or the two together are over the briefing cap, so the caller keeps
+// m as it was. A graph brief of five lines gives up its fifth, the lowest
+// ranked, for the rider, and one that carries the rules its fourth.
 func AttachToolchainRider(m Message, rider slot.Approved) (Message, bool) {
 	if rider.Validate() != nil {
 		return Message{}, false
@@ -137,6 +272,12 @@ func AttachToolchainRider(m Message, rider slot.Approved) (Message, bool) {
 			Line1: slotAs[slot.GraphLine](&r, "line1"), Line2: slotAs[slot.GraphLine](&r, "line2"),
 			Line3: slotAs[slot.GraphLine](&r, "line3"), Line4: slotAs[slot.GraphLine](&r, "line4"),
 			ToolchainRider: rider,
+		}
+	case "task-preflight-graph-rules/v1":
+		binding = TaskPreflightGraphRulesRiderBinding{
+			Rev: slotAs[slot.Revision](&r, "rev"), Matched: slotAs[slot.Count](&r, "matched"), Reached: slotAs[slot.Count](&r, "reached"),
+			Line1: slotAs[slot.GraphLine](&r, "line1"), Line2: slotAs[slot.GraphLine](&r, "line2"), Line3: slotAs[slot.GraphLine](&r, "line3"),
+			Rules: slotAs[slot.RuleRefs](&r, "rules"), ToolchainRider: rider,
 		}
 	case "task-preflight/v3":
 		binding = TaskPreflightRiderBinding{

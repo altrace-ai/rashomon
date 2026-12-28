@@ -74,8 +74,9 @@ func withToolchainNote(found []steer.Finding, _ bool, st *store.Store, projKey, 
 	}
 	for i := range found {
 		if found[i].Pattern == pattern.TaskPreflight {
-			if m, ok := render.AttachToolchainRider(found[i].Message, san); ok {
-				found[i].Message, found[i].Record = m, m
+			f, ok := attached(found[i], func(m render.Message) (render.Message, bool) { return render.AttachToolchainRider(m, san) })
+			if ok {
+				found[i] = f
 				return found
 			}
 		}

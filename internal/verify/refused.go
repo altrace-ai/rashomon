@@ -1,0 +1,72 @@
+package verify
+
+import (
+	"slices"
+
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+)
+
+// refusedSHA is the sha, by its address, of a write whose call the hook itself
+// refused before it ran (refusedCalls): it changed no file, so its path is no
+// part of a run's tree by it. It is never read, as unrunSHA is not.
+var refusedSHA string
+
+// refusedCalls is the ids of the calls the hook refused before they ran, nil
+// where the record holds no refusal. A refusal's rule_hit names no call: it is
+// at PreToolUse with no landed seq, and the hook that wrote it had just written
+// its call's declaration and then its terminal. So it is the refusal of the
+// last call declared before it, where that call's terminal is the last one
+// before it too and no execution of the call is in picked. Two hooks at once may
+// interleave their records: where the call declared just before that one never
+// ran either, and no refusal is its own, either may be the one refused and
+// neither is named. A call not named stays one that never ran and nothing
+// says why (unrunSHA), which reads unknown.
+func refusedCalls(run *store.Run, picked map[string]*store.Execution) map[string]bool {
+	var hits []int64
+	for i := range run.SpecEvents {
+		h := &run.SpecEvents[i]
+		if h.Reason == store.SpecEventRuleHit && h.Event == string(steer.EventPreToolUse) && h.LandedSeq == 0 && h.Seq != nil {
+			hits = append(hits, *h.Seq)
+		}
+	}
+	if len(hits) == 0 {
+		return nil
+	}
+	slices.Sort(hits)
+	refused := make(map[string]bool, len(hits))
+	open := func(d *store.Declaration) bool { return picked[d.ToolUseID] == nil && !refused[d.ToolUseID] }
+	for _, at := range hits {
+		d := declaredBefore(run, at)
+		if d == nil || !open(d) || terminalBefore(run, at) != d.ToolUseID {
+			continue
+		}
+		if p := declaredBefore(run, d.Seq); p == nil || !open(p) {
+			refused[d.ToolUseID] = true
+		}
+	}
+	return refused
+}
+
+// declaredBefore is run's last declaration below seq, nil for none.
+func declaredBefore(run *store.Run, seq int64) *store.Declaration {
+	var last *store.Declaration
+	for i := range run.Declarations {
+		if d := &run.Declarations[i]; d.Seq < seq && (last == nil || d.Seq > last.Seq) {
+			last = d
+		}
+	}
+	return last
+}
+
+// terminalBefore is the id of the call run's last ordered terminal below seq
+// closes, "" for none.
+func terminalBefore(run *store.Run, seq int64) string {
+	id, last := "", int64(-1)
+	for i := range run.Terminals {
+		if t := &run.Terminals[i]; t.Seq != nil && *t.Seq < seq && *t.Seq > last {
+			id, last = t.ToolUseID, *t.Seq
+		}
+	}
+	return id
+}

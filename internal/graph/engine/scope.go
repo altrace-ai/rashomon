@@ -264,6 +264,9 @@ type corpus struct {
 	barred map[string]bool
 }
 
+// packPart is how many words scan makes room for at a time.
+const packPart = 1024
+
 // scan reads the corpus at rev. A lesson or decision is not in it: it
 // reaches the brief only by applying to code the request's words selected,
 // so its own words cannot vote for it (the B' confound, GRAPH-SLOT1); a
@@ -279,6 +282,11 @@ func scan(g graph.Reader, rev graph.Rev) corpus {
 	pack := func(ts []string) []string {
 		if len(ts) == 0 {
 			return nil
+		}
+		// A full part is left as it is and a new one begun: grown in place,
+		// each array outgrown would be held by the fields already cut from it.
+		if cap(pool)-len(pool) < len(ts) {
+			pool = make([]string, 0, max(len(ts), packPart))
 		}
 		start := len(pool)
 		for _, t := range ts {
@@ -312,6 +320,12 @@ func scan(g graph.Reader, rev graph.Rev) corpus {
 		c.index[n.ID] = len(c.nodes)
 		u, uid := unitOf(g, rev, n)
 		if u != "" {
+			// One spelling of a unit's id for all its nodes, not one a node.
+			if one, ok := canon[string(uid)]; ok {
+				uid = graph.ID(one)
+			} else {
+				canon[string(uid)] = string(uid)
+			}
 			c.addUnit(u, uid)
 		}
 		c.nodes = append(c.nodes, corpusNode{ID: n.ID, Kind: n.Kind})

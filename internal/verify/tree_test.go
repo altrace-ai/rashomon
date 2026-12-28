@@ -102,7 +102,7 @@ func TestPG6b_OverCapIsUnknown(t *testing.T) {
 	r.Declarations[1].CWD, r.Declarations[2].CWD, r.Declarations[4].CWD = &old, &cwd, &cwd
 	want := []TreeTarget{{Key: TreeKey{Path: "pkg/b.go"}, File: filepath.Join(cwd, "pkg/b.go")}}
 	if got := TreeTargets(r); !slices.Equal(got, want) {
-		t.Errorf("TreeTargets %+v, want %+v: a relative path joins the cwd of the last write to name it, and one with none, a docs file and a Bash write are no target", got, want)
+		t.Errorf("TreeTargets %+v, want %+v: a relative path joins the cwd of the last write to name it, and one with none, a docs file and a Bash write with no landed sha are no target", got, want)
 	}
 	if got := TreeTargets(nil); got == nil || len(got) != 0 {
 		t.Errorf("TreeTargets(nil) = %#v, want empty", got)
@@ -128,6 +128,55 @@ func TestPG6b_OverCapIsUnknown(t *testing.T) {
 			r := runOf(t, tc.calls...)
 			_, g, obs := treeAt(t, r, tc.tree)
 			wantState(t, g, Green, OK)
+			var evidence []int64
+			if tc.bound == ObligationMet {
+				evidence = []int64{g.LastGreen.Seq}
+			}
+			wantRow(t, rowOf(t, obs, EvidenceBound), tc.bound, evidence...)
+		})
+	}
+}
+
+// TestPG6f_AShellLinesLandedFileIsBound: a file a shell line landed is in both
+// trees with the sha its post recorded, so a green run after it is bound where
+// the point reads that sha, moved where it reads another, and unknown where the
+// post could not hash it. TreeTargets opens it under the line's project, once,
+// and names no landed docs file and none with no sha.
+func TestPG6f_AShellLinesLandedFileIsBound(t *testing.T) {
+	root := filepath.FromSlash("/repo")
+	build := func(landed ...store.LandedWrite) *store.Run {
+		r := runOf(t, bashWrite(1), gateCall(2, "go-test", store.ExecOK))
+		complete, deleted := true, 0
+		x := &r.Executions[0]
+		x.Landed, x.LandedComplete, x.LandedDeleted = landed, &complete, &deleted
+		r.Declarations[0].Project, r.Declarations[0].CWD = &root, &root
+		return r
+	}
+	file := func(path string, sha *string) store.LandedWrite {
+		return store.LandedWrite{Path: path, Op: store.MutModify, Source: store.MutSourceTreeDiff, ContentSHA256: sha}
+	}
+	key := TreeKey{Project: root, Path: "pkg/a.go"}
+	r := build(file("pkg/a.go", &shaA), file("docs/a.md", &shaA), file("pkg/big.go", nil))
+	want := []TreeTarget{{Key: key, File: filepath.Join(root, "pkg", "a.go")}}
+	if got := TreeTargets(r); !slices.Equal(got, want) {
+		t.Errorf("TreeTargets %+v, want %+v", got, want)
+	}
+	for _, tc := range []struct {
+		name  string
+		sha   *string
+		now   *string
+		bound ObligationState
+		state State
+	}{
+		{"as the line left it", &shaA, &shaA, ObligationMet, Green},
+		{"moved since", &shaA, &shaB, ObligationUnknown, Stale},
+		{"no sha recorded", nil, &shaA, ObligationUnknown, Green},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, g, obs := treeAt(t, build(file("pkg/a.go", tc.sha)), map[TreeKey]*string{key: tc.now})
+			if g.State != tc.state {
+				t.Errorf("gate %s (%s), want %s", g.State, g.Reason, tc.state)
+			}
 			var evidence []int64
 			if tc.bound == ObligationMet {
 				evidence = []int64{g.LastGreen.Seq}

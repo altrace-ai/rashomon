@@ -79,8 +79,9 @@ type TreeTarget struct {
 // MaxTreeFiles, which counts keys, so one relative name written in two
 // projects counts twice. A relative path whose declaration has no cwd has no
 // file to open and no target, so a run's tree that holds it reads unknown. A
-// Bash write's paths are not read: its post records no sha, so a tree that
-// holds one is unknown whatever the file says.
+// shell line's files are read where its post recorded what each landed as
+// (landedTargets); a path the line only names has no sha, so a tree that holds
+// one is unknown whatever the file says.
 func TreeTargets(run *store.Run) []TreeTarget {
 	if run == nil {
 		return []TreeTarget{}
@@ -91,6 +92,11 @@ func TreeTargets(run *store.Run) []TreeTarget {
 		ok   bool
 	}
 	last := map[TreeKey]named{}
+	landedTargets(run, func(key TreeKey, seq int64, file string) {
+		if cur, seen := last[key]; !seen || seq > cur.seq {
+			last[key] = named{seq, file, true}
+		}
+	})
 	var w []write
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
@@ -122,6 +128,37 @@ func TreeTargets(run *store.Run) []TreeTarget {
 	}
 	slices.SortFunc(out, func(a, b TreeTarget) int { return a.Key.compare(b.Key) })
 	return out
+}
+
+// landedTargets gives each relevant file a shell line landed with a sha: its
+// key, the line's seq and the path to open, the file's own under the project the
+// line's writes are read in. It is read through appendWrites, so it is the write
+// bind reads. A line whose project the record does not say has no file to open,
+// and a run in which no shell line landed a file costs one look at its
+// executions.
+func landedTargets(run *store.Run, each func(key TreeKey, seq int64, file string)) {
+	if !slices.ContainsFunc(run.Executions, func(x store.Execution) bool { return len(x.Landed) > 0 }) {
+		return
+	}
+	picked := pickExecutions(run)
+	var ws []write
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		x := picked[d.ToolUseID]
+		if d.ToolName != "Bash" || x == nil || len(x.Landed) == 0 {
+			continue
+		}
+		ws, _ = appendWrites(ws[:0], nil, d, x)
+		for j := range ws {
+			w := &ws[j]
+			if w.SHA == nil || !Relevant(w.Class) {
+				continue
+			}
+			if p := w.project(); p != nil && *p != "" {
+				each(w.key(), w.Seq, filepath.Join(*p, filepath.FromSlash(*w.Path)))
+			}
+		}
+	}
 }
 
 // StateVerdict is how the project's listed files stand at the claim point
@@ -417,7 +454,9 @@ func vouchOf(pt *Point, v *StateVerdict, r *gateRun, unnamed []int64, at int64) 
 // run's tree is the files it covers, root's (covers, STALE-COVER1). A write
 // declared with no execution (unrunSHA) changed no file: it leaves the sha an
 // earlier write of its path recorded, where it once replaced that sha with
-// none and a moved path read unknown.
+// none and a moved path read unknown. A write the hook itself refused
+// (refusedSHA) is no write of the run's tree, so a path only such a call names
+// is not in it.
 //
 // vc speaks for a path whose sha differs, never for one the point reads nil:
 // where vc is same and lists the path, the run's table holds the file as the
@@ -440,6 +479,9 @@ func bind(writes []write, unnamed []int64, root string, ref, at int64, tree map[
 	for _, w := range writes {
 		if w.Seq >= ref {
 			break
+		}
+		if w.SHA == &refusedSHA {
+			continue // the hook refused it: the session wrote no such file
 		}
 		if w.SHA == &unrunSHA {
 			// Declared and never run: the file is as the last write that ran
