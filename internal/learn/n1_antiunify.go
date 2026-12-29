@@ -234,14 +234,15 @@ func CompileN1FromRows(rows []episodeRow) (drafts []N1Draft) {
 		}
 		ep := CorrectionEpisode{ID: r.ID, SessionID: r.Session, Kind: r.Key.Detail, Act: k.Act, Scope: k.Scope}
 		if k.Act.Class == trace.ActExec && k.Act.Program != "" {
-			badExtra := dedupeWords(slices.Concat(r.Removed, r.Flags))
-			if len(badExtra) == 0 && len(r.Added) == 0 {
+			badExtra := unmaskedWords(slices.Concat(r.Removed, r.Flags))
+			goodExtra := unmaskedWords(r.Added)
+			if len(badExtra) == 0 && len(goodExtra) == 0 {
 				// Never collapse an exec correction to bare program + verb.
 				continue
 			}
 			ep.Bad = strings.TrimSpace(k.Act.Program + " " + k.Act.Verb + " " + strings.Join(badExtra, " "))
-			if len(r.Added) > 0 {
-				ep.Good = strings.TrimSpace(k.Act.Program + " " + k.Act.Verb + " " + strings.Join(r.Added, " "))
+			if len(goodExtra) > 0 {
+				ep.Good = strings.TrimSpace(k.Act.Program + " " + k.Act.Verb + " " + strings.Join(goodExtra, " "))
 			}
 		}
 		if d, err := CompileN1(ep, nil); err == nil && !seen[d.Rule.ID] {
@@ -258,9 +259,10 @@ func evaluateN1Drafts(drafts []N1Draft, rows []episodeRow) []N1Draft {
 		return drafts
 	}
 	type sessObs struct {
-		cmds  []string
-		paths []string
-		corrs []string
+		cmds      []string
+		paths     []string
+		corrs     []string
+		corrPaths []string
 	}
 	bySession := map[string]*sessObs{}
 	var sessOrder []string
@@ -273,21 +275,26 @@ func evaluateN1Drafts(drafts []N1Draft, rows []episodeRow) []N1Draft {
 		}
 		k := correctedAct(r.Key)
 		if k.Act.Class == trace.ActExec && k.Act.Program != "" {
-			extra := r.Removed
+			extra := unmaskedWords(r.Removed)
 			if len(extra) == 0 {
-				extra = r.Flags
+				extra = unmaskedWords(r.Flags)
 			}
 			cmd := strings.TrimSpace(k.Act.Program + " " + k.Act.Verb + " " + strings.Join(extra, " "))
 			if r.Key.Kind == episode.Correction {
 				so.corrs = append(so.corrs, cmd)
 			} else {
 				so.cmds = append(so.cmds, cmd)
-				if len(r.Added) > 0 {
-					so.cmds = append(so.cmds, strings.TrimSpace(k.Act.Program+" "+k.Act.Verb+" "+strings.Join(r.Added, " ")))
+				if goodExtra := unmaskedWords(r.Added); len(goodExtra) > 0 {
+					so.cmds = append(so.cmds, strings.TrimSpace(k.Act.Program+" "+k.Act.Verb+" "+strings.Join(goodExtra, " ")))
 				}
 			}
 		} else if k.Scope.Dir != "" {
-			so.paths = append(so.paths, k.Scope.Dir+"/x")
+			p := k.Scope.Dir + "/x"
+			if r.Key.Kind == episode.Correction {
+				so.corrPaths = append(so.corrPaths, p)
+			} else {
+				so.paths = append(so.paths, p)
+			}
 		}
 	}
 	out := make([]N1Draft, len(drafts))
@@ -296,10 +303,20 @@ func evaluateN1Drafts(drafts []N1Draft, rows []episodeRow) []N1Draft {
 		for _, sid := range sessOrder {
 			so := bySession[sid]
 			hitCorr := false
-			for _, cmd := range so.corrs {
-				if d.Rule.Command != nil && matchesN1Command(d.Rule.Command, cmd) {
-					hitCorr = true
-					break
+			if d.Rule.Command != nil {
+				for _, cmd := range so.corrs {
+					if matchesN1Command(d.Rule.Command, cmd) {
+						hitCorr = true
+						break
+					}
+				}
+			}
+			if !hitCorr && d.Rule.Command == nil && len(d.Rule.Paths) > 0 {
+				for _, p := range so.corrPaths {
+					if d.Rule.Covers(p) {
+						hitCorr = true
+						break
+					}
 				}
 			}
 			if hitCorr {
@@ -307,7 +324,7 @@ func evaluateN1Drafts(drafts []N1Draft, rows []episodeRow) []N1Draft {
 				score.TrueHits++
 				continue
 			}
-			if len(so.corrs) == 0 && len(so.cmds) == 0 && len(so.paths) == 0 {
+			if len(so.corrs) == 0 && len(so.corrPaths) == 0 && len(so.cmds) == 0 && len(so.paths) == 0 {
 				continue
 			}
 			score.CleanSessions++
@@ -337,10 +354,10 @@ func evaluateN1Drafts(drafts []N1Draft, rows []episodeRow) []N1Draft {
 	return out
 }
 
-func dedupeWords(in []string) []string {
+func unmaskedWords(in []string) []string {
 	var out []string
 	for _, w := range in {
-		if w != "" && !slices.Contains(out, w) {
+		if w != "" && !strings.Contains(w, hiddenWord) && !slices.Contains(out, w) {
 			out = append(out, w)
 		}
 	}
@@ -371,6 +388,9 @@ func buildN1Rule(ep CorrectionEpisode, au AntiUnifyResult, patSrc string) (spec.
 		badCmd := strings.TrimSpace(ep.Bad)
 		if badCmd == "" {
 			badCmd = strings.TrimSpace(ep.Act.Program + " " + ep.Act.Verb)
+		}
+		if len(strings.Fields(badCmd)) > len(cm.Argv) && len(cm.Flags) == 0 && len(cm.FlagValues) == 0 && len(cm.RequireFlags) == 0 {
+			return spec.Rule{}, errN1Invalid
 		}
 		if !matchesN1Command(cm, badCmd) || (strings.TrimSpace(ep.Good) != "" && matchesN1Command(cm, ep.Good)) {
 			return spec.Rule{}, errN1Invalid

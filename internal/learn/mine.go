@@ -610,7 +610,7 @@ func correctionFlags(cmd string) []string {
 	_, masked := keptDiff(nil, flags)
 	var out []string
 	for _, w := range masked {
-		if w != "" && w != hiddenWord && !slices.Contains(out, w) {
+		if w != "" && !strings.Contains(w, hiddenWord) && !slices.Contains(out, w) {
 			out = append(out, w)
 		}
 	}

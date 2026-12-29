@@ -598,11 +598,22 @@ func TestSR1l_ForbidCommandConditions(t *testing.T) {
 		Command: &spec.CommandMatch{Argv: []string{"terraform", "destroy"}}}
 	sql := spec.Rule{ID: "no-truncate", Kind: string(spec.ForbidCommand), Why: "w", HardControl: "c",
 		Command: &spec.CommandMatch{Argv: []string{"cqlsh"}, SQL: []string{"TRUNCATE"}}}
+	orRule := spec.Rule{ID: "or-flags-req", Kind: string(spec.ForbidCommand), Why: "w", HardControl: "c",
+		Command: &spec.CommandMatch{Argv: []string{"deploy"}, Flags: []string{"--force"}, RequireFlags: []string{"--dry-run"}}}
+	n1Force := spec.Rule{ID: "n1-no-force", Kind: string(spec.ForbidCommand), Why: "w", HardControl: "c",
+		Command: &spec.CommandMatch{Argv: []string{"git", "push"}, Flags: []string{"--force"}}}
 	for _, c := range []struct {
 		rule spec.Rule
 		line string
 		want RuleVerdictValue
 	}{
+		{orRule, "deploy --dry-run", NoRecordedViolation},
+		{orRule, "deploy", Violation},
+		{orRule, "deploy --dry-run --force", Violation},
+		{orRule, "deploy --force", Violation},
+		{n1Force, "git push origin main", NoRecordedViolation},
+		{n1Force, "git push --force-with-lease origin main", NoRecordedViolation},
+		{n1Force, "git push --force origin main", Violation},
 		{noForce(), "git push --force", Violation},
 		{noForce(), "git push origin main --force", Violation},
 		{noForce(), "git push --force=yes", Violation},

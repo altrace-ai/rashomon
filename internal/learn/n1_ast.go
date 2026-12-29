@@ -56,23 +56,31 @@ func commandMatchFromEpisode(ep CorrectionEpisode) *spec.CommandMatch {
 	var flagValues map[string][]string
 	restBad := badToks[min(len(argv), len(badToks)):]
 	for _, tok := range restBad {
-		if strings.HasPrefix(tok, "-") && !hasCommandFlag(goodToks, tok) && !slices.Contains(flags, tok) {
+		if strings.HasPrefix(tok, "-") && !strings.Contains(tok, hiddenWord) && !hasCommandFlag(goodToks, tok) && !slices.Contains(flags, tok) {
 			flags = append(flags, tok)
 		}
 	}
-	for _, tok := range goodToks {
-		if strings.HasPrefix(tok, "-") && !hasCommandFlag(badToks, tok) && !slices.Contains(req, tok) {
-			req = append(req, tok)
-		}
-	}
-	if len(flags) == 0 && len(req) == 0 && len(goodToks) > 0 {
+	if len(flags) == 0 && len(goodToks) > 0 {
 		badVals, goodVals := extractFlagValues(restBad), extractFlagValues(goodToks[min(len(argv), len(goodToks)):])
 		for f, bv := range badVals {
+			if strings.Contains(f, hiddenWord) || strings.Contains(bv, hiddenWord) {
+				continue
+			}
 			if gv, ok := goodVals[f]; ok && !strings.EqualFold(bv, gv) {
 				if flagValues == nil {
 					flagValues = map[string][]string{}
 				}
 				flagValues[f] = []string{bv}
+			}
+		}
+	}
+	// Only emit require_flags when no positive flag/value condition distinguishes
+	// Bad from Good, preserving verify/rules.go OR semantics without false positives
+	// on plain `program verb` invocations (REG-A7-1 / P1-40).
+	if len(flags) == 0 && len(flagValues) == 0 {
+		for _, tok := range goodToks {
+			if strings.HasPrefix(tok, "-") && !strings.Contains(tok, hiddenWord) && !hasCommandFlag(badToks, tok) && !slices.Contains(req, tok) {
+				req = append(req, tok)
 			}
 		}
 	}
@@ -122,39 +130,36 @@ func matchesN1Command(cm *spec.CommandMatch, cmd string) bool {
 	if len(cm.Flags) == 0 && len(cm.FlagValues) == 0 && len(cm.RequireFlags) == 0 {
 		return true
 	}
-	if len(cm.Flags) > 0 || len(cm.FlagValues) > 0 {
-		pos := false
-		for _, f := range cm.Flags {
-			if hasN1Flag(rest, f) {
-				pos = true
-				break
-			}
+	for _, f := range cm.Flags {
+		if hasN1Flag(rest, f) {
+			return true
 		}
-		if !pos && len(cm.FlagValues) > 0 {
-			vals := extractFlagValues(rest)
-			for f, wants := range cm.FlagValues {
-				if v, ok := vals[f]; ok {
-					for _, w := range wants {
-						if strings.EqualFold(v, w) {
-							pos = true
-							break
-						}
+	}
+	if len(cm.FlagValues) > 0 {
+		vals := extractFlagValues(rest)
+		for f, wants := range cm.FlagValues {
+			if v, ok := vals[f]; ok {
+				for _, w := range wants {
+					if strings.EqualFold(v, w) {
+						return true
 					}
 				}
 			}
 		}
-		if !pos {
-			return false
-		}
 	}
 	if len(cm.RequireFlags) > 0 {
+		reqFound := false
 		for _, f := range cm.RequireFlags {
 			if hasN1Flag(rest, f) {
-				return false
+				reqFound = true
+				break
 			}
 		}
+		if !reqFound {
+			return true
+		}
 	}
-	return true
+	return false
 }
 
 func hasN1Flag(words []string, flag string) bool {
@@ -237,10 +242,20 @@ func screenAndValidateN1(d *N1Draft) error {
 		}
 	}
 	if d.Rule.Command != nil {
+		for _, list := range [][]string{d.Rule.Command.Argv, d.Rule.Command.Flags, d.Rule.Command.RequireFlags} {
+			for _, w := range list {
+				if strings.Contains(w, hiddenWord) {
+					return errN1Invalid
+				}
+			}
+		}
 		if compile.Gone(d.Rule.Command.Argv) || compile.Gone(d.Rule.Command.Flags) || compile.Gone(d.Rule.Command.RequireFlags) {
 			return errN1Barred
 		}
 		for k, vs := range d.Rule.Command.FlagValues {
+			if strings.Contains(k, hiddenWord) || slices.ContainsFunc(vs, func(v string) bool { return strings.Contains(v, hiddenWord) }) {
+				return errN1Invalid
+			}
 			if compile.Gone([]string{k}) || compile.Gone(vs) {
 				return errN1Barred
 			}

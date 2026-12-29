@@ -117,8 +117,11 @@ func TestCompileN1_ColdStartAdvisoryAndReplayGate(t *testing.T) {
 	if len(draft.Rule.Command.Flags) != 1 || draft.Rule.Command.Flags[0] != "--force" {
 		t.Errorf("Flags = %v, want [--force]", draft.Rule.Command.Flags)
 	}
-	if len(draft.Rule.Command.RequireFlags) != 1 || draft.Rule.Command.RequireFlags[0] != "--force-with-lease" {
-		t.Errorf("RequireFlags = %v, want [--force-with-lease]", draft.Rule.Command.RequireFlags)
+	if len(draft.Rule.Command.RequireFlags) != 0 {
+		t.Errorf("RequireFlags = %v, want empty when --force already discriminates (REG-A7-1)", draft.Rule.Command.RequireFlags)
+	}
+	if !strings.Contains(draft.Rule.Alternative, "--force-with-lease") {
+		t.Errorf("Alternative = %q, want mention of --force-with-lease", draft.Rule.Alternative)
 	}
 	if !strings.Contains(draft.SkillMarkdown, "<!-- rashomon:"+draft.Rule.ID+" -->") {
 		t.Errorf("SkillMarkdown missing rashomon marker: %s", draft.SkillMarkdown)
@@ -274,5 +277,41 @@ func TestN1_CommandAndCodeDiscrimination(t *testing.T) {
 	}})
 	if len(bare) != 0 {
 		t.Errorf("expected 0 drafts from bare program+verb row, got %+v", bare)
+	}
+
+	// Masked flags/tokens (<*>, -p<*>, --token=<*>) must neither emit literal <*> conditions
+	// nor collapse to bare program+verb.
+	maskedOnly := CompileN1FromRows([]episodeRow{{
+		ID:      "r-masked",
+		Session: "s-masked",
+		Key:     episode.Key{Kind: episode.Correction, Detail: "interrupt", Act: episode.ActSig{Class: trace.ActExec, Program: "git", Verb: "push"}},
+		Removed: []string{hiddenWord},
+		Flags:   []string{"-p" + hiddenWord, "--token=" + hiddenWord},
+	}})
+	if len(maskedOnly) != 0 {
+		t.Errorf("expected 0 drafts from masked-only row, got %+v", maskedOnly)
+	}
+	if _, err := CompileN1(CorrectionEpisode{
+		SessionID: "s-masked-direct",
+		Kind:      "command",
+		Bad:       "git push --token=" + hiddenWord,
+		Act:       episode.ActSig{Class: trace.ActExec, Program: "git", Verb: "push"},
+	}, nil); err == nil {
+		t.Errorf("expected masked-flag direct CompileN1 episode to be refused")
+	}
+
+	// Path-draft self-conflict fix: evaluating synthesized protect_path draft against its
+	// own correction row must yield TrueHits>=1 and FalseBlocks==0 (not N1EvidenceConflict).
+	pathRows := []episodeRow{{
+		ID:      "r-path-1",
+		Session: "s-path-1",
+		Key:     episode.Key{Kind: episode.Correction, Detail: "interrupt", Scope: episode.Scope{Dir: "db/migrations"}},
+	}}
+	pathDrafts := evaluateN1Drafts(CompileN1FromRows(pathRows), pathRows)
+	if len(pathDrafts) != 1 {
+		t.Fatalf("got %d path drafts, want 1", len(pathDrafts))
+	}
+	if pathDrafts[0].EvidenceStatus == N1EvidenceConflict || pathDrafts[0].FalseBlocks != 0 || pathDrafts[0].TrueHits != 1 {
+		t.Errorf("path draft self-conflicted: %+v", pathDrafts[0])
 	}
 }

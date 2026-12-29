@@ -375,4 +375,36 @@ func TestSpotlight_Remediations(t *testing.T) {
 	if _, err := DemuxLog(&zr, anchors); err != io.ErrNoProgress {
 		t.Errorf("zero-read DemuxLog err = %v, want io.ErrNoProgress", err)
 	}
+
+	// Pass 2 spotlight P2s:
+	// 1. ERROR: nil pointer dereference & ERROR: null object must stay SevError (not nil-field SevUnknown).
+	// 2. Anchor indices > 65535 must not wrap uint16 to index 0.
+	// 3. Raw ANSI/OSC terminal escape bytes in anchor template/file must be stripped in cards & CLI output.
+	if got := detectSeverity([]byte("2026-12-29 ERROR: nil pointer dereference")); got != SevError {
+		t.Errorf("ERROR: nil pointer severity = %s, want ERROR", got)
+	}
+	if got := detectSeverity([]byte("2026-12-29 ERROR: null reference in worker")); got != SevError {
+		t.Errorf("ERROR: null reference severity = %s, want ERROR", got)
+	}
+	many := make([]Anchor, 65540)
+	for i := range many {
+		many[i] = buildAnchor("noise.go", i+1, "", "slog.Debug", "noise debug entry", SevDebug, nil)
+	}
+	target := buildAnchor("high\x1b]0;title\x07.go", 99, "", "slog.Error", "\x1b[31mpayment timeout\x1b[0m for %s", SevError, nil)
+	many[65539] = target
+	resHigh, err := DemuxLog(strings.NewReader("2026-12-29 [tid=w1] ERROR \x1b[31mpayment timeout\x1b[0m for ord-7\n"), many)
+	if err != nil {
+		t.Fatalf("DemuxLog >65k anchors: %v", err)
+	}
+	if len(resHigh.Cards) != 1 || resHigh.Cards[0].RootAnchorID != target.ID {
+		t.Fatalf("anchor >65535 wrapped or missed: %+v (want %s)", resHigh.Cards, target.ID)
+	}
+	c := resHigh.Cards[0]
+	var out bytes.Buffer
+	if err := FormatFlowCards(&out, resHigh); err != nil {
+		t.Fatalf("FormatFlowCards: %v", err)
+	}
+	if strings.ContainsAny(c.Summary+c.RootFile+c.Steps[0].Template+out.String(), "\x1b\x07") {
+		t.Errorf("raw terminal escape leaked from anchor text: card=%+v out=%q", c, out.String())
+	}
 }

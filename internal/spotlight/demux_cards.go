@@ -257,11 +257,11 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 		ca := a.anchors[fl.stepAnchors[i]]
 		anc := anchors[ca.origIdx]
 		steps = append(steps, FlowStep{
-			AnchorID: anc.ID,
-			File:     anc.File,
+			AnchorID: stripControlANSI(anc.ID),
+			File:     stripControlANSI(anc.File),
 			Line:     anc.Line,
-			Func:     anc.Func,
-			Template: anc.Template,
+			Func:     stripControlANSI(anc.Func),
+			Template: stripControlANSI(anc.Template),
 			Severity: Severity(fl.stepSev[i]),
 			Count:    int(fl.stepCounts[i]),
 		})
@@ -277,13 +277,16 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 	if tid == "" {
 		tid = "main"
 	}
+	rootID := stripControlANSI(root.ID)
+	rootFile := stripControlANSI(root.File)
+	rootTmpl := stripControlANSI(root.Template)
 	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
-		fl.maxSev.String(), root.Template, root.File, root.Line, fl.hitCount, fl.errCount)
+		fl.maxSev.String(), rootTmpl, rootFile, root.Line, fl.hitCount, fl.errCount)
 	return FlowCard{
 		Rank:         rank,
 		ThreadID:     tid,
-		RootAnchorID: root.ID,
-		RootFile:     root.File,
+		RootAnchorID: rootID,
+		RootFile:     rootFile,
 		RootLine:     root.Line,
 		Severity:     fl.maxSev,
 		Score:        score,
@@ -306,12 +309,12 @@ func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	}
 	for _, c := range res.Cards {
 		if _, err := fmt.Fprintf(w, "  #%d [tid=%s] %s (%s) score=%.1f lines=%d..%d\n",
-			c.Rank, c.ThreadID, c.RootAnchorID, c.Summary, c.Score, c.FirstLine, c.LastLine); err != nil {
+			c.Rank, stripControlANSI(c.ThreadID), stripControlANSI(c.RootAnchorID), stripControlANSI(c.Summary), c.Score, c.FirstLine, c.LastLine); err != nil {
 			return err
 		}
 		for _, s := range c.Steps {
 			if _, err := fmt.Fprintf(w, "      -> %s %s:%d (%s) x%d\n",
-				s.AnchorID, s.File, s.Line, s.Severity.String(), s.Count); err != nil {
+				stripControlANSI(s.AnchorID), stripControlANSI(s.File), s.Line, s.Severity.String(), s.Count); err != nil {
 				return err
 			}
 		}
@@ -319,19 +322,52 @@ func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	return nil
 }
 
+func skipEscSeq(b []byte, i int) int {
+	if i+1 >= len(b) {
+		return i
+	}
+	switch b[i+1] {
+	case '[':
+		j := i + 2
+		for j < len(b) && (b[j] < 0x40 || b[j] > 0x7e) {
+			j++
+		}
+		if j < len(b) {
+			return j
+		}
+		return len(b) - 1
+	case ']':
+		j := i + 2
+		for j < len(b) {
+			if b[j] == 0x07 {
+				return j
+			}
+			if b[j] == 0x1b && j+1 < len(b) && b[j+1] == '\\' {
+				return j + 1
+			}
+			j++
+		}
+		return len(b) - 1
+	default:
+		if b[i+1] >= 0x20 && b[i+1] <= 0x7e {
+			return i + 1
+		}
+		return i
+	}
+}
+
 func stripControlANSI(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	bs := []byte(s)
+	for i := 0; i < len(bs); i++ {
+		c := bs[i]
 		if c == 0x1b {
-			if i+1 < len(s) && s[i+1] == '[' {
-				i += 2
-				for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
-					i++
-				}
-				continue
-			}
+			i = skipEscSeq(bs, i)
+			continue
+		}
+		if c == 0xc2 && i+1 < len(bs) && bs[i+1] >= 0x80 && bs[i+1] <= 0x9f {
+			i++
 			continue
 		}
 		if c < 0x20 || c == 0x7f {
