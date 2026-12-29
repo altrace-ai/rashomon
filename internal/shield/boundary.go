@@ -71,9 +71,23 @@ func boundaryEdit(rel string, before, after []string) (Finding, bool) {
 	return Finding{}, false
 }
 
+// EditHost inspects an out-of-root host path (already verified outside
+// projectRoot) for host execution-boundary escapes.
+func EditHost(hostPath string) (Finding, bool) {
+	if lang.IsOutOfRootBoundary(hostPath) {
+		return Finding{Rule: RuleExec, Clause: "this edit targets a host directory outside the project root"}, true
+	}
+	return Finding{}, false
+}
+
 // EditDiff builds memory-applied before/after slices for Edit/MultiEdit when
 // existing file bytes match all from hunks, falling back to the raw hunks.
 func EditDiff(existing []byte, readOK, whole bool, from, to []string) (before, after []string) {
+	return EditDiffAll(existing, readOK, whole, false, from, to)
+}
+
+// EditDiffAll builds memory-applied before/after slices, honoring replaceAll.
+func EditDiffAll(existing []byte, readOK, whole, replaceAll bool, from, to []string) (before, after []string) {
 	if whole {
 		return []string{string(existing)}, to
 	}
@@ -93,7 +107,11 @@ func EditDiff(existing []byte, readOK, whole bool, from, to []string) (before, a
 				ok = false
 				break
 			}
-			cur = strings.Replace(cur, from[i], to[i], 1)
+			if replaceAll {
+				cur = strings.ReplaceAll(cur, from[i], to[i])
+			} else {
+				cur = strings.Replace(cur, from[i], to[i], 1)
+			}
 		}
 		if ok {
 			return []string{string(existing)}, []string{cur}

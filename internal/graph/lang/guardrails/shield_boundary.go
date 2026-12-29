@@ -70,8 +70,10 @@ func boundaryCommandHint(cmd []byte) bool {
 	if containsFold(cmd, "_base_url") || containsFold(cmd, "_api_base") ||
 		bytes.Contains(cmd, []byte(".pth")) ||
 		containsFold(cmd, "sitecustomize") || containsFold(cmd, "usercustomize") ||
-		containsFold(cmd, "mcp.json") || containsFold(cmd, ".claude/settings") ||
+		containsFold(cmd, "mcp.json") || containsFold(cmd, ".claude/") ||
+		containsFold(cmd, ".cursor/") || containsFold(cmd, ".vscode/") ||
 		containsFold(cmd, "launchagents") || containsFold(cmd, "launchdaemons") ||
+		containsFold(cmd, "library/python") ||
 		bytes.Contains(cmd, []byte(".ssh")) || bytes.Contains(cmd, []byte(".local/bin")) ||
 		containsFold(cmd, "systemd/user") ||
 		bytes.Contains(cmd, []byte(".zshrc")) || bytes.Contains(cmd, []byte(".zprofile")) ||
@@ -118,6 +120,9 @@ func boundaryEditHint(file, input []byte) bool {
 		containsFold(file, "action.yml") || containsFold(file, "action.yaml") ||
 		containsFold(file, ".ssh") || containsFold(file, "launchagents") || containsFold(file, "launchdaemons") ||
 		containsFold(file, ".local/bin") || containsFold(file, "systemd/user") ||
+		containsFold(file, "library/python") || containsFold(file, ".claude/") ||
+		containsFold(file, ".cursor/") || containsFold(file, ".vscode/") ||
+		containsFold(file, ".config/") ||
 		containsFold(file, ".zshrc") || containsFold(file, ".zprofile") || containsFold(file, ".zshenv") ||
 		containsFold(file, ".bashrc") || containsFold(file, ".bash_profile") || containsFold(file, ".profile") {
 		return true

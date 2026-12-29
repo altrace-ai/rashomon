@@ -26,6 +26,17 @@ type yamlParser struct {
 	truncated   bool
 }
 
+func parseConfigKVsChecked(body string) ([]rawKV, error) {
+	kvs, truncated, err := parseConfigKVs("config.yaml", body)
+	if err != nil {
+		return nil, err
+	}
+	if truncated {
+		return nil, fmt.Errorf("parsed key count exceeds %d: %w", MaxKeysPerTenant, errArchiveLimit)
+	}
+	return kvs, nil
+}
+
 // splitYAMLDocs splits a multi-document YAML stream on document separator
 // lines ("---") outside block scalars, returning non-empty document bodies.
 func splitYAMLDocs(body string) []string {

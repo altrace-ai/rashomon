@@ -12,11 +12,12 @@ import (
 const (
 	JVMClassMagic       uint32 = 0xCAFEBABE
 	abixMinClassMajor          = 45
-	abixMaxArchiveBytes        = 64 << 20
-	abixMaxCDBytes             = 8 << 20
-	abixMaxZipEntries          = 16384
+	abixMaxClassMajor          = 256
+	abixMaxArchiveBytes        = 256 << 20
+	abixMaxCDBytes             = 16 << 20
+	abixMaxZipEntries          = 32768
 	abixMaxClassBytes          = 4 << 20
-	abixMaxZipTotalOut         = 64 << 20
+	abixMaxZipTotalOut         = 256 << 20
 )
 
 var (
@@ -46,6 +47,10 @@ type JVMABIMismatch struct {
 	CompiledJava, FloorJava       Version
 }
 
+type JVMUnverified struct {
+	Entry, Reason string
+}
+
 type JVMArchiveReport struct {
 	MaxMajor, MinMajor                                uint16
 	ClassCount, SkippedMR, SkippedInvalid, CTSymCount int
@@ -53,6 +58,7 @@ type JVMArchiveReport struct {
 	Frameworks                                        []string
 	Classes                                           []JVMClassInfo
 	Mismatches                                        []JVMABIMismatch
+	Unverified                                        []JVMUnverified
 }
 
 func JVMVersionFromMajor(major uint16) (Version, bool) {
@@ -271,6 +277,7 @@ func verifyJVMZipInto(src abixZipSource, pins Pins, budget *abixZipBudget, rep *
 		info, err := ParseJVMClass(raw)
 		if err != nil {
 			rep.SkippedInvalid++
+			rep.Unverified = append(rep.Unverified, JVMUnverified{Entry: entryName, Reason: err.Error()})
 			continue
 		}
 		if !isSig && e.name == "module-info.class" {
@@ -301,6 +308,7 @@ func checkJVMVersionedEntry(src abixZipSource, e abixZipEntry, entryName string,
 	info, err := ParseJVMClass(raw)
 	if err != nil {
 		rep.SkippedInvalid++
+		rep.Unverified = append(rep.Unverified, JVMUnverified{Entry: entryName, Reason: err.Error()})
 		return
 	}
 	maxAllowed := uint16(44 + verNum)

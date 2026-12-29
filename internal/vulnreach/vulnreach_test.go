@@ -479,4 +479,79 @@ func TestVulnReach_P0AndP1Regressions(t *testing.T) {
 			t.Errorf("unknown kernel config should not filter advisory out")
 		}
 	})
+
+	t.Run("Pass2_P0_7_8_P1_23_NEW_A4_multi_eco_and_ranges", func(t *testing.T) {
+		put := func(p, body string) {
+			t.Helper()
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// 1. Gemfile.lock, composer.lock, pom.xml, bun.lock parsed accurately.
+		dir := t.TempDir()
+		put(filepath.Join(dir, "Gemfile.lock"), "GEM\n  specs:\n    rack (2.2.3)\n    rails (7.0.0)\n      rack (>= 2.2.0)\n")
+		put(filepath.Join(dir, "composer.lock"), `{"packages":[{"name":"monolog/monolog","version":"2.8.0","require":{"psr/log":"^1.0"}},{"name":"psr/log","version":"1.1.4"}]}`)
+		put(filepath.Join(dir, "pom.xml"), `<project><dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-text</artifactId><version>1.9</version></dependency></dependencies></project>`)
+		put(filepath.Join(dir, "bun.lock"), `{"packages":{"lodash":["lodash@4.17.20"]}}`)
+		idx := buildLockIndex(dir)
+		if !idx.hasEcoFile["Ruby"] || !idx.hasEcoFile["PHP"] || !idx.hasEcoFile["Java"] || !idx.hasEcoFile["Node.js"] {
+			t.Fatalf("missing expected parsed ecosystems in idx: has=%v incomplete=%v", idx.hasEcoFile, idx.incompleteEco)
+		}
+		if vers := idx.lookup("Ruby", "rack"); len(vers) == 0 || vers[0].version != "2.2.3" {
+			t.Errorf("Gemfile.lock rack = %+v, want [2.2.3]", vers)
+		}
+		if vers := idx.lookup("PHP", "psr/log"); len(vers) == 0 || vers[0].version != "1.1.4" {
+			t.Errorf("composer.lock psr/log = %+v, want [1.1.4]", vers)
+		}
+		if vers := idx.lookup("Java", "org.apache.commons:commons-text"); len(vers) == 0 || vers[0].version != "1.9" {
+			t.Errorf("pom.xml commons-text = %+v, want [1.9]", vers)
+		}
+		if vers := idx.lookup("Node.js", "lodash"); len(vers) == 0 || vers[0].version != "4.17.20" {
+			t.Errorf("bun.lock lodash = %+v, want [4.17.20]", vers)
+		}
+
+		// 2. NEW-A4-N5: Cargo.toml range ^1.5 must NOT be resolved as safe version "1.5" -> under_investigation.
+		cargoDir := t.TempDir()
+		put(filepath.Join(cargoDir, "Cargo.toml"), "[package]\nname=\"app\"\nversion=\"0.1.0\"\n[dependencies]\nserde = \"^1.0\"\n")
+		cIdx := buildLockIndex(cargoDir)
+		affCargo := Affected{
+			Package: Package{Ecosystem: "crates.io", Name: "serde"},
+			Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "1.0.200"}}}},
+		}
+		if safe, _, _, _ := checkResolvedVersions(nil, cIdx, reachWalk{}, Advisory{Affected: []Affected{affCargo}}); safe {
+			t.Errorf("Cargo.toml range ^1.0 must not resolve versionSafe=true")
+		}
+
+		// 3. P1-23: Two Affected entries where 1st is safe and 2nd has 0 candidates (and cannot be proved absent) must NOT return versionSafe=true.
+		multiDir := t.TempDir()
+		put(filepath.Join(multiDir, "requirements.txt"), "requests==2.32.0\nrequests-toolbelt>=0.9\n")
+		mIdx2 := buildLockIndex(multiDir)
+		aff1 := Affected{
+			Package: Package{Ecosystem: "PyPI", Name: "requests"},
+			Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.31.0"}}}},
+		}
+		aff2 := Affected{
+			Package: Package{Ecosystem: "PyPI", Name: "requests-toolbelt"},
+			Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "1.0.0"}}}},
+		}
+		aff3 := Affected{
+			Package: Package{Ecosystem: "npm", Name: "evil-shim"},
+			Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "1.0.0"}}}},
+		}
+		if safe, _, _, _ := checkResolvedVersions(nil, mIdx2, reachWalk{}, Advisory{Affected: []Affected{aff1, aff2}}); safe {
+			t.Errorf("multi-Affected with unpinned 2nd entry must not mark versionSafe=true")
+		}
+		if safe, _, _, _ := checkResolvedVersions(nil, mIdx2, reachWalk{}, Advisory{Affected: []Affected{aff1, aff3}}); safe {
+			t.Errorf("multi-Affected with unjoined ecosystem 2nd entry must not mark versionSafe=true")
+		}
+
+		// 4. P2: Range without Introduced event must return MatchUnknown (fail closed).
+		noIntro := Affected{
+			Package: Package{Ecosystem: "npm", Name: "foo"},
+			Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Fixed: "2.0.0"}}}},
+		}
+		if st, _ := MatchVersionState(noIntro, "2.5.0"); st != MatchUnknown {
+			t.Errorf("range missing Introduced returned %v, want MatchUnknown", st)
+		}
+	})
 }

@@ -17,7 +17,11 @@ const (
 	ridxFlagStratumMask   uint32 = 0xFF
 	ridxMaxMetaCacheCount uint32 = 4096
 	ridxMaxIDCacheCount   uint32 = 65536
+	ridxMaxCount          uint32 = 1 << 28
 	ridxMaxMetaStr        uint32 = 4096
+	ridxMaxMetaEv         uint32 = 64
+	ridxMaxIDBytes        uint32 = 16 << 10
+	ridxMaxEvTotal        uint64 = 1 << 20
 )
 
 // Section kinds stored in the .ridx section table.

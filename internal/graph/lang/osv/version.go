@@ -278,11 +278,13 @@ func rangeContainsState(events []Event, ver OSVVersion) VersionMatch {
 		return MatchUnknown
 	}
 	var markers []rangeMarker
+	hasIntroduced := false
 	for _, ev := range events {
 		if ev.Limit != "" {
 			return MatchUnknown
 		}
 		if ev.Introduced != "" {
+			hasIntroduced = true
 			if ev.Introduced == "0" {
 				markers = append(markers, rangeMarker{kind: 0})
 			} else if iv, ok := ParseOSVVersion(ev.Introduced); ok {
@@ -306,7 +308,7 @@ func rangeContainsState(events []Event, ver OSVVersion) VersionMatch {
 			}
 		}
 	}
-	if len(markers) == 0 {
+	if len(markers) == 0 || !hasIntroduced {
 		return MatchUnknown
 	}
 	slices.SortStableFunc(markers, func(a, b rangeMarker) int {

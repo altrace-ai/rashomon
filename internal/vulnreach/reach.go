@@ -427,6 +427,12 @@ func evaluateGraphReach(
 		return res
 	}
 	if len(walk.matchedNodes) > 0 && len(walk.nonProdFiles) > 0 {
+		if nonProdCouldPullFromProd(view, rev, walk, prodPkgs, lockIdx, adv) {
+			res.Status = StatusUnderInvestigation
+			res.Stage = "stage1"
+			res.StatusNotes = "Package reached in non-Prod strata may be pulled transitively from Prod dependencies."
+			return res
+		}
 		msg := "Package is reached only from non-Prod strata (" + strings.Join(walk.nonProdFiles, ", ") + ")."
 		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationNotInExecutePath, msg)
 	}

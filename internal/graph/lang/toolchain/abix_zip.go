@@ -105,11 +105,28 @@ func abixReadZipDir(src abixZipSource) ([]abixZipEntry, error) {
 	if err := src.readAt(int64(cdOff), cd); err != nil {
 		return nil, err
 	}
+	var prefix int64
+	if tn > 0 && (len(cd) < 4 || !bytes.Equal(cd[0:4], []byte{0x50, 0x4b, 0x01, 0x02})) {
+		cand := eocdOff - (int64(cdOff) + int64(cdSz))
+		if cand > 0 && int64(cdOff)+cand+int64(cdSz) <= eocdOff {
+			if err := src.readAt(int64(cdOff)+cand, cd); err != nil {
+				return nil, err
+			}
+			if len(cd) >= 4 && bytes.Equal(cd[0:4], []byte{0x50, 0x4b, 0x01, 0x02}) {
+				prefix = cand
+			}
+		}
+	}
 	entries, err := abixParseCD(cd, int(tn))
 	if err != nil {
 		return nil, err
 	}
-	if err := abixCheckNoOverlaps(entries, int64(cdOff)); err != nil {
+	if prefix > 0 {
+		for i := range entries {
+			entries[i].localOff += prefix
+		}
+	}
+	if err := abixCheckNoOverlaps(entries, int64(cdOff)+prefix); err != nil {
 		return nil, err
 	}
 	return entries, nil

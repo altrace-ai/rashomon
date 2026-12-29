@@ -553,3 +553,21 @@ func TestABIX_ImageLibcRegistryPortAndTopDistInfo(t *testing.T) {
 		t.Errorf("nested dist-info overrode tags: WheelTags=%v TagGLIBC=%v", rep.WheelTags, rep.TagGLIBC)
 	}
 }
+
+func TestABIX_PrefixedExecutableJarAndPerEntryUnverified(t *testing.T) {
+	jar := buildZipBytes(t, map[string][]byte{
+		"com/example/Good.class": buildClassBytes(65, 0, "com/example/Good", "java/lang/Object", nil),
+		"com/example/Bad.class":  {0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x34, 0x00, 0x02, 0x07},
+	}, zip.Deflate)
+	prefixed := append([]byte("#!/bin/sh\nexec java -jar \"$0\" \"$@\"\n"), jar...)
+	rep, err := VerifyJVMArchiveBytes(prefixed, Pins{Eco: Java, All: []Pin{{Kind: Manifest, Version: V(17), Source: "pom.xml"}}})
+	if err != nil {
+		t.Fatalf("VerifyJVMArchiveBytes prefixed jar failed: %v", err)
+	}
+	if rep.ClassCount != 1 || len(rep.Unverified) != 1 || rep.Unverified[0].Entry != "com/example/Bad.class" {
+		t.Errorf("unexpected prefixed report: ClassCount=%d Unverified=%+v", rep.ClassCount, rep.Unverified)
+	}
+	if len(rep.Mismatches) != 1 || rep.Mismatches[0].CompiledMajor != 65 {
+		t.Errorf("expected Java 21 vs 17 mismatch on Good.class, got %+v", rep.Mismatches)
+	}
+}

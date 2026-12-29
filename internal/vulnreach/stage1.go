@@ -118,7 +118,7 @@ func addTransitiveLockPaths(w *reachWalk, prodPkgs []prodPkgOrigin, lockIdx lock
 }
 
 func isExecutableStratum(st graph.Stratum) bool {
-	return st.Ships()
+	return st != graph.StratumTest && st != graph.StratumVendor
 }
 
 func isUncertainEdge(e graph.Edge) bool {
@@ -162,7 +162,10 @@ func checkResolvedVersions(tcTree *toolchain.Tree, lockIdx lockIndex, walk reach
 		}
 		versions := resolveAllCandidates(tcTree, lockIdx, ecoName, aff.Package.Name, samples)
 		if len(versions) == 0 {
-			return false, fixed, resolvedVer, resolvedSrc
+			if !isSingleAffAbsent(tcTree, lockIdx, aff) {
+				return false, fixed, resolvedVer, resolvedSrc
+			}
+			continue
 		}
 		for _, cand := range versions {
 			resolvedVer, resolvedSrc = cand.version, cand.source
@@ -227,37 +230,84 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 		}
 	}
 	for _, p := range lockIdx.lookup(ecoName, pkgName) {
+		if !p.exact {
+			continue
+		}
 		add(p.version, p.source)
 	}
 	return out
 }
 
-func provedAbsentFromAllManifests(tcTree *toolchain.Tree, lockIdx lockIndex, adv Advisory) bool {
-	if len(adv.Affected) == 0 {
+func isSingleAffAbsent(tcTree *toolchain.Tree, lockIdx lockIndex, aff Affected) bool {
+	if lockIdx.walkTruncated {
 		return false
 	}
-	for _, aff := range adv.Affected {
-		ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
-		eco, ok := ecosystemByName(ecoName)
-		if !ok {
+	ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
+	eco, ok := ecosystemByName(ecoName)
+	if !ok || isRuntimeOrStdlibPkg(ecoName, aff.Package.Name) {
+		return false
+	}
+	if !lockIdx.hasEcoFile[ecoName] || lockIdx.incompleteEco[ecoName] {
+		return false
+	}
+	if len(lockIdx.lookup(ecoName, aff.Package.Name)) > 0 {
+		return false
+	}
+	if tcTree != nil {
+		if _, found := lang.ResolvePackage(tcTree, eco, ".", aff.Package.Name); found {
 			return false
-		}
-		if isRuntimeOrStdlibPkg(ecoName, aff.Package.Name) {
-			return false
-		}
-		if !lockIdx.hasEcoFile[ecoName] || lockIdx.incompleteEco[ecoName] {
-			return false
-		}
-		if len(lockIdx.lookup(ecoName, aff.Package.Name)) > 0 {
-			return false
-		}
-		if tcTree != nil {
-			if _, found := lang.ResolvePackage(tcTree, eco, ".", aff.Package.Name); found {
-				return false
-			}
 		}
 	}
 	return true
+}
+
+func provedAbsentFromAllManifests(tcTree *toolchain.Tree, lockIdx lockIndex, adv Advisory) bool {
+	if len(adv.Affected) == 0 || lockIdx.walkTruncated {
+		return false
+	}
+	for _, aff := range adv.Affected {
+		if !isSingleAffAbsent(tcTree, lockIdx, aff) {
+			return false
+		}
+	}
+	return true
+}
+
+func nonProdCouldPullFromProd(view graph.View, rev graph.Rev, walk reachWalk, prodPkgs []prodPkgOrigin, lockIdx lockIndex, adv Advisory) bool {
+	for _, rel := range walk.nonProdFiles {
+		if nodeStratum(view, rev, graph.ID("file:"+rel)) == graph.StratumVendor {
+			return true
+		}
+	}
+	for _, aff := range adv.Affected {
+		ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
+		if ecoName == "" {
+			continue
+		}
+		if lockIdx.incompleteEco[ecoName] || lockIdx.walkTruncated {
+			return true
+		}
+		targetKey := canonicalPkgKey(ecoName, aff.Package.Name)
+		eco, hasEco := ecosystemByName(ecoName)
+		hasProdInEco := false
+		for _, pp := range prodPkgs {
+			if pp.ecoName != ecoName {
+				continue
+			}
+			hasProdInEco = true
+			if hasEco {
+				for _, comp := range lang.CompanionPackages(eco, pp.pkgName) {
+					if canonicalPkgKey(ecoName, comp) == targetKey {
+						return true
+					}
+				}
+			}
+		}
+		if hasProdInEco && ecoName == "Python" && lockIdx.hasPyProject && !lockIdx.hasEdgedLock[ecoName] && !lockIdx.testDeclared[ecoName][targetKey] {
+			return true
+		}
+	}
+	return false
 }
 
 func isRuntimeOrStdlibPkg(ecoName, name string) bool {

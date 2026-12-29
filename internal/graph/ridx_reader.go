@@ -16,6 +16,10 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
 )
 
+type ridxAttrKV struct {
+	k, v string
+}
+
 // RidxReader reads a memory-mapped .rashomon/graph.ridx file without
 // decoding the graph into heap records.
 type RidxReader struct {
@@ -36,6 +40,7 @@ type RidxReader struct {
 	nodeMetaCache []Node
 	edgeMetaCache []Edge
 	idCache       []ID
+	decodedAttrs  []ridxAttrKV
 
 	// Section slices into data.
 	idOffs    []byte
@@ -376,6 +381,9 @@ func (r *RidxReader) Close() error {
 
 // Header returns the decoded Header stored inside the .ridx index.
 func (r *RidxReader) Header() Header { return r.hdr }
+
+// FileSize returns the mapped .ridx file length from the binary header.
+func (r *RidxReader) FileSize() uint64 { return r.hdrBin.FileSize }
 
 // HeaderDigest returns the hex SHA-256 content digest from the 128-byte header.
 func (r *RidxReader) HeaderDigest() string {

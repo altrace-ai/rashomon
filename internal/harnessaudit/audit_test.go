@@ -434,4 +434,21 @@ func TestHarnessAudit_P0AndP1Regressions(t *testing.T) {
 	if !foundLink {
 		t.Errorf("expected confined symlink venv/link.pth to be audited for python_pth_exec: %+v", rep.Findings)
 	}
+
+	// P2: non-boundary .venv/bin/python symlink inside venv does not cause UnreadCount or symlink_skipped.
+	venvRoot := t.TempDir()
+	writeTestFile(t, venvRoot, ".venv/lib/python3.12/site-packages/ok.pth", []byte("mymod\n"))
+	if err := os.MkdirAll(filepath.Join(venvRoot, ".venv", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/usr/bin/python3", filepath.Join(venvRoot, ".venv", "bin", "python")); err != nil {
+		t.Fatal(err)
+	}
+	repVenv, err := Run(venvRoot, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repVenv.UnreadCount != 0 || repVenv.Truncated {
+		t.Errorf("benign .venv/bin/python symlink marked unread/truncated: %+v", repVenv)
+	}
 }

@@ -9,9 +9,10 @@ import (
 
 func TestADirectoryOfTestsIsMatchedWhole(t *testing.T) {
 	for unit, want := range map[string]bool{
-		"test/acceptance": true, "web/__tests__": true, "api/testdata/x": true, "examples/demo": true, "fixtures": true, "e2e": true,
+		"test/acceptance": true, "src/test": true, "src/test/java": true, "web/__tests__": true, "api/testdata/x": true, "examples/demo": true, "pkg/examples": true, "fixtures": true, "e2e": true,
+		"spec": true, "spec/models": true,
 		"internal/contest": false, "latest": false, "internal/spectrum": false, "internal/testkit": false, ".": false,
-		"internal/spec": false, "internal/spec/compile": false, "pkg/test": false, "pkg/examples": false,
+		"internal/spec": false, "internal/spec/compile": false, "pkg/spec": false,
 	} {
 		if got := IsTest(unit); got != want {
 			t.Errorf("IsTest(%q) = %v, want %v", unit, got, want)

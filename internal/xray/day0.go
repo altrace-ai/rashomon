@@ -85,6 +85,13 @@ type Folder struct {
 // an index, else from the names of its files. It is nil where root is no
 // directory on this machine, as the root of made-up sessions is not.
 func BuildDay0(root string, g Graph) *Day0 {
+	return BuildDay0WithStore(root, g, "")
+}
+
+// BuildDay0WithStore builds Day0 and forwards storeRoot (and its read-only
+// install key when present) into bounded harness auditing so MCP baseline
+// drift checks stay active when a local Rashomon store exists.
+func BuildDay0WithStore(root string, g Graph, storeRoot string) *Day0 {
 	if g.sampleSkipWalk {
 		d := &Day0{GAD: gad.KindG, Setup: day0Setup, Skipped: true}
 		if g.Store != nil {
@@ -98,7 +105,7 @@ func BuildDay0(root string, g Graph) *Day0 {
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return nil
 	}
-	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root), Security: securityPostureOf(root)}
+	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root), Security: securityPostureOf(root, storeRoot)}
 	f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
 	d.Completeness = graphview.Complete(f, g.Header, d.seen)
 	if g.Store == nil {
@@ -130,7 +137,7 @@ func severityRank(s harnessaudit.Severity) int {
 // (TestCRIT4) without blocking on non-regular files (NeverHolds). Symlinked
 // roots are resolved before auditing; scan failures return Failed: true rather
 // than silently dropping the security panel.
-func securityPostureOf(root string) *SecurityPosture {
+func securityPostureOf(root, storeRoot string) *SecurityPosture {
 	if root == "" {
 		return nil
 	}
@@ -142,7 +149,12 @@ func securityPostureOf(root string) *SecurityPosture {
 		return &SecurityPosture{Failed: true}
 	}
 	hOpts := harnessaudit.Options{}
-	if stRoot, serr := store.DefaultRoot(); serr == nil {
+	if storeRoot != "" {
+		hOpts.StoreRoot = storeRoot
+		if key, kerr := store.ReadKey(storeRoot); kerr == nil {
+			hOpts.StoreKey = key
+		}
+	} else if stRoot, serr := store.DefaultRoot(); serr == nil {
 		if st, oerr := store.OpenExisting(stRoot); oerr == nil {
 			hOpts.StoreRoot, hOpts.StoreKey = st.Root(), st.Key()
 		}

@@ -391,15 +391,21 @@ func (r FilteredReader) filterEdges(edges []Edge) []Edge {
 	return out
 }
 
+// Err returns any sticky fault/read error on the wrapped Store/View.
+func (r FilteredReader) Err() error { return ViewErr(r.Store) }
+
 // Node is Store.Node over the versions that are not hidden.
 func (r FilteredReader) Node(id ID, at Rev) (Node, bool) {
 	if r.plain() {
 		return r.Store.Node(id, at)
 	}
+	if l, isLayered := r.Store.(*Layered); isLayered {
+		return r.layeredNode(l, id, at)
+	}
 	s, isStore := r.Store.(*Store)
 	if !isStore {
 		n, ok := r.Store.Node(id, at)
-		if !ok || r.dropNode(n) {
+		if !ok || ViewErr(r.Store) != nil || r.dropNode(n) {
 			return Node{}, false
 		}
 		return n, true
@@ -433,6 +439,27 @@ func (r FilteredReader) Node(id ID, at Rev) (Node, bool) {
 	return best, true
 }
 
+func (r FilteredReader) layeredNode(l *Layered, id ID, at Rev) (Node, bool) {
+	if l.Overlay != nil {
+		sub := FilteredReader{Store: l.Overlay, Held: r.Held, DropNode: r.DropNode, DropEdge: r.DropEdge}
+		if n, ok := sub.Node(id, at); ok {
+			return n, true
+		}
+		if slot, ok := l.Overlay.nodes[id]; ok {
+			if best := l.Overlay.latestNode(slot, at); best != nil && l.Overlay.nodeMetas[best.meta].Status == Retracted {
+				if !r.dropNode(l.Overlay.unpackNode(*best)) {
+					return Node{}, false
+				}
+			}
+		}
+	}
+	if l.Base != nil {
+		sub := FilteredReader{Store: l.Base, Held: r.Held, DropNode: r.DropNode, DropEdge: r.DropEdge}
+		return sub.Node(id, at)
+	}
+	return Node{}, false
+}
+
 // Out is Store.Out over the versions that are not hidden: an edge all of
 // whose versions are hidden is not among them, as a key Hold took out of
 // the store is not.
@@ -443,7 +470,11 @@ func (r FilteredReader) Out(id ID, at Rev, preds ...Pred) []Edge {
 	if s, ok := r.Store.(*Store); ok {
 		return s.pickChain(s.linksOf(id).headOut, true, at, preds, r.dropEdge)
 	}
-	return r.filterEdges(r.Store.Out(id, at, preds...))
+	out := r.Store.Out(id, at, preds...)
+	if ViewErr(r.Store) != nil {
+		return nil
+	}
+	return r.filterEdges(out)
 }
 
 // In is Store.In over the versions that are not hidden.
@@ -454,7 +485,11 @@ func (r FilteredReader) In(id ID, at Rev, preds ...Pred) []Edge {
 	if s, ok := r.Store.(*Store); ok {
 		return s.pickChain(s.linksOf(id).headIn, false, at, preds, r.dropEdge)
 	}
-	return r.filterEdges(r.Store.In(id, at, preds...))
+	in := r.Store.In(id, at, preds...)
+	if ViewErr(r.Store) != nil {
+		return nil
+	}
+	return r.filterEdges(in)
 }
 
 // Edge is Store.Edge over the versions that are not hidden.

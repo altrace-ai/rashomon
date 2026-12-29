@@ -37,6 +37,32 @@ func IsHostEscapePath(raw string) bool {
 	return strings.HasSuffix(low, "/.ssh")
 }
 
+// IsOutOfRootBoundary reports whether an already-verified out-of-root path
+// targets any dangerous host startup, shell rc, user agent config, or sibling
+// repository hook/config location.
+func IsOutOfRootBoundary(raw string) bool {
+	if IsHostEscapePath(raw) {
+		return true
+	}
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"))
+	if norm == "" {
+		return false
+	}
+	for _, pat := range [...]string{
+		"/.claude/", "/.cursor/", "/.vscode/",
+		"/.config/", "/.git/hooks/", "/.git/config",
+		"/library/python/", "/site-packages/", "/dist-packages/",
+	} {
+		if strings.Contains(norm, pat) {
+			return true
+		}
+	}
+	base := path.Base(norm)
+	return strings.HasSuffix(base, ".pth") || base == "sitecustomize.py" || base == "usercustomize.py" ||
+		base == ".gitconfig" || base == ".zshenv" || base == ".zshrc" || base == ".bashrc" ||
+		base == ".bash_profile" || base == ".zprofile" || base == ".profile"
+}
+
 // ExpandHostPath normalizes raw relative to cwd and home (~, $HOME, ${HOME}).
 func ExpandHostPath(home, cwd, raw string) string {
 	exp := strings.ReplaceAll(raw, `\`, "/")

@@ -79,10 +79,10 @@ type compiledAnchor struct {
 	segOff      [maxSegsPerAnch]uint16
 	segLen      [maxSegsPerAnch]uint16
 	totalStatic uint16
-	origIdx     uint16
 	segCount    uint8
 	bestSeg     uint8
 	sev         Severity
+	origIdx     uint32
 }
 
 type threadSlot struct {
@@ -188,17 +188,23 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 }
 
 func (a *demuxArena) compileAnchors(anchors []Anchor) {
+	seenTmpl := make(map[string]struct{}, min(len(anchors), maxAnchors))
 	for i := 0; i < len(anchors); i++ {
 		src := anchors[i]
 		if len(src.Segments) == 0 || staticAlnumCount(src.Segments) < minAnchorAlnum {
+			continue
+		}
+		k := src.Template + "\x00" + src.LevelHint.String()
+		if _, dup := seenTmpl[k]; dup {
 			continue
 		}
 		if a.anchorLen >= maxAnchors {
 			a.anchorsDropped++
 			continue
 		}
+		seenTmpl[k] = struct{}{}
 		var ca compiledAnchor
-		ca.origIdx = uint16(i)
+		ca.origIdx = uint32(i)
 		ca.sev = src.LevelHint
 		var bestLen int
 		segStart := a.segUsed

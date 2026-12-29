@@ -277,17 +277,69 @@ func TestPgraph_GoWorkPreservesSiblingModuleAndBrokenLeafWarning(t *testing.T) {
 		t.Errorf("missing module facts: hasRoot=%v hasTools=%v", hasRoot, hasTools)
 	}
 
-	// P0-1 / P1-34: Broken leaf package must fail closed (never silently retract live facts) and name brokenpkg on stderr.
+	// N-2: go.work that omits root go.mod (`use ./modA`) must still preserve root go.mod.
+	ws2 := module(t, map[string]string{
+		"go.work":     "go 1.25.0\n\nuse ./modA\n",
+		"go.mod":      "module example.com/rootonly\n\ngo 1.25.0\n",
+		"app/app.go":  "package app\n\nfunc RootFn() int { return 1 }\n",
+		"modA/go.mod": "module example.com/moda\n\ngo 1.25.0\n",
+		"modA/a.go":   "package moda\n\nfunc ModAFn() int { return 2 }\n",
+	})
+	code, out, errs = sync(ws2)
+	if code != 0 || errs != "" {
+		t.Fatalf("unworkspace'd root go.mod sync failed: exit=%d out=%q err=%q", code, out, errs)
+	}
+	if !strings.Contains(out, "in 2 modules") {
+		t.Errorf("expected 2 modules in output, got %q", out)
+	}
+	l2, err := pgraph.DecodeLog(read(t, filepath.Join(ws2, ".pgraph", "pgraph.log")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasRootOnly, hasModA := false, false
+	for _, f := range l2.Live() {
+		if f.Triple().Subject == "pkg:example.com/rootonly/app" {
+			hasRootOnly = true
+		}
+		if f.Triple().Subject == "pkg:example.com/moda" {
+			hasModA = true
+		}
+	}
+	if !hasRootOnly || !hasModA {
+		t.Errorf("missing facts: hasRootOnly=%v hasModA=%v", hasRootOnly, hasModA)
+	}
+
+	// P1-34: Broken leaf package must preserve prior facts, avoid vouching walk, warn on stderr, and exit non-zero.
 	broken := module(t, map[string]string{
 		"go.mod":              "module example.com/leaf\n\ngo 1.25.0\n",
 		"okpkg/ok.go":         "package okpkg\n\nfunc OK() int { return 1 }\n",
-		"brokenpkg/broken.go": "package brokenpkg\n\nfunc Bad() { _ = undefinedSymbol }\n",
+		"brokenpkg/broken.go": "package brokenpkg\n\nfunc Good() int { return 42 }\n",
 	})
+	if code, _, errs = sync(broken); code != 0 || errs != "" {
+		t.Fatalf("initial clean sync failed: exit=%d err=%q", code, errs)
+	}
+	write(t, filepath.Join(broken, "brokenpkg", "broken.go"), "package brokenpkg\n\nfunc Bad() { _ = undefinedSymbol }\n")
 	code, _, errs = sync(broken)
 	if code != 1 {
-		t.Fatalf("broken leaf sync exit=%d err=%q, want fail-closed exit 1", code, errs)
+		t.Fatalf("broken leaf sync exit=%d, want 1 (stderr=%q)", code, errs)
 	}
-	if !strings.Contains(errs, "brokenpkg") {
-		t.Errorf("expected broken-leaf error naming brokenpkg on stderr, got %q", errs)
+	if !strings.Contains(errs, "warning:") || !strings.Contains(errs, "brokenpkg") {
+		t.Errorf("expected broken-leaf warning naming brokenpkg on stderr, got %q", errs)
+	}
+	lb, err := pgraph.DecodeLog(read(t, filepath.Join(broken, ".pgraph", "pgraph.log")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved := false
+	for _, f := range lb.Live() {
+		if f.Triple().Subject == "pkg:example.com/leaf/brokenpkg" {
+			preserved = true
+		}
+	}
+	if !preserved {
+		t.Errorf("prior facts for skipped brokenpkg were retracted instead of preserved")
+	}
+	if lw := readWalk(filepath.Join(broken, ".pgraph")); strings.HasPrefix(lw.walk, "vouched ") {
+		t.Errorf("broken-leaf sync must not vouch walk: %q", lw.walk)
 	}
 }

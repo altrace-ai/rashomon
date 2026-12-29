@@ -232,6 +232,17 @@ func parseTenantConfig(rel string, raw []byte) (TenantConfig, bool) {
 	return tcs[0], true
 }
 
+func parseTenantConfigChecked(rel string, raw []byte) (TenantConfig, bool, error) {
+	tc, trunc, err := parseOneTenantDoc(rel, rel, string(raw))
+	if err != nil {
+		return TenantConfig{}, false, err
+	}
+	if trunc {
+		return TenantConfig{}, false, fmt.Errorf("config keys exceeded cap: %w", errArchiveLimit)
+	}
+	return tc, len(tc.Entries) > 0, nil
+}
+
 func parseOneTenantDoc(src, rel, doc string) (TenantConfig, bool, error) {
 	kvs, truncated, err := parseConfigKVs(rel, doc)
 	if err != nil {
@@ -304,10 +315,13 @@ func resolveDocTenant(rel string, kvs []rawKV) (string, string, bool) {
 			break
 		}
 	}
-	pathTenant, fromDir := tenantFromPathKind(rel)
+	pathTenant, stemMismatch, fromDir := tenantFromPathKind(rel)
 	if fromDir && pathTenant != "" {
 		if payloadTenant != "" && payloadTenant != pathTenant {
 			return pathTenant, payloadTenant, false
+		}
+		if stemMismatch != "" {
+			return pathTenant, stemMismatch, false
 		}
 		return pathTenant, "", true
 	}
@@ -317,18 +331,29 @@ func resolveDocTenant(rel string, kvs []rawKV) (string, string, bool) {
 	return pathTenant, "", true
 }
 
-func tenantFromPathKind(rel string) (string, bool) {
+func isGenericConfigDir(dir string) bool {
+	switch strings.ToLower(dir) {
+	case "", ".", "tenants", "configs", "config", "conf", "envs", "environments":
+		return true
+	}
+	return false
+}
+
+func tenantFromPathKind(rel string) (tenant, stemMismatch string, fromDir bool) {
 	base := path.Base(rel)
 	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
 		base = base[:dot]
 	}
-	if (base == "config" || base == "values" || base == "settings") && strings.Contains(rel, "/") {
+	if strings.Contains(rel, "/") {
 		dir := path.Base(path.Dir(rel))
-		if dir != "." && dir != "" {
-			return dir, true
+		if !isGenericConfigDir(dir) {
+			if base != "config" && base != "values" && base != "settings" && !strings.EqualFold(base, dir) {
+				return dir, base, true
+			}
+			return dir, "", true
 		}
 	}
-	return base, false
+	return base, "", false
 }
 
 func disambiguateInferredTenants(configs []TenantConfig) {

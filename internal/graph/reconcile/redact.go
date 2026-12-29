@@ -173,12 +173,21 @@ func stripSemicolonSecrets(rest string) string {
 			continue
 		}
 		lk := strings.ToLower(strings.TrimSpace(k))
-		if isDSNSecretParam(lk) {
+		if isDSNSecretParam(lk) || !isDSNAllowedParam(lk) {
 			continue
 		}
 		kept = append(kept, p)
 	}
 	return strings.Join(kept, ";")
+}
+
+func isDSNAllowedParam(lk string) bool {
+	switch lk {
+	case "host", "server", "data source", "port", "dbname", "database", "databasename",
+		"initial catalog", "schema", "currentschema", "search_path", "sslmode":
+		return true
+	}
+	return false
 }
 
 func stripJDBCSecrets(s string) string {
@@ -222,8 +231,11 @@ func stripKeyValueDSNSecrets(s string) string {
 	kept := make([]string, 0, len(parts))
 	for _, p := range parts {
 		k, _, ok := strings.Cut(p, "=")
-		if ok && isDSNSecretParam(strings.ToLower(strings.TrimSpace(k))) {
-			continue
+		if ok {
+			lk := strings.ToLower(strings.TrimSpace(k))
+			if isDSNSecretParam(lk) || !isDSNAllowedParam(lk) {
+				continue
+			}
 		}
 		kept = append(kept, p)
 	}

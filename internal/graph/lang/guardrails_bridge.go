@@ -1,6 +1,9 @@
 package lang
 
-import "github.com/altrace-ai/rashomon/v2/internal/graph/lang/guardrails"
+import (
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/guardrails"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/toolchain"
+)
 
 // This file is the neutral half of internal/graph/lang/guardrails: what a
 // caller outside internal/graph/lang may ask of a project's generators,
@@ -74,6 +77,7 @@ func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 }
 
 func IsHostEscapePath(raw string) bool            { return guardrails.IsHostEscapePath(raw) }
+func IsOutOfRootBoundary(raw string) bool         { return guardrails.IsOutOfRootBoundary(raw) }
 func ExpandHostPath(home, cwd, raw string) string { return guardrails.ExpandHostPath(home, cwd, raw) }
 func IsPythonStartupFile(base string) bool        { return guardrails.IsPythonStartupFile(base) }
 func IsNPMPackageFile(base string) bool           { return guardrails.IsNPMPackageFile(base) }
@@ -87,3 +91,6 @@ func EcosystemFileKind(base string) (string, string) {
 func NormalizeJSONC(raw []byte) []byte           { return guardrails.NormalizeJSONC(raw) }
 func IsRemoteBaseURLValue(name, val string) bool { return guardrails.IsRemoteBaseURLValue(name, val) }
 func UnpinnedActionRef(line string) string       { return guardrails.UnpinnedActionRef(line) }
+func CompanionPackages(eco Ecosystem, pkg string) []string {
+	return toolchain.CompanionPackages(eco, pkg)
+}

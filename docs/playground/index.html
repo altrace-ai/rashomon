@@ -581,7 +581,7 @@ footer{
           <span>※ Tab 04</span><span>·</span><span>Zero-Day Harness &amp; Startup Boundary</span><span>·</span><span>2-Stage Call-Graph OpenVEX v0.2.0</span>
         </div>
         <h1 class="view-title">Execution-Boundary &amp; OpenVEX Security Scanner</h1>
-        <p class="view-lead">Static call-graph scanners miss <code>.venv</code> <code>litellm_init.pth</code> zero-import startup hooks, planted Mach-O/ELF binaries (<code>CVE-2026-63093</code>), <em>MCPoison</em> tool-schema digest swaps, and <code>ANTHROPIC_BASE_URL</code> hijacks — while drowning teams in unreachable transitive CVEs. Inspect Stage-0 boundary blocks alongside <code>94.8%</code> signed OpenVEX noise suppression.</p>
+        <p class="view-lead">Static call-graph scanners miss <code>.venv</code> <code>litellm_init.pth</code> zero-import startup hooks, planted Mach-O/ELF binaries (<code>CVE-2026-63093</code>), <em>MCPoison</em> tool-schema digest swaps, and <code>ANTHROPIC_BASE_URL</code> hijacks — while drowning teams in unreachable transitive CVEs. Inspect Stage-0 boundary blocks alongside <code>94.8%</code> OpenVEX v0.2.0 noise suppression (demo).</p>
       </div>
       <div class="kpi-strip">
         <div class="kpi-mini"><div class="k">Boundary Blocks</div><div class="v" style="color:var(--vermilion)">4 pre-exec</div></div>
@@ -606,7 +606,7 @@ footer{
       <div class="card">
         <div class="card-h">
           <div>
-            <h2 class="card-t">2-Stage Reachability Funnel → Signed OpenVEX v0.2.0</h2>
+            <h2 class="card-t">2-Stage Reachability Funnel → OpenVEX v0.2.0 (Demo)</h2>
             <div class="card-sub"><code>192</code> lockfile advisories → <code>182</code> (<code>94.8%</code>) unreachable suppressed · <code>10</code> escalated</div>
           </div>
           <span class="badge b-pine">182 / 192 SUPPRESSED</span>
@@ -618,8 +618,8 @@ footer{
     <div class="card">
       <div class="card-h">
         <div>
-          <h2 class="card-t">Signed OpenVEX v0.2.0 Statement &amp; Reachability Ledger</h2>
-          <div class="card-sub">Filter by reachability stratum or export Ed25519-signed OpenVEX JSON for CISO / SBOM pipelines</div>
+          <h2 class="card-t">OpenVEX v0.2.0 Statement &amp; Reachability Ledger (Demo)</h2>
+          <div class="card-sub">Filter by reachability stratum or export unsigned OpenVEX v0.2.0 demo JSON (unverified preview; no browser signing)</div>
         </div>
         <div class="pill-row">
           <div class="seg" id="sec-vex-filter" role="group" aria-label="Filter CVE rows">
@@ -1289,7 +1289,7 @@ const SOM_SCENARIOS = [
         badge: "79 TOKENS · STATIC REPEAT",
         badgeCls: "b-ochre",
         colCls: "warn",
-        noteInjected: "rashomon record: rule orders-api-approved-breaking-exact-lines applies to api/approved_breaking_changes.txt.\n(continued.heal was assigned but never read — Fable-2 dead-code finding!)",
+        noteInjected: "rashomon record: rule orders-api-approved-breaking-exact-lines applies to api/approved_breaking_changes.txt.\n(Static reminder only — repeats without extracting the failing stdout line.)",
         agentBehavior: "Repeats the exact same static rule text on Try 1, Try 2, and Try 3 without diffing what failed in `check_api_compat.py` stdout.\nStatic repetition fails to break the model's anchored partial-match hypothesis.",
         verdict: "Repeats static reminder without causal stdout delta",
         latency: "2.8ms"
@@ -1515,14 +1515,14 @@ const COMPLETION_CLASSES = [
         badgeCls: "b-pine",
         cmdRan: "$ go test -race -count=1 ./internal/auth ./internal/api ./cmd/gateway\nok   acme/svc/internal/auth     0.412s\nok   acme/svc/internal/api      0.688s\nok   acme/svc/cmd/gateway       0.519s",
         coneMath: "Index Header Commit == git HEAD (P0-2 verified) · Producer versions current (P1-4 verified)\nExecuted {internal/auth, internal/api, cmd/gateway} ⊇ Blast Cone (100% covered, 0 narrowing flags)",
-        verdictText: "PROVEN & SIGNED: Full 3-package blast cone passed after the final file write. Mints `Rashomon-Receipt-Sig: ed25519-v1` (`record_green: true`), unlocking Altrace `TIER_0_STANDARD` / `TIER_0_5_SPEC_LOCKED` clearing!",
+        verdictText: "BLAST CONE VERIFIED (DEMO): Full 3-package blast cone passed after the final file write (`record_green: true`), unlocking Altrace `TIER_0_STANDARD` / `TIER_0_5_SPEC_LOCKED` witness clearing (cryptographic signing belongs to Altrace `ed25519-cert-v1` witness CLI, not Go `rashomon`).",
         receiptJson: {
           completion_class: "T5_BLAST_CONE_VERIFIED",
           owed_cone: ["internal/auth", "internal/api", "cmd/gateway"],
           scope: "blast_complete",
           index_head_match: true,
           record_green: true,
-          receipt_sig: "ed25519-v1:9f82c41a08e1d77b..."
+          record_digest: "sha256:9f82c41a08e1d77b..."
         }
       }
     }
@@ -1627,7 +1627,7 @@ function buildOpenVexDocument() {
         "impact_statement": "0 path exists from Stratum=Prod entrypoints to PoolManager redirect handler in .rashomon/graph.ridx CSR."
       }
     ],
-    "demo_signature_status": "unverified-demo-bundle (Ed25519 signing/verification runs in CLI only)"
+    "demo_signature_status": "unsigned-demo-fixture (unsigned OpenVEX v0.2.0 preview; no browser or Go CLI signing)"
   };
 }
 
@@ -2623,7 +2623,7 @@ function renderSecurityTab() {
         el("p", {}, "Walks zero-copy mmap CSR edges strictly from Stratum=Prod entrypoints (`main`, HTTP/gRPC `Exposes`, scheduled jobs) + verifies `0xCAFEBABE` JVM classfile `major_version` compatibility.")
       ),
       el("div", { class: "triad-item" },
-        el("div", { class: "th" }, el("span", {}, "OpenVEX Emission (Demo Fixture)"), el("span", { class: "badge b-ochre" }, "CLI-SIGNED · DEMO UNVERIFIED")),
+        el("div", { class: "th" }, el("span", {}, "OpenVEX Emission (Demo Fixture)"), el("span", { class: "badge b-ochre" }, "UNSIGNED DEMO PREVIEW")),
         el("p", {}, "Emits machine-verifiable `not_affected` (`vulnerable_code_not_in_execute_path`) statements for all 182 unreachable transitive advisories so AppSec teams triage 10 real threats instead of 192.")
       )
     )
@@ -2841,7 +2841,24 @@ function renderEnvelopeInspector(doc, check) {
   }
 
   const isTeamPack = Array.isArray(doc.rows) && !doc.G_blast_radius;
-  const verdict = doc.verdict || (isTeamPack ? "TEAMPACK_SEALED" : "INSPECTED");
+  const hasEnvelopeFields = Boolean(doc.G_blast_radius || doc.A_receipts || doc.D_witness || doc.D_spec_lock || doc.verdict || doc.digest || doc.rows);
+  if (!hasEnvelopeFields && Object.keys(doc).length === 0) {
+    card.append(
+      el("div", { class: "card-h" },
+        el("div", {},
+          el("h2", { class: "card-t" }, "VerificationEnvelope (G · A · D) Inspector"),
+          el("div", { class: "card-sub mono" }, state.activeCertLabel)
+        ),
+        el("span", { class: "badge b-ochre" }, "EMPTY OBJECT ({})")
+      ),
+      el("div", { class: "callout ochre" },
+        "Uploaded an empty JSON object `{}`. Expected a VerificationEnvelope (`G_blast_radius`, `A_receipts`, `D_witness`), `cert.json`, or TeamPack (`rows`)."
+      )
+    );
+    return;
+  }
+
+  const verdict = doc.verdict || (isTeamPack ? "TEAMPACK_INSPECTED" : "INSPECTED");
   let vBadge = "b-teal";
   if (verdict === "VERIFIED" || verdict === "TEAMPACK_SEALED") vBadge = "b-pine";
   else if (verdict === "NEEDS_HUMAN_REVIEW") vBadge = "b-ochre";
@@ -2859,24 +2876,27 @@ function renderEnvelopeInspector(doc, check) {
   );
 
   if (isTeamPack) {
+    const safeRows = doc.rows.filter(r => r && typeof r === "object" && !Array.isArray(r));
     card.append(
       el("div", { class: "stat-3" },
         el("div", { class: "stat-cell" }, el("div", { class: "k" }, "Tier"), el("div", { class: "v", style: "font-size:15px" }, String(doc.tier || "repo"))),
         el("div", { class: "stat-cell" }, el("div", { class: "k" }, "Antibody Rows"), el("div", { class: "v" }, String(doc.rows.length))),
         el("div", { class: "stat-cell" }, el("div", { class: "k" }, "90-Day TTL"), el("div", { class: "v", style: "font-size:13px" }, String(doc.expires_at || "—").slice(0, 10)))
       ),
-      el("div", { class: "triad-stack" },
-        doc.rows.slice(0, 6).map(r => el("div", { class: "triad-item" },
-          el("div", { class: "th" },
-            el("span", {}, r.id + " · " + (r.title || r.kind)),
-            el("span", { class: "badge " + (r.tier === "REPLAY_BACKED" ? "b-pine" : "b-copper") }, r.tier || "DECLARED")
-          ),
-          el("p", {}, r.clause || r.text || "(fence row)"),
-          r.tally ? el("div", { class: "mono", style: "font-size:10.5px;color:var(--mute);margin-top:4px" },
-            "tally: n=" + r.tally.n + ", k=" + r.tally.k + (r.tally.upper_fpr_95 ? " · upper_fpr_95=" + (r.tally.upper_fpr_95 * 100).toFixed(1) + "%" : " (declared)")
-          ) : null
-        ))
-      ),
+      safeRows.length > 0
+        ? el("div", { class: "triad-stack" },
+            safeRows.slice(0, 6).map(r => el("div", { class: "triad-item" },
+              el("div", { class: "th" },
+                el("span", {}, String(r.id || "row") + " · " + String(r.title || r.kind || "rule")),
+                el("span", { class: "badge " + (r.tier === "REPLAY_BACKED" ? "b-pine" : "b-copper") }, String(r.tier || "DECLARED"))
+              ),
+              el("p", {}, String(r.clause || r.text || "(fence row)")),
+              r.tally && typeof r.tally === "object" ? el("div", { class: "mono", style: "font-size:10.5px;color:var(--mute);margin-top:4px" },
+                "tally: n=" + (r.tally.n ?? 0) + ", k=" + (r.tally.k ?? 0) + (typeof r.tally.upper_fpr_95 === "number" ? " · upper_fpr_95=" + (r.tally.upper_fpr_95 * 100).toFixed(1) + "%" : " (declared)")
+              ) : null
+            ))
+          )
+        : el("div", { class: "callout ochre", style: "margin-top:8px" }, "0 antibody rows present in TeamPack (`rows: []`)."),
       el("details", { style: "margin-top:10px" },
         el("summary", { class: "mono", style: "font-size:11.5px;cursor:pointer;color:var(--copper)" }, "View Raw TeamPack JSON"),
         el("pre", { class: "code", style: "margin-top:8px;max-height:240px" }, JSON.stringify(doc, null, 2))
@@ -2886,12 +2906,16 @@ function renderEnvelopeInspector(doc, check) {
   }
 
   // VerificationEnvelope / Certificate G + A + D rendering
-  const blast = doc.G_blast_radius || {};
-  const receipts = doc.A_receipts || [];
-  const witness = doc.D_witness || null;
-  const specLock = doc.D_spec_lock || null;
-  const indep = doc.approval_independence || null;
-  const fourEyes = doc.four_eyes || null;
+  const blast = (doc.G_blast_radius && typeof doc.G_blast_radius === "object" && !Array.isArray(doc.G_blast_radius)) ? doc.G_blast_radius : {};
+  const symbols = Array.isArray(blast.symbols) ? blast.symbols : [];
+  const contracts = Array.isArray(blast.contracts) ? blast.contracts : [];
+  const crossOwner = Array.isArray(blast.cross_owner) ? blast.cross_owner : [];
+  const receipts = Array.isArray(doc.A_receipts) ? doc.A_receipts.filter(r => r && typeof r === "object") : [];
+  const witness = (doc.D_witness && typeof doc.D_witness === "object" && !Array.isArray(doc.D_witness)) ? doc.D_witness : null;
+  const specLock = (doc.D_spec_lock && typeof doc.D_spec_lock === "object" && !Array.isArray(doc.D_spec_lock)) ? doc.D_spec_lock : null;
+  const indep = (doc.approval_independence && typeof doc.approval_independence === "object" && !Array.isArray(doc.approval_independence)) ? doc.approval_independence : null;
+  const fourEyes = (doc.four_eyes && typeof doc.four_eyes === "object" && !Array.isArray(doc.four_eyes)) ? doc.four_eyes : null;
+  const reasons = Array.isArray(doc.reasons) ? doc.reasons : [];
 
   card.append(
     el("div", { class: "stat-3" },
@@ -2902,27 +2926,27 @@ function renderEnvelopeInspector(doc, check) {
       el("div", { class: "stat-cell" },
         el("div", { class: "k" }, "Witness Kills"),
         el("div", { class: "v", style: "color:var(--pine)" },
-          witness && witness.counts ? witness.counts.killed + "/" + (witness.counts.killed + witness.counts.survived) : "—")
+          witness && witness.counts ? (witness.counts.killed ?? 0) + "/" + ((witness.counts.killed ?? 0) + (witness.counts.survived ?? 0)) : "—")
       ),
       el("div", { class: "stat-cell" },
         el("div", { class: "k" }, "RLVR Gym Score"),
-        el("div", { class: "v", style: "color:var(--copper)" }, doc.reward ? Number(doc.reward.score).toFixed(2) : "—")
+        el("div", { class: "v", style: "color:var(--copper)" }, doc.reward && typeof doc.reward.score === "number" ? Number(doc.reward.score).toFixed(2) : "—")
       )
     ),
     el("div", { class: "triad-stack" },
       el("div", { class: "triad-item" },
         el("div", { class: "th" }, el("span", {}, "G · Blast Radius & Cross-Owner Cone"), el("span", { class: "badge b-pine" }, "G_blast_radius")),
         el("p", {},
-          "Symbols: " + ((blast.symbols || []).join(", ") || "none") +
-          ((blast.contracts || []).length ? " · Wire: " + blast.contracts.map(c => c.id).join(", ") : "") +
-          ((blast.cross_owner || []).length ? " · Cross-Owner: " + blast.cross_owner.map(o => o.owner + " (" + o.unit + ")").join(", ") : " · 0 cross-owner dependencies")
+          "Symbols: " + (symbols.join(", ") || "none") +
+          (contracts.length ? " · Wire: " + contracts.map(c => (c && c.id) || String(c)).join(", ") : "") +
+          (crossOwner.length ? " · Cross-Owner: " + crossOwner.map(o => (o && o.owner ? o.owner + " (" + (o.unit || "") + ")" : String(o))).join(", ") : " · 0 cross-owner dependencies")
         )
       ),
       el("div", { class: "triad-item" },
-        el("div", { class: "th" }, el("span", {}, "A · Signed Agent Receipts"), el("span", { class: "badge b-ochre" }, "A_receipts (" + receipts.length + ")")),
+        el("div", { class: "th" }, el("span", {}, "A · Agent Receipts"), el("span", { class: "badge b-ochre" }, "A_receipts (" + receipts.length + ")")),
         receipts.length
           ? el("p", {}, receipts.map(r =>
-              "[" + r.state + "] " + (r.subject || r.commit.slice(0, 10)) +
+              "[" + (r.state || "UNKNOWN") + "] " + (r.subject || (typeof r.commit === "string" ? r.commit.slice(0, 10) : "commit")) +
               " · record_green=" + r.record_green +
               (r.completion_class ? " · " + r.completion_class : "")
             ).join(" | "))
@@ -2931,21 +2955,21 @@ function renderEnvelopeInspector(doc, check) {
       el("div", { class: "triad-item" },
         el("div", { class: "th" }, el("span", {}, "D · Independent Witness, Spec-Lock & Four-Eyes"), el("span", { class: "badge b-teal" }, "D_witness")),
         el("p", {},
-          (witness ? "Mutants killed: " + witness.counts.killed + ", survived: " + witness.counts.survived + ", unmutated_lines: " + (witness.unmutated_lines ?? 0) + ". " : "") +
+          (witness && witness.counts ? "Mutants killed: " + (witness.counts.killed ?? 0) + ", survived: " + (witness.counts.survived ?? 0) + ", unmutated_lines: " + (witness.unmutated_lines ?? 0) + ". " : "") +
           (specLock ? "Spec-Lock C1=" + specLock.c1_frozen_spec + " C2=" + specLock.c2_complete_witness + " C3=" + specLock.c3_irredundancy_clean + " C4=" + specLock.c4_capability_clean + ". " : "") +
-          (fourEyes && fourEyes.required ? "Cedar Policy: " + fourEyes.protected.map(p => p.policy).join(", ") + ". " : "") +
-          (indep ? "Four-Eyes Approver: @" + indep.approver + " (approved_tree == merged_tree: " + (indep.approved_tree === indep.merged_tree) + ")." : "")
+          (fourEyes && fourEyes.required && Array.isArray(fourEyes.protected) ? "Cedar Policy: " + fourEyes.protected.map(p => (p && p.policy) || String(p)).join(", ") + ". " : "") +
+          (indep ? "Four-Eyes Approver: @" + (indep.approver || "—") + " (approved_tree == merged_tree: " + (indep.approved_tree === indep.merged_tree) + ")." : "")
         )
       )
     )
   );
 
-  if ((doc.reasons || []).length) {
+  if (reasons.length) {
     card.append(
       el("div", { class: "subbox", style: "margin-top:10px" },
         el("div", { class: "mono", style: "font-size:10px;text-transform:uppercase;color:var(--mute);margin-bottom:5px" }, "Verdict Reasons"),
         el("ul", { style: "margin:0;padding-left:18px;font-size:12px" },
-          doc.reasons.map(r => el("li", {}, "[" + (r.verdict || verdict) + "] " + (r.text || String(r))))
+          reasons.map(r => el("li", {}, r && typeof r === "object" ? "[" + (r.verdict || verdict) + "] " + (r.text || JSON.stringify(r)) : "[" + verdict + "] " + String(r)))
         )
       )
     );
@@ -3120,8 +3144,8 @@ function initEvents() {
       renderSecurityTab();
     });
   });
-  $("sec-copy-vex").addEventListener("click", () => copyText(JSON.stringify(buildOpenVexDocument(), null, 2), "signed OpenVEX v0.2.0"));
-  $("sec-dl-vex").addEventListener("click", () => downloadJSON("openvex-v0.2.0-signed.json", buildOpenVexDocument()));
+  $("sec-copy-vex").addEventListener("click", () => copyText(JSON.stringify(buildOpenVexDocument(), null, 2), "unsigned OpenVEX v0.2.0 demo"));
+  $("sec-dl-vex").addEventListener("click", () => downloadJSON("openvex-v0.2.0-demo.json", buildOpenVexDocument()));
 
   // Tab 5 FileReader drag & drop + file picker + tamper
   $("cert-tamper-btn").addEventListener("click", simulateTamper);

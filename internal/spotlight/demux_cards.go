@@ -269,11 +269,11 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 		ca := a.anchors[fl.stepAnchors[i]]
 		anc := anchors[ca.origIdx]
 		steps = append(steps, FlowStep{
-			AnchorID: anc.ID,
-			File:     anc.File,
+			AnchorID: sanitizeTerminal(anc.ID),
+			File:     sanitizeTerminal(anc.File),
 			Line:     anc.Line,
-			Func:     anc.Func,
-			Template: anc.Template,
+			Func:     sanitizeTerminal(anc.Func),
+			Template: sanitizeTerminal(anc.Template),
 			Severity: Severity(fl.stepSev[i]),
 			Count:    int(fl.stepCounts[i]),
 		})
@@ -282,13 +282,15 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 	redactedSample = clipUTF8(sanitizeTerminal(redactedSample), maxDisplaySampleLen)
 	redactedTID, _ := secretshape.Redact(string(fl.threadID[:fl.threadLen]))
 	tid := sanitizeTerminal(redactedTID)
+	cleanRootFile := sanitizeTerminal(root.File)
+	cleanRootTmpl := sanitizeTerminal(root.Template)
 	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
-		fl.maxSev.String(), root.Template, root.File, root.Line, fl.hitCount, fl.errCount)
+		fl.maxSev.String(), cleanRootTmpl, cleanRootFile, root.Line, fl.hitCount, fl.errCount)
 	return FlowCard{
 		Rank:         rank,
 		ThreadID:     tid,
-		RootAnchorID: root.ID,
-		RootFile:     root.File,
+		RootAnchorID: sanitizeTerminal(root.ID),
+		RootFile:     cleanRootFile,
 		RootLine:     root.Line,
 		Severity:     fl.maxSev,
 		Score:        score,
@@ -370,12 +372,12 @@ func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	}
 	for _, c := range res.Cards {
 		if _, err := fmt.Fprintf(w, "  #%d [tid=%s] %s (%s) score=%.1f lines=%d..%d\n",
-			c.Rank, sanitizeTerminal(c.ThreadID), c.RootAnchorID, c.Summary, c.Score, c.FirstLine, c.LastLine); err != nil {
+			c.Rank, sanitizeTerminal(c.ThreadID), sanitizeTerminal(c.RootAnchorID), sanitizeTerminal(c.Summary), c.Score, c.FirstLine, c.LastLine); err != nil {
 			return err
 		}
 		for _, s := range c.Steps {
 			if _, err := fmt.Fprintf(w, "      -> %s %s:%d (%s) x%d\n",
-				s.AnchorID, s.File, s.Line, s.Severity.String(), s.Count); err != nil {
+				sanitizeTerminal(s.AnchorID), sanitizeTerminal(s.File), s.Line, s.Severity.String(), s.Count); err != nil {
 				return err
 			}
 		}

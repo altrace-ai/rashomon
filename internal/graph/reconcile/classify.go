@@ -30,6 +30,8 @@ func classifyResource(key, val, tenant string, tenantInferred bool) (kind, tmpl,
 	case isSQLDSN(lv):
 		kind = "sql"
 		tmpl = normalizeSQLTemplate(v, tenant, tenantInferred)
+	case isSecretConfigKey(key):
+		return "", "", "", "", ""
 	case isTableConfigKey(lk):
 		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
 			kind = "table"
@@ -260,4 +262,43 @@ func isTokenDelim(c byte) bool {
 
 func normalizeConfigKey(k string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "_", ".")
+}
+
+func cleanVer(s string) string {
+	s = strings.TrimLeft(strings.TrimSpace(s), "vV=<>~^\"'")
+	end := 0
+	dots := 0
+	for end < len(s) {
+		c := s[end]
+		if c >= '0' && c <= '9' {
+			end++
+			continue
+		}
+		if c == '.' && end > 0 && end+1 < len(s) && s[end+1] >= '0' && s[end+1] <= '9' && dots < 2 {
+			dots++
+			end++
+			continue
+		}
+		break
+	}
+	if end == 0 {
+		return ""
+	}
+	return s[:end]
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isHexOrAlnum(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }

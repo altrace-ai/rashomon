@@ -322,13 +322,13 @@ func fleetFromConfigs(configs []TenantConfig) []RepoABI {
 			lk := strings.ToLower(e.Key)
 			switch {
 			case ami == "" && (strings.Contains(lk, "ami") || strings.HasPrefix(strings.ToLower(e.Value), "ami-")):
-				ami = e.Value
+				ami = cleanFleetAMI(e.Value)
 			case spark == "" && strings.Contains(lk, "spark"):
 				if v := cleanVer(e.Value); v != "" {
 					spark = v
 				}
 			case baseImg == "" && (strings.Contains(lk, "image") || strings.Contains(lk, "container")):
-				baseImg = e.Value
+				baseImg = cleanFleetImage(e.Value)
 			}
 		}
 		if ami != "" || spark != "" || baseImg != "" {
@@ -336,6 +336,47 @@ func fleetFromConfigs(configs []TenantConfig) []RepoABI {
 		}
 	}
 	return out
+}
+
+func cleanFleetAMI(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return ""
+	}
+	if low := strings.ToLower(s); strings.HasPrefix(low, "ami-") {
+		id := low[len("ami-"):]
+		if len(id) >= 4 && isHexDigits(id) {
+			return "ami-" + id
+		}
+	}
+	return ""
+}
+
+func cleanFleetImage(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return ""
+	}
+	if strings.Contains(s, "://") {
+		if _, rest, ok := strings.Cut(s, "://"); ok {
+			if at := strings.LastIndexByte(rest, '@'); at >= 0 {
+				s = rest[at+1:]
+			} else {
+				s = rest
+			}
+		}
+	}
+	return s
+}
+
+func isHexDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 func computeFleetDrifts(repos []RepoABI) []FleetDrift {
@@ -456,45 +497,6 @@ func extractAMIHint(text string) string {
 		}
 	}
 	return ""
-}
-
-func cleanVer(s string) string {
-	s = strings.TrimLeft(strings.TrimSpace(s), "vV=<>~^\"'")
-	end := 0
-	dots := 0
-	for end < len(s) {
-		c := s[end]
-		if c >= '0' && c <= '9' {
-			end++
-			continue
-		}
-		if c == '.' && end > 0 && end+1 < len(s) && s[end+1] >= '0' && s[end+1] <= '9' && dots < 2 {
-			dots++
-			end++
-			continue
-		}
-		break
-	}
-	if end == 0 {
-		return ""
-	}
-	return s[:end]
-}
-
-func isDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func isHexOrAlnum(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // CompareReposByName is exported helper for stable sorting if needed.

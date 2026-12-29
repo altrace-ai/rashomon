@@ -92,6 +92,17 @@ func (r *RidxReader) buildEdgeMetaAndIDCache() {
 		}
 		r.idCache = ids
 	}
+	if r.apCount > 0 && r.apCount <= ridxMaxIDCacheCount {
+		attrs := make([]ridxAttrKV, r.apCount)
+		for i := uint32(0); i < r.apCount; i++ {
+			off := uint64(i) * 8
+			attrs[i] = ridxAttrKV{
+				k: r.strAt(binary.LittleEndian.Uint32(r.attrPairs[off:])),
+				v: r.strAt(binary.LittleEndian.Uint32(r.attrPairs[off+4:])),
+			}
+		}
+		r.decodedAttrs = attrs
+	}
 }
 
 // hasNodeMatching reports in O(1) whether id exists and is not dropped by drop.
@@ -125,6 +136,11 @@ func (r *RidxReader) unpackAttrs(lo, hi uint32) map[string]string {
 	}
 	out := make(map[string]string, hi-lo)
 	for i := lo; i < hi; i++ {
+		if int(i) < len(r.decodedAttrs) {
+			kv := r.decodedAttrs[i]
+			out[kv.k] = kv.v
+			continue
+		}
 		k := r.strAt(binary.LittleEndian.Uint32(r.attrPairs[i*8:]))
 		v := r.strAt(binary.LittleEndian.Uint32(r.attrPairs[i*8+4:]))
 		out[k] = v
