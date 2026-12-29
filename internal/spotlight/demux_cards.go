@@ -14,7 +14,7 @@ func (a *demuxArena) recordMatch(lineNum int64, tIdx int, lineSev Severity, aIdx
 	a.seq++
 	ca := &a.anchors[aIdx]
 	sev := lineSev
-	if ca.sev > sev {
+	if sev == SevUnknown {
 		sev = ca.sev
 	}
 	ts := &a.threads[tIdx]
@@ -53,8 +53,12 @@ func appendThreadStep(ts *threadSlot, aIdx uint16, sev uint8) {
 func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineNum int64, line []byte) {
 	rootIdx := ts.recent[0]
 	fIdx := a.findOrAllocFlow(ts.hash, rootIdx, sev)
+	if fIdx < 0 {
+		return
+	}
 	fl := &a.flows[fIdx]
-	if !fl.used {
+	fresh := !fl.used
+	if fresh {
 		*fl = flowSlot{
 			threadHash: ts.hash,
 			firstLine:  ts.firstLine,
@@ -79,13 +83,36 @@ func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineN
 	if sev >= SevError {
 		fl.errCount++
 	}
-	if sev >= fl.maxSev {
-		fl.maxSev = sev
-		n := min(len(line), maxSampleLen)
-		copy(fl.sample[:], line[:n])
-		fl.sampleLen = uint8(n)
+	if fresh || sev >= fl.maxSev {
+		if sev > fl.maxSev {
+			fl.maxSev = sev
+		}
+		fl.sampleLen = copySafeSample(fl.sample[:], line)
 	}
-	mergeFlowStep(fl, aIdx, sev)
+	if !fresh {
+		mergeFlowStep(fl, aIdx, sev)
+	}
+}
+
+func copySafeSample(dst, line []byte) uint8 {
+	if len(line) <= len(dst) {
+		copy(dst, line)
+		return uint8(len(line))
+	}
+	// Trim back to the last whitespace boundary so a secret spanning the
+	// truncation point cannot leak a short unredacted prefix.
+	cut := len(dst)
+	for cut > 0 && line[cut-1] != ' ' && line[cut-1] != '\t' {
+		cut--
+	}
+	for cut > 0 && (line[cut-1] == ' ' || line[cut-1] == '\t') {
+		cut--
+	}
+	if cut == 0 {
+		return 0
+	}
+	copy(dst, line[:cut])
+	return uint8(cut)
 }
 
 func (ts *threadSlot) threadIDBytes() []byte {
@@ -135,26 +162,30 @@ func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity)
 	if empty >= 0 {
 		return empty
 	}
-	if float64(sev)*300 > weakScore {
+	if sevWeight(sev)+25.0+math.Log1p(1)*20.0 > weakScore {
 		a.flows[weakest] = flowSlot{}
 		return weakest
 	}
-	return weakest
+	return -1
+}
+
+func sevWeight(sev Severity) float64 {
+	switch sev {
+	case SevFatal:
+		return 1000
+	case SevError:
+		return 300
+	case SevWarn:
+		return 50
+	case SevInfo:
+		return 10
+	default:
+		return 1
+	}
 }
 
 func flowScore(fl *flowSlot) float64 {
-	sevW := 1.0
-	switch fl.maxSev {
-	case SevFatal:
-		sevW = 1000
-	case SevError:
-		sevW = 300
-	case SevWarn:
-		sevW = 50
-	case SevInfo:
-		sevW = 10
-	}
-	return sevW + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
+	return sevWeight(fl.maxSev) + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
 }
 
 func (a *demuxArena) finalizeCards(anchors []Anchor) []FlowCard {
@@ -235,8 +266,17 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 			Count:    int(fl.stepCounts[i]),
 		})
 	}
-	redactedSample, _ := secretshape.Redact(string(fl.sample[:fl.sampleLen]))
-	tid := string(fl.threadID[:fl.threadLen])
+	redactedSample, _ := secretshape.Redact(stripControlANSI(string(fl.sample[:fl.sampleLen])))
+	if secretshape.Secretish(redactedSample) {
+		redactedSample = "[redacted]"
+	}
+	tid, _ := secretshape.Redact(stripControlANSI(string(fl.threadID[:fl.threadLen])))
+	if secretshape.Secretish(tid) {
+		tid = "redacted"
+	}
+	if tid == "" {
+		tid = "main"
+	}
 	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
 		fl.maxSev.String(), root.Template, root.File, root.Line, fl.hitCount, fl.errCount)
 	return FlowCard{
@@ -277,4 +317,27 @@ func FormatFlowCards(w io.Writer, res DemuxResult) error {
 		}
 	}
 	return nil
+}
+
+func stripControlANSI(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == 0x1b {
+			if i+1 < len(s) && s[i+1] == '[' {
+				i += 2
+				for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
+					i++
+				}
+				continue
+			}
+			continue
+		}
+		if c < 0x20 || c == 0x7f {
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }

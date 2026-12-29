@@ -5,8 +5,9 @@ Zero-network coding agent flight recorder, 9-language blast-radius graph (`24msâ
 ## First 60 Seconds
 
 ```bash
-# 1. Instant read-only X-Ray (0 global install, 0 hooks, 0 consent prompt, 0 network calls after npm fetch)
-npx -y @altrace/rashomon xray --out /tmp/rashomon-xray.html
+# 1. Instant read-only X-Ray (run from outside untrusted repos with --root <repo>
+#    so repo-local .npmrc registry overrides or committed node_modules/.bin shims cannot run)
+npx -y @altrace/rashomon xray --root /path/to/repo --out /tmp/rashomon-xray.html
 
 # 2. Durable install for `<4ms` Causal Notes & Smart Completion (0 nagging on comment/doc edits)
 # Run in a standard OS terminal tab (selfguard blocks execution from inside an agent session):

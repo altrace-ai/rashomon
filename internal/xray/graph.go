@@ -61,18 +61,11 @@ func LoadGraph(root string) (Graph, error) {
 	return g, nil
 }
 
-// loadSampleGraph reads only a saved index if present, skipping the source-tree
-// walk so `xray --sample` finishes immediately even in a mega-repo cwd.
-func loadSampleGraph(root string) (Graph, error) {
-	g := Graph{sampleSkipWalk: true, From: "sample mode (no saved index; directory walk skipped)"}
-	if rows, err := knowledge.ReadDir(root); err == nil {
-		g.Rows = rows
-	}
-	if st, h, err := graph.LoadView(root); err == nil {
-		g.Header = h
-		g.Store, g.Rev, g.From = st, graph.RevCommit(h.Rev.Commit), "saved index at "+pagetext.Clean(h.Rev.Commit, 12)
-	}
-	return g, nil
+// loadSampleGraph skips loading any saved repository index or walking the
+// source tree so bare `xray --sample` inside an indexed repo never mislabels
+// real repository units as sample data and finishes immediately.
+func loadSampleGraph(_ string) Graph {
+	return Graph{sampleSkipWalk: true, From: "sample mode (no saved index or source walk loaded)"}
 }
 
 // standing says how the graph's edges between units came to be known: a fact

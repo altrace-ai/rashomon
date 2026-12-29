@@ -364,6 +364,8 @@ type Session struct {
 	// conflict as the session's last Stop judged it. Null when the report did
 	// not read it, as for Autosteer. A key added in report version 2.
 	GAD *gad.Report `json:"gad"`
+
+	redacted bool
 }
 
 // CurrentReportVersion is ReportVersion's value on every report this binary

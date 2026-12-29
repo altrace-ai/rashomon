@@ -119,6 +119,65 @@ jobs:
             dist/checksums.txt
           if-no-files-found: error
 
+  publish-npm:
+    name: Stage, test, and publish npm (@altrace/rashomon)
+    needs: sign-and-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download release archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Stage GoReleaser binaries into @altrace/rashomon
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c checksums.txt)
+          packages/npm-rashomon/scripts/stage_from_goreleaser.sh dist "${GITHUB_REF_NAME#v}"
+
+      - name: Test @altrace/rashomon npx shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          RASHOMON_BIN="$PWD/packages/npm-rashomon/packages/linux-x64/bin/rashomon" \
+            PGRAPH_BIN="$PWD/packages/npm-rashomon/packages/linux-x64/bin/pgraph" \
+            bash packages/npm-rashomon/scripts/test_npx_shim.sh
+
+      - name: Publish @altrace/rashomon packages to npm
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in
+            *-*)
+              echo "$GITHUB_REF_NAME is a prerelease; skipping npm publish"
+              exit 0
+              ;;
+          esac
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN is not set, so @altrace/rashomon was staged and tested but not published"
+            exit 0
+          fi
+          npmrc=$(mktemp)
+          trap 'rm -f "$npmrc"' EXIT
+          chmod 0600 "$npmrc"
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$npmrc"
+          export NPM_CONFIG_USERCONFIG="$npmrc"
+          for plat in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+            npm publish "packages/npm-rashomon/packages/$plat" --access public
+          done
+          npm publish packages/npm-rashomon --access public
+
   sign-and-publish:
     name: Sign, attest, and publish
     needs: release

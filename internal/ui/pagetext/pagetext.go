@@ -6,6 +6,7 @@ package pagetext
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -261,13 +262,62 @@ func buildHomes() homePatterns {
 
 // noHomes is b with every home directory written as "~": this machine's own,
 // wherever it is and whatever its name holds (ownHome), then any that reads
-// as one.
+// as one, exempting route IDs (e.g. /home/feed) from heuristic scrubbing.
 func noHomes(b []byte) []byte {
 	b = ownHome(b)
-	for _, p := range homes() {
-		b = p.re.ReplaceAll(b, p.to)
+	return scrubNonRouteHomes(b)
+}
+
+var routeFieldsOnce struct {
+	sync.Once
+	re *regexp.Regexp
+}
+
+func routeFieldPatterns() *regexp.Regexp {
+	routeFieldsOnce.Do(func() {
+		routeFieldsOnce.re = regexp.MustCompile(
+			`"routes":\[[^\]]*\]` +
+				`|"kind":"route","name":"[^"]*"` +
+				`|"name":"[^"]*","kind":"route"` +
+				`|"(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|WS)(?: |:)[^"]*"`,
+		)
+	})
+	return routeFieldsOnce.re
+}
+
+func scrubNonRouteHomes(b []byte) []byte {
+	re := routeFieldPatterns()
+	locs := re.FindAllIndex(b, -1)
+	if len(locs) == 0 {
+		for _, p := range homes() {
+			b = p.re.ReplaceAll(b, p.to)
+		}
+		return b
 	}
-	return b
+	prefix := "__RASHOMON_RT_"
+	for bytes.Contains(b, []byte(prefix)) {
+		prefix += "_"
+	}
+	saved := make([][]byte, 0, len(locs))
+	var masked bytes.Buffer
+	masked.Grow(len(b))
+	last := 0
+	for i, loc := range locs {
+		masked.Write(b[last:loc[0]])
+		saved = append(saved, bytes.Clone(b[loc[0]:loc[1]]))
+		fmt.Fprintf(&masked, "%s%d__", prefix, i)
+		last = loc[1]
+	}
+	masked.Write(b[last:])
+	out := masked.Bytes()
+	for _, p := range homes() {
+		out = p.re.ReplaceAll(out, p.to)
+	}
+	for i, orig := range saved {
+		tok := []byte(fmt.Sprintf("%s%d__", prefix, i))
+		out = bytes.Replace(out, tok, orig, 1)
+	}
+	return out
 }
 
 // ownHome is b, encoded JSON, with the home directory of the person the page

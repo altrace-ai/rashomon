@@ -206,7 +206,8 @@ function command(line) {
 const THEME = "rashomon-xray-theme";
 function themeSwitch() {
   const root = document.documentElement;
-  const isLightNow = to => to === "light" || (to === "auto" && matchMedia("(prefers-color-scheme:light)").matches);
+  const mq = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme:light)") : null;
+  const isLightNow = to => to === "light" || (to === "auto" && !!mq && mq.matches);
   const set = to => {
     root.dataset.theme = to;
     const light = isLightNow(to);
@@ -223,6 +224,9 @@ function themeSwitch() {
   let kept = null;
   try { kept = localStorage.getItem(THEME); } catch (e) { /* dark, below */ }
   set(kept === "light" || kept === "auto" ? kept : "dark");
+  if (mq && typeof mq.addEventListener === "function") {
+    mq.addEventListener("change", () => { if (root.dataset.theme === "auto") set("auto"); });
+  }
   return b;
 }
 
@@ -306,18 +310,22 @@ function day0() {
       sec.medium ? plural(sec.medium, "medium") : null,
       sec.info ? plural(sec.info, "info") : null
     ].filter(Boolean);
-    const secLine = sec.totalFindings > 0
-      ? plural(sec.totalFindings, "execution-boundary finding") + " (" + sevCounts.join(", ") + ") across " + plural(sec.filesScanned, "file")
-      : sec.unreadCount > 0
-        ? "0 findings in " + plural(sec.filesScanned, "scanned file") + " (" + plural(sec.unreadCount, "unscanned or skipped entry", "unscanned or skipped entries") + ")"
-        : "0 execution-boundary findings across " + plural(sec.filesScanned, "scanned file");
+    const unreadNote = sec.unreadCount > 0
+      ? " (" + plural(sec.unreadCount, "unscanned or skipped entry", "unscanned or skipped entries") + ")"
+      : "";
+    const errNote = sec.auditError ? " Audit incomplete: " + sec.auditError + "." : "";
+    const secLine = sec.auditError && !sec.filesScanned
+      ? "Security scan incomplete: " + sec.auditError
+      : sec.totalFindings > 0
+        ? plural(sec.totalFindings, "execution-boundary finding") + " (" + sevCounts.join(", ") + ") across " + plural(sec.filesScanned, "file") + unreadNote
+        : "0 execution-boundary findings across " + plural(sec.filesScanned, "scanned file") + unreadNote;
     const secRows = (sec.sample || []).map(f => el("li", {},
       el("code", {}, f.path + (f.line ? ":" + f.line : "")),
       el("span", { class: "sev " + String(f.severity || "info") }, String(f.severity || "info").toUpperCase()),
       el("small", {}, (f.kind ? f.kind + ": " : "") + (f.detail || ""))));
     secStrip = el("div", { class: "security-strip", id: "security-posture" },
       panel("Security posture", true,
-        el("p", { class: "meta" }, secLine + (sec.truncated ? " (scan bounded)." : ".")),
+        el("p", { class: "meta" }, secLine + (sec.truncated ? " (scan bounded)." : ".") + errNote),
         secRows.length ? el("ul", { class: "facts" }, secRows) : null));
   }
   app.append(el("section", { id: "day0", "data-gad": "G" }, el("h2", {}, "Day 0: what the code holds"), grid, secStrip,
@@ -545,7 +553,7 @@ function save(name, blob) {
 }
 
 function shareScorecardMD() {
-  const m = M.mistakes, rep = m.retries + m.failures + m.regressions + m.reverts;
+  const m = M.mistakes, rep = nonRoutine(m);
   const k = M.known, a = M.amnesia;
   const lines = [
     "### Rashomon X-Ray Scorecard",

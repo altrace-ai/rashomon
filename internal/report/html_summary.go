@@ -75,11 +75,11 @@ func summaryTitle(head string) string {
 	return head
 }
 
-func summaryItemOf(it ovItem, bad bool, cmd string) SummaryAttention {
+func summaryItemOf(it ovItem, bad bool, cmd string, redacted bool) SummaryAttention {
 	return SummaryAttention{
 		Bad:      bad,
-		Title:    cleanHTMLSummary(it.title, 20),
-		Body:     cleanHTMLSummary(it.body, 42),
+		Title:    cleanHTMLSummary(it.title, 20, redacted),
+		Body:     cleanHTMLSummary(it.body, 42, redacted),
 		Rows:     it.rows,
 		Why:      it.why,
 		Next:     it.next,
@@ -109,9 +109,9 @@ func isRedactedDigestToken(tok string) bool {
 }
 
 // cleanHTMLSummary formats summary prose for HTML cards: replaces semicolon
-// list dumps with crisp commas, masks leaked 8-hex MAC digests or raw redacted
-// markers, and bounds text to maxWords.
-func cleanHTMLSummary(raw string, maxWords int) string {
+// list dumps with crisp commas, masks leaked 8-hex MAC digests (when redacted)
+// or raw redacted markers, and bounds text to maxWords.
+func cleanHTMLSummary(raw string, maxWords int, redacted bool) string {
 	s := printable(strings.TrimSpace(raw))
 	if s == "" {
 		return ""
@@ -123,7 +123,7 @@ func cleanHTMLSummary(raw string, maxWords int) string {
 	s = strings.ReplaceAll(s, ";", ",")
 	words := strings.Fields(s)
 	for i, w := range words {
-		if isRedactedDigestToken(w) {
+		if redacted && isRedactedDigestToken(w) || (!redacted && strings.HasPrefix(strings.Trim(w, ".,;:()'\"`"), "[redacted")) {
 			suffix := ""
 			trimmed := strings.TrimRight(w, ".,:)")
 			if len(trimmed) < len(w) {
@@ -171,20 +171,60 @@ func htmlGateCountSummary(gates []AutosteerGate) string {
 func htmlStopBody(s *Session, st ovRecording) string {
 	a := s.Autosteer
 	if a == nil || a.Stop == nil || a.Stop.Incomplete || len(a.Gates) == 0 {
-		return cleanHTMLSummary(st.body, maxHTMLSummaryWords)
+		return cleanHTMLSummary(st.body, maxHTMLSummaryWords, s.redacted)
 	}
 	var lead string
 	switch a.Stop.From {
 	case StopFromUnrebuilt, StopFromOlder:
 		lead = ovStopAt(a.Stop)
 	default:
-		if sent := strings.TrimSpace(a.Stop.Sentence); sent != "" && (isRedactedDigestToken(sent) || strings.HasPrefix(sent, "[redacted")) {
+		if sent := strings.TrimSpace(a.Stop.Sentence); sent != "" && (s.redacted && isRedactedDigestToken(sent) || strings.HasPrefix(sent, "[redacted")) {
 			lead = fmt.Sprintf("At the last Stop (call %d): state summary redacted.", a.Stop.Seq)
 		} else {
 			lead = ovStopAt(a.Stop)
 		}
 	}
-	return cleanHTMLSummary(lead+htmlGateCountSummary(a.Gates)+ovMarkerSays(a), maxHTMLSummaryWords)
+	counts := cleanHTMLSummary(htmlGateCountSummary(a.Gates), 0, s.redacted)
+	marker := cleanHTMLSummary(ovMarkerSays(a), 0, s.redacted)
+	readNow := cleanHTMLSummary(ovReadNow(a.Stop), 0, s.redacted)
+	tailParts := []string{}
+	for _, p := range []string{counts, readNow, marker} {
+		if p != "" {
+			tailParts = append(tailParts, p)
+		}
+	}
+	tail := strings.Join(tailParts, " ")
+	tailWords := len(strings.Fields(tail))
+	if tailWords >= maxHTMLSummaryWords {
+		countsWords := len(strings.Fields(counts))
+		markerWords := len(strings.Fields(marker))
+		budget := max(0, maxHTMLSummaryWords-countsWords-markerWords)
+		if budget > 0 && readNow != "" {
+			readNow = cleanHTMLSummary(readNow, budget, s.redacted)
+		} else {
+			readNow = ""
+		}
+		tailParts = nil
+		for _, p := range []string{counts, readNow, marker} {
+			if p != "" {
+				tailParts = append(tailParts, p)
+			}
+		}
+		tail = strings.Join(tailParts, " ")
+		tailWords = len(strings.Fields(tail))
+	}
+	leadBudget := max(0, maxHTMLSummaryWords-tailWords)
+	if leadBudget == 0 {
+		return cleanHTMLSummary(tail, maxHTMLSummaryWords, s.redacted)
+	}
+	leadClean := cleanHTMLSummary(lead, leadBudget, s.redacted)
+	if tail == "" {
+		return leadClean
+	}
+	if leadClean == "" {
+		return tail
+	}
+	return leadClean + " " + tail
 }
 
 // SummaryOf computes the HTML overview verdicts and attention items for s
@@ -202,7 +242,7 @@ func SummaryOf(s *Session) SessionSummary {
 		QuotedSessionID: quoted,
 		Recording: SummaryBox{
 			Mark: rec.mark, Tone: summaryTone(rec.mark), Head: rec.head,
-			Title: summaryTitle(rec.head), Body: cleanHTMLSummary(rec.body, maxHTMLSummaryWords), Complete: rec.complete,
+			Title: summaryTitle(rec.head), Body: cleanHTMLSummary(rec.body, maxHTMLSummaryWords, s.redacted), Complete: rec.complete,
 		},
 		Stop: SummaryBox{
 			Mark: st.mark, Tone: summaryTone(st.mark), Head: st.head,
@@ -223,23 +263,23 @@ func SummaryOf(s *Session) SessionSummary {
 		}
 		switch {
 		case !shown:
-			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd))
+			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd, s.redacted))
 		case formB:
-			out.Attention = append(out.Attention, summaryItemOf(repos, false, fullCmd))
+			out.Attention = append(out.Attention, summaryItemOf(repos, false, fullCmd, s.redacted))
 		default:
-			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd), summaryItemOf(repos, false, fullCmd))
+			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd, s.redacted), summaryItemOf(repos, false, fullCmd, s.redacted))
 		}
 	}
 	if read {
 		if it, ok := ovFindingsItem(a); ok {
-			out.Attention = append(out.Attention, summaryItemOf(it, false, fullCmd))
+			out.Attention = append(out.Attention, summaryItemOf(it, false, fullCmd, s.redacted))
 		}
 	}
 	if it, ok := ovFailuresItem(s); ok {
-		out.Attention = append(out.Attention, summaryItemOf(it, s.SilentFailures.Fires, chainCmd))
+		out.Attention = append(out.Attention, summaryItemOf(it, s.SilentFailures.Fires, chainCmd, s.redacted))
 	}
 	if it, ok := ovRewrittenItem(s); ok {
-		out.Attention = append(out.Attention, summaryItemOf(it, false, chainCmd))
+		out.Attention = append(out.Attention, summaryItemOf(it, false, chainCmd, s.redacted))
 	}
 	if g := ovGAD(s.GAD); g != "" {
 		out.Attention = append(out.Attention, summaryItemOf(ovItem{
@@ -247,7 +287,7 @@ func SummaryOf(s *Session) SessionSummary {
 			body:  g,
 			why:   "A rule, gate or final claim disagreed with what the session recorded.",
 			next:  fullCmd + " lists each knew, told and seen row.",
-		}, true, fullCmd))
+		}, true, fullCmd, s.redacted))
 	}
 	if len(out.Attention) == 0 {
 		if read {

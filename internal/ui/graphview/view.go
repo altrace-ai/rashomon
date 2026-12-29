@@ -305,7 +305,7 @@ func units(roles map[string]string, d Deps) []Unit {
 	var out []Unit
 	for u, role := range roles {
 		n := Unit{GAD: gad.KindG, Path: u, Label: unitLabel(u), Subsystem: subsystemOf(u), Role: role, Callers: len(d.Callers[u]), Reach: -1, Test: IsTest(u)}
-		if len(d.Callers) > 0 {
+		if (d.langs[u] != "" && d.Known(u)) || (d.langs[u] == "" && len(d.Callers) > 0) {
 			n.Reach = len(d.Reach(u))
 		}
 		out = append(out, n)

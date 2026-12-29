@@ -40,8 +40,9 @@ case $TAG in
 	exit 0
 	;;
 esac
-# The tag is written into Ruby source, so its shape is checked first.
-printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' || die "$TAG is not a vMAJOR.MINOR.PATCH tag"
+# The tag is written into Ruby source, so its shape is checked strictly on one line.
+printf '%s' "$TAG" | LC_ALL=C awk 'BEGIN{ok=0} NR==1 && /^v[0-9]+\.[0-9]+\.[0-9]+$/ {ok=1} END{exit !(ok && NR==1)}' ||
+	die "$TAG is not a vMAJOR.MINOR.PATCH tag"
 VERSION=${TAG#v}
 [ -f "$sums" ] || die "there is no checksums file at $sums"
 

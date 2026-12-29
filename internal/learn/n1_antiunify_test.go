@@ -134,13 +134,22 @@ func TestCompileN1_ColdStartAdvisoryAndReplayGate(t *testing.T) {
 		t.Errorf("expected conflict to keep advisory enforcement, got %+v", conflict)
 	}
 
-	// Replay gate: FalseBlocks == 0 && TrueHits >= 1 permits promotion past advisory.
+	// Replay gate: CleanSessions=1 with U95=0.95 > 0.10 must NOT promote to blocking (P1-41).
+	tooFew := EvaluateN1Replay(draft, compile.ReplayScore{TrueHits: 1, TargetSessions: 1, FalseBlocks: 0, CleanSessions: 1}, true)
+	if tooFew.PassesReplayGate || tooFew.Enforcement != N1Advisory {
+		t.Errorf("n=1 (U95=%.2f) promoted past advisory: %+v", tooFew.UpperFPR95, tooFew)
+	}
+
+	// Replay gate: FalseBlocks == 0 && TrueHits >= 1 && U95 <= 0.10 permits promotion past advisory.
 	verified := EvaluateN1Replay(draft, compile.ReplayScore{TrueHits: 2, TargetSessions: 2, FalseBlocks: 0, CleanSessions: 30}, true)
 	if verified.EvidenceStatus != N1EvidenceReplayVerified || !verified.PassesReplayGate || verified.Enforcement != N1Blocking {
 		t.Errorf("expected replay_verified + blocking after FalseBlocks==0, got %+v", verified)
 	}
 	if verified.UpperFPR95 >= 0.10 {
 		t.Errorf("UpperFPR95 = %v at n=30, want < 0.10", verified.UpperFPR95)
+	}
+	if !strings.Contains(verified.SkillMarkdown, "[blocking | replay verified") {
+		t.Errorf("SkillMarkdown not re-rendered for blocking promotion: %s", verified.SkillMarkdown)
 	}
 
 	// Secret-shaped correction text must be refused.
@@ -194,5 +203,76 @@ func TestMine_N1SingleCorrectionRetiresColdStartWait(t *testing.T) {
 	}
 	if d.Rule.Kind != string(spec.ForbidCommand) || d.Rule.Command == nil || d.Rule.Command.Argv[0] != "git" {
 		t.Errorf("unexpected synthesized N1 rule: %+v", d.Rule)
+	}
+	if len(d.Rule.Command.Argv) != 2 || d.Rule.Command.Argv[1] != "push" || len(d.Rule.Command.Flags) != 1 || d.Rule.Command.Flags[0] != "--force" {
+		t.Errorf("CompileN1FromRows collapsed flags: %+v", d.Rule.Command)
+	}
+}
+
+func TestN1_CommandAndCodeDiscrimination(t *testing.T) {
+	// P1-40: git push --force origin main -> git push --force-with-lease origin main
+	// must match ONLY --force, never plain git push origin main or --force-with-lease.
+	draft, err := CompileN1(CorrectionEpisode{
+		SessionID: "s-cmd-disc",
+		Kind:      "command",
+		Bad:       "git push --force origin main",
+		Good:      "git push --force-with-lease origin main",
+	}, nil)
+	if err != nil {
+		t.Fatalf("CompileN1 command: %v", err)
+	}
+	cm := draft.Rule.Command
+	if cm == nil || len(cm.Argv) != 2 || cm.Argv[0] != "git" || cm.Argv[1] != "push" {
+		t.Fatalf("Argv = %+v, want [git push]", cm)
+	}
+	if !matchesN1Command(cm, "git push --force origin main") {
+		t.Errorf("command rule missed bad command")
+	}
+	if matchesN1Command(cm, "git push origin main") {
+		t.Errorf("command rule falsely fired on plain git push origin main")
+	}
+	if matchesN1Command(cm, "git push --force-with-lease origin main") {
+		t.Errorf("command rule falsely fired on good command")
+	}
+
+	// P1-42: http.Get(url) -> client.Get(url) must keep http.Get concrete and never match client.Get(url).
+	httpDraft, err := CompileN1(CorrectionEpisode{
+		SessionID: "s-http-1",
+		Bad:       "http.Get(url)",
+		Good:      "client.Get(url)",
+	}, nil)
+	if err != nil {
+		t.Fatalf("CompileN1 http.Get: %v", err)
+	}
+	re := regexp.MustCompile(httpDraft.Rule.Pattern)
+	if !re.MatchString("http.Get(url)") {
+		t.Errorf("pattern %q did not match Bad http.Get(url)", httpDraft.Rule.Pattern)
+	}
+	if re.MatchString("client.Get(url)") {
+		t.Errorf("pattern %q falsely matched Good client.Get(url)", httpDraft.Rule.Pattern)
+	}
+
+	// P2-44: literal ?1 in code must not become a wildcard.
+	qDraft, err := CompileN1(CorrectionEpisode{
+		SessionID: "s-q1",
+		Bad:       `fmt.Sprintf("?1", a)`,
+		Good:      `fmt.Sprintf("%s", a)`,
+	}, nil)
+	if err != nil {
+		t.Fatalf("CompileN1 ?1 literal: %v", err)
+	}
+	qRe := regexp.MustCompile(qDraft.Rule.Pattern)
+	if qRe.MatchString(`fmt.Sprintf("other", a)`) {
+		t.Errorf("literal ?1 turned into wildcard in pattern %q", qDraft.Rule.Pattern)
+	}
+
+	// P1-43: bare row without distinguishing flags/args must not collapse to forbid_command argv=[git push].
+	bare := CompileN1FromRows([]episodeRow{{
+		ID:      "r-bare",
+		Session: "s1",
+		Key:     episode.Key{Kind: episode.Correction, Detail: "interrupt", Act: episode.ActSig{Class: trace.ActExec, Program: "git", Verb: "push"}},
+	}})
+	if len(bare) != 0 {
+		t.Errorf("expected 0 drafts from bare program+verb row, got %+v", bare)
 	}
 }

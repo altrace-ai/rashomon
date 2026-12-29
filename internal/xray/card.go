@@ -19,6 +19,7 @@ type Card struct {
 	Failures            int `json:"failures"`
 	Regressions         int `json:"regressions"`
 	Reverts             int `json:"reverts"`
+	RoutineToolTimes    int `json:"routineToolTimes,omitempty"`
 	Stops               int `json:"stops"`
 	NotesMeasured       int `json:"notesMeasured"`
 	NotesAdhered        int `json:"notesAdhered"`
@@ -40,7 +41,7 @@ func (c Card) origin() string {
 // CardOf takes the counts from a model.
 func CardOf(sessions int, a Amnesia, m Mistakes) Card {
 	return Card{Sessions: sessions, Compactions: a.Compactions, Score: a.Score, Checks: a.Checks, Dropped: a.Dropped,
-		Retries: m.Retries, Failures: m.Failures, Regressions: m.Regressions, Reverts: m.Reverts, Stops: m.Stops,
+		Retries: m.Retries, Failures: m.Failures, Regressions: m.Regressions, Reverts: m.Reverts, RoutineToolTimes: m.RoutineToolTimes, Stops: m.Stops,
 		AdherenceScore: -1}
 }
 
@@ -62,7 +63,7 @@ func (c Card) headline() (string, string) {
 	case c.Score == 0:
 		return "0%", "of the time, a compaction summary left my rule out"
 	}
-	n := c.Retries + c.Failures + c.Regressions + c.Reverts
+	n := max(0, (c.Retries+c.Failures+c.Regressions+c.Reverts)-c.RoutineToolTimes)
 	return strconv.Itoa(n), "of my coding agent's failures happened more than once"
 }
 

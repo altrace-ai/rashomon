@@ -60,6 +60,7 @@ type SecurityPosture struct {
 	DirsScanned   int                    `json:"dirsScanned"`
 	UnreadCount   int                    `json:"unreadCount"`
 	Truncated     bool                   `json:"truncated,omitempty"`
+	AuditError    string                 `json:"auditError,omitempty"`
 	TotalFindings int                    `json:"totalFindings"`
 	Critical      int                    `json:"critical"`
 	High          int                    `json:"high"`
@@ -117,7 +118,7 @@ func severityRank(s harnessaudit.Severity) int {
 func securityPostureOf(root string) *SecurityPosture {
 	rep, err := harnessaudit.Run(root, harnessaudit.Options{})
 	if err != nil {
-		return nil
+		return &SecurityPosture{AuditError: pagetext.Clean(err.Error(), 120)}
 	}
 	sp := &SecurityPosture{
 		FilesScanned:  rep.FilesScanned,
@@ -173,6 +174,9 @@ func gatesOf(root string) []graphview.Gate {
 // large tree it is a part, and it goes through no link and into no folder of
 // what the project did not write.
 func scan(root string) []Folder {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != "" {
+		root = resolved
+	}
 	count, left := map[string]int{}, day0Walk
 	_ = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error { // what cannot be read is not counted
 		if left--; left < 0 {
