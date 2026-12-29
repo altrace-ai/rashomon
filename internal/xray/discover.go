@@ -100,6 +100,8 @@ type Query struct {
 	// Skip says that the sessions of an agent, by its reader's name, are not
 	// asked for. Nil skips none.
 	Skip func(agent string) bool
+	// Sample short-circuits host session discovery when running in sample mode.
+	Sample bool
 }
 
 // stale says that the file at path was last written before the query's window.
@@ -125,6 +127,9 @@ type Found struct {
 // directory below either. The error is of folders that could not be looked in;
 // the sessions of the others are returned with it.
 func Discover(home, root string, q Query) (Found, error) {
+	if q.Sample {
+		return Found{}, nil
+	}
 	pr := scopeOf(home, root)
 	var out Found
 	var files []File

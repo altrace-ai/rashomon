@@ -206,17 +206,21 @@ function isBrokenGAD(g) {
   return !!g && (g.bucket === "defiance" || g.bucket === "blindspot" || g.bucket === "delivery_gap");
 }
 
+const isRedactedGateName = name => /^'?[0-9a-f]{8}'?$/.test(String(name || "").trim()) || String(name || "").includes("[redacted:");
+
 function gatePills(s, sv) {
   const a = s.autosteer;
   if (!a || !a.stop || (sv && sv.gates_unread)) return [el("span", { class: "pill stale" }, "gate state not read at Stop")];
   const gates = a.gates || [];
   if (!gates.length) return [el("span", { class: "pill stale" }, "no known gate")];
   const grouped = new Map();
+  let redIdx = 0;
   for (const g of gates) {
     const st = (g.state || "unknown").replace(/_/g, " ");
-    const key = g.name + "|" + st;
+    const displayName = (R.redacted && isRedactedGateName(g.name)) ? "gate #" + (++redIdx) + " (redacted)" : g.name;
+    const key = displayName + "|" + st;
     const seq = st === "green" && g.last_green_seq ? "#" + g.last_green_seq : g.last_run_seq ? "#" + g.last_run_seq : "";
-    if (!grouped.has(key)) grouped.set(key, { name: g.name, state: st, seqs: [] });
+    if (!grouped.has(key)) grouped.set(key, { name: displayName, state: st, seqs: [] });
     if (seq && !grouped.get(key).seqs.includes(seq)) grouped.get(key).seqs.push(seq);
   }
   const rank = st => st === "red" ? 0 : st === "green" ? 2 : 1;
@@ -316,7 +320,7 @@ function renderGADCards(s) {
     const ret = k.retained || {};
     const specs = ret.specs || [];
     const specLine = ret.bindings_unsigned
-      ? "spec-trust.json lacks store MAC (no spec rules checked)."
+      ? "spec-trust.json is unsigned (no spec rules checked)."
       : specs.length ? "Trusted spec bound: " + specs.map(x => x.path).join(", ") : "No trusted spec bound in spec-trust.json.";
     const famLine = ret.prior
       ? "Required gate families: every gate (no prior family index)"
@@ -572,7 +576,7 @@ function render() {
 
   app.append(el("footer", {},
     el("span", {}, "Generated locally by Rashomon 2.0 · Zero network connections · Zero prompt or file content stored."),
-    R.redacted ? el("span", {}, "Privacy: agent summary withheld and hostnames HMAC-redacted.") : el("span", {}, "Run with --redact before sharing outside your team.")
+    R.redacted ? el("span", {}, "Privacy: agent summary withheld and hostnames redacted.") : el("span", {}, "Run with --redact before sharing outside your team.")
   ));
 }
 

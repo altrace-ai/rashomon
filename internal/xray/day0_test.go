@@ -1,8 +1,12 @@
 package xray
 
 import (
+	"bytes"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +106,122 @@ func TestThePageOfDay0WithNoIndexSaysWhatItCounted(t *testing.T) {
 	for _, want := range []string{"1 source file", "Counted from file names: there is no index: no project file", "No test command was found"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page does not say %q", want)
+		}
+	}
+}
+
+func TestXRaySampleShortCircuitsGiantCwdWalkUnder200ms(t *testing.T) {
+	giant := t.TempDir()
+	// Create a multi-thousand-file tree + go.mod so LoadGraph would otherwise walk it.
+	if err := os.WriteFile(filepath.Join(giant, "go.mod"), []byte("module giant\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		sub := filepath.Join(giant, "pkg"+strconv.Itoa(i))
+		if err := os.MkdirAll(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 40 {
+			p := filepath.Join(sub, "f"+strconv.Itoa(j)+".go")
+			if err := os.WriteFile(p, []byte("package pkg\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(giant)
+	outDir := t.TempDir()
+	out := filepath.Join(outDir, "xray.html")
+	var stdout, stderr bytes.Buffer
+	start := time.Now()
+	if err := Run([]string{"--sample", "--out", out, "--explorer", "graph.html"}, &stdout, &stderr); err != nil {
+		t.Fatalf("xray --sample: %v (stderr=%s)", err, stderr.String())
+	}
+	elapsed := time.Since(start)
+	if elapsed >= 200*time.Millisecond {
+		t.Errorf("xray --sample took %v on giant cwd, want < 200ms", elapsed)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(b), "Sample data") {
+		t.Errorf("expected sample xray.html output, err=%v", err)
+	}
+}
+
+func TestXRayThemeButtonMatchesActiveDataTheme(t *testing.T) {
+	m := day0Model(t, shopFiles)
+	html := usedXRay(t, m, `
+const root = document.documentElement, btn = one("#theme");
+const snap = () => [root.dataset.theme, btn.dataset.theme, btn.getAttribute("aria-pressed"), btn.textContent].join(":");
+const first = snap();
+btn.click();
+const second = snap();
+btn.click();
+const third = snap();
+say("first", first);
+say("second", second);
+say("third", third);
+root.dataset.theme = "dark";
+try { localStorage.removeItem("rashomon-xray-theme"); } catch (e) {}
+`)
+	holds(t, html,
+		`first="dark:dark:true:☾ Graphite"`,
+		`second="light:light:false:☀ Washi"`,
+		`third="dark:dark:true:☾ Graphite"`,
+	)
+}
+
+func TestDay0SecurityPostureRespectsCRIT4AndNeverHolds(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, ".npmrc"), []byte("//registry.npmjs.org/:_authToken=secret\nignore-scripts=false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := project(t, map[string]string{
+		"go.mod":                       "module sec\n\ngo 1.22\n",
+		"main.go":                      "package main\nfunc main() {}\n",
+		".github/workflows/ci.yml":     "on: pull_request_target\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.head_ref }}\n",
+		".git/hooks/pre-commit":        "#!/bin/sh\necho hook\n",
+		".git/hooks/pre-commit.sample": "#!/bin/sh\necho sample\n",
+	})
+	if err := os.Symlink(outside, filepath.Join(root, "escape-link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if mkfifo, err := exec.LookPath("mkfifo"); err == nil {
+		_ = exec.Command(mkfifo, filepath.Join(root, "blocker.fifo")).Run()
+	}
+
+	done := make(chan Model, 1)
+	go func() { done <- day0Model(t, map[string]string{}) }()
+	// Run directly on root with timeout to verify NeverHolds against blocker.fifo.
+	res := make(chan Model, 1)
+	go func() {
+		g, err := LoadGraph(root)
+		if err != nil {
+			t.Error(err)
+		}
+		res <- BuildModel(root, nil, 0, g, time.Now(), false)
+	}()
+	<-done
+	var m Model
+	select {
+	case m = <-res:
+	case <-time.After(5 * time.Second):
+		t.Fatal("NeverHolds violated: BuildDay0 blocked on named pipe")
+	}
+	if m.Day0 == nil || m.Day0.Security == nil {
+		t.Fatalf("expected Day0.Security posture, got %+v", m.Day0)
+	}
+	if m.Day0.Security.TotalFindings < 2 {
+		t.Errorf("expected at least 2 findings (workflow + git hook), got %+v", m.Day0.Security)
+	}
+	for _, f := range m.Day0.Security.Sample {
+		if strings.Contains(f.Path, "escape-link") || strings.Contains(f.Path, outside) {
+			t.Errorf("TestCRIT4 violated: symlink outside root leaked into security posture: %+v", f)
+		}
+	}
+	html := rendered(t, m)
+	for _, want := range []string{`id="security-posture"`, `Security posture`, `.github/workflows/ci.yml`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("xray.html missing security posture fragment %q", want)
 		}
 	}
 }

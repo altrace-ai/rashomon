@@ -22,6 +22,8 @@ type Graph struct {
 	Header graph.Header
 	// From says which index this is, in words for the page.
 	From string
+	// sampleSkipWalk avoids walking giant cwd trees in `xray --sample`.
+	sampleSkipWalk bool
 }
 
 // Close releases any memory-mapped index resources held by g.Store.
@@ -55,6 +57,20 @@ func LoadGraph(root string) (Graph, error) {
 	default:
 		g.Store, g.Header, g.Rev = r.Store, r.Header, graph.RevCommit(workingRev)
 		g.From = "read from the source just now, " + standing(r.Store, g.Rev) + leftOut(len(r.Left)+len(r.Refused))
+	}
+	return g, nil
+}
+
+// loadSampleGraph reads only a saved index if present, skipping the source-tree
+// walk so `xray --sample` finishes immediately even in a mega-repo cwd.
+func loadSampleGraph(root string) (Graph, error) {
+	g := Graph{sampleSkipWalk: true, From: "sample mode (no saved index; directory walk skipped)"}
+	if rows, err := knowledge.ReadDir(root); err == nil {
+		g.Rows = rows
+	}
+	if st, h, err := graph.LoadView(root); err == nil {
+		g.Header = h
+		g.Store, g.Rev, g.From = st, graph.RevCommit(h.Rev.Commit), "saved index at "+pagetext.Clean(h.Rev.Commit, 12)
 	}
 	return g, nil
 }
