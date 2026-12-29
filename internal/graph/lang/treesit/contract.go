@@ -45,6 +45,7 @@ func (r *reader) contracts() {
 	if r.sp.also != nil {
 		r.sp.also(r)
 	}
+	r.enterpriseContracts()
 }
 
 // maxContractBytes is how long the name of a contract may be: a path, a topic

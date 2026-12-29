@@ -13,12 +13,12 @@ permissions: {}  # Deny all at workflow level, grant per job.
 
 jobs:
   release:
-    name: Build and publish
+    name: Build and draft
     runs-on: ubuntu-latest
     # A release that hangs holds a write-scoped token open for six hours.
     timeout-minutes: 60
     permissions:
-      contents: write  # Create the GitHub release and upload its artifacts.
+      contents: write  # Create the GitHub draft release and upload its GoReleaser artifacts.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -106,6 +106,75 @@ jobs:
       - name: Check what the archives carry
         run: scripts/check-release-archives.sh dist "$RUNNER_TEMP/rashomon-plugin.zip"
 
+      # Pass dist/ to the isolated signing job so OIDC signing credentials
+      # (id-token: write, attestations: write) are never exposed to `go test`,
+      # `govulncheck`, or GoReleaser.
+      - name: Keep release artifacts for signing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-dist
+          path: |
+            dist/rashomon_*.tar.gz
+            dist/rashomon_*.zip
+            dist/checksums.txt
+          if-no-files-found: error
+
+  sign-and-publish:
+    name: Sign, attest, and publish
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write     # Upload bundles/plugin archive and publish the draft release.
+      id-token: write     # Mint OIDC tokens solely inside this job (no project tests/build run here).
+      attestations: write # Publish GitHub Artifact Attestations for release archives and checksums.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download release archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Download plugin archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: rashomon-plugin-zip
+          path: ${{ runner.temp }}
+
+      - name: Verify release archive checksums before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c checksums.txt)
+
+      # Keyless Sigstore signing and GitHub Artifact Attestation close Audit
+      # 5D without changing .goreleaser.yml's closed root-key contract.
+      - name: Install Sigstore cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+
+      - name: Sign checksums and plugin archive with Sigstore cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle dist/checksums.txt.bundle dist/checksums.txt
+          cosign sign-blob --yes --bundle dist/rashomon-plugin.zip.bundle "$RUNNER_TEMP/rashomon-plugin.zip"
+
+      - name: Attest release artifact provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a  # v3.0.0
+        with:
+          subject-path: |
+            dist/rashomon_*.tar.gz
+            dist/rashomon_*.zip
+            dist/checksums.txt
+            dist/checksums.txt.bundle
+            dist/rashomon-plugin.zip.bundle
+            ${{ runner.temp }}/rashomon-plugin.zip
+
       # GoReleaser leaves the release a draft (.goreleaser.yml), and
       # releases/latest never names a draft, so the marketplace, which installs
       # releases/latest/download/rashomon-plugin.zip, cannot reach a release
@@ -115,7 +184,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/rashomon-plugin.zip" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/rashomon-plugin.zip" \
+            dist/checksums.txt.bundle \
+            dist/rashomon-plugin.zip.bundle \
+            --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

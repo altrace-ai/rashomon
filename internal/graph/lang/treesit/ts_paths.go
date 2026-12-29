@@ -52,6 +52,25 @@ func stemsTS(to string) []string {
 	return []string{to}
 }
 
+// matchesAlias reports whether spec matches a configured compilerOptions.paths
+// exact or non-catch-all wildcard alias, whether or not the target file exists.
+func (c *tsPathConfig) matchesAlias(spec string) bool {
+	if c == nil || spec == "" {
+		return false
+	}
+	if to, ok := c.exact[spec]; ok && len(to) > 0 {
+		return true
+	}
+	for _, a := range c.stars {
+		if (a.before != "" || a.after != "") && len(a.to) > 0 &&
+			len(spec) >= len(a.before)+len(a.after) &&
+			strings.HasPrefix(spec, a.before) && strings.HasSuffix(spec, a.after) {
+			return true
+		}
+	}
+	return false
+}
+
 // before is the places the configuration says spec may lie at, and after them
 // those of rest, as one list: an import ends at the first there is.
 func (c *tsPathConfig) before(spec string, rest [][]string) [][]string {

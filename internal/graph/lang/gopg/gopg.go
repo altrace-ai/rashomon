@@ -108,15 +108,12 @@ func (m *mapper) imports(root string) []graph.Record {
 	// reaches the person.
 	mod, _ := ReadModulePath(root)
 	im := ImportMap{Module: mod, IsDir: DirUnder(root)}
-	if im.Module == "" {
-		return nil
-	}
 	pkgs := make([]string, 0, len(m.s.Files))
 	for pkg := range m.s.Files {
 		pkgs = append(pkgs, pkg)
 	}
 	sort.Strings(pkgs)
-	var out []graph.Record
+	var out, ext []graph.Record
 	rt, err := os.OpenRoot(root)
 	if err != nil {
 		return nil
@@ -137,13 +134,16 @@ func (m *mapper) imports(root string) []graph.Record {
 				continue
 			}
 			file := graph.FileID(rel)
-			out = append(out, fileImports(f, rel, im, func(dst graph.ID) graph.Record {
-				return graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Imports, Dst: dst, Tier: graph.Algorithmic, Conf: 1.0, Rev: m.rev, Prov: overlayProv}}
-			})...)
+			if im.Module != "" {
+				out = append(out, fileImports(f, rel, im, func(dst graph.ID) graph.Record {
+					return graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Imports, Dst: dst, Tier: graph.Algorithmic, Conf: 1.0, Rev: m.rev, Prov: overlayProv}}
+				})...)
+			}
+			ext = append(ext, fileExtImports(f, rel, im, m.s.Files, m.rev, overlayProv, 1.0)...)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Edge.Key() < out[j].Edge.Key() })
-	return out
+	return append(out, ext...)
 }
 
 // sym is one Go symbol as the graph names it.

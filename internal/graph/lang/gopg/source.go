@@ -406,6 +406,7 @@ func (s *source) link(f *srcFile) {
 			f.imports[q.name] = q
 		}
 	}
+	s.appendExtImports(f)
 	f.specs = nil
 }
 
@@ -569,6 +570,7 @@ func (s *source) records() []graph.Record {
 			out = append(out, f.contracts...)
 		}
 	}
+	reconcileConsumerBases(out)
 	return out
 }
 

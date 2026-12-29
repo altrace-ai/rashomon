@@ -42,10 +42,12 @@ import (
 // Scala and Kotlin and ends what Java imports and calls in their files,
 // follows the aliases a TypeScript project configures and the files Rust's
 // path attributes name, and writes the references to types of a Java file's
-// own package. An index an older version wrote is without them.
+// own package; and the sixth joins those with external package imports,
+// file-based routes and enterprise contracts. An index an older version wrote
+// is without them.
 const (
 	provExtractor = "treesit"
-	provVersion   = "5"
+	provVersion   = "6"
 )
 
 // Decl is one declaration: its kind (func, method, class, type, const or

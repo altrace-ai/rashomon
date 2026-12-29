@@ -24,16 +24,43 @@ const (
 	maxBridgeRead = 256 << 20
 )
 
+// SchemaReader is the optional half of a language reader that extracts
+// declared contract and table records from standalone schema files (Prisma,
+// OpenAPI/Swagger, GraphQL) outside Resolver.Claims.
+type SchemaReader interface {
+	SchemaRecords(rel string, content []byte, rev graph.Rev) []graph.Record
+}
+
 // ContractRecords is the contract of every remote method an interface file
-// under root declares, whose evidence is that file, and an edge from each
-// source file that serves or calls one. cut is that a bound stopped the scan:
-// the records are right and are not all there are.
-func ContractRecords(root string, rev graph.Rev) (recs []graph.Record, cut bool, err error) {
-	found, err := wiregraph.ScanProtoGRPC(root, wireRev(rev))
+// under root declares, whose evidence is that file, an edge from each source
+// file that serves or calls one, and any standalone schema contracts extracted
+// in the same bounded walk. cut is that a bound stopped the scan: the records
+// are right and are not all there are.
+func ContractRecords(root string, rev graph.Rev, extractSchema ...func(rel string, content []byte, rev graph.Rev) []graph.Record) (recs []graph.Record, cut bool, err error) {
+	var schemaOut []graph.Record
+	var onSchema func(rel string, src []byte)
+	if len(extractSchema) > 0 && extractSchema[0] != nil {
+		fn := extractSchema[0]
+		onSchema = func(rel string, src []byte) {
+			schemaOut = append(schemaOut, fn(rel, src, rev)...)
+		}
+	}
+	found, err := wiregraph.ScanProtoGRPCWithSchemas(root, wireRev(rev), onSchema)
 	if errors.Is(err, wiregraph.ErrScanCut) {
 		cut, err = true, nil
 	}
-	return graphRecords(found), cut, err
+	return append(graphRecords(found), schemaOut...), cut, err
+}
+
+// ContractRecords extracts proto/gRPC contracts and standalone schema contracts
+// using the first registered SchemaReader in g.
+func (g *Registry) ContractRecords(root string, rev graph.Rev) (recs []graph.Record, cut bool, err error) {
+	for _, e := range g.es {
+		if sr, ok := e.r.(SchemaReader); ok {
+			return ContractRecords(root, rev, sr.SchemaRecords)
+		}
+	}
+	return ContractRecords(root, rev)
 }
 
 // StatementReader is the optional half of a language that reads the tables a

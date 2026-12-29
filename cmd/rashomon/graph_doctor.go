@@ -245,7 +245,7 @@ type importEnd struct {
 // importEndOf is the end of the imports of dst. It walks every edge into
 // dst, so it is asked once for each dst and not once for each import.
 func importEndOf(s *graph.Store, rev graph.Rev, dst graph.ID) importEnd {
-	if _, ok := s.Node(dst, rev); ok {
+	if n, ok := s.Node(dst, rev); ok && n.Kind != "pkg" {
 		return importEnd{only: dst}
 	}
 	var end importEnd

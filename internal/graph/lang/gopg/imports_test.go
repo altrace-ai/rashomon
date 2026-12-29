@@ -203,7 +203,12 @@ func TestOverlay_EmitsOneImportsEdgePerMappedDir(t *testing.T) {
 	recs := overlayWith(t, &ImportMap{Module: rootModule, IsDir: d.isDir}, "internal/hook/x.go", crossSrc)
 	got := importsOf(recs)
 	file := graph.FileID("internal/hook/x.go")
-	want := []string{key(file, graph.Imports, "unit:go:internal/graph"), key(file, graph.Imports, "unit:go:pgraph")}
+	want := []string{
+		key(file, graph.Imports, "pkg:go:example.test/mod"),
+		key(file, graph.Imports, "pkg:go:golang.org/x/tools"),
+		key(file, graph.Imports, "unit:go:internal/graph"),
+		key(file, graph.Imports, "unit:go:pgraph"),
+	}
 	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, want) {
 		t.Fatalf("Imports edges %q; want %q", keys, want)
 	}

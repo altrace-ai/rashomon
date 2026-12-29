@@ -31,6 +31,7 @@ func liveStopRouter() stopRouter {
 type continued struct {
 	out    steer.Output
 	client steer.Client
+	heal   healVector
 }
 
 // continueOnce sends the agent back once on what the record says of the turn
@@ -70,7 +71,7 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 	if err != nil {
 		return continued{}
 	}
-	return continued{out: r.route(&ctx, []steer.Finding{f}), client: ctx.Client}
+	return continued{out: r.route(&ctx, []steer.Finding{f}), client: ctx.Client, heal: buildHealVector(cause)}
 }
 
 // continuedSince is the record seq at which an earlier Stop continued this
