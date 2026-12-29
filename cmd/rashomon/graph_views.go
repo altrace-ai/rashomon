@@ -364,7 +364,21 @@ func partOf(a, of engine.Gap) bool {
 		!slices.ContainsFunc(a.Named, func(f string) bool { return !slices.Contains(of.Named, f) })
 }
 
+// unclaimedLines prints one warning for each extension graph index counted
+// files of that no reader claims, in the header's order, none for no file.
+func unclaimedLines(w io.Writer, unclaimed []graph.UnclaimedLang) {
+	for _, u := range unclaimed {
+		if u.Files > 0 {
+			fmt.Fprintf(w, "warning: %d %s file(s) not indexed: no reader\n", u.Files, shown(u.Ext))
+		}
+	}
+}
+
 func gapWords(g engine.Gap) string {
+	if g.Why == engine.Unclaimed { // Named is the files' extension, not some of the files
+		return fmt.Sprintf("%s with unindexed extension %s (%s)", counted(g.Files, "file"),
+			shown(strings.Join(g.Named, ", ")), strings.ReplaceAll(string(g.Pred), "_", " "))
+	}
 	why := map[engine.Cause]string{
 		engine.Refused: "the reader refused",
 		engine.Edited:  "edited since the index",

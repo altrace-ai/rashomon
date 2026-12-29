@@ -208,9 +208,10 @@ func (c coverage) gaps(n need) ([]Gap, bool) {
 }
 
 // CallGaps is the files that can hold a call of one of ids, by the language
-// each is of, and were not read for calls: with one, a list of callers is of
-// those that were read, and an empty list is no answer. uses is what each
-// extractor states (index.Resolvers.Uses).
+// each is of, and were not read for calls, those no reader claims among them
+// (unclaimedGaps): with one, a list of callers is of those that were read, and
+// an empty list is no answer. uses is what each extractor states
+// (index.Resolvers.Uses).
 func CallGaps(g *graph.Store, h graph.Header, rev graph.Rev, ids []graph.ID, uses []lang.Uses) []Gap {
 	var langs []string
 	for _, id := range ids {
@@ -227,6 +228,7 @@ func CallGaps(g *graph.Store, h graph.Header, rev graph.Rev, ids []graph.ID, use
 			gap.Pred = graph.Calls
 			out = append(out, gap)
 		}
+		out = append(out, unclaimedGaps(h, need{l, graph.Calls})...)
 	}
 	return out
 }

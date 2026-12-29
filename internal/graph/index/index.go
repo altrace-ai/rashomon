@@ -218,7 +218,8 @@ func (m reading) index(root, commit string, c Config, f found) (Result, error) {
 	sort.SliceStable(refused, func(a, b int) bool { return refused[a].Path < refused[b].Path })
 	h := graph.Header{Schema: graph.Schema, Repo: rid, Rev: graph.HeaderRev{Commit: commit}, Producers: wrote,
 		Refused: len(refused), RefusedFiles: slices.Clone(refused[:min(len(refused), graph.MaxRefusedNamed)]),
-		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)])}
+		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)]),
+		Unclaimed: sortUnclaimed(w.unclaimed.by)}
 	return Result{Store: s, Header: h, Files: w.total, Refused: refused, Left: w.left, Skipped: w.skipped}, nil
 }
 
@@ -406,12 +407,14 @@ func refusal(file string, err error) error {
 // walked is what Build's walk found: per producer, the repository's files
 // its resolver claims under its units, as slash paths relative to root,
 // sorted, and their count; each directory a producer's rule left out, by
-// path, sorted; and the directories skipped by name, by kind.
+// path, sorted; the directories skipped by name, by kind; and the source
+// files no reader claims, by extension.
 type walked struct {
-	files   [][]string
-	total   int
-	left    []graph.LeftDir
-	skipped Skipped
+	files     [][]string
+	total     int
+	left      []graph.LeftDir
+	skipped   Skipped
+	unclaimed unclaimedCounts
 }
 
 // claimed is Build's walk of root for ps. It skips the directories skipDir
@@ -447,6 +450,7 @@ func claimed(root string, ps []producer, unopened notOpened) (walked, error) {
 			w.files[i] = append(w.files[i], rel)
 			w.total++
 		}
+		w.unclaimed.see(root, rel, d.Type())
 		return nil
 	})
 	for i := range w.files {
@@ -454,18 +458,6 @@ func claimed(root string, ps []producer, unopened notOpened) (walked, error) {
 	}
 	slices.SortFunc(w.left, func(a, b graph.LeftDir) int { return strings.Compare(a.Path, b.Path) })
 	return w, err
-}
-
-// leftOut is the reason of the first of leavers that leaves rel, a
-// directory's slash path relative to root, out of a walk; false where none
-// does.
-func leftOut(leavers []lang.Leaver, root, rel string) (string, bool) {
-	for _, l := range leavers {
-		if why, ok := l.LeftOut(root, rel); ok {
-			return why, true
-		}
-	}
-	return "", false
 }
 
 // count adds one directory skipDir names, named name, to its kind; .git,
