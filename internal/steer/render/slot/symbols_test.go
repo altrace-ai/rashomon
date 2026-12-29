@@ -58,7 +58,8 @@ func TestPW1b3_SymbolFactsRootIsNoPath(t *testing.T) {
 }
 
 // TestPW1b3_SymbolFactsKeepLongNames: a long name made of camelCase words is
-// given, though the entropy test alone refuses it (the premise below), and a
+// given, though the entropy test alone refuses one with digits (the premise
+// below), and a
 // token is still refused, by the deny list or by the entropy test, whole or
 // as a method's half. Break: test the name with highEntropy, or let any
 // part that reads as words excuse the rest.
@@ -66,12 +67,13 @@ func TestPW1b3_SymbolFactsKeepLongNames(t *testing.T) {
 	check := func(name string) error {
 		return NewSymbolFacts([]SymbolFact{{Name: name, Dir: "a"}}, 0).Validate()
 	}
-	for _, name := range []string{"MarkFlagsRequiredTogether", "Command.ValidateRequiredFlags"} {
+	for _, name := range []string{"OAuth2Client3Refresh4", "Command.OAuth2Client3Refresh4"} {
 		if !highEntropy(name) {
 			t.Errorf("the premise: highEntropy(%q) = false", name)
 		}
 	}
-	for _, name := range []string{"MarkFlagsRequiredTogether", "Command.ValidateRequiredFlags", "ExecuteContextC", "T.M"} {
+	for _, name := range []string{"OAuth2Client3Refresh4", "Command.OAuth2Client3Refresh4", "MarkFlagsRequiredTogether",
+		"Command.ValidateRequiredFlags", "ExecuteContextC", "T.M"} {
 		if err := check(name); err != nil {
 			t.Errorf("%s: %v, want it kept", name, err)
 		}

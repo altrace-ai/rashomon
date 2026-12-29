@@ -488,14 +488,14 @@ func TestExportedChecks(t *testing.T) {
 		t.Errorf("Denied(token) %v, HighEntropy(token) %v, HighEntropy(%q) %v; want false, true, false",
 			Denied(token), HighEntropy(token), lowEntropy, HighEntropy(lowEntropy))
 	}
-	for _, s := range []string{"MarkFlagsRequiredTogether", "Command.ValidateRequiredFlags", "subscription_renewal_date",
-		"BillingStore.subscription_renewal_date", "Run"} {
+	for _, s := range []string{"MarkFlagsRequiredTogether", "Command.ValidateRequiredFlags", "OAuth2Client3Refresh4",
+		"subscription_renewal_date", "BillingStore.subscription_renewal_date", "Run"} {
 		if SymbolHighEntropy(s) {
 			t.Errorf("SymbolHighEntropy(%q) = true", s)
 		}
 	}
-	if !HighEntropy("MarkFlagsRequiredTogether") {
-		t.Error("premise: the entropy test alone refuses a long camelCase name")
+	if !HighEntropy("OAuth2Client3Refresh4") {
+		t.Error("premise: the entropy test alone refuses a long camelCase name that holds digits")
 	}
 	for _, s := range []string{token, "Store." + token, "foo_9f8a7b6c5d4e3f2a1b0c9d"} {
 		if !SymbolHighEntropy(s) {

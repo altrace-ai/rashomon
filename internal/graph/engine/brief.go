@@ -277,15 +277,24 @@ func (b Brief) Text() string { return b.Message.Text() }
 // Explain is the evidence tables for the person who typed the prompt: the
 // prompt, its tokens with their weights, the scope rows with the words
 // each matched, the candidates with every term, the budget decisions and
-// each line's sentence. The typed verb prints it; the hook path writes
-// Evidence.
-func (b Brief) Explain() string {
+// each line's sentence. The typed verb prints it under --explain
+// (ExplainTop); the hook path writes Evidence.
+func (b Brief) Explain() string { return b.ExplainTop(0) }
+
+// ExplainTop is Explain with the first top rows of the scope table and of
+// the rank table, each cut table ending with a count of the rest; 0 is every
+// row. A large repository scores tens of thousands of nodes.
+func (b Brief) ExplainTop(top int) string {
 	var toks []string
 	for _, t := range b.Tokens {
 		toks = append(toks, fmt.Sprintf("%s(%.2f)", t, b.Weights[t]))
 	}
-	return fmt.Sprintf("prompt: %q\nscorer: %s  tokens: %s\n", b.Prompt, b.Scorer, strings.Join(toks, " ")) + b.tables(true)
+	return fmt.Sprintf("prompt: %q\nscorer: %s  tokens: %s\n", b.Prompt, b.Scorer, strings.Join(toks, " ")) + b.tablesTop(true, top)
 }
+
+// LexiconNote is the tables' line of the words Options.Lexicon added, "" for
+// none.
+func (b Brief) LexiconNote() string { return strings.TrimPrefix(b.lexicon(true), "\n") }
 
 // roles is the frame and the unit claims, with the phrases' words when
 // hits is set and their counts otherwise, then the roles by id.
@@ -396,15 +405,29 @@ func (b Brief) Evidence() string {
 // tables is the rev line and the scope, rank, select and render tables;
 // hits says whether a scope row names the prompt words it matched or
 // counts them.
-func (b Brief) tables(hits bool) string {
+func (b Brief) tables(hits bool) string { return b.tablesTop(hits, 0) }
+
+// firstRows is the first top of rows and how many that leaves out, every row
+// where top is 0.
+func firstRows[T any](rows []T, top int) ([]T, int) {
+	if top <= 0 || len(rows) <= top {
+		return rows, 0
+	}
+	return rows[:top], len(rows) - top
+}
+
+// tablesTop is tables with the scope and rank rows cut at top (ExplainTop).
+func (b Brief) tablesTop(hits bool, top int) string {
 	var sb strings.Builder
+	rows, moreRows := firstRows(b.Rows, top)
+	candidates, moreCandidates := firstRows(b.Candidates, top)
 	fmt.Fprintf(&sb, "rev: %s  elapsed: %s\n", b.Rev, b.Elapsed)
 	sb.WriteString(b.lexicon(hits))
 	if b.UnclaimedNote != "" {
 		sb.WriteString(b.UnclaimedNote + "\n")
 	}
 	fmt.Fprintf(&sb, "\nscope (%d scored, %d seeds; floor %.2f, max %d):\n", len(b.Rows), len(b.Seeds), SeedFloor, MaxSeeds)
-	for _, r := range b.Rows {
+	for _, r := range rows {
 		mark := " "
 		if r.Seed {
 			mark = "*"
@@ -415,14 +438,20 @@ func (b Brief) tables(hits bool) string {
 			fmt.Fprintf(&sb, "%s %6.2f  %-8s %s  %d\n", mark, r.Score, r.Kind, r.ID, len(r.Hits))
 		}
 	}
+	if moreRows > 0 {
+		fmt.Fprintf(&sb, "  ... %d more\n", moreRows)
+	}
 	sb.WriteString(b.roles(hits))
 	fmt.Fprintf(&sb, "\nrank (%d reached at depth %d):\n", b.Neighborhood, Depth)
-	for _, c := range b.Candidates {
+	for _, c := range candidates {
 		reach := 0
 		if c.Reach {
 			reach = 1
 		}
 		fmt.Fprintf(&sb, "%6.2f  d=%d base=%.2f lex=%.2f know=%d reach=%d role=%s  %-8s %s  via %s\n", c.Score, c.Distance, c.Base, c.Lex, len(c.Knowledge), reach, c.PathRole, c.Kind, c.ID, c.Via)
+	}
+	if moreCandidates > 0 {
+		fmt.Fprintf(&sb, "  ... %d more\n", moreCandidates)
 	}
 	fmt.Fprintf(&sb, "\nselect (budget %d lines):\n", MaxLines)
 	for _, d := range b.Decisions {

@@ -48,7 +48,7 @@ func TestGraphIndex_ARefusedFileIsNamedAndTheIndexWritten(t *testing.T) {
 		t.Errorf("header refused %d %+v; want host/billing.py at line 5", h.Refused, h.RefusedFiles)
 	}
 	var brief strings.Builder
-	if err := graphBriefCmd([]string{dir, "--prompt", "fix host/billing.py so refunds round down"}, &brief); err != nil {
+	if err := graphBriefCmd([]string{dir, "--explain", "--prompt", "fix host/billing.py so refunds round down"}, &brief); err != nil {
 		t.Fatal(err)
 	}
 	if b := brief.String(); strings.Contains(b, "host/billing.py is not in the index") || !strings.Contains(b, "withheld: the index refused 1 file(s)") {
