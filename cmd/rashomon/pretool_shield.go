@@ -474,12 +474,35 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
 	}
+	if tool == "Bash" && lang.BoundaryHint([]byte(`"Bash"`), input) {
+		return shield.Finding{
+			Rule:   shield.RuleExec,
+			Clause: "command exceeds size cap or cannot be decoded; boundary not verified",
+		}, "", true
+	}
+	if tool == "Edit" || tool == "MultiEdit" || tool == "Write" {
+		if rawPath := pretoolRawEditPath(input); rawPath != "" {
+			if _, inside := projectRel(root, cwd, rawPath); !inside {
+				if hf, found := shield.HostPathFinding(rawPath); found {
+					return hf, "", true
+				}
+			}
+		}
+	}
 	ch, ok := pretoolEditChange(root, cwd, tool, input)
 	if !ok {
 		return shield.Finding{}, "", false
 	}
 	f, ok = shield.Edit(ch.Rel, replacedBy(root, ch), ch.To)
 	return f, ch.Rel, ok
+}
+
+func pretoolRawEditPath(input []byte) string {
+	var sp [5]jsonscan.Span
+	if jsonscan.Top(input, editKeySet(), sp[:]) != nil {
+		return ""
+	}
+	return spanText(input, sp[0])
 }
 
 // readForShield is the shield's reader (shield.Reader): a regular file, whole,

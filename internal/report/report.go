@@ -364,6 +364,11 @@ type Session struct {
 	// conflict as the session's last Stop judged it. Null when the report did
 	// not read it, as for Autosteer. A key added in report version 2.
 	GAD *gad.Report `json:"gad"`
+
+	// redacted marks sessions produced by Redact so HTML summary cleaning only
+	// masks 8-hex MAC digests on redacted sessions and preserves dates/SHAs on
+	// unredacted reports.
+	redacted bool
 }
 
 // CurrentReportVersion is ReportVersion's value on every report this binary

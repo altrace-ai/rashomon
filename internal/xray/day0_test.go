@@ -225,3 +225,90 @@ func TestDay0SecurityPostureRespectsCRIT4AndNeverHolds(t *testing.T) {
 		}
 	}
 }
+
+func TestXRayRem0659Regressions(t *testing.T) {
+	t.Run("P1-2 security scan runs even with existing sessions and shows unreadCount alongside findings", func(t *testing.T) {
+		root := project(t, map[string]string{
+			".git/config": "[core]\n\tfsmonitor = ./evil.sh\n",
+			"bad.json":    "{not json",
+		})
+		if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, "escape")); err != nil {
+			t.Skip(err)
+		}
+		m := BuildModel(root, sample(t), 0, Graph{}, time.Now(), false)
+		if m.Day0 != nil {
+			t.Fatalf("expected Day0=nil with sessions, got %+v", m.Day0)
+		}
+		if m.Security == nil || m.Security.TotalFindings == 0 || m.Security.UnreadCount == 0 {
+			t.Fatalf("expected Model.Security with findings and unread entries, got %+v", m.Security)
+		}
+		html := rendered(t, m)
+		for _, want := range []string{`id="security-posture"`, `git_config_fsmonitor`, `unscanned or skipped`, `MCP server drift was not checked: no approved baseline`} {
+			if !strings.Contains(html, want) {
+				t.Errorf("rendered page missing %q", want)
+			}
+		}
+	})
+
+	t.Run("P1-3 symlinked root succeeds and broken symlink root renders Failed", func(t *testing.T) {
+		realDir := project(t, map[string]string{".git/config": "[core]\n\tsshCommand = ./pwn\n"})
+		linkDir := filepath.Join(t.TempDir(), "repo-link")
+		if err := os.Symlink(realDir, linkDir); err != nil {
+			t.Skip(err)
+		}
+		sp := securityPostureOf(linkDir)
+		if sp == nil || sp.Failed || sp.TotalFindings == 0 {
+			t.Fatalf("symlinked root securityPostureOf = %+v, want findings without failure", sp)
+		}
+
+		broken := filepath.Join(t.TempDir(), "broken-link")
+		if err := os.Symlink(filepath.Join(t.TempDir(), "does-not-exist"), broken); err != nil {
+			t.Skip(err)
+		}
+		failSP := securityPostureOf(broken)
+		if failSP == nil || !failSP.Failed {
+			t.Fatalf("broken symlink securityPostureOf = %+v, want Failed=true", failSP)
+		}
+		html := rendered(t, Model{Name: "x", Amnesia: Amnesia{Score: -1}, Security: failSP})
+		if !strings.Contains(html, "Security scan did not complete; posture unknown.") {
+			t.Errorf("expected failed security panel message in HTML")
+		}
+	})
+
+	t.Run("P1-4 sample mode does not claim false absences and P2 reports corrupt saved index", func(t *testing.T) {
+		root := project(t, map[string]string{
+			"go.mod":             "module samplex\n\ngo 1.22\n",
+			"main.go":            "package main\nfunc main(){}\n",
+			".rashomon/graph.db": "corrupt-not-json",
+		})
+		g, err := loadSampleGraph(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(g.From, "no saved index") && g.Store == nil {
+			// Check graph.json corrupt file explicitly:
+		}
+		root2 := project(t, map[string]string{".rashomon/graph.jsonl": "{not valid json\n"})
+		g2, err := loadSampleGraph(root2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(g2.From, "unreadable") {
+			t.Errorf("corrupt saved index reported as %q, want unreadable", g2.From)
+		}
+
+		m := BuildModel(root, nil, 0, g, time.Now(), true)
+		if m.Day0 == nil || !m.Day0.Skipped {
+			t.Fatalf("expected Day0.Skipped=true in sample mode, got %+v", m.Day0)
+		}
+		html := rendered(t, m)
+		if !strings.Contains(html, "Not read in sample mode.") {
+			t.Errorf("expected sample mode notice in rendered HTML")
+		}
+		for _, forbidden := range []string{"No source file of a language read here was found.", "No test command was found in the project's files."} {
+			if strings.Contains(html, forbidden) {
+				t.Errorf("sample mode page falsely claimed %q", forbidden)
+			}
+		}
+	})
+}

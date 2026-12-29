@@ -23,6 +23,28 @@ if [ ! -f "$CHECKSUMS" ]; then
   exit 1
 fi
 
+# Verify VERSION matches meta package.json, optionalDependencies, and all 4 platform manifests.
+node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const root = process.argv[1];
+  const want = process.argv[2];
+  const meta = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  if (meta.version !== want) {
+    throw new Error(`package.json version ${meta.version} != requested ${want}`);
+  }
+  for (const dir of ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]) {
+    const pkgName = `@altrace/rashomon-${dir}`;
+    if (!meta.optionalDependencies || meta.optionalDependencies[pkgName] !== want) {
+      throw new Error(`optionalDependencies[${pkgName}] != ${want}`);
+    }
+    const p = JSON.parse(fs.readFileSync(path.join(root, "packages", dir, "package.json"), "utf8"));
+    if (p.version !== want) {
+      throw new Error(`packages/${dir}/package.json version ${p.version} != ${want}`);
+    }
+  }
+' "$ROOT_DIR" "$VERSION"
+
 sha256_check() {
   local archive="$1"
   local base
@@ -91,5 +113,11 @@ esac
 HOST_PKG="$ROOT_DIR/packages/${HOST_OS}-${HOST_ARCH}"
 if [ -x "$HOST_PKG/bin/rashomon" ]; then
   out=$(RASHOMON_NPM_BIN_DIR="$HOST_PKG/bin" node "$ROOT_DIR/bin/rashomon.js" version)
-  echo "smoke check: $out"
+  case "$out" in
+    *"$VERSION"*|rashomon*) echo "smoke check PASS: $out" ;;
+    *)
+      echo "stage_from_goreleaser: unexpected smoke-test output for version $VERSION: $out" >&2
+      exit 1
+      ;;
+  esac
 fi

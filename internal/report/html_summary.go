@@ -75,28 +75,45 @@ func summaryTitle(head string) string {
 	return head
 }
 
-func summaryItemOf(it ovItem, bad bool, cmd string) SummaryAttention {
+func summaryItemOf(it ovItem, bad bool, cmd string, redacted bool) SummaryAttention {
+	var rows [][2]string
+	if len(it.rows) > 0 {
+		rows = make([][2]string, len(it.rows))
+		for i, r := range it.rows {
+			rows[i] = [2]string{
+				cleanHTMLField(r[0], 0, redacted, false),
+				cleanHTMLField(r[1], 0, redacted, false),
+			}
+		}
+	}
+	var ev []string
+	if len(it.evidence) > 0 {
+		ev = make([]string, len(it.evidence))
+		for i, e := range it.evidence {
+			ev[i] = cleanHTMLField(e, 0, redacted, false)
+		}
+	}
 	return SummaryAttention{
 		Bad:      bad,
-		Title:    cleanHTMLSummary(it.title, 20),
-		Body:     cleanHTMLSummary(it.body, 42),
-		Rows:     it.rows,
-		Why:      it.why,
-		Next:     it.next,
-		Evidence: it.evidence,
-		Note:     it.note,
+		Title:    cleanHTMLField(it.title, 20, redacted, true),
+		Body:     cleanHTMLField(it.body, maxHTMLSummaryWords, redacted, true),
+		Rows:     rows,
+		Why:      cleanHTMLField(it.why, 0, redacted, true),
+		Next:     cleanHTMLField(it.next, 0, redacted, false),
+		Evidence: ev,
+		Note:     cleanHTMLField(it.note, 0, redacted, true),
 		Command:  cmd,
 	}
 }
 
 const maxHTMLSummaryWords = 42
 
-func isRedactedDigestToken(tok string) bool {
+func isRedactedDigestToken(tok string, redacted bool) bool {
 	s := strings.Trim(tok, ".,;:()'\"`")
 	if strings.HasPrefix(s, "[redacted") {
 		return true
 	}
-	if len(s) != redactedHostLen {
+	if !redacted || len(s) != redactedHostLen {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -108,10 +125,63 @@ func isRedactedDigestToken(tok string) bool {
 	return true
 }
 
-// cleanHTMLSummary formats summary prose for HTML cards: replaces semicolon
-// list dumps with crisp commas, masks leaked 8-hex MAC digests or raw redacted
-// markers, and bounds text to maxWords.
-func cleanHTMLSummary(raw string, maxWords int) string {
+// replaceUnquotedSemicolons turns prose semicolon list separators into commas
+// without mutating semicolons inside single-quoted, double-quoted, or backtick
+// command snippets.
+func replaceUnquotedSemicolons(s string) string {
+	if !strings.Contains(s, ";") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && quote != '\'' && i+1 < len(s) {
+				b.WriteByte(c)
+				i++
+				b.WriteByte(s[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == '\'' || c == '"' || c == '`' {
+			quote = c
+			b.WriteByte(c)
+			continue
+		}
+		if c == ';' {
+			b.WriteByte(',')
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func maskWordPreservingPunct(w string) string {
+	const punct = ".,;:()'\"`"
+	start := 0
+	for start < len(w) && strings.ContainsRune(punct, rune(w[start])) {
+		start++
+	}
+	end := len(w)
+	for end > start && strings.ContainsRune(punct, rune(w[end-1])) {
+		end--
+	}
+	return w[:start] + "redacted" + w[end:]
+}
+
+// cleanHTMLField formats summary text for HTML cards: optionally converts
+// unquoted prose semicolons to commas, replaces raw redacted markers (and 8-hex
+// MAC digests when redacted), preserves surrounding punctuation like "(deadbeef)"
+// -> "(redacted)", and bounds text to maxWords when maxWords > 0.
+func cleanHTMLField(raw string, maxWords int, redacted, proseSemicolons bool) string {
 	s := printable(strings.TrimSpace(raw))
 	if s == "" {
 		return ""
@@ -119,17 +189,13 @@ func cleanHTMLSummary(raw string, maxWords int) string {
 	if strings.Contains(s, "[redacted: no install key available to digest with]") {
 		s = strings.ReplaceAll(s, "[redacted: no install key available to digest with]", "redacted")
 	}
-	s = strings.ReplaceAll(s, "; ", ", ")
-	s = strings.ReplaceAll(s, ";", ",")
+	if proseSemicolons {
+		s = replaceUnquotedSemicolons(s)
+	}
 	words := strings.Fields(s)
 	for i, w := range words {
-		if isRedactedDigestToken(w) {
-			suffix := ""
-			trimmed := strings.TrimRight(w, ".,:)")
-			if len(trimmed) < len(w) {
-				suffix = w[len(trimmed):]
-			}
-			words[i] = "redacted" + suffix
+		if isRedactedDigestToken(w, redacted) {
+			words[i] = maskWordPreservingPunct(w)
 		}
 	}
 	if maxWords > 0 && len(words) > maxWords {
@@ -165,26 +231,45 @@ func htmlGateCountSummary(gates []AutosteerGate) string {
 	if green > 0 {
 		parts = append(parts, fmt.Sprintf("%d green", green))
 	}
-	return fmt.Sprintf(" %d gate%s checked (%s).", len(gates), plural(len(gates)), strings.Join(parts, ", "))
+	return fmt.Sprintf("%d gate%s checked (%s).", len(gates), plural(len(gates)), strings.Join(parts, ", "))
 }
 
 func htmlStopBody(s *Session, st ovRecording) string {
 	a := s.Autosteer
 	if a == nil || a.Stop == nil || a.Stop.Incomplete || len(a.Gates) == 0 {
-		return cleanHTMLSummary(st.body, maxHTMLSummaryWords)
+		return cleanHTMLField(st.body, maxHTMLSummaryWords, s.redacted, true)
 	}
 	var lead string
 	switch a.Stop.From {
 	case StopFromUnrebuilt, StopFromOlder:
 		lead = ovStopAt(a.Stop)
 	default:
-		if sent := strings.TrimSpace(a.Stop.Sentence); sent != "" && (isRedactedDigestToken(sent) || strings.HasPrefix(sent, "[redacted")) {
+		if sent := strings.TrimSpace(a.Stop.Sentence); sent != "" && (isRedactedDigestToken(sent, s.redacted) || strings.HasPrefix(sent, "[redacted")) {
 			lead = fmt.Sprintf("At the last Stop (call %d): state summary redacted.", a.Stop.Seq)
 		} else {
 			lead = ovStopAt(a.Stop)
 		}
 	}
-	return cleanHTMLSummary(lead+htmlGateCountSummary(a.Gates)+ovMarkerSays(a), maxHTMLSummaryWords)
+	readNow := strings.TrimSpace(ovReadNow(a.Stop))
+	if readNow != "" {
+		if rn := strings.TrimSpace(a.Stop.ReadNow); rn != "" && (isRedactedDigestToken(rn, s.redacted) || strings.HasPrefix(rn, "[redacted")) {
+			readNow = "Read now, not at the Stop: state summary redacted."
+		}
+	}
+	// Put gate counts, repository warning, and read-now divergence BEFORE the
+	// verbose Stop sentence so the 42-word cap never drops critical facts.
+	var parts []string
+	for _, p := range [...]string{
+		strings.TrimSpace(htmlGateCountSummary(a.Gates)),
+		strings.TrimSpace(ovMarkerSays(a)),
+		readNow,
+		strings.TrimSpace(lead),
+	} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return cleanHTMLField(strings.Join(parts, " "), maxHTMLSummaryWords, s.redacted, true)
 }
 
 // SummaryOf computes the HTML overview verdicts and attention items for s
@@ -202,7 +287,7 @@ func SummaryOf(s *Session) SessionSummary {
 		QuotedSessionID: quoted,
 		Recording: SummaryBox{
 			Mark: rec.mark, Tone: summaryTone(rec.mark), Head: rec.head,
-			Title: summaryTitle(rec.head), Body: cleanHTMLSummary(rec.body, maxHTMLSummaryWords), Complete: rec.complete,
+			Title: summaryTitle(rec.head), Body: cleanHTMLField(rec.body, maxHTMLSummaryWords, s.redacted, true), Complete: rec.complete,
 		},
 		Stop: SummaryBox{
 			Mark: st.mark, Tone: summaryTone(st.mark), Head: st.head,
@@ -223,23 +308,23 @@ func SummaryOf(s *Session) SessionSummary {
 		}
 		switch {
 		case !shown:
-			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd))
+			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd, s.redacted))
 		case formB:
-			out.Attention = append(out.Attention, summaryItemOf(repos, false, fullCmd))
+			out.Attention = append(out.Attention, summaryItemOf(repos, false, fullCmd, s.redacted))
 		default:
-			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd), summaryItemOf(repos, false, fullCmd))
+			out.Attention = append(out.Attention, summaryItemOf(it, false, stopCmd, s.redacted), summaryItemOf(repos, false, fullCmd, s.redacted))
 		}
 	}
 	if read {
 		if it, ok := ovFindingsItem(a); ok {
-			out.Attention = append(out.Attention, summaryItemOf(it, false, fullCmd))
+			out.Attention = append(out.Attention, summaryItemOf(it, false, fullCmd, s.redacted))
 		}
 	}
 	if it, ok := ovFailuresItem(s); ok {
-		out.Attention = append(out.Attention, summaryItemOf(it, s.SilentFailures.Fires, chainCmd))
+		out.Attention = append(out.Attention, summaryItemOf(it, s.SilentFailures.Fires, chainCmd, s.redacted))
 	}
 	if it, ok := ovRewrittenItem(s); ok {
-		out.Attention = append(out.Attention, summaryItemOf(it, false, chainCmd))
+		out.Attention = append(out.Attention, summaryItemOf(it, false, chainCmd, s.redacted))
 	}
 	if g := ovGAD(s.GAD); g != "" {
 		out.Attention = append(out.Attention, summaryItemOf(ovItem{
@@ -247,7 +332,7 @@ func SummaryOf(s *Session) SessionSummary {
 			body:  g,
 			why:   "A rule, gate or final claim disagreed with what the session recorded.",
 			next:  fullCmd + " lists each knew, told and seen row.",
-		}, true, fullCmd))
+		}, true, fullCmd, s.redacted))
 	}
 	if len(out.Attention) == 0 {
 		if read {

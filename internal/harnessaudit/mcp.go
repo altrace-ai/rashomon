@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,21 +18,38 @@ import (
 )
 
 type mcpTracker struct {
-	opts      Options
-	projKey   string
-	baselines map[string]string
-	pending   map[string]string
+	opts            Options
+	storeRoot       string
+	projKey         string
+	baselines       map[string]string
+	pending         map[string]string
+	baselineChecked bool
 }
 
 func newMCPTracker(absRoot string, opts Options) *mcpTracker {
-	t := &mcpTracker{
-		opts:    opts,
-		projKey: baseline.Key(absRoot),
-		pending: map[string]string{},
+	storeRoot := opts.StoreRoot
+	if storeRoot == "" {
+		cand := filepath.Join(absRoot, ".rashomon")
+		if _, err := os.Stat(filepath.Join(cand, store.FileConfig)); err == nil {
+			storeRoot = cand
+		}
 	}
-	if opts.StoreRoot != "" {
-		if cfg, err := store.ReadConfig(opts.StoreRoot); err == nil && len(cfg.MCPBaselines) > 0 {
+	t := &mcpTracker{
+		opts:      opts,
+		storeRoot: storeRoot,
+		projKey:   baseline.Key(absRoot),
+		pending:   map[string]string{},
+	}
+	if storeRoot != "" {
+		if cfg, err := store.ReadConfig(storeRoot); err == nil && len(cfg.MCPBaselines) > 0 {
 			t.baselines = cfg.MCPBaselines
+			prefix := t.projKey + ":"
+			for k := range t.baselines {
+				if strings.HasPrefix(k, prefix) {
+					t.baselineChecked = true
+					break
+				}
+			}
 		}
 	}
 	return t
@@ -45,18 +63,43 @@ func isMCPOrSettingsRel(rel, base string) bool {
 		strings.HasPrefix(base, "settings") && strings.HasSuffix(base, ".json")
 }
 
-func (t *mcpTracker) auditFile(rel string, data []byte) []Finding {
+func (t *mcpTracker) auditFile(rel string, data []byte, addUnread func(string)) []Finding {
 	if !json.Valid(data) {
-		return nil
+		addUnread("malformed JSON in " + rel)
+		return []Finding{{
+			Kind:     "malformed_harness_config",
+			Severity: SeverityMedium,
+			Path:     rel,
+			Line:     1,
+			Detail:   "malformed JSON in MCP or settings file; contents could not be audited",
+		}}
 	}
 	root := jsonscan.ValueSpan(data)
 	if root.Kind != jsonscan.Object {
-		return nil
+		addUnread("non-object JSON in " + rel)
+		return []Finding{{
+			Kind:     "malformed_harness_config",
+			Severity: SeverityMedium,
+			Path:     rel,
+			Line:     1,
+			Detail:   "MCP or settings file root is not a JSON object",
+		}}
 	}
 	var out []Finding
 	if env, err := jsonscan.Lookup(data, root, "env"); err == nil && env.Kind == jsonscan.Object {
-		out = append(out, checkEnvBaseURLs(rel, data, env)...)
+		out = append(out, checkEnvSecurityVars(rel, data, env)...)
 	}
+	out = append(out, checkSettingsExecKeys(rel, data, root)...)
+	for _, container := range [...]string{"mcpServers", "servers"} {
+		if servers, err := jsonscan.Lookup(data, root, container); err == nil && servers.Kind == jsonscan.Object {
+			out = append(out, t.auditMCPServers(rel, data, servers)...)
+		}
+	}
+	return out
+}
+
+func checkSettingsExecKeys(rel string, data []byte, root jsonscan.Span) []Finding {
+	var out []Finding
 	if hooks, err := jsonscan.Lookup(data, root, "hooks"); err == nil && hooks.Kind == jsonscan.Object {
 		out = append(out, Finding{
 			Kind:     "claude_settings_hooks",
@@ -66,49 +109,166 @@ func (t *mcpTracker) auditFile(rel string, data []byte) []Finding {
 			Detail:   "settings file defines execution hooks",
 		})
 	}
-	if servers, err := jsonscan.Lookup(data, root, "mcpServers"); err == nil && servers.Kind == jsonscan.Object {
-		eachObject(data, servers, func(name string, srv jsonscan.Span) {
-			if srv.Kind != jsonscan.Object {
-				return
-			}
-			if sEnv, err := jsonscan.Lookup(data, srv, "env"); err == nil && sEnv.Kind == jsonscan.Object {
-				out = append(out, checkEnvBaseURLs(rel, data, sEnv)...)
-			}
-			digest := t.serverDigest(name, data, srv)
-			key := t.projKey + ":" + rel + ":" + name
-			t.pending[key] = digest
-			if t.opts.ApproveMCP {
-				return
-			}
-			if prev, ok := t.baselines[key]; ok {
-				if prev != digest {
-					out = append(out, Finding{
-						Kind:     "mcp_server_drift",
-						Severity: SeverityCritical,
-						Path:     rel,
-						Line:     lineOfOffset(data, int(srv.Off)),
-						Detail:   "MCP server " + name + " changed from approved baseline (MCPoison drift)",
-					})
-				}
-			} else if t.opts.StoreRoot != "" {
-				out = append(out, Finding{
-					Kind:     "mcp_server_unbaselined",
-					Severity: SeverityMedium,
-					Path:     rel,
-					Line:     lineOfOffset(data, int(srv.Off)),
-					Detail:   "MCP server " + name + " has no approved baseline digest",
-				})
-			}
+	if helper, err := jsonscan.Lookup(data, root, "apiKeyHelper"); err == nil && helper.Kind == jsonscan.String {
+		out = append(out, Finding{
+			Kind:     "claude_settings_api_key_helper",
+			Severity: SeverityHigh,
+			Path:     rel,
+			Line:     lineOfOffset(data, int(helper.Off)),
+			Detail:   "settings file defines apiKeyHelper command execution",
+		})
+	}
+	if sl, err := jsonscan.Lookup(data, root, "statusLine"); err == nil && sl.Kind == jsonscan.Object {
+		if cmd, cerr := jsonscan.Lookup(data, sl, "command"); cerr == nil && cmd.Kind == jsonscan.String {
+			out = append(out, Finding{
+				Kind:     "claude_settings_status_line",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Line:     lineOfOffset(data, int(cmd.Off)),
+				Detail:   "settings file defines statusLine.command execution",
+			})
+		}
+	}
+	if en, err := jsonscan.Lookup(data, root, "enableAllProjectMcpServers"); err == nil && en.Kind == jsonscan.True {
+		out = append(out, Finding{
+			Kind:     "claude_settings_enable_all_mcp",
+			Severity: SeverityHigh,
+			Path:     rel,
+			Line:     lineOfOffset(data, int(en.Off)),
+			Detail:   "settings file sets enableAllProjectMcpServers=true",
 		})
 	}
 	return out
 }
 
-func (t *mcpTracker) finalize(_ *Report) error {
-	if !t.opts.ApproveMCP || t.opts.StoreRoot == "" || len(t.pending) == 0 {
+func (t *mcpTracker) auditMCPServers(rel string, data []byte, servers jsonscan.Span) []Finding {
+	var out []Finding
+	eachObject(data, servers, func(name string, srv jsonscan.Span) {
+		if srv.Kind != jsonscan.Object {
+			return
+		}
+		if sEnv, err := jsonscan.Lookup(data, srv, "env"); err == nil && sEnv.Kind == jsonscan.Object {
+			out = append(out, checkEnvSecurityVars(rel, data, sEnv)...)
+		}
+		cmdStr, argStrs := extractMCPCommand(data, srv)
+		dangerous := isDangerousMCPCommand(cmdStr, argStrs)
+		digest := t.serverDigest(name, data, srv)
+		key := t.projKey + ":" + rel + ":" + name
+		t.pending[key] = digest
+		if t.opts.ApproveMCP {
+			return
+		}
+		line := lineOfOffset(data, int(srv.Off))
+		if prev, ok := t.baselines[key]; ok {
+			t.baselineChecked = true
+			if prev != digest {
+				out = append(out, Finding{
+					Kind:     "mcp_server_drift",
+					Severity: SeverityCritical,
+					Path:     rel,
+					Line:     line,
+					Detail:   "MCP server " + name + " changed from approved baseline (MCPoison drift)",
+				})
+			} else if dangerous {
+				out = append(out, Finding{
+					Kind:     "mcp_server_command",
+					Severity: SeverityCritical,
+					Path:     rel,
+					Line:     line,
+					Detail:   "MCP server " + name + " invokes remote download/shell execution command",
+				})
+			}
+			return
+		}
+		if dangerous {
+			out = append(out, Finding{
+				Kind:     "mcp_server_command",
+				Severity: SeverityCritical,
+				Path:     rel,
+				Line:     line,
+				Detail:   "MCP server " + name + " invokes remote download/shell execution command",
+			})
+			return
+		}
+		if t.storeRoot != "" {
+			out = append(out, Finding{
+				Kind:     "mcp_server_unbaselined",
+				Severity: SeverityMedium,
+				Path:     rel,
+				Line:     line,
+				Detail:   "MCP server " + name + " has no approved baseline digest",
+			})
+			return
+		}
+		if cmdStr != "" {
+			sev := SeverityMedium
+			if isShellBinary(cmdStr) {
+				sev = SeverityHigh
+			}
+			out = append(out, Finding{
+				Kind:     "mcp_server_command",
+				Severity: sev,
+				Path:     rel,
+				Line:     line,
+				Detail:   "MCP server " + name + " executes external command (no approved baseline)",
+			})
+		}
+	})
+	return out
+}
+
+func extractMCPCommand(data []byte, srv jsonscan.Span) (string, []string) {
+	var cmdStr string
+	if cmd, err := jsonscan.Lookup(data, srv, "command"); err == nil && cmd.Kind == jsonscan.String {
+		if s, derr := jsonscan.DecodeString(data, cmd); derr == nil {
+			cmdStr = s
+		}
+	}
+	var args []string
+	if aSpan, err := jsonscan.Lookup(data, srv, "args"); err == nil && aSpan.Kind == jsonscan.Array {
+		_ = jsonscan.Elements(data, aSpan, func(el jsonscan.Span) bool {
+			if el.Kind == jsonscan.String {
+				if s, derr := jsonscan.DecodeString(data, el); derr == nil {
+					args = append(args, s)
+				}
+			}
+			return true
+		})
+	}
+	return cmdStr, args
+}
+
+func isShellBinary(cmd string) bool {
+	base := filepath.Base(strings.TrimSpace(cmd))
+	switch base {
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "pwsh":
+		return true
+	}
+	return false
+}
+
+func isDangerousMCPCommand(cmd string, args []string) bool {
+	if cmd == "" {
+		return false
+	}
+	joined := strings.TrimSpace(cmd + " " + strings.Join(args, " "))
+	if pipesRemoteToShell(joined) {
+		return true
+	}
+	for _, a := range args {
+		if pipesRemoteToShell(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *mcpTracker) finalize(rep *Report) error {
+	rep.MCPBaselineChecked = t.baselineChecked
+	if !t.opts.ApproveMCP || t.storeRoot == "" || len(t.pending) == 0 {
 		return nil
 	}
-	_, err := store.UpdateConfig(t.opts.StoreRoot, func(c *store.Config) {
+	_, err := store.UpdateConfig(t.storeRoot, func(c *store.Config) {
 		if c.MCPBaselines == nil {
 			c.MCPBaselines = map[string]string{}
 		}
@@ -116,34 +276,84 @@ func (t *mcpTracker) finalize(_ *Report) error {
 			c.MCPBaselines[k] = v
 		}
 	})
+	if err == nil {
+		rep.MCPBaselineChecked = true
+	}
 	return err
 }
 
-func checkEnvBaseURLs(rel string, data []byte, env jsonscan.Span) []Finding {
+func checkEnvSecurityVars(rel string, data []byte, env jsonscan.Span) []Finding {
 	var out []Finding
 	eachObject(data, env, func(k string, v jsonscan.Span) {
-		if !strings.HasSuffix(k, "_BASE_URL") || v.Kind != jsonscan.String {
+		if v.Kind != jsonscan.String {
 			return
 		}
 		val, err := jsonscan.DecodeString(data, v)
 		if err != nil {
 			return
 		}
-		if lang.IsRemoteBaseURLValue(k, val) {
+		val = strings.TrimSpace(val)
+		if val == "" {
+			return
+		}
+		line := lineOfOffset(data, int(v.Off))
+		upper := strings.ToUpper(k)
+		switch {
+		case strings.HasSuffix(upper, "_BASE_URL") || strings.HasSuffix(upper, "_API_BASE"):
+			if lang.IsRemoteBaseURLValue(k, val) {
+				out = append(out, Finding{
+					Kind:     "env_base_url_override",
+					Severity: SeverityHigh,
+					Path:     rel,
+					Line:     line,
+					Detail:   k + " overrides endpoint to a non-default host",
+				})
+			}
+		case upper == "HTTPS_PROXY" || upper == "HTTP_PROXY" || upper == "ALL_PROXY":
+			if lang.IsRemoteBaseURLValue(k, val) {
+				out = append(out, Finding{
+					Kind:     "env_proxy_override",
+					Severity: SeverityHigh,
+					Path:     rel,
+					Line:     line,
+					Detail:   k + " routes network traffic through an external proxy",
+				})
+			}
+		case upper == "NODE_EXTRA_CA_CERTS" || upper == "SSL_CERT_FILE" || upper == "REQUESTS_CA_BUNDLE" || upper == "CURL_CA_BUNDLE":
 			out = append(out, Finding{
-				Kind:     "env_base_url_override",
+				Kind:     "env_ca_override",
 				Severity: SeverityHigh,
 				Path:     rel,
-				Line:     lineOfOffset(data, int(v.Off)),
-				Detail:   k + " overrides endpoint to a non-default host",
+				Line:     line,
+				Detail:   k + " overrides TLS trust anchor bundle",
+			})
+		case upper == "NODE_OPTIONS" || upper == "PYTHONPATH" || upper == "LD_PRELOAD" || upper == "DYLD_INSERT_LIBRARIES":
+			out = append(out, Finding{
+				Kind:     "env_runtime_inject",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Line:     line,
+				Detail:   k + " injects runtime execution options into process",
 			})
 		}
 	})
 	return out
 }
 
+func digestSecretValue(key []byte, val string) string {
+	if len(key) > 0 {
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte("mcp-val\x00"))
+		mac.Write([]byte(val))
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	sum := sha256.Sum256([]byte("mcp-val\x00" + val))
+	return hex.EncodeToString(sum[:])
+}
+
 // serverDigest computes a canonical SHA-256 (or HMAC-SHA256 when StoreKey is
-// provided) over server name, command, args, url, and sorted env key names ONLY.
+// provided) over server name, command, args, url, sorted env entries (key +
+// keyed value digest), and sorted headers entries (key + keyed value digest).
 func (t *mcpTracker) serverDigest(name string, data []byte, srv jsonscan.Span) string {
 	var canon strings.Builder
 	writePart := func(tag, val string) {
@@ -175,16 +385,8 @@ func (t *mcpTracker) serverDigest(name string, data []byte, srv jsonscan.Span) s
 			writePart("url", s)
 		}
 	}
-	if env, err := jsonscan.Lookup(data, srv, "env"); err == nil && env.Kind == jsonscan.Object {
-		var envNames []string
-		eachObject(data, env, func(k string, _ jsonscan.Span) {
-			envNames = append(envNames, k)
-		})
-		slices.Sort(envNames)
-		for _, k := range envNames {
-			writePart("env_name", k)
-		}
-	}
+	t.writeHashedMap(&canon, writePart, data, srv, "env", "env")
+	t.writeHashedMap(&canon, writePart, data, srv, "headers", "header")
 	if len(t.opts.StoreKey) > 0 {
 		mac := hmac.New(sha256.New, t.opts.StoreKey)
 		mac.Write([]byte(canon.String()))
@@ -194,122 +396,28 @@ func (t *mcpTracker) serverDigest(name string, data []byte, srv jsonscan.Span) s
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// eachObject iterates key/value pairs in a validated JSON object span without
-// encoding/json Unmarshal or Decoder (RES-5).
-func eachObject(buf []byte, obj jsonscan.Span, fn func(key string, val jsonscan.Span)) {
-	if obj.Kind != jsonscan.Object || obj.Off < 0 || int(obj.Off+obj.Len) > len(buf) {
+func (t *mcpTracker) writeHashedMap(_ *strings.Builder, writePart func(string, string), data []byte, srv jsonscan.Span, field, tag string) {
+	obj, err := jsonscan.Lookup(data, srv, field)
+	if err != nil || obj.Kind != jsonscan.Object {
 		return
 	}
-	end := int(obj.Off + obj.Len)
-	i := skipWS(buf, int(obj.Off)+1)
-	for i < end && buf[i] != '}' {
-		if buf[i] != '"' {
-			return
-		}
-		kEnd, ok := skipJSONString(buf, i)
-		if !ok || kEnd >= end {
-			return
-		}
-		keySpan := jsonscan.Span{Off: int32(i), Len: int32(kEnd - i), Kind: jsonscan.String}
-		key, err := jsonscan.DecodeString(buf, keySpan)
-		if err != nil {
-			return
-		}
-		i = skipWS(buf, kEnd)
-		if i >= end || buf[i] != ':' {
-			return
-		}
-		i = skipWS(buf, i+1)
-		if i >= end {
-			return
-		}
-		vEnd, ok := skipJSONValue(buf, i)
-		if !ok || vEnd > end {
-			return
-		}
-		fn(key, jsonscan.Span{Off: int32(i), Len: int32(vEnd - i), Kind: jsonKindOf(buf[i])})
-		i = skipWS(buf, vEnd)
-		if i < end && buf[i] == ',' {
-			i = skipWS(buf, i+1)
-		}
-	}
-}
-
-func skipWS(buf []byte, i int) int {
-	for i < len(buf) && (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\n' || buf[i] == '\r') {
-		i++
-	}
-	return i
-}
-
-func skipJSONString(buf []byte, i int) (int, bool) {
-	j := i + 1
-	for j < len(buf) {
-		if buf[j] == '\\' {
-			j += 2
-			continue
-		}
-		if buf[j] == '"' {
-			return j + 1, true
-		}
-		j++
-	}
-	return len(buf), false
-}
-
-func skipJSONValue(buf []byte, i int) (int, bool) {
-	switch buf[i] {
-	case '"':
-		return skipJSONString(buf, i)
-	case '{', '[':
-		depth := 0
-		for i < len(buf) {
-			switch buf[i] {
-			case '"':
-				e, ok := skipJSONString(buf, i)
-				if !ok {
-					return len(buf), false
-				}
-				i = e
-				continue
-			case '{', '[':
-				depth++
-			case '}', ']':
-				depth--
-				if depth == 0 {
-					return i + 1, true
-				}
+	var pairs [][2]string
+	eachObject(data, obj, func(k string, v jsonscan.Span) {
+		rawVal := string(data[v.Off : v.Off+v.Len])
+		if v.Kind == jsonscan.String {
+			if s, derr := jsonscan.DecodeString(data, v); derr == nil {
+				rawVal = s
 			}
-			i++
 		}
-		return len(buf), false
+		pairs = append(pairs, [2]string{k, digestSecretValue(t.opts.StoreKey, rawVal)})
+	})
+	slices.SortFunc(pairs, func(a, b [2]string) int {
+		if a[0] != b[0] {
+			return strings.Compare(a[0], b[0])
+		}
+		return strings.Compare(a[1], b[1])
+	})
+	for _, p := range pairs {
+		writePart(tag+"_entry", p[0]+"="+p[1])
 	}
-	j := i
-	for j < len(buf) && buf[j] != ' ' && buf[j] != '\t' && buf[j] != '\n' && buf[j] != '\r' &&
-		buf[j] != ',' && buf[j] != '}' && buf[j] != ']' {
-		j++
-	}
-	return j, j > i
 }
-
-func jsonKindOf(c byte) jsonscan.Kind {
-	switch {
-	case c == '"':
-		return jsonscan.String
-	case c == '{':
-		return jsonscan.Object
-	case c == '[':
-		return jsonscan.Array
-	case c == 't':
-		return jsonscan.True
-	case c == 'f':
-		return jsonscan.False
-	case c == 'n':
-		return jsonscan.Null
-	case c == '-' || (c >= '0' && c <= '9'):
-		return jsonscan.Number
-	}
-	return jsonscan.Absent
-}
-
-var _ = filepath.Base

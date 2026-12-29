@@ -362,9 +362,14 @@ function dagLayers(list) {
     layers.forEach((l, i) => merged[Math.min(maxTiers - 1, Math.floor(i * maxTiers / layers.length))].push(...l));
     merged = merged.filter(l => l.length > 0);
   }
-  const rows = [];
-  for (const l of merged) for (const r of groupRows(l, 8)) rows.push(r);
-  if (rows.length > 9) return groupRows(merged.flat(), Math.ceil(list.length / 8));
+  let cols = 8;
+  let rows = [];
+  for (;;) {
+    rows = [];
+    for (const l of merged) for (const r of groupRows(l, cols)) rows.push(r);
+    if (rows.length <= 9 || cols >= list.length) break;
+    cols += 2;
+  }
   return rows;
 }
 function placeBand(rows, yMin, yMax, halfW, maxColW = 112) {
@@ -372,6 +377,7 @@ function placeBand(rows, yMin, yMax, halfW, maxColW = 112) {
   const n = rows.length;
   const yCenter = (yMin + yMax) / 2;
   const spanY = yMax - yMin;
+  const rowStep = n > 1 ? spanY / n : spanY;
   rows.forEach((row, r) => {
     const y = n === 1 ? yCenter : yMin + (r + .5) / n * spanY;
     const k = row.length;
@@ -384,7 +390,7 @@ function placeBand(rows, yMin, yMax, halfW, maxColW = 112) {
       e.room = Math.max(58, colW - 8);
       e.label.textContent = fitted(u, e.room);
       e.label.setAttribute("x", 0);
-      e.label.setAttribute("y", e.size + 13);
+      e.label.setAttribute("y", Math.min(e.size + 13, Math.max(e.size + 8, rowStep * .46)));
       e.label.setAttribute("text-anchor", "middle");
       e.label.removeAttribute("transform");
       e.n.setAttribute("transform", `translate(${x},${y})`);
@@ -408,9 +414,9 @@ function layout() {
     const ed = units.filter(u => u.role === "edited");
     const rc = units.filter(u => u.role !== "dependent" && u.role !== "edited");
     placeBand(groupRows(dep, 8), -362, -205, dagHalfW, 104);
-    const edCols = ed.length <= 4 ? Math.max(1, ed.length) : ed.length <= 9 ? 3 : 4;
-    const edHalfW = ed.length > 20 ? 280 : 148;
-    placeBand(groupRows(ed, edCols), -136, 136, edHalfW, ed.length > 20 ? 90 : 88);
+    const edCols = ed.length <= 4 ? Math.max(1, ed.length) : ed.length <= 9 ? 3 : Math.max(4, Math.ceil(ed.length / 7));
+    const edHalfW = edCols > 4 ? dagHalfW : (ed.length > 20 ? 280 : 148);
+    placeBand(groupRows(ed, edCols), -136, 136, edHalfW, Math.min(104, (2 * edHalfW) / Math.max(1, edCols)));
     placeBand(groupRows(rc, 8), 210, 362, dagHalfW, 104);
     for (const y of [-174, 174]) s("line", { class: "ring", x1: -dagHalfW - 20, x2: dagHalfW + 20, y1: y, y2: y }, bandGuides);
   } else {

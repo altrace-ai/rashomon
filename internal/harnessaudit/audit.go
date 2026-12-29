@@ -25,6 +25,10 @@ const (
 	headProbeBytes      = 4096
 )
 
+// DefaultMaxFileBytes is the default per-file read cap shared with callers
+// such as Stage-0 reachability inspection so boundary audits stay consistent.
+const DefaultMaxFileBytes = defaultMaxFileBytes
+
 // Severity ranks a finding's risk level.
 type Severity string
 
@@ -57,13 +61,14 @@ type Options struct {
 
 // Report is the deterministic result of Run.
 type Report struct {
-	Root          string    `json:"root"`
-	Findings      []Finding `json:"findings,omitempty"`
-	FilesScanned  int       `json:"files_scanned"`
-	DirsScanned   int       `json:"dirs_scanned"`
-	UnreadCount   int       `json:"unread_count"`
-	UnreadReasons []string  `json:"unread_reasons,omitempty"`
-	Truncated     bool      `json:"truncated,omitempty"`
+	Root               string    `json:"root"`
+	Findings           []Finding `json:"findings,omitempty"`
+	FilesScanned       int       `json:"files_scanned"`
+	DirsScanned        int       `json:"dirs_scanned"`
+	UnreadCount        int       `json:"unread_count"`
+	UnreadReasons      []string  `json:"unread_reasons,omitempty"`
+	Truncated          bool      `json:"truncated,omitempty"`
+	MCPBaselineChecked bool      `json:"mcp_baseline_checked,omitempty"`
 }
 
 func (o Options) withDefaults() Options {
@@ -87,7 +92,14 @@ func Run(root string, opts Options) (Report, error) {
 		return Report{}, err
 	}
 	absRoot = filepath.Clean(absRoot)
-	fi, err := os.Lstat(absRoot)
+	// Resolve symlinks on the root itself (e.g. /tmp -> /private/tmp or symlinked repo);
+	// symlinks inside root are strictly confined and never escape absRoot.
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return Report{}, err
+	}
+	absRoot = filepath.Clean(realRoot)
+	fi, err := os.Stat(absRoot)
 	if err != nil {
 		return Report{}, err
 	}
@@ -106,6 +118,10 @@ func Run(root string, opts Options) (Report, error) {
 		}
 	}
 
+	seenRel := map[string]bool{}
+	auditWellKnownBoundaries(absRoot, opts, &rep, mcpTrack, addUnread, seenRel)
+
+	walkFiles := 0
 	err = filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			addUnread("walk error")
@@ -125,7 +141,7 @@ func Run(root string, opts Options) (Report, error) {
 		}
 		rel := filepath.ToSlash(relOS)
 		if d.Type()&fs.ModeSymlink != 0 {
-			addUnread("symlink skipped")
+			auditSymlinkAlias(absRoot, p, rel, opts, &rep, mcpTrack, addUnread, seenRel)
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -144,11 +160,16 @@ func Run(root string, opts Options) (Report, error) {
 			rep.DirsScanned++
 			return nil
 		}
-		if rep.FilesScanned >= opts.MaxFiles {
+		if seenRel[rel] {
+			return nil
+		}
+		if walkFiles >= opts.MaxFiles {
 			rep.Truncated = true
 			addUnread("max files cap reached")
 			return filepath.SkipAll
 		}
+		walkFiles++
+		seenRel[rel] = true
 		rep.FilesScanned++
 		auditFile(p, rel, opts, &rep, mcpTrack, addUnread)
 		return nil
@@ -172,44 +193,87 @@ func shouldSkipGitDir(rel string) bool {
 	if !strings.HasPrefix(rel, ".git/") && !strings.Contains(rel, "/.git/") {
 		return false
 	}
-	base := rel
+	sub := rel
 	if idx := strings.LastIndex(rel, ".git/"); idx >= 0 {
-		base = rel[idx+len(".git/"):]
+		sub = rel[idx+len(".git/"):]
 	}
-	switch base {
-	case "", "hooks":
+	switch sub {
+	case "", "hooks", "modules", "worktrees":
+		return false
+	}
+	if strings.HasPrefix(sub, "modules/") || strings.HasPrefix(sub, "worktrees/") {
+		base := filepath.Base(sub)
+		switch base {
+		case "objects", "logs", "refs", "info", "rr-cache", "branches":
+			return true
+		}
 		return false
 	}
 	return true
 }
 
 func auditFile(absPath, rel string, opts Options, rep *Report, mcpTrack *mcpTracker, addUnread func(string)) {
-	head, sizeTooLarge, err := readHead(absPath, headProbeBytes)
+	head, sizeTooLarge, err := readHead(absPath, headProbeBytes, opts.MaxFileBytes)
 	if err != nil {
 		addUnread("unreadable file")
 		return
 	}
+	base := filepath.Base(rel)
+	isBoundary := isBoundaryTarget(absPath, rel, base)
+	isText := isTextAuditTarget(rel, base)
 	if bf, ok := detectBinary(rel, head); ok {
 		rep.Findings = append(rep.Findings, bf)
+		if !isBoundary {
+			return
+		}
+	}
+	if !isBoundary && !isText {
 		return
 	}
-	if sizeTooLarge && !needsFullScan(rel) {
+	if sizeTooLarge {
+		if isBoundary {
+			rep.Findings = append(rep.Findings, Finding{
+				Kind:     "oversized_boundary_file",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Detail:   "execution-boundary file exceeds audit size cap; contents not verified",
+			})
+			addUnread("boundary file over size cap")
+			return
+		}
+		addUnread("file over size cap")
 		return
 	}
 	data, err := regfile.ReadCapped(absPath, opts.MaxFileBytes)
 	if err != nil {
+		if isBoundary && errors.Is(err, regfile.ErrOverCap) {
+			rep.Findings = append(rep.Findings, Finding{
+				Kind:     "oversized_boundary_file",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Detail:   "execution-boundary file exceeds audit size cap; contents not verified",
+			})
+			addUnread("boundary file over size cap")
+			return
+		}
 		addUnread("file over size cap or non-regular")
 		return
 	}
-	base := filepath.Base(rel)
+	runBoundaryAuditors(absPath, rel, base, data, rep, mcpTrack, addUnread)
+	if isText {
+		rep.Findings = append(rep.Findings, auditTextBiDi(rel, data)...)
+	}
+}
+
+func runBoundaryAuditors(absPath, rel, base string, data []byte, rep *Report, mcpTrack *mcpTracker, addUnread func(string)) {
 	switch {
-	case lang.IsPythonStartupFile(base):
+	case lang.IsPythonStartupFile(rel):
 		rep.Findings = append(rep.Findings, auditPythonStartup(rel, data)...)
 	case lang.IsNPMPackageFile(base) || lang.IsNPMLockFile(base):
-		rep.Findings = append(rep.Findings, auditNPMFile(rel, base, data)...)
+		rep.Findings = append(rep.Findings, auditNPMFile(rel, base, data, addUnread)...)
 	case isMCPOrSettingsRel(rel, base):
-		rep.Findings = append(rep.Findings, mcpTrack.auditFile(rel, data)...)
-	case isGitConfigRel(rel, base):
+		rep.Findings = append(rep.Findings, mcpTrack.auditFile(rel, data, addUnread)...)
+	case isGitConfigRel(absPath, rel, base):
 		rep.Findings = append(rep.Findings, auditGitConfig(rel, data)...)
 	case isGitHookRel(rel):
 		if len(strings.TrimSpace(string(data))) > 0 {
@@ -222,14 +286,23 @@ func auditFile(absPath, rel string, opts Options, rep *Report, mcpTrack *mcpTrac
 		}
 	case isWorkflowOrActionRel(rel, base):
 		rep.Findings = append(rep.Findings, auditActions(rel, data)...)
-	}
-	if isTextAuditTarget(rel, base) {
-		rep.Findings = append(rep.Findings, auditTextBiDi(rel, data)...)
+	default:
+		if isLangBoundaryPath(rel) {
+			if how, ok := lang.BoundaryEdit(rel, nil, []string{string(data)}); ok {
+				rep.Findings = append(rep.Findings, Finding{
+					Kind:     "package_install_hook",
+					Severity: SeverityHigh,
+					Path:     rel,
+					Line:     1,
+					Detail:   "file " + how,
+				})
+			}
+		}
 	}
 }
 
-func readHead(absPath string, n int64) ([]byte, bool, error) {
-	rc, err := regfile.OpenCapped(absPath, defaultMaxFileBytes)
+func readHead(absPath string, n, maxBytes int64) ([]byte, bool, error) {
+	rc, err := regfile.OpenCapped(absPath, maxBytes)
 	overCap := errors.Is(err, regfile.ErrOverCap)
 	if err != nil && !overCap {
 		return nil, false, err
@@ -250,15 +323,9 @@ func readHead(absPath string, n int64) ([]byte, bool, error) {
 	return buf[:k], overCap, nil
 }
 
-func needsFullScan(rel string) bool {
-	base := filepath.Base(rel)
-	return lang.IsPythonStartupFile(base) || lang.IsNPMPackageFile(base) || lang.IsNPMLockFile(base) ||
-		isMCPOrSettingsRel(rel, base) || isGitConfigRel(rel, base) || isWorkflowOrActionRel(rel, base) || isTextAuditTarget(rel, base)
-}
-
 func checkSessionEscapes(escapes []string, rep *Report) {
 	for i, line := range escapes {
-		for _, pat := range [...]string{"/.ssh", "~/.ssh", "LaunchAgents", "/.local/bin", "~/.local/bin"} {
+		for _, pat := range [...]string{"/.ssh", "~/.ssh", "LaunchAgents", "LaunchDaemons", "/.local/bin", "~/.local/bin", "systemd/user"} {
 			if strings.Contains(line, pat) {
 				rep.Findings = append(rep.Findings, Finding{
 					Kind:     "session_host_escape",

@@ -46,6 +46,9 @@ type Model struct {
 	// Day0 is what the code alone shows, where no session was read, nil with
 	// one or where the root is no directory.
 	Day0 *Day0 `json:"day0,omitempty"`
+	// Security summarizes bounded, projectRoot-confined execution-boundary
+	// findings regardless of whether agent sessions exist.
+	Security *SecurityPosture `json:"security,omitempty"`
 }
 
 // Agent is how many of the sessions one coding agent ran.
@@ -168,6 +171,11 @@ func BuildModel(name string, ss []Session, unread int, g Graph, now time.Time, s
 	}
 	if len(ss) == 0 {
 		m.Day0 = BuildDay0(name, g)
+	}
+	if m.Day0 != nil && m.Day0.Security != nil {
+		m.Security = m.Day0.Security
+	} else if !sample {
+		m.Security = securityPostureOf(name)
 	}
 	m.Known = Known{GAD: gad.KindG, Units: len(graphview.DepsOf(g.Store, g.Rev).Units), Notes: len(g.Rows)}
 	m.Card = CardOf(m.Sessions, m.Amnesia, m.Mistakes)
