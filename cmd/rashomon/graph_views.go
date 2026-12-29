@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/figure"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
@@ -112,6 +113,109 @@ func oneDir(verb string, dirs []string) (string, error) {
 		return filepath.Abs(dirs[0])
 	}
 	return "", errors.New(verb + " takes at most one DIR")
+}
+
+// briefTop is how many rows of a table graph brief --explain prints when
+// --top does not say.
+const briefTop = 50
+
+// parseBriefArgs reads graph brief's arguments. A word that is no flag is the
+// DIR, never the prompt. top is the most rows --explain prints of a table, 0
+// for all of them.
+func parseBriefArgs(args []string) (prompt string, dirs []string, opt engine.Options, explain bool, top int, err error) {
+	opt, top = engine.Options{IDF: true}, briefTop
+	capped := false
+	fail := func(err error) (string, []string, engine.Options, bool, int, error) {
+		return "", nil, engine.Options{}, false, 0, err
+	}
+	for i := 0; i < len(args); i++ {
+		flag, value, joined := strings.Cut(args[i], "=")
+		switch {
+		case flag == "--prompt" || flag == "--top":
+			if !joined && i+1 < len(args) {
+				i++
+				value, joined = args[i], true
+			}
+			if flag == "--prompt" {
+				if !joined {
+					return fail(errors.New("--prompt needs a value: the text of a request"))
+				}
+				prompt = value
+				continue
+			}
+			n, nerr := strconv.Atoi(value)
+			if nerr != nil || n < 0 {
+				return fail(errors.New("--top needs a non-negative integer"))
+			}
+			top, capped = n, true
+		case args[i] == "--idf":
+			opt.IDF = true
+		case args[i] == "--tf":
+			opt.IDF = false
+		case args[i] == "--lessons":
+			opt.Lessons = true
+		case args[i] == "--explain":
+			explain = true
+		case strings.HasPrefix(args[i], "-"):
+			return fail(fmt.Errorf("unknown argument %q", args[i]))
+		default:
+			dirs = append(dirs, args[i])
+		}
+	}
+	switch {
+	case prompt == "":
+		return fail(errors.New("graph brief needs --prompt"))
+	case capped && !explain:
+		return fail(errors.New("--top requires --explain"))
+	}
+	return prompt, dirs, opt, explain, top, nil
+}
+
+// typedBrief is what graph brief prints beside the brief itself: the options
+// it was built with, the index's records and the time to load them, whether
+// and how far to explain it, how many rows of the lexicon are stale, why the
+// lexicon or the rank weights were not read, and how many rows are held.
+type typedBrief struct {
+	opt             engine.Options
+	records         int
+	loaded          time.Duration
+	explain         bool
+	top             int
+	stale           int
+	lexErr, rankErr error
+	held            int
+}
+
+// writeGraphBrief prints what graph brief answers: one line on the read, a
+// line for each thing the person should know of it (words the lexicon added,
+// files no reader claimed, a lexicon or weights not used, rows held), and the
+// brief as the agent would get it. With --explain the scored tables, which
+// say the first two of those themselves, stand before the lines.
+func writeGraphBrief(stdout io.Writer, b engine.Brief, p typedBrief) error {
+	if p.explain {
+		fmt.Fprintf(stdout, "load: %d record(s) in %s; pipeline: %s\n\n", p.records, p.loaded, b.Elapsed)
+		fmt.Fprintln(stdout, b.ExplainTop(p.top))
+	} else {
+		fmt.Fprintf(stdout, "rev: %s  kept: %d line(s)  load: %s  pipeline: %s\n", b.Rev, b.Kept, p.loaded, b.Elapsed)
+		io.WriteString(stdout, b.LexiconNote()) //nolint:errcheck // the last write's error is the verb's
+		if b.UnclaimedNote != "" {
+			fmt.Fprintln(stdout, b.UnclaimedNote)
+		}
+	}
+	lexiconLine(stdout, p.stale, p.lexErr)
+	if !p.opt.Lessons {
+		rankLine(stdout, p.opt.RankWeights != nil, p.rankErr)
+	}
+	if p.held > 0 {
+		fmt.Fprintf(stdout, "held: %d row(s) of .rashomon not trusted, so not in this brief; rashomon graph knowledge trust lists them\n", p.held)
+	}
+	fmt.Fprintln(stdout, "brief:")
+	text := b.Text()
+	if b.Empty() {
+		text = "(empty)"
+	}
+	_, err := fmt.Fprintln(stdout, text)
+	return err
 }
 
 // readGraph is a repository's graph as a verb reads it, and where it came
