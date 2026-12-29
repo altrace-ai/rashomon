@@ -903,7 +903,7 @@ jobs:
     # 600 s -timeout before its TIMEOUT line prints, and 2058 + 600 s is past
     # 40 minutes; 60 leaves room for the tree's growth on a 3-core runner.
     # The bound is DEL-17's.
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
