@@ -59,7 +59,8 @@ type Header struct {
 	// Unclaimed counts tracked source files whose extension has no registered
 	// reader, sorted by Files descending then Ext ascending. Left out when
 	// empty so headers without unclaimed files stay byte-equal to before.
-	Unclaimed []UnclaimedLang `json:"unclaimed,omitempty"`
+	Unclaimed       []UnclaimedLang `json:"unclaimed,omitempty"`
+	RidxFallbackErr string          `json:"-"`
 }
 
 // UnclaimedLang counts tracked source files of an extension no reader claimed.
@@ -335,8 +336,9 @@ func LoadView(root string) (View, Header, error) {
 			rerr = fmt.Errorf("graph: ridx digest mismatch")
 		}
 		if h.Schema == SchemaRidx {
-			return nil, h, overCap(rerr)
+			return nil, h, overCapFor(RidxFile, rerr)
 		}
+		h.RidxFallbackErr = rerr.Error()
 	} else if h.Schema == SchemaRidx {
 		return nil, h, errors.New("graph: schema 2 index missing ridx digest")
 	}
@@ -395,6 +397,14 @@ func overCap(err error) error {
 		if errors.As(err, &pe) && filepath.Base(pe.Path) == filepath.Base(RidxFile) {
 			name = RidxFile
 		}
+		return fmt.Errorf("graph: the index %s is %w; run rashomon graph index to write it again", name, oc)
+	}
+	return err
+}
+
+func overCapFor(name string, err error) error {
+	var oc *regfile.OverCapError
+	if errors.As(err, &oc) {
 		return fmt.Errorf("graph: the index %s is %w; run rashomon graph index to write it again", name, oc)
 	}
 	return err

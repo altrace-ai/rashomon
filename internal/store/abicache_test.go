@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -208,11 +207,11 @@ func TestABICache_SingleOversizedItemNoInfiniteLoop(t *testing.T) {
 		t.Errorf("got %s, want []", raw)
 	}
 
-	// Oversized fields are rejected by Put and do not hang SaveConfig.
+	// Oversized fields are bounded by Put and do not hang SaveConfig.
 	c := NewABICache(4)
-	c.Put(ABIResult{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("x", maxABIFieldBytes+1)})
-	if c.Len() != 0 {
-		t.Errorf("oversized Reason stored in cache, Len()=%d", c.Len())
+	c.Put(ABIResult{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("x", maxABIReasonLen+100)})
+	if got, ok := c.Get(ABICacheKey{SHA256: "abc"}); !ok || len(got.Reason) > maxABIReasonLen {
+		t.Errorf("oversized Reason not bounded in cache: got len=%d ok=%v", len(got.Reason), ok)
 	}
 
 	// VerifierVersion separates cache entries for the same artifact.
