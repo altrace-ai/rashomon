@@ -590,14 +590,19 @@ func (g *declaredGate) otherWords(r *gateRun) bool {
 	return !r.Wrapped && r.Runner != nil && len(g.words) > 0 && !g.wordsOf(r)[*r.Runner]
 }
 
+// notOwnFull reports a run not proven to be the gate's own full command:
+// either otherWords or a wrapped (WrapRead) pass (P0-1).
+func (g *declaredGate) notOwnFull(r *gateRun) bool {
+	return g.otherWords(r) || r.Wrapped
+}
+
 // ownGreen reports a green run among fr, the runs the gate bound at the
-// point, that otherWords does not mark: the gate's own words or a same-work
-// spelling of them (sameWords), a run bound by its whole line, or a pass its
-// runner's row read from a wrapper's output (the PM's word of 4:38:36 PM
-// 11-28). Only such a pass writes the inferred gate's passed file, pending
-// or made required by the index (F-614-3 (b), card ROW7-A).
+// point, that notOwnFull does not mark: the gate's own words or a same-work
+// spelling of them (sameWords), or a run bound by its whole line. Only such a
+// pass writes the inferred gate's passed file, pending or made required by the
+// index (F-614-3 (b), card ROW7-A).
 func (g *declaredGate) ownGreen(fr []gateRun) bool {
-	return slices.ContainsFunc(fr, func(r gateRun) bool { return green(&r) && !g.otherWords(&r) })
+	return slices.ContainsFunc(fr, func(r gateRun) bool { return green(&r) && !g.notOwnFull(&r) })
 }
 
 // absentState is a declared gate's row with no run at the point (G8):

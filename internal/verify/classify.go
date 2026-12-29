@@ -10,6 +10,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/treestate"
 )
 
 // The kinds of a gate run: the runner lists' two words, and custom where
@@ -780,12 +781,10 @@ func afterRunSkipsWalk(d *store.Declaration) bool {
 		if rel == "" || strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
 			return true
 		}
-		// Any directory segment starting with "." (excluding ".") is skipped by treestate.
+		// Any directory segment skipped by treestate (VCS, Rashomon store, caches).
 		parts := strings.Split(rel, "/")
-		for _, seg := range parts[:len(parts)-1] {
-			if len(seg) > 1 && strings.HasPrefix(seg, ".") {
-				return true
-			}
+		if len(parts) > 1 && treestate.SkippedDotDir(strings.Join(parts[:len(parts)-1], "/")) {
+			return true
 		}
 	}
 	return false

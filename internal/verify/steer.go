@@ -103,7 +103,46 @@ func SteerAt(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, r
 	facts = append(facts, maskedStatus(snap, c.runs, pt, event, toolUseID)...)
 	facts = append(facts, integrityRaises(run, snap, c.runs, event, toolUseID)...)
 	found, dropped := mapFacts(run, facts, pt, decl)
+	found = append(found, strikeFindingsAtCall(run, sp, pt, event, toolUseID)...)
 	return SteerView{Findings: found, ProjectRoot: snap.ProjectRoot, Dropped: dropped, Spec: snap.Spec}
+}
+
+func strikeFindingsAtCall(run *store.Run, sp *spec.Compiled, pt Point, event, toolUseID string) []steer.Finding {
+	if run == nil || toolUseID == "" {
+		return nil
+	}
+	picked := pickExecutions(run)
+	runs := bashRunsPicked(run, picked, pt.Seq)
+	last := -1
+	for i := range runs {
+		if runs[i].d.ToolUseID == toolUseID {
+			last = i
+			break
+		}
+	}
+	if last < 0 {
+		return nil
+	}
+	pipedFail := event == string(steer.EventPostToolUse) && runs[last].pipedFailed()
+	if !pipedFail && event != string(steer.EventPostToolUseFailure) {
+		return nil
+	}
+	var out []steer.Finding
+	if pipedFail {
+		out = append(out, FailedLoop(run, pt, toolUseID, "")...)
+	}
+	if sp != nil && runs[last].failed() {
+		skipDelete := func(d *store.Declaration) bool {
+			_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
+			return pure
+		}
+		chain := failureChain(run, picked, runs, last, skipDelete)
+		if len(chain) == 2 {
+			paths, edits := editsBetweenPicked(run, picked, chain[0].d.Seq, chain[1].d.Seq, skipDelete)
+			out = append(out, EvaluateStrike(run, sp, chain, paths, edits, pt, inferChainScript(chain))...)
+		}
+	}
+	return out
 }
 
 // mapFacts maps each fact to its steer candidate through ToSteer and renders

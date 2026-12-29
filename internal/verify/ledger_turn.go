@@ -73,6 +73,9 @@ func turnObligations(snap Snapshot, c *classified, run *store.Run, promptID, roo
 				continue
 			}
 			kept++
+			if v.State == Green && g.PartialScope() && unitNotCoveredByScope(g, u) {
+				v.State = Stale
+			}
 			l.fromTable(&v, source, GateAfterWrite, gateAfterWriteTable)
 			l.turnRow(g, w, u)
 		}
@@ -83,6 +86,13 @@ func turnObligations(snap Snapshot, c *classified, run *store.Run, promptID, roo
 		}
 	}
 	return l.rows, cut
+}
+
+func unitNotCoveredByScope(g *GateState, unit string) bool {
+	if g.Scope() == ScopeDisjoint || len(g.UntestedUnits()) == 0 {
+		return true
+	}
+	return slices.Contains(g.UntestedUnits(), unit)
 }
 
 // turnWrites reads the relevant named writes g covers at or before w.To:

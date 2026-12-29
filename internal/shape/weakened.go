@@ -28,7 +28,9 @@ const GateWrongRuntime = "gate.wrong_runtime"
 // weakHints are bytes one of which stands in the input of every line
 // WeakenedGate names, so any other call costs these scans and no decode.
 var weakHints = [...]string{"no-verify", "HUSKY=", "SKIP=", "skipTests", "test.skip", "failure.ignore", "-fn", "fail-never",
-	"notest", "install-only", "-x", "exclude-task", "make", "if-present", "commit"}
+	"notest", "install-only", "-x", "exclude-task", "make", "if-present", "commit",
+	"GOFLAGS", "PYTEST_ADDOPTS", "MAVEN_OPTS", "GRADLE_OPTS", "TESTOPTS", "SPEC_OPTS",
+	"MOCHA_OPTS", "NODE_OPTIONS", "SKIP_TESTS", "GOTOOLCHAIN"}
 
 // WeakenedGate is the id of the way a shell call's line weakens a gate, or "":
 // GateSkipFlag where a command on it skips the checks (Maven's test-skip
@@ -92,6 +94,9 @@ func weakenedStage(toks []token) string {
 			args = args[:k]
 			break
 		}
+	}
+	if id := weakenedEnvStage(prog, args); id != "" {
+		return id
 	}
 	if envSkips(toks[:p], args, prog) || flagSkips(args, prog) {
 		return GateSkipFlag

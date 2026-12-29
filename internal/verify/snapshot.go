@@ -502,6 +502,13 @@ func (g *GateState) UnnamedAfterGreen() bool {
 	return g.State == Green && g.UnknownTarget > 0 && !g.stateClears || g.heldBind()
 }
 
+// VerifiedGreen is the single kernel predicate for whether g is green with
+// uncompromised full or blast-complete scope, clean tree/unnamed state, and
+// non-narrowed counts (02_socratic §3.1, P1-2).
+func (g *GateState) VerifiedGreen() bool {
+	return g.State == Green && !g.PartialScope() && !g.UnnamedAfterGreen() && g.Narrowed == nil
+}
+
 // OnTurn reports whether a call of the Stop's turn ran in the gate's project:
 // it carries no off-turn mark (offTurn, markTurn, card F2), required or not.
 // True on a row read back from a record and on any snapshot no Stop marked.
@@ -789,6 +796,7 @@ type Snapshot struct {
 	Claims           []ClaimVerdict `json:"claims"`
 	SpecVerdicts     []RuleVerdict  `json:"spec_verdicts"`
 	Integrity        Integrity      `json:"integrity"`
+	ActiveStrike3    bool           `json:"-"`
 	Practice         *Practice      `json:"practice"`
 	RecordGreen      bool           `json:"record_green"`
 	RecordGreenAtSeq *int64         `json:"record_green_at_seq"`

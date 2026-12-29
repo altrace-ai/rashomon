@@ -51,6 +51,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
@@ -225,11 +226,35 @@ type Filter struct {
 
 // skipDir reports a folder the walk does not enter.
 func (f Filter) skipDir(path, rel, name string) bool {
-	if name != "" && name[0] == '.' || f.Pruned != nil && f.Pruned(rel) {
+	if SkippedDotDir(rel) || f.Pruned != nil && f.Pruned(rel) {
 		return true
 	}
 	for _, m := range f.Markers {
 		if _, err := os.Lstat(filepath.Join(path, m)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// SkippedDotDir reports whether rel contains a VCS, Rashomon internal store,
+// or tool-cache dot-directory segment excluded from treestate walks (FV-2.8.2).
+// Operational/CI/config dot-directories (.github, .cargo, .config, .gemini, etc.)
+// are walked.
+func SkippedDotDir(rel string) bool {
+	norm := filepath.ToSlash(rel)
+	parts := strings.Split(norm, "/")
+	for i, seg := range parts {
+		if seg == "rashomon" && i > 0 && parts[i-1] == ".claude" {
+			return true
+		}
+		if seg == "" || seg == "." || seg[0] != '.' {
+			continue
+		}
+		switch seg {
+		case ".git", ".hg", ".svn", ".rashomon", ".pgraph",
+			".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+			".tox", ".nox", ".venv", ".idea", ".vscode", ".next", ".nuxt":
 			return true
 		}
 	}

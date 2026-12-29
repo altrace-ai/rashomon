@@ -559,16 +559,25 @@ func atWord(kind string) (string, bool) {
 // names it asks for that gate.
 func evidenceTri(ev string, gates []GateState) tri {
 	if k, ok := strings.CutPrefix(ev, "kind:"); ok {
-		t, seen := triNo, false
+		t, seen, partial := triNo, false, false
 		for i := range gates {
 			if gates[i].Kind == k && gates[i].Required {
 				t, seen = max(t, gateTri(claimState(&gates[i]))), true
+				if gates[i].State == Green && gates[i].PartialScope() {
+					partial = true
+				}
 			}
+		}
+		if partial && t == triMaybe {
+			t = triNo
 		}
 		return triOf(seen && t == triYes, !seen || t != triNo)
 	}
 	for i := range gates {
 		if id, ok := strings.CutPrefix(gates[i].Gate, "spec:"); ok && id == ev {
+			if gates[i].State == Green && gates[i].PartialScope() {
+				return triNo
+			}
 			return gateTri(claimState(&gates[i]))
 		}
 	}

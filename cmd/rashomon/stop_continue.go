@@ -10,6 +10,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // stopRouter is what the Stop's continue asks of the router: whether the
@@ -50,6 +51,9 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 	if !s.stops || !s.summary || p.StopHookActive || promptID == "" {
 		return continued{}
 	}
+	if verify.HasActiveStrike3(s.view.Snap) {
+		return continued{}
+	}
 	cause := s.view.ContinueCause(s.named)
 	if cause.Kind == "" {
 		return continued{}
@@ -67,11 +71,12 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 	if withheld(&ctx) || !r.allowed(string(steer.EventStop), ctx.Client) {
 		return continued{}
 	}
-	f, err := cause.Finding(s.view.Snap.Point.Seq, selfWords(fromPlugin))
+	heal := buildHealVector(cause, s.view)
+	f, err := cause.FindingWithHeal(s.view.Snap.Point.Seq, selfWords(fromPlugin), heal.toCauseHeal())
 	if err != nil {
 		return continued{}
 	}
-	return continued{out: r.route(&ctx, []steer.Finding{f}), client: ctx.Client, heal: buildHealVector(cause)}
+	return continued{out: r.route(&ctx, []steer.Finding{f}), client: ctx.Client, heal: heal}
 }
 
 // continuedSince is the record seq at which an earlier Stop continued this

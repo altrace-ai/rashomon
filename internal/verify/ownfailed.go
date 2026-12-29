@@ -46,11 +46,11 @@ import "slices"
 // gate's own words precedes a pass in other words, one more stateOf.
 func (g *declaredGate) ownRed(s GateState, fr []gateRun, writes []write, unnamed []int64, root string, at int64, pt *Point) GateState {
 	n := len(fr)
-	if s.State != Green || !g.otherWords(&fr[n-1]) {
+	if s.State != Green || !g.notOwnFull(&fr[n-1]) {
 		return s
 	}
 	j := n - 2
-	for j >= 0 && g.otherWords(&fr[j]) {
+	for j >= 0 && g.notOwnFull(&fr[j]) {
 		j--
 	}
 	if j < 0 || resultOf(&fr[j]) != ResultFailed {

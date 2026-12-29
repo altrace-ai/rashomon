@@ -62,7 +62,7 @@ func pretoolConcerns(p *hookio.Payload) bool {
 	}
 	tool := p.Value(hookio.ToolName)
 	return bytes.Equal(tool, []byte(`"Bash"`)) || bytes.Equal(tool, []byte(`"Edit"`)) || bytes.Equal(tool, []byte(`"MultiEdit"`)) ||
-		bytes.Equal(tool, []byte(`"Write"`)) || bytes.Equal(tool, []byte(`"NotebookEdit"`)) || shieldConcerns(p)
+		bytes.Equal(tool, []byte(`"Write"`)) || bytes.Equal(tool, []byte(`"NotebookEdit"`)) || bytes.Contains(tool, []byte("pull_request")) || shieldConcerns(p)
 }
 
 // pretoolAt is one call as every regime before it reads it: the payload's
@@ -86,6 +86,9 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	}
 	at.input, at.root = p.Value(hookio.ToolInput), baseline.Key(at.CWD)
 	if b := specDeny(st, &at); len(b) > 0 {
+		return b
+	}
+	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
 		return b
 	}
 	if !shieldConcerns(p) {

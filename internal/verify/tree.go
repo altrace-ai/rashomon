@@ -199,6 +199,21 @@ type StateVerdict struct {
 // deciding rows alone: IgnoredChanged and IgnoredGone are not read.
 func (s StateVerdict) Same() bool { return len(s.Changed) == 0 && s.Gone == 0 }
 
+// SameForClear reports whether no non-ignored file changed, none went away,
+// and no ignored .env runtime file changed after the green run (FV-2.8.2).
+func (s StateVerdict) SameForClear() bool {
+	if !s.Same() {
+		return false
+	}
+	for _, rel := range s.IgnoredChanged {
+		base := filepath.Base(filepath.FromSlash(rel))
+		if base == ".env" || strings.HasPrefix(base, ".env.") {
+			return false
+		}
+	}
+	return true
+}
+
 // stateAt is the point's verdict for the run with tool use id id, false
 // for a point that read none or has none for it; pt may be nil.
 func (pt *Point) stateAt(id string) (StateVerdict, bool) {

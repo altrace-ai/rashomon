@@ -40,8 +40,35 @@ func gateWeakened(out *Integrity, run *store.Run, picked map[string]*store.Execu
 			continue
 		}
 		for id := range e.EditMarks.Added {
+			if id == shape.GateEnvNarrow {
+				continue
+			}
 			out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: id, Seq: d.Seq})
 		}
+	}
+	gateEnvNarrowed(out, run, picked, at)
+}
+
+func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Execution, at int64) {
+	var envNarrowSeq int64
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		if d.Seq > at {
+			continue
+		}
+		e := picked[d.ToolUseID]
+		if e == nil || e.EditMarks == nil || e.EditMarks.Basis != shape.GateWeakenedBasis {
+			continue
+		}
+		if e.EditMarks.Removed[shape.GateEnvNarrow] > 0 {
+			envNarrowSeq = 0
+		}
+		if e.EditMarks.Added[shape.GateEnvNarrow] > 0 {
+			envNarrowSeq = d.Seq
+		}
+	}
+	if envNarrowSeq > 0 {
+		out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: shape.GateEnvNarrow, Seq: envNarrowSeq})
 	}
 }
 

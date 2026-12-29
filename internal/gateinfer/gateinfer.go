@@ -233,6 +233,7 @@ func fromCI(root string) (Inferred, bool, *Inferred) {
 		}
 	}
 	files = append(files, ".gitlab-ci.yml")
+	var firstOut *Inferred
 	var held *Inferred
 	for _, f := range files {
 		var r runLines
@@ -241,10 +242,31 @@ func fromCI(root string) (Inferred, bool, *Inferred) {
 		switch {
 		case !read:
 		case len(r.out) > 0:
-			return Inferred{Argv: r.out[0].argv, Dir: r.out[0].dir, From: f, More: len(r.out) - 1, Declared: true}, true, nil
-		case held == nil && len(r.late) > 0:
-			held = &Inferred{Argv: r.late[0].argv, Dir: r.late[0].dir, From: f, More: len(r.late) - 1, Declared: true}
+			for _, c := range r.out {
+				if lang.IsRepoWide("", c.argv) {
+					return Inferred{Argv: c.argv, Dir: c.dir, From: f, More: len(r.out) - 1, Declared: true}, true, nil
+				}
+			}
+			if firstOut == nil {
+				firstOut = &Inferred{Argv: r.out[0].argv, Dir: r.out[0].dir, From: f, More: len(r.out) - 1, Declared: true}
+			}
+		case len(r.late) > 0:
+			for _, c := range r.late {
+				if lang.IsRepoWide("", c.argv) {
+					cand := Inferred{Argv: c.argv, Dir: c.dir, From: f, More: len(r.late) - 1, Declared: true}
+					if held == nil || !lang.IsRepoWide("", held.Argv) {
+						held = &cand
+					}
+					break
+				}
+			}
+			if held == nil {
+				held = &Inferred{Argv: r.late[0].argv, Dir: r.late[0].dir, From: f, More: len(r.late) - 1, Declared: true}
+			}
 		}
+	}
+	if firstOut != nil {
+		return *firstOut, true, nil
 	}
 	return Inferred{}, false, held
 }

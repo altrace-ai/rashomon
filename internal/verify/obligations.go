@@ -273,7 +273,12 @@ var exitUnmaskedHidden = []obRow{{Stale, ObligationUnmet, citeRun}}
 // held bind (boundHeld), or no green last run to bind.
 func evidenceBound(g *GateState) []obRow {
 	switch {
+	case g.State == Green && g.PartialScope():
+		return evidenceUnmetRun
 	case g.State == Green && g.bound == boundMet:
+		if g.UnnamedAfterGreen() || g.Narrowed != nil {
+			return nil
+		}
 		return evidenceMet
 	case g.Reason == WritesAfterGreen:
 		return evidenceUnmet
@@ -282,8 +287,9 @@ func evidenceBound(g *GateState) []obRow {
 }
 
 var (
-	evidenceMet   = []obRow{{Green, ObligationMet, citeGreen}}
-	evidenceUnmet = []obRow{{Stale, ObligationUnmet, citeGreen}}
+	evidenceMet      = []obRow{{Green, ObligationMet, citeGreen}}
+	evidenceUnmet    = []obRow{{Stale, ObligationUnmet, citeGreen}}
+	evidenceUnmetRun = []obRow{{Green, ObligationUnmet, citeRun}}
 )
 
 // ledger builds the rows. Every row's Evidence is a window of one backing
@@ -368,6 +374,9 @@ func (l *ledger) fromTable(g *GateState, source string, kind ObligationKind, tab
 			row = r
 			break
 		}
+	}
+	if kind == GateAfterWrite && g.State == Green && g.PartialScope() {
+		row = obRow{out: ObligationUnmet, cites: citeRun}
 	}
 	var ev [3]int64
 	n := 0

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
@@ -55,7 +56,21 @@ func (c checkRun) runner() string {
 // says nothing of the check.
 func (c checkRun) failed() bool {
 	return c.x.Outcome == store.ExecFailed && c.x.ExitCode != nil &&
-		*c.x.ExitCode != 0 && *c.x.ExitCode != exitNotFound && *c.x.ExitCode != exitNotRunnable
+		*c.x.ExitCode != 0 && *c.x.ExitCode != exitNotFound && *c.x.ExitCode != exitNotRunnable ||
+		c.pipedFailed()
+}
+
+func (c checkRun) pipedFailed() bool {
+	if c.x.Outcome != store.ExecOK || c.x.Backgrounded || c.x.GateOutput == nil {
+		return false
+	}
+	switch c.x.GateOutput.Kind {
+	case outSummaryFail, outPrintedFail:
+		return true
+	case outFailLine:
+		return gateout.FailLineDecides(c.x.GateOutput.Parser)
+	}
+	return false
 }
 
 // exitNotRunnable is a shell's exit for a file it could not execute.
@@ -70,7 +85,7 @@ func (c checkRun) masked() bool {
 // unmaskedPass reports a run that ended ok and whose ok is the check's: the ok
 // of a backgrounded command is its launch's.
 func (c checkRun) unmaskedPass() bool {
-	return c.x.Outcome == store.ExecOK && !c.x.Backgrounded && !c.masked()
+	return !c.pipedFailed() && c.x.Outcome == store.ExecOK && !c.x.Backgrounded && !c.masked()
 }
 
 // sameCommand reports two calls of one command line in one directory: the same
@@ -246,22 +261,9 @@ func failureChain(run *store.Run, picked map[string]*store.Execution, runs []che
 // the chain has reached it and had not at the main agent's failure before this
 // one, so failures a subagent added are not lost between two counts. A
 // subagent's own call is told none.
-func crossedThreshold(chain []checkRun, pt Point) int {
-	n := len(chain)
-	if n < 3 || pt.AgentID != nil && *pt.AgentID != "" {
-		return 0
-	}
-	prevMain := 0
-	for i := n - 2; i >= 0; i-- {
-		if a := chain[i].d.AgentID; a == nil || *a == "" {
-			prevMain = i + 1
-			break
-		}
-	}
-	for _, th := range [...]int{9, 5, 3} {
-		if prevMain < th && n >= th {
-			return th
-		}
+func crossedThreshold(chain []checkRun, _ Point) int {
+	if len(chain) == 3 {
+		return 3
 	}
 	return 0
 }
@@ -412,6 +414,9 @@ func loopOtherPassForms(b render.FailedLoopBinding, program slot.Program, n, pas
 // its kind passes the note window (steer.PassesWindow).
 func againFinding(chain []checkRun, pt Point, script string, th int, otherPass int64) []steer.Finding {
 	last := chain[len(chain)-1]
+	if th == 3 && otherPass == 0 {
+		return strike3Finding(chain, pt, script, strikeFingerprint(last))
+	}
 	times, pass := slot.Count(len(chain)), slot.Count(otherPass)
 	shown := chain[max(0, len(chain)-maxChainCalls):]
 	calls, evidence := make(slot.Calls, len(shown)), make([]int64, len(shown))

@@ -2,6 +2,7 @@ package verify
 
 import (
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -41,7 +42,12 @@ func factRules(sp *spec.Compiled, call RuleCall, rel string, inside bool, pt Poi
 		default:
 			continue
 		}
-		f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFactRule, Key: FactKey + id, MaxLevel: steer.LevelNudge,
+		key := FactKey + id
+		if event == string(steer.EventPostToolUseFailure) {
+			strike := max(1, strikeCountForCall(call.Run, call.ToolUseID))
+			key = FactKey + id + "#" + strconv.Itoa(min(strike, 3))
+		}
+		f := steer.Finding{Pattern: pattern.DeclaredFact, Kind: steer.KindFactRule, Key: key, MaxLevel: steer.LevelNudge,
 			StopForm: steer.StopFormNone, AfterSeq: pt.Seq}
 		if !binding(sp.TrustOf(dr.Source)) {
 			f.MaxLevel, record, forms = steer.LevelFlag, []any{render.FactUntrustedBinding{Rule: rule}}, nil

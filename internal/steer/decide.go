@@ -516,7 +516,7 @@ func pairOff(plans []plan, have counts) {
 // have filled. Each is still told once per key and one per hook batch, and
 // counts in the window for the notes after it.
 func PassesWindow(p pattern.ID, kind Kind) bool {
-	return p == pattern.SubtaskGate && (kind == "pr" || kind == "push") ||
+	return p == pattern.SubtaskGate && (kind == "pr" || kind == "push" || kind == "commit") ||
 		p == pattern.DeclaredFact && kind == KindFailedAgain
 }
 

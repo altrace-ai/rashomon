@@ -67,7 +67,7 @@ func TestPassesWindow_IsAClosedList(t *testing.T) {
 		{pattern.SubtaskGate, "pr", true},
 		{pattern.SubtaskGate, "push", true},
 		{pattern.DeclaredFact, KindFailedAgain, true},
-		{pattern.SubtaskGate, "commit", false},
+		{pattern.SubtaskGate, "commit", true},
 		{pattern.DeclaredFact, KindFailedLoop, false},
 		{pattern.RegressionLocation, KindFailedAgain, false},
 		{pattern.AgentInterference, "", false},

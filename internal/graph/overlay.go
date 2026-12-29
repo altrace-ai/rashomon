@@ -209,3 +209,83 @@ func (s *Store) Reconcile(commit string, digests map[ID]string) {
 		}
 	}
 }
+
+// ResolveNamedOnlyEdges resolves overlay declarations carrying NamedOnlyAttr
+// (such as C/C++ header prototypes whose defining body lives in another unit
+// file) against Declares edges in baseRev, emitting synthetic Declares edges
+// from file to each matching defining symbol so blast-cone traversal sees callers
+// through header prototypes (P1-8).
+func ResolveNamedOnlyEdges(base View, baseRev Rev, file ID, recs []Record) []Record {
+	if base == nil || len(recs) == 0 {
+		return recs
+	}
+	var pending []Node
+	for _, rec := range recs {
+		if rec.Node != nil && rec.Node.Attrs[NamedOnlyAttr] == "true" {
+			pending = append(pending, *rec.Node)
+		}
+	}
+	if len(pending) == 0 {
+		return recs
+	}
+	fileRel := strings.TrimPrefix(string(file), "file:")
+	baseDecl := base.EdgesByPred(baseRev, Declares)
+	out := slices.Clone(recs)
+	seen := map[ID]bool{}
+	for _, n := range pending {
+		langKey, unit, kind, qual, ok := splitNamedSym(string(n.ID), fileRel)
+		if !ok {
+			continue
+		}
+		prefix := "sym:" + langKey + ":" + unit + ":" + kind + ":"
+		suffix := "." + qual
+		for _, e := range baseDecl {
+			if e.Src == file || !strings.HasPrefix(string(e.Src), "file:") {
+				continue
+			}
+			dst := string(e.Dst)
+			if strings.HasPrefix(dst, prefix) && strings.HasSuffix(dst, suffix) && !seen[e.Dst] {
+				seen[e.Dst] = true
+				out = append(out, Record{Edge: &Edge{
+					Src:  file,
+					Pred: Declares,
+					Dst:  e.Dst,
+					Tier: Algorithmic,
+					Conf: 1.0,
+					Rev:  n.Rev,
+				}})
+			}
+		}
+	}
+	return out
+}
+
+func splitNamedSym(id, fileRel string) (langKey, unit, kind, qual string, ok bool) {
+	rest, isSym := strings.CutPrefix(id, "sym:")
+	if !isSym {
+		return "", "", "", "", false
+	}
+	parts := strings.SplitN(rest, ":", 4)
+	if len(parts) != 4 || parts[0] == "" || parts[2] == "" || parts[3] == "" {
+		return "", "", "", "", false
+	}
+	langKey, unit, kind, fullQual := parts[0], parts[1], parts[2], parts[3]
+	headerStem := fileRel
+	if dot := strings.LastIndex(headerStem, "."); dot >= 0 {
+		headerStem = headerStem[:dot]
+	}
+	shortStem := strings.TrimPrefix(headerStem, unit+"/")
+	switch {
+	case strings.HasPrefix(fullQual, headerStem+"."):
+		qual = fullQual[len(headerStem)+1:]
+	case strings.HasPrefix(fullQual, shortStem+"."):
+		qual = fullQual[len(shortStem)+1:]
+	default:
+		dot := strings.LastIndex(fullQual, ".")
+		if dot < 0 || dot+1 >= len(fullQual) {
+			return "", "", "", "", false
+		}
+		qual = fullQual[dot+1:]
+	}
+	return langKey, unit, kind, qual, qual != ""
+}

@@ -127,7 +127,7 @@ func passedOnSource(run *store.Run, c *classified, gates []GateState, bend, at i
 	required, tested := false, false
 	for i := range gates {
 		g := &gates[i]
-		passed := g.State == Green && g.LastGreen != nil && g.LastGreen.Seq > wrote
+		passed := g.VerifiedGreen() && g.LastGreen != nil && g.LastGreen.Seq > wrote
 		tested = tested || passed && g.Kind == shape.RunnerTest
 		if g.Required && !g.offTurn {
 			if required = true; !passed {
