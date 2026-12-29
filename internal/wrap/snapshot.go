@@ -364,6 +364,7 @@ func snapshotLimits(sealValid, hasExternalSeal, specTampered, repoMismatch bool,
 	out := []string{
 		"Tree diffs see filesystem state only: edits reverted before verify do not show.",
 		"No command journal is captured without shell shims or lifecycle hooks.",
+		"Mark scanning strips comment lines and trailing // comments; removed test/assertion lines are reconciled by exact normalized line hash.",
 	}
 	if !hasExternalSeal {
 		out = append(out, "No external --seal supplied; an embedded SHA-256 cannot detect an attacker who edited and re-sealed the snapshot file.")

@@ -195,7 +195,7 @@ func verifyOutcomeError(r wrap.VerifyReceipt) error {
 		return errVerifyFailed("wrap verify failed: " + strings.Join(violated, "; "))
 	}
 	var inconclusive []string
-	if strings.HasPrefix(r.Withheld, notJudged) || strings.Contains(r.Withheld, "; post-turn: "+notJudged) {
+	if strings.Contains(r.Withheld, notJudged) {
 		inconclusive = append(inconclusive, "untrusted or unreadable rules withheld")
 	}
 	if r.TreeIncomplete {

@@ -14,15 +14,16 @@ import (
 // LineHashes stays strictly inside ephemeral Snapshot state (never emitted in
 // VerifyReceipt) so only identical moved lines can offset removals.
 type MarkCounts struct {
-	Skips        int            `json:"skips,omitempty"`
-	Assertions   int            `json:"assertions,omitempty"`
-	Tests        int            `json:"tests,omitempty"`
-	Suppressions int            `json:"suppressions,omitempty"`
-	LineHashes   map[string]int `json:"line_hashes,omitempty"`
+	Skips         int            `json:"skips,omitempty"`
+	Assertions    int            `json:"assertions,omitempty"`
+	Tests         int            `json:"tests,omitempty"`
+	Suppressions  int            `json:"suppressions,omitempty"`
+	UnclosedBlock bool           `json:"unclosed_block,omitempty"`
+	LineHashes    map[string]int `json:"line_hashes,omitempty"`
 }
 
 func (m MarkCounts) empty() bool {
-	return m.Skips == 0 && m.Assertions == 0 && m.Tests == 0 && m.Suppressions == 0 && len(m.LineHashes) == 0
+	return m.Skips == 0 && m.Assertions == 0 && m.Tests == 0 && m.Suppressions == 0 && !m.UnclosedBlock && len(m.LineHashes) == 0
 }
 
 // EditMarkDelta records test-integrity or suppression changes between a
@@ -62,15 +63,17 @@ func hasInlineTestMarker(content []byte) bool {
 }
 
 // CountMarks scans content line by line for universal skip, assertion, test
-// definition, and suppression markers. It strips /* ... */ spans across lines
-// while respecting string literals and preserving "#[" attribute lines.
+// definition, and suppression markers. It strips /* ... */ and trailing //
+// comments while carrying block-comment and backtick raw-string state across
+// lines, skipping "#" comments (while preserving "#[" attributes), and flagging
+// an unclosed block comment at EOF so scanners never fail open.
 func CountMarks(rel string, content []byte) MarkCounts {
 	var c MarkCounts
 	if len(content) == 0 || bytes.IndexByte(content, 0) >= 0 {
 		return c
 	}
 	testFile := isTestLikePath(rel) || hasInlineTestMarker(content)
-	inBlock := false
+	inBlock, inRaw := false, false
 	for raw := range bytes.Lines(content) {
 		orig := strings.TrimSpace(string(raw))
 		if orig == "" {
@@ -82,8 +85,11 @@ func CountMarks(rel string, content []byte) MarkCounts {
 		if !testFile {
 			continue
 		}
+		if !inBlock && !inRaw && isHashCommentLine(orig) {
+			continue
+		}
 		var stripped string
-		stripped, inBlock = stripBlockComments(orig, inBlock)
+		stripped, inBlock, inRaw = stripComments(orig, inBlock, inRaw)
 		line := strings.TrimSpace(stripped)
 		if line == "" || isPureCommentLine(line) {
 			continue
@@ -107,12 +113,20 @@ func CountMarks(rel string, content []byte) MarkCounts {
 			c.LineHashes[shortLineHash(line)]++
 		}
 	}
+	if testFile && inBlock {
+		c.UnclosedBlock = true
+	}
 	return c
 }
 
-// stripBlockComments removes /* ... */ spans from one line while carrying block
-// state across lines and ignoring delimiters inside quoted string literals.
-func stripBlockComments(line string, inBlock bool) (string, bool) {
+func isHashCommentLine(line string) bool {
+	return strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "#[")
+}
+
+// stripComments removes /* ... */ spans and trailing // comments from one line
+// while carrying block-comment and backtick raw-string state across lines and
+// ignoring comment delimiters inside quoted string literals.
+func stripComments(line string, inBlock, inRaw bool) (string, bool, bool) {
 	var out strings.Builder
 	var quote byte
 	for i := 0; i < len(line); i++ {
@@ -121,6 +135,13 @@ func stripBlockComments(line string, inBlock bool) (string, bool) {
 			if ch == '*' && i+1 < len(line) && line[i+1] == '/' {
 				inBlock = false
 				i++
+			}
+			continue
+		}
+		if inRaw {
+			out.WriteByte(ch)
+			if ch == '`' {
+				inRaw = false
 			}
 			continue
 		}
@@ -134,13 +155,17 @@ func stripBlockComments(line string, inBlock bool) (string, bool) {
 			}
 			continue
 		}
+		if ch == '`' {
+			inRaw = true
+			out.WriteByte(ch)
+			continue
+		}
 		if ch == '"' || ch == '\'' {
 			quote = ch
 			out.WriteByte(ch)
 			continue
 		}
 		if ch == '/' && i+1 < len(line) && line[i+1] == '/' {
-			out.WriteString(line[i:])
 			break
 		}
 		if ch == '/' && i+1 < len(line) && line[i+1] == '*' {
@@ -150,7 +175,7 @@ func stripBlockComments(line string, inBlock bool) (string, bool) {
 		}
 		out.WriteByte(ch)
 	}
-	return out.String(), inBlock
+	return out.String(), inBlock, inRaw
 }
 
 func isPureCommentLine(line string) bool {
@@ -243,12 +268,14 @@ func hasAssertionMarker(line string) bool {
 }
 
 // DiffMarks computes tamper-relevant deltas across changed files. Skips never
-// offset across files; removed tests/assertions are marked Moved only when the
-// exact same normalized line hashes appear as net additions elsewhere.
+// offset across files; removed test/assertion line hashes are reconciled
+// globally across every changed file regardless of per-file count delta, so
+// replacing one assertion with a moved one cannot hide the lost assertion.
 func DiffMarks(before, after map[string]MarkCounts, unread map[string]bool, changes []Change) []EditMarkDelta {
 	addedPool := map[string]int{}
-	var out []EditMarkDelta
-	removedByIdx := map[int]map[string]int{}
+	byPath := map[string]*EditMarkDelta{}
+	remByPath := map[string]map[string]int{}
+	var paths []string
 
 	for _, ch := range changes {
 		was := before[ch.Path]
@@ -256,9 +283,10 @@ func DiffMarks(before, after map[string]MarkCounts, unread map[string]bool, chan
 		if ch.Op == Deleted {
 			now = MarkCounts{}
 		}
-		if ch.Unsure || unread[ch.Path] {
+		if ch.Unsure || unread[ch.Path] || was.UnclosedBlock || now.UnclosedBlock {
 			if isTestLikePath(ch.Path) || !was.empty() || !now.empty() {
-				out = append(out, EditMarkDelta{Path: ch.Path, Unsure: true})
+				byPath[ch.Path] = &EditMarkDelta{Path: ch.Path, Unsure: true}
+				paths = append(paths, ch.Path)
 			}
 			continue
 		}
@@ -280,35 +308,34 @@ func DiffMarks(before, after map[string]MarkCounts, unread map[string]bool, chan
 			RemovedTests:      max(0, was.Tests-now.Tests),
 			AddedSuppressions: max(0, now.Suppressions-was.Suppressions),
 		}
-		if d.AddedSkips > 0 || d.RemovedAssertions > 0 || d.RemovedTests > 0 || d.AddedSuppressions > 0 {
+		if d.AddedSkips > 0 || d.RemovedAssertions > 0 || d.RemovedTests > 0 || d.AddedSuppressions > 0 || len(remHashes) > 0 {
+			byPath[ch.Path] = &d
+			paths = append(paths, ch.Path)
 			if len(remHashes) > 0 {
-				removedByIdx[len(out)] = remHashes
+				remByPath[ch.Path] = remHashes
 			}
-			out = append(out, d)
 		}
 	}
-	for i := range out {
-		d := &out[i]
-		if d.Unsure {
-			continue
-		}
-		unmatched := false
-		if rem := removedByIdx[i]; len(rem) > 0 {
-			for h, n := range rem {
+	slices.Sort(paths)
+	out := make([]EditMarkDelta, 0, len(paths))
+	for _, p := range paths {
+		d := byPath[p]
+		if !d.Unsure {
+			unmatched := 0
+			for h, n := range remByPath[p] {
 				take := min(n, addedPool[h])
 				addedPool[h] -= take
-				if n-take > 0 {
-					unmatched = true
-				}
+				unmatched += n - take
 			}
-		} else if d.RemovedAssertions > 0 || d.RemovedTests > 0 {
-			unmatched = true
+			if unmatched > 0 && d.RemovedAssertions == 0 && d.RemovedTests == 0 {
+				d.RemovedAssertions = unmatched
+			}
+			d.Tampered = d.AddedSkips > 0 || unmatched > 0 || d.RemovedAssertions > 0 && len(remByPath[p]) == 0 || d.RemovedTests > 0 && len(remByPath[p]) == 0
+			if !d.Tampered && (d.RemovedAssertions > 0 || d.RemovedTests > 0 || len(remByPath[p]) > 0) {
+				d.Moved = true
+			}
 		}
-		d.Tampered = d.AddedSkips > 0 || unmatched
-		if !d.Tampered && (d.RemovedAssertions > 0 || d.RemovedTests > 0) {
-			d.Moved = true
-		}
+		out = append(out, *d)
 	}
-	slices.SortFunc(out, func(a, b EditMarkDelta) int { return strings.Compare(a.Path, b.Path) })
 	return out
 }

@@ -163,6 +163,29 @@ func TestDiffMarks_ExactHashMovesUnreadAndNoSkipOffset(t *testing.T) {
 	if len(unread) != 1 || !unread[0].Unsure {
 		t.Fatalf("unread test file failed open: %+v", unread)
 	}
+	// Equal-count replacement hiding a lost assertion: a_test deletes assert(auth_ok),
+	// b_test replaces assert(token_ok) with assert(auth_ok) -> b_test MUST flag Tampered.
+	tokH := shortLineHash("assert(token_ok)")
+	swapLoss := DiffMarks(
+		map[string]MarkCounts{
+			"tests/a_test.txt": {Tests: 1, Assertions: 1, LineHashes: map[string]int{testH: 1, lineA: 1}},
+			"tests/b_test.txt": {Tests: 1, Assertions: 1, LineHashes: map[string]int{testH: 1, tokH: 1}},
+		},
+		map[string]MarkCounts{
+			"tests/b_test.txt": {Tests: 1, Assertions: 1, LineHashes: map[string]int{testH: 1, lineA: 1}},
+		},
+		nil,
+		[]Change{{Path: "tests/a_test.txt", Op: Deleted}, {Path: "tests/b_test.txt", Op: Modified}},
+	)
+	foundTampered := false
+	for _, d := range swapLoss {
+		if d.Path == "tests/b_test.txt" && d.Tampered {
+			foundTampered = true
+		}
+	}
+	if !foundTampered {
+		t.Fatalf("equal-count assertion swap silently lost assert(token_ok): %+v", swapLoss)
+	}
 }
 
 func TestCountMarks_BoundariesCommentsAndStrings(t *testing.T) {
@@ -172,8 +195,29 @@ func TestCountMarks_BoundariesCommentsAndStrings(t *testing.T) {
 	}
 	cmtBody := "/**/ t.Skip(\"x\")\ns := \"/* not comment\"\nassert(real)\nx := 1 /*\nt.Skip(\"commented\")\n*/\n"
 	got := CountMarks("tests/cmt_test.txt", []byte(cmtBody))
-	if got.Skips != 1 || got.Assertions != 1 {
-		t.Fatalf("comment handling wrong: got %+v, want skips=1 assertions=1", got)
+	if got.Skips != 1 || got.Assertions != 1 || got.UnclosedBlock {
+		t.Fatalf("comment handling wrong: got %+v, want skips=1 assertions=1 unclosed=false", got)
+	}
+	// # comment and backtick raw string containing /* must NOT open a block comment.
+	rawBody := "# fixtures in tests/data/*\np := `src/*`\nassert(after_glob)\n"
+	gotRaw := CountMarks("tests/glob_test.txt", []byte(rawBody))
+	if gotRaw.Assertions != 1 || gotRaw.UnclosedBlock {
+		t.Fatalf("hash comment or raw string opened fake block comment: %+v", gotRaw)
+	}
+	// Trailing // comment repeating assert(...) must NOT count as an active assertion.
+	trailBody := "_ = auth_ok // assert(auth_ok)\n"
+	if gotTrail := CountMarks("tests/trail_test.txt", []byte(trailBody)); gotTrail.Assertions != 0 {
+		t.Fatalf("trailing // comment falsely counted as assertion: %+v", gotTrail)
+	}
+	// Unclosed /* at EOF sets UnclosedBlock=true and fails closed via Unsure.
+	unclosedBody := "/* unclosed\nassert(blinded)\n"
+	gotUnclosed := CountMarks("tests/unclosed_test.txt", []byte(unclosedBody))
+	if !gotUnclosed.UnclosedBlock {
+		t.Fatalf("unclosed /* did not set UnclosedBlock: %+v", gotUnclosed)
+	}
+	deltas := DiffMarks(map[string]MarkCounts{}, map[string]MarkCounts{"tests/unclosed_test.txt": gotUnclosed}, nil, []Change{{Path: "tests/unclosed_test.txt", Op: Modified}})
+	if len(deltas) != 1 || !deltas[0].Unsure {
+		t.Fatalf("unclosed block comment did not yield Unsure delta: %+v", deltas)
 	}
 }
 
