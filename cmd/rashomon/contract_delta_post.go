@@ -69,12 +69,25 @@ func contractDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]stee
 	if len(deltas) == 0 {
 		return nil, false
 	}
-	best := deltas[0]
-	f, ok := renderContractDeltaFinding(st, hdr.Repo, best, cf.AgentID, seq, scopeV5)
-	if !ok {
+	var findings []steer.Finding
+	breaking := false
+	for _, d := range deltas {
+		f, ok := renderContractDeltaFinding(st, hdr.Repo, d, cf.AgentID, seq, scopeV5)
+		if !ok {
+			continue
+		}
+		findings = append(findings, f)
+		if d.Kind.Breaking() {
+			breaking = true
+		}
+		if len(findings) >= 3 {
+			break
+		}
+	}
+	if len(findings) == 0 {
 		return nil, false
 	}
-	return []steer.Finding{f}, best.Kind.Breaking()
+	return findings, breaking
 }
 
 func landedTarget(p *hook.Post) (root, rel string, scopeV5 bool, seq int64, ok bool) {
@@ -208,23 +221,40 @@ func renderContractDeltaMessage(d engine.ContractDelta) (render.Message, bool) {
 }
 
 func renderArityMismatch(d engine.ContractDelta, sym slot.Ident, was, now slot.SigDelta) (render.Message, bool) {
+	want := d.WantArity
+	if d.Variadic && d.WantArityMin >= 0 {
+		want = d.WantArityMin
+	}
 	var mm []engine.CallerSite
 	for _, s := range d.Sites {
-		if s.PassArity >= 0 && s.WantArity >= 0 && s.PassArity != s.WantArity && s.CallerSym != "" {
+		if s.CallerSym == "" || s.PassArity < 0 {
+			continue
+		}
+		if d.Variadic {
+			if d.WantArityMin >= 0 && s.PassArity < d.WantArityMin {
+				mm = append(mm, s)
+			}
+			continue
+		}
+		if !d.ArityGrew && d.WantArityMin >= 0 && s.PassArity >= d.WantArityMin && s.PassArity <= d.WantArity {
+			continue
+		}
+		if d.WantArity >= 0 && s.PassArity != d.WantArity {
 			mm = append(mm, s)
 		}
 	}
 	if len(mm) == 0 {
 		return render.Message{}, false
 	}
+	wantSlot := slot.Count(max(0, want))
 	if len(mm) >= 2 {
 		more := max(0, d.TotalSites-2)
 		m, err := render.New(pattern.DeclaredFact, render.ContractDeltaSigTwoBinding{
 			Symbol: sym, Was: was, Now: now,
 			Site1: slot.NewSite(mm[0].File, mm[0].Line), Caller1: slot.Ident(mm[0].CallerSym),
-			Got1: slot.Count(mm[0].PassArity), Want1: slot.Count(mm[0].WantArity),
+			Got1: slot.Count(mm[0].PassArity), Want1: wantSlot,
 			Site2: slot.NewSite(mm[1].File, mm[1].Line), Caller2: slot.Ident(mm[1].CallerSym),
-			Got2: slot.Count(mm[1].PassArity), Want2: slot.Count(mm[1].WantArity),
+			Got2: slot.Count(mm[1].PassArity), Want2: wantSlot,
 			More: slot.Count(more), Edited: slot.Count(d.EditedCnt), Total: slot.Count(d.TotalSites),
 		})
 		return m, err == nil
@@ -233,15 +263,25 @@ func renderArityMismatch(d engine.ContractDelta, sym slot.Ident, was, now slot.S
 	m, err := render.New(pattern.DeclaredFact, render.ContractDeltaSigBinding{
 		Symbol: sym, Was: was, Now: now,
 		Site1: slot.NewSite(mm[0].File, mm[0].Line), Caller1: slot.Ident(mm[0].CallerSym),
-		Got1: slot.Count(mm[0].PassArity), Want1: slot.Count(mm[0].WantArity),
+		Got1: slot.Count(mm[0].PassArity), Want1: wantSlot,
 		More: slot.Count(more), Edited: slot.Count(d.EditedCnt), Total: slot.Count(d.TotalSites),
 	})
 	return m, err == nil
 }
 
 func renderSiteListCallers(sym slot.Ident, was, now slot.SigDelta, sites []engine.CallerSite) (render.Message, bool) {
+	unedited := make([]engine.CallerSite, 0, len(sites))
+	for _, s := range sites {
+		if !s.EditedHere {
+			unedited = append(unedited, s)
+		}
+	}
+	show := sites
+	if len(unedited) > 0 {
+		show = unedited
+	}
 	m, err := render.New(pattern.DeclaredFact, render.ContractDeltaCallersBinding{
-		Symbol: sym, Was: was, Now: now, Sites: toSiteList(sites),
+		Symbol: sym, Was: was, Now: now, Sites: toSiteList(show),
 	})
 	return m, err == nil
 }

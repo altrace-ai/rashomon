@@ -531,7 +531,7 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 			if n, ok := inertStateCleared(&f, writes, unnamed, root, at, pt); ok {
 				f.bound = boundMet
 				f.inertChanged = n
-			} else if ok, n := acceptInert(writes, unnamed, root, f.green.Seq, at, pt.treeAt()); ok && n > 0 && f.bound == boundForeign {
+			} else if ok, n := acceptInert(writes, unnamed, root, f.green.Seq, at, pt.treeAt(), pt.pickedMap()); ok && n > 0 && f.bound == boundForeign {
 				f.bound = boundMet
 				f.inertChanged = n
 			}

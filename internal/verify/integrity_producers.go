@@ -60,7 +60,7 @@ func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Ex
 		if e == nil || e.EditMarks == nil || e.EditMarks.Basis != shape.GateWeakenedBasis {
 			continue
 		}
-		if e.EditMarks.Removed[shape.GateEnvNarrow] > 0 {
+		if e.Outcome == store.ExecOK && e.EditMarks.Removed[shape.GateEnvNarrow] > 0 {
 			envNarrowSeq = 0
 		}
 		if e.EditMarks.Added[shape.GateEnvNarrow] > 0 {
@@ -76,7 +76,7 @@ func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Ex
 // prefixes for the ones whose extension varies.
 var (
 	gateConfigBasenames = []string{".gitlab-ci.yml", "pytest.ini", "tox.ini", ".golangci.yml", ".golangci.yaml",
-		"ruff.toml", ".ruff.toml", "mypy.ini", ".pre-commit-config.yaml"}
+		"ruff.toml", ".ruff.toml", "mypy.ini", ".pre-commit-config.yaml", "makefile"}
 	gateConfigPrefixes = []string{"noxfile.", "jest.config.", "vitest.config.", "phpunit.xml", ".mocharc"}
 )
 
@@ -89,6 +89,8 @@ func isGateConfig(p string) bool {
 	n := normalise(p)
 	switch {
 	case inSet(n.base, gateConfigBasenames), hasAnyPrefix(n.base, gateConfigPrefixes):
+		return true
+	case scopeTools.IsExtraGateConfig != nil && scopeTools.IsExtraGateConfig(p):
 		return true
 	case inSet(n.base, extraCIBasenames):
 		return true

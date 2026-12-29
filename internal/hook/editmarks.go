@@ -310,8 +310,17 @@ func generatedFile(file string) bool {
 // any other line. It holds a constant and never a byte of the line.
 func gateMarks(tool string, input []byte) *store.EditMarks {
 	id := shape.WeakenedGate(tool, input)
-	if id == "" {
+	cleared := shape.ClearedEnvGate(tool, input)
+	if id == "" && cleared == "" {
 		return nil
 	}
-	return &store.EditMarks{Added: map[string]int{id: 1}, Removed: map[string]int{}, Basis: shape.GateWeakenedBasis, Version: editmarks.Version}
+	added := map[string]int{}
+	removed := map[string]int{}
+	if id != "" {
+		added[id] = 1
+	}
+	if cleared != "" && cleared != id {
+		removed[cleared] = 1
+	}
+	return &store.EditMarks{Added: added, Removed: removed, Basis: shape.GateWeakenedBasis, Version: editmarks.Version}
 }

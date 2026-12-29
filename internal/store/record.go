@@ -593,6 +593,11 @@ type Execution struct {
 	// 3 = declarative, 4 = harness_control.
 	EditSemantics uint8 `json:"edit_semantics"`
 
+	// BeforeSHA is the lowercase 64-hex SHA-256 of the file's pre-edit bytes
+	// for Edit/MultiEdit calls (v14, P0-12), null when absent or below record
+	// scope v5.
+	BeforeSHA *string `json:"before_sha256"`
+
 	// ExecutionV5 is the execution's v5 keys (record_v5.go).
 	ExecutionV5
 }

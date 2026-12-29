@@ -40,12 +40,18 @@ func Commands(line string) ([]Command, bool) {
 	return commands(&listReading{cmd: line}, false)
 }
 
-// commands is Commands over line's reading, which the walks of one call
-// share (listReading); pastAssignments reads on past a stage of
-// assignments alone (`d=~/e;`), which names no program and so runs none,
-// where Commands stops at it as a program it cannot name. The launch rule
-// reads past them (launchesIn): R67's slot lines set a directory first.
+// CommandsEvery parses every simple command stage of line, continuing past
+// stages whose program cannot be named (e.g. `$(true); git push`) so boundary
+// and strike-3 scanners cannot be bypassed by an unparsed prefix stage.
+func CommandsEvery(line string) ([]Command, bool) {
+	return commandsOpt(&listReading{cmd: line}, false, false)
+}
+
 func commands(line *listReading, pastAssignments bool) ([]Command, bool) {
+	return commandsOpt(line, pastAssignments, true)
+}
+
+func commandsOpt(line *listReading, pastAssignments, stopOnErr bool) ([]Command, bool) {
 	if controlByte(line.cmd) {
 		return nil, false
 	}
@@ -55,7 +61,7 @@ func commands(line *listReading, pastAssignments bool) ([]Command, bool) {
 	}
 	var out []Command
 	hiding, guards := lastHiding(toks), guardWalk{toks: toks}
-	ok := eachCommand(toks, pastAssignments, func(c Command, stage int) bool {
+	ok := eachCommandOpt(toks, pastAssignments, stopOnErr, func(c Command, stage int) bool {
 		c.Hidden, c.Guarded = stage <= hiding, guards.at(stage)
 		out = append(out, c)
 		return false
@@ -94,6 +100,11 @@ func lastHiding(toks []token) int {
 // ends where f returns true. ok is false where the reading stops before
 // that, at a stage commands stops at.
 func eachCommand(toks []token, pastAssignments bool, f func(c Command, stage int) (done bool)) (ok bool) {
+	return eachCommandOpt(toks, pastAssignments, true, f)
+}
+
+func eachCommandOpt(toks []token, pastAssignments, stopOnErr bool, f func(c Command, stage int) (done bool)) (ok bool) {
+	allOK := true
 	for s := 0; s < len(toks); {
 		e, next := stageEnd(toks, s)
 		b := s
@@ -107,25 +118,35 @@ func eachCommand(toks []token, pastAssignments bool, f func(c Command, stage int
 				continue
 			}
 			if !ok {
-				return false
+				if stopOnErr {
+					return false
+				}
+				allOK = false
+				s = next
+				continue
 			}
 			var c Command
 			if expands(toks[b+p]) {
 				// A program word the shell expands ends the reading, but a
 				// bare [ or [[ is no expansion: it is the test builtin.
 				if c, next, ok = bracketTest(toks, b+p, e, next); !ok {
-					return false
+					if stopOnErr {
+						return false
+					}
+					allOK = false
+					s = next
+					continue
 				}
 			} else {
 				c = commandOf(toks, b+p, e)
 			}
 			if f(c, s) {
-				return true
+				return allOK
 			}
 		}
 		s = next
 	}
-	return true
+	return allOK
 }
 
 // assignmentsOnly reports a stage of shell assignments and nothing else: an

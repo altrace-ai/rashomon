@@ -82,8 +82,9 @@ type Frame struct {
 	// word and the gerund after it ("without changing"): they frame the
 	// thing left alone and name neither it nor the work, so no stage
 	// weighs them (W-M1.33, O7).
-	Aside    []string
-	rawVerbs []string
+	Aside             []string
+	rawVerbs          []string
+	hasUnmappedClause bool
 }
 
 // Parse reads the frame of prompt. A sentence with no verb clause is a
@@ -101,6 +102,9 @@ func Parse(prompt string) Frame {
 		c := parseSentence(sentence)
 		if c.empty() {
 			symptoms = addPhrases(symptoms, firstSubject(sentence))
+			f.hasUnmappedClause = true
+		} else if c.unmapped {
+			f.hasUnmappedClause = true
 		}
 		f.Targets = addPhrases(f.Targets, c.targets)
 		f.Additions = addPhrases(f.Additions, c.additions)
@@ -194,6 +198,7 @@ func low(w string) string { return strings.ToLower(w) }
 type clauses struct {
 	targets, additions, constraints, uses []Phrase
 	verbs, aside                          []string
+	unmapped                              bool
 }
 
 // parseSentence reads one sentence's clauses.
@@ -284,7 +289,9 @@ func parseSentence(s string) clauses {
 			if cls != "" && cls != "use" {
 				last = cls
 			}
+			continue
 		}
+		c.unmapped = true
 	}
 	return c
 }

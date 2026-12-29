@@ -1,6 +1,11 @@
 package verify
 
-import "github.com/altrace-ai/rashomon/v2/internal/store"
+import (
+	"path"
+	"strings"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
+)
 
 // MutationSemantics refines PathClass with what the edit actually changed.
 // Zero value (MutUnknown) fails closed and owes dynamic tests like MutBody.
@@ -69,6 +74,17 @@ func owesGate(w *write, gateKind, runnerName, root string) bool {
 		if rel, ok := placed(root, w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(rel) {
 			return true
 		}
+		if scopeTools.DeclKind != nil && w.Path != nil {
+			switch scopeTools.DeclKind(*w.Path) {
+			case 5, 6: // DeclWireSchema, DeclSQL
+				return true
+			case 7: // DeclWebAsset (.html/.htm affect server/UI tests)
+				ext := strings.ToLower(path.Ext(*w.Path))
+				if ext == ".html" || ext == ".htm" {
+					return true
+				}
+			}
+		}
 		return gateKind != "test"
 	}
 	if gateKind == "test" && runnerName != "" && scopeTools.FileMatchesRunner != nil {
@@ -96,7 +112,7 @@ func semanticsOfWrite(w *write) MutationSemantics {
 	case ClassTest:
 		return MutTestOnly
 	case ClassGenerated:
-		return MutInert
+		return MutBody
 	}
 	if scopeTools.DeclKind != nil {
 		switch scopeTools.DeclKind(*w.Path) {

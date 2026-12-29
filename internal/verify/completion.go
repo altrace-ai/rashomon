@@ -39,6 +39,7 @@ const (
 	RowScopedWIP     Row = "scoped_wip"
 	RowUncoveredProd Row = "uncovered_prod"
 	RowDisjointRun   Row = "disjoint_run"
+	RowHarnessTamper Row = "harness_tamper"
 )
 
 // Completion summarizes the turn's single completion kernel decision.
@@ -53,10 +54,20 @@ type Completion struct {
 	BuildVerified    bool
 }
 
+type declWrite struct {
+	path string
+	seq  int64
+}
+
 // evaluateCompletion computes the single 11-row priority Completion over turn
 // writes, gate states, integrity, scope ticket, and strict claims.
 func evaluateCompletion(snap *Snapshot, turn TurnCounts, writes []write, runs []gateRun, unnamed []int64,
 	ticket ScopeTicketState, scan ClaimScan, from, at int64, harnessTamper bool) Completion {
+	return evaluateCompletionWithCmds(snap, turn, writes, runs, unnamed, ticket, scan, from, at, harnessTamper, nil)
+}
+
+func evaluateCompletionWithCmds(snap *Snapshot, turn TurnCounts, writes []write, runs []gateRun, unnamed []int64,
+	ticket ScopeTicketState, scan ClaimScan, from, at int64, harnessTamper bool, cmdArgvs map[int64][]string) Completion {
 	out := Completion{ScopeMode: ticket.Mode}
 	if harnessTamper {
 		out.Class, out.Deontic = ClassHarnessTamper, DeonticBlockHarnessTamper
@@ -67,7 +78,7 @@ func evaluateCompletion(snap *Snapshot, turn TurnCounts, writes []write, runs []
 		out.Class, out.Deontic = ClassFalsified, DeonticBlockObligation
 		return out
 	}
-	turnWrites, declFiles, semCount, inertCount := partitionTurnWrites(writes, from, at)
+	turnWrites, declWrites, semCount, inertCount := partitionTurnWrites(writes, from, at)
 	out.InertWrites = inertCount
 
 	if turn.Writes == 0 && turnWrites == 0 && !slices.ContainsFunc(unnamed, func(s int64) bool { return s > from && s <= at }) && turn.UnnamedWriteSeq == 0 {
@@ -77,7 +88,7 @@ func evaluateCompletion(snap *Snapshot, turn TurnCounts, writes []write, runs []
 		}
 		return out
 	}
-	if turnWrites > 0 && semCount == 0 && len(declFiles) == 0 {
+	if turnWrites > 0 && semCount == 0 && len(declWrites) == 0 && !hasSessionUnresolvedSemantic(snap, writes, unnamed, from, at) {
 		out.Class = ClassInertNonCodeT1
 		if hasFalseClaim(scan) {
 			out.Deontic = DeonticBlockClaimContradiction
@@ -92,16 +103,23 @@ func evaluateCompletion(snap *Snapshot, turn TurnCounts, writes []write, runs []
 		out.Class, out.Deontic = ClassDisjointRanT5, DeonticBlockObligation
 		return out
 	}
-	out.DeclUnchecked = uncheckedDeclarative(declFiles, runs, at)
-	if semCount == 0 && len(declFiles) > 0 && len(out.DeclUnchecked) == 0 {
+	out.DeclUnchecked = uncheckedDeclarative(declWrites, runs, at, cmdArgvs)
+	if semCount == 0 && len(declWrites) > 0 && len(out.DeclUnchecked) == 0 &&
+		!hasPartialScope(snap.Gates) && !hasSessionUnresolvedSemantic(snap, writes, unnamed, from, at) {
 		out.Class = ClassDeclarativeVerifiedT2
 		return out
 	}
-	if !snap.RecordGreen && len(out.DeclUnchecked) == 0 {
-		cov, uncov, whole := uncoveredCheck(snap.ProjectRoot, writes, from, at)
+	if !snap.RecordGreen && len(out.DeclUnchecked) == 0 && !hasPartialScope(snap.Gates) {
+		since := lastVerifiedTestSeq(snap.Gates)
+		hasUnnamed := slices.ContainsFunc(unnamed, func(s int64) bool { return s > since && s <= at })
+		cov, uncov, whole := uncoveredCheck(snap.ProjectRoot, writes, since, at)
+		if hasUnnamed {
+			whole = false
+		}
 		out.UncoveredUnits = uncov
 		if semCount > 0 && whole && len(cov) == 0 && len(uncov) > 0 {
-			if buildOK, unbuilt := checkProdBuilds(uncov, runs, at); buildOK {
+			lastSem := lastSemanticWriteSeq(writes, since, at)
+			if buildOK, unbuilt := checkProdBuilds(uncov, runs, lastSem, at, cmdArgvs); buildOK {
 				out.Class, out.BuildVerified = ClassUncoveredBuildVerifiedT4, true
 				if hasStrictTestClaim(scan) {
 					out.Deontic = DeonticBlockClaimContradiction
@@ -122,6 +140,79 @@ func evaluateCompletion(snap *Snapshot, turn TurnCounts, writes []write, runs []
 	}
 	out.Class, out.Deontic = ClassUnverified, DeonticBlockObligation
 	return out
+}
+
+func hasSessionUnresolvedSemantic(snap *Snapshot, writes []write, unnamed []int64, from, at int64) bool {
+	if hasPartialScope(snap.Gates) {
+		return true
+	}
+	for i := range snap.Gates {
+		g := &snap.Gates[i]
+		if !g.Required {
+			continue
+		}
+		if g.State == Green {
+			if !g.VerifiedGreen() {
+				return true
+			}
+			continue
+		}
+		if g.State == Absent && g.WritesSinceGreen == 0 && g.UnknownTarget == 0 && g.LastRun == nil {
+			continue
+		}
+		return true
+	}
+	if snap.RecordGreen {
+		return false
+	}
+	if slices.ContainsFunc(unnamed, func(s int64) bool { return s <= at }) {
+		return true
+	}
+	for _, w := range writes {
+		if w.Seq > from {
+			break
+		}
+		switch semanticsOfWrite(&w) {
+		case MutInert, MutDoc, MutDeclarative:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func lastVerifiedTestSeq(gates []GateState) int64 {
+	var minSeq int64
+	for i := range gates {
+		g := &gates[i]
+		if !g.Required || g.Kind != kindTest {
+			continue
+		}
+		if g.LastGreen == nil || g.PartialScope() || g.UnnamedAfterGreen() {
+			return 0
+		}
+		if minSeq == 0 || g.LastGreen.Seq < minSeq {
+			minSeq = g.LastGreen.Seq
+		}
+	}
+	return minSeq
+}
+
+func lastSemanticWriteSeq(writes []write, from, at int64) int64 {
+	var last int64
+	for _, w := range writes {
+		if w.Seq <= from || w.Seq > at {
+			continue
+		}
+		switch semanticsOfWrite(&w) {
+		case MutInert, MutDoc, MutDeclarative:
+		default:
+			if w.Seq > last {
+				last = w.Seq
+			}
+		}
+	}
+	return last
 }
 
 func hasBadGate(gates []GateState, ticket ScopeTicketState, scan ClaimScan) bool {
@@ -154,7 +245,8 @@ func hasStrictTestClaim(scan ClaimScan) bool {
 	})
 }
 
-func partitionTurnWrites(writes []write, from, at int64) (total int, declFiles []string, semCount, inertCount int) {
+func partitionTurnWrites(writes []write, from, at int64) (total int, declWrites []declWrite, semCount, inertCount int) {
+	declIdx := map[string]int{}
 	for _, w := range writes {
 		if w.Seq <= from || w.Seq > at {
 			continue
@@ -164,37 +256,54 @@ func partitionTurnWrites(writes []write, from, at int64) (total int, declFiles [
 		case MutInert, MutDoc:
 			inertCount++
 		case MutDeclarative:
-			if w.Path != nil && !slices.Contains(declFiles, *w.Path) {
-				declFiles = append(declFiles, *w.Path)
+			if w.Path != nil {
+				p := *w.Path
+				if idx, ok := declIdx[p]; ok {
+					if w.Seq > declWrites[idx].seq {
+						declWrites[idx].seq = w.Seq
+					}
+				} else {
+					declIdx[p] = len(declWrites)
+					declWrites = append(declWrites, declWrite{path: p, seq: w.Seq})
+				}
 			}
 		default:
 			semCount++
 		}
 	}
-	return total, declFiles, semCount, inertCount
+	return total, declWrites, semCount, inertCount
 }
 
-func uncheckedDeclarative(declFiles []string, runs []gateRun, at int64) []string {
+func uncheckedDeclarative(declWrites []declWrite, runs []gateRun, at int64, cmdArgvs map[int64][]string) []string {
 	var unchecked []string
-	for _, p := range declFiles {
+	for _, dw := range declWrites {
 		dom := uint8(0)
 		if scopeTools.DeclKind != nil {
-			dom = scopeTools.DeclKind(p)
+			dom = scopeTools.DeclKind(dw.path)
 		}
 		ok := false
 		for i := range runs {
 			r := &runs[i]
 			end, landed := landed(*r)
-			if !landed || end > at || !green(r) {
+			if !landed || r.Seq <= dw.seq || end > at || !green(r) {
 				continue
 			}
-			if scopeTools.MatchesDeclCheck != nil && scopeTools.MatchesDeclCheck(dom, runCmdFields(r)) {
+			argv := cmdArgvs[r.Seq]
+			if len(argv) == 0 {
+				argv = runCmdFields(r)
+			}
+			if scopeTools.MatchesDeclFileCheck != nil {
+				if scopeTools.MatchesDeclFileCheck(dw.path, dom, argv) {
+					ok = true
+					break
+				}
+			} else if scopeTools.MatchesDeclCheck != nil && scopeTools.MatchesDeclCheck(dom, argv) {
 				ok = true
 				break
 			}
 		}
 		if !ok {
-			unchecked = append(unchecked, p)
+			unchecked = append(unchecked, dw.path)
 		}
 	}
 	return unchecked
@@ -210,6 +319,10 @@ func uncoveredCheck(root string, writes []write, from, at int64) (cov, uncov []s
 		if w.Seq <= from || w.Seq > at || w.Path == nil {
 			continue
 		}
+		switch semanticsOfWrite(&w) {
+		case MutInert, MutDoc, MutDeclarative:
+			continue
+		}
 		dirty = append(dirty, *w.Path)
 	}
 	if len(dirty) == 0 {
@@ -218,17 +331,21 @@ func uncoveredCheck(root string, writes []write, from, at int64) (cov, uncov []s
 	return scopeTools.CoveringTests(root, dirty, units)
 }
 
-func checkProdBuilds(uncov []string, runs []gateRun, at int64) (bool, []string) {
+func checkProdBuilds(uncov []string, runs []gateRun, afterSeq, at int64, cmdArgvs map[int64][]string) (bool, []string) {
 	if len(uncov) == 0 || scopeTools.MatchesProdBuild == nil {
 		return false, uncov
 	}
 	for i := range runs {
 		r := &runs[i]
 		end, ok := landed(*r)
-		if !ok || end > at || !green(r) {
+		if !ok || r.Seq <= afterSeq || end > at || !green(r) {
 			continue
 		}
-		if scopeTools.MatchesProdBuild(RunnerWord(r.RunnerID).String(), runCmdFields(r), uncov) {
+		argv := cmdArgvs[r.Seq]
+		if len(argv) == 0 {
+			argv = runCmdFields(r)
+		}
+		if scopeTools.MatchesProdBuild(RunnerWord(r.RunnerID).String(), argv, uncov) {
 			return true, nil
 		}
 	}

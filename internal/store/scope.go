@@ -154,6 +154,7 @@ func GateExecution(x *Execution, scope string) {
 		x.HeadAfter, x.HeadAfterWithheld = nil, noConsent()
 	}
 	x.ContentSHA256 = nil
+	x.BeforeSHA = nil
 	x.TreeState, x.CallState, x.TreeSkipped, x.GateCounts = nil, nil, nil, nil
 	x.Landed, x.LandedComplete, x.LandedDeleted = nil, nil, nil
 }

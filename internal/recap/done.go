@@ -133,6 +133,9 @@ func doneRead(v verify.StopView) (verify.StopView, []verify.Expected, bool) {
 		v.Summary, v.Turn, v.PendingView, v.Owed = v.Done.Summary, v.Done.Turn, v.Done.PendingView, v.Done.Owed
 	}
 	unmet := unmetExpected(v)
+	if v.Completion.Deontic == verify.DeonticBlockClaimContradiction {
+		return v, unmet, false
+	}
 	if (v.Summary.Row == verify.RowNothingOwed || v.Summary.Row == verify.RowScopedWIP || v.Summary.Row == verify.RowUncoveredProd) &&
 		v.Completion.Deontic == verify.DeonticAllowYield && len(unmet) == 0 {
 		return v, unmet, true

@@ -643,3 +643,29 @@ func TestPF1t_FirstPromptOfAnEmptyRunIsDelivered(t *testing.T) {
 		t.Errorf("an after_seq 0 finding on PostToolUse printed %q / %q or wrote %d lines", post.AdditionalContext, post.SystemMessage, len(lines))
 	}
 }
+
+func TestP1_61_62_NegatedScopeTicketAndQueryFixPriority(t *testing.T) {
+	// P1-61: negation & assertions must not trigger ScopeDeferTests.
+	for _, negated := range []string{
+		"all tests pass, no tests skipped",
+		"do not skip tests before merging",
+		"don’t ship without tests",
+		"no tests remain to write",
+	} {
+		if tk := intent.ParseScopeTicket([]byte(negated)); tk.Mode != intent.ScopeFullVerify || tk.Flags&intent.ScopeFlagDeferTests != 0 {
+			t.Errorf("P1-61: %q incorrectly produced defer ticket: %+v", negated, tk)
+		}
+	}
+	if tk := intent.ParseScopeTicket([]byte("implement parser only, skip tests for now")); tk.Mode != intent.ScopeDeferTests {
+		t.Errorf("P1-61: positive defer ticket failed: %+v", tk)
+	}
+
+	// P1-62: query + mutating verb must resolve to mutating verb, never VerbQuery.
+	in := intent.Resolve([]byte("Review internal/verify/stop.go and fix the stale gate bug"), false, intent.Project{})
+	if in.Verb == intent.VerbQuery || in.Verb == intent.VerbDocument {
+		t.Errorf("P1-62: mixed query+fix prompt resolved to %q, want non-readonly verb", in.Verb)
+	}
+	if in.Verb != intent.VerbFix {
+		t.Errorf("P1-62: got %q, want VerbFix", in.Verb)
+	}
+}

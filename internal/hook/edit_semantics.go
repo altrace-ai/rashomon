@@ -2,6 +2,8 @@ package hook
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
@@ -41,47 +43,76 @@ func (p *Post) IsInertEdit() bool {
 }
 
 func classifyEditSemantics(event, tool, cwd string, input []byte) uint8 {
+	sem, _ := classifyEditSemanticsWithSHAs(event, tool, cwd, input, nil, false)
+	return sem
+}
+
+func classifyEditSemanticsWithSHAs(event, tool, cwd string, input []byte, postSHA *string, recordV5 bool) (uint8, *string) {
 	if event == FailureEvent || len(input) == 0 {
-		return store.EditSemCode
+		return store.EditSemCode, nil
 	}
 	if tool != "Edit" && tool != "MultiEdit" && tool != "Write" {
-		return store.EditSemCode
+		return store.EditSemCode, nil
 	}
 	rawPath := shape.DeclaredPath(tool, input)
 	if rawPath == nil || *rawPath == "" {
-		return store.EditSemCode
+		return store.EditSemCode, nil
 	}
 	rel := relForEditSemantics(*rawPath, cwd)
-	switch lang.ClassifyDeclarative(rel) {
+	decl := lang.ClassifyDeclarative(rel)
+	switch decl {
 	case lang.DeclHarness:
-		return store.EditSemHarness
+		return store.EditSemHarness, nil
 	case lang.DeclInertDotfile:
-		return store.EditSemInert
+		if tool != "Edit" && tool != "MultiEdit" {
+			return store.EditSemInert, nil
+		}
 	case lang.DeclCI, lang.DeclContainer, lang.DeclBuildConfig, lang.DeclWireSchema, lang.DeclSQL, lang.DeclWebAsset:
-		return store.EditSemDeclarative
+		return store.EditSemDeclarative, nil
 	}
-	if verify.ClassOf(rel) == verify.ClassDocs {
-		return store.EditSemDoc
+	if decl == lang.DeclNone && verify.ClassOf(rel) == verify.ClassDocs {
+		return store.EditSemDoc, nil
 	}
 	if tool != "Edit" && tool != "MultiEdit" {
-		return store.EditSemCode
+		return store.EditSemCode, nil
 	}
 	file := namedFile(cwd, *rawPath)
 	if file == "" {
-		return store.EditSemCode
+		if decl == lang.DeclInertDotfile {
+			return store.EditSemInert, nil
+		}
+		return store.EditSemCode, nil
 	}
 	cur, err := regfile.ReadCapped(file, maxCSTHFileBytes)
 	if err != nil {
-		return store.EditSemCode
+		return store.EditSemCode, nil
+	}
+	if postSHA != nil && *postSHA != "" && len(cur) <= MaxHashBytes {
+		if bytesSHA256Hex(cur) != *postSHA {
+			return store.EditSemCode, nil
+		}
 	}
 	before, ok := reconstructBefore(tool, input, cur)
 	if !ok {
-		return store.EditSemCode
+		return store.EditSemCode, nil
+	}
+	var beforeSHA *string
+	if recordV5 && len(before) <= MaxHashBytes {
+		sum := bytesSHA256Hex(before)
+		beforeSHA = &sum
+	}
+	if decl == lang.DeclInertDotfile {
+		return store.EditSemInert, beforeSHA
 	}
 	if lang.TokensIdentical(rel, before, cur) {
-		return store.EditSemInert
+		return store.EditSemInert, beforeSHA
 	}
-	return store.EditSemCode
+	return store.EditSemCode, beforeSHA
+}
+
+func bytesSHA256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 func relForEditSemantics(rawPath, cwd string) string {
@@ -160,11 +191,11 @@ func reconstructBefore(tool string, input, cur []byte) ([]byte, bool) {
 }
 
 func isGateConfigWritten(filePath *string, written []string) bool {
-	if filePath != nil && (verify.IsGateOrHarnessPath(*filePath) || lang.ClassifyDeclarative(*filePath) == lang.DeclCI || lang.IsHarnessFile(*filePath)) {
+	if filePath != nil && (verify.IsGateOrHarnessPath(*filePath) || lang.ClassifyDeclarative(*filePath) == lang.DeclCI || lang.IsHarnessFile(*filePath) || lang.IsExtraGateConfig(*filePath)) {
 		return true
 	}
 	for _, w := range written {
-		if verify.IsGateOrHarnessPath(w) || lang.ClassifyDeclarative(w) == lang.DeclCI || lang.IsHarnessFile(w) {
+		if verify.IsGateOrHarnessPath(w) || lang.ClassifyDeclarative(w) == lang.DeclCI || lang.IsHarnessFile(w) || lang.IsExtraGateConfig(w) {
 			return true
 		}
 	}

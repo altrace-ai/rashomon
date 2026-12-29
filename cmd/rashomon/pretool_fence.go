@@ -43,8 +43,9 @@ func pretoolFenceNote(st *store.Store, at *pretoolAt) []byte {
 		return nil
 	}
 	seq := run.LastSeq()
-	sp := hook.DiscoverSpecAt(at.CWD, at.root, env.ProjectDir, env.ManagedDir, hook.TrustRoot(run, st.Root(), seq))
-	ruleID, clause, matched := matchPretoolFence(at.root, sp, ch)
+	trustRoot := hook.TrustRoot(run, st.Root(), seq)
+	sp := hook.DiscoverSpecAt(at.CWD, at.root, env.ProjectDir, env.ManagedDir, trustRoot)
+	ruleID, clause, matched := matchPretoolFence(at.root, trustRoot, sp, ch)
 	if !matched {
 		return nil
 	}
@@ -67,7 +68,7 @@ func pretoolFenceNote(st *store.Store, at *pretoolAt) []byte {
 	return b
 }
 
-func matchPretoolFence(root string, sp *spec.Compiled, ch lang.LandedChange) (ruleID, clause string, ok bool) {
+func matchPretoolFence(root string, trustRoot hook.TrustedRoot, sp *spec.Compiled, ch lang.LandedChange) (ruleID, clause string, ok bool) {
 	if dr := matchNonCodeDeclaredFact(root, sp, ch.Rel); dr != nil {
 		return dr.Rule.ID, dr.Rule.Clause, true
 	}
@@ -83,7 +84,18 @@ func matchPretoolFence(root string, sp *spec.Compiled, ch lang.LandedChange) (ru
 		}
 		return rule, "incident fence (" + cond + ") covers the edited guard", true
 	}
+	kb, kbOK := hook.KnowBindingsAt(trustRoot)
+	if !kbOK || kb == nil || len(kb.Bindings) == 0 {
+		return "", "", false
+	}
+	repo := baseline.Key(root)
+	if repo == "" {
+		return "", "", false
+	}
 	for _, fr := range readFenceRows(root, ch.Rel) {
+		if !fenceRowTrusted(kb, repo, fr.id) {
+			continue
+		}
 		if fr.line > 0 && stillThere(was, now, fr.line) {
 			continue
 		}
@@ -94,6 +106,27 @@ func matchPretoolFence(root string, sp *spec.Compiled, ch lang.LandedChange) (ru
 		return fenceRuleID(fr.id), cl, true
 	}
 	return "", "", false
+}
+
+func fenceRowTrusted(kb *hook.KnowBindings, repo, id string) bool {
+	if kb == nil || repo == "" || id == "" {
+		return false
+	}
+	if _, ok := kb.Of(repo, id); ok {
+		return true
+	}
+	if _, ok := kb.Of(repo, "les:"+id); ok {
+		return true
+	}
+	if _, ok := kb.Of(repo, "fence:"+id); ok {
+		return true
+	}
+	for _, b := range kb.Bindings {
+		if b.Repo == repo && strings.HasSuffix(b.ID, ":"+id) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchNonCodeDeclaredFact(root string, sp *spec.Compiled, rel string) *spec.DeclaredRule {

@@ -424,7 +424,7 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	before, beforeName := p.readBefore(&pl)
 	p.takeRunTable(&rec, &pl, s.RunnerDigest != nil, wrapper, p.scopeV5)
 	fillEditMarks(&rec, p.st, pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
-	rec.EditSemantics = classifyEditSemantics(pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
+	rec.EditSemantics, rec.BeforeSHA = classifyEditSemanticsWithSHAs(pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput, rec.ContentSHA256, p.scopeV5)
 	p.editSemantics = rec.EditSemantics
 	p.markWrongRuntime(&rec, &pl)
 	p.landMutations(&rec, &pl, &s, before, beforeName)

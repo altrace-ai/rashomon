@@ -125,3 +125,66 @@ func containsNarrowEnvAssign(s string) bool {
 	}
 	return false
 }
+
+// ClearedEnvGate reports GateEnvNarrow when a Bash call unsets or resets
+// a narrowing environment variable (`go env -u GOFLAGS`, `unset GOFLAGS`, etc.).
+func ClearedEnvGate(tool string, input []byte) string {
+	if tool != "Bash" {
+		return ""
+	}
+	line, ok := CommandLine(tool, input, len(input)*3+1)
+	if !ok {
+		return ""
+	}
+	cmds, _ := CommandsEvery(line)
+	for _, c := range cmds {
+		if len(c.Words) < 2 {
+			continue
+		}
+		prog := c.Words[0]
+		if i := strings.LastIndexByte(prog, '/'); i >= 0 {
+			prog = prog[i+1:]
+		}
+		if len(c.Words) >= 3 && c.Words[1] == "env" {
+			unsetting := false
+			for _, w := range c.Words[2:] {
+				if w == "-u" {
+					unsetting = true
+					continue
+				}
+				if unsetting && isNarrowEnvName(w) {
+					return GateEnvNarrow
+				}
+			}
+		}
+		if prog == "unset" {
+			for _, w := range c.Words[1:] {
+				if isNarrowEnvName(w) {
+					return GateEnvNarrow
+				}
+			}
+		}
+		if prog == "export" || prog == "declare" {
+			for _, w := range c.Words[1:] {
+				if k, v, has := strings.Cut(w, "="); has && v == "" && isNarrowEnvName(k) {
+					return GateEnvNarrow
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func isNarrowEnvName(name string) bool {
+	for _, p := range narrowEnvPrefixes {
+		if name+"=" == p {
+			return true
+		}
+	}
+	for _, p := range goPersistEnvPrefixes {
+		if name+"=" == p {
+			return true
+		}
+	}
+	return false
+}

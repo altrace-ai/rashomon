@@ -25,7 +25,11 @@ func useLangTools(t *testing.T) {
 	UseScopeTools(ScopeTools{
 		Edges: lang.ScopeEdges, EdgesWithOverlay: lang.ScopeEdgesWithOverlay, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
 		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags, RequiredRunFlags: lang.RequiredRunFlags,
-		IsRepoWide: lang.IsRepoWide, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
+		IsRepoWide: lang.IsRepoWide, IsKnownNarrowed: lang.IsKnownNarrowed, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
+		IsExtraGateConfig: lang.IsExtraGateConfig, GateConfigRunners: lang.GateConfigRunners,
+		DeclKind: lang.DeclKind, IsHarnessFile: lang.IsHarnessFile,
+		MatchesDeclCheck: lang.MatchesDeclarativeCheck, MatchesDeclFileCheck: lang.MatchesDeclarativeFileCheck,
+		MatchesProdBuild: lang.MatchesProdBuild, CoveringTests: lang.CoveringTests,
 		Whole: lang.RepoWideEquivArgvs, WholeBare: lang.RepoWideOmittedFlagsArgvs, Narrow: lang.CommonNarrowProbeArgvs,
 		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs,
 		Compare: func(gr string, g []string, r string, run, units []string, whole bool) TargetVerdict {
@@ -378,5 +382,48 @@ func TestScope_APartialGreenBacksNoClaimAndNoBoundary(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestP0_13_17_P1_71_NarrowedRepeatAndLearnedScope(t *testing.T) {
+	useLangTools(t)
+
+	// P0-13: repeating a narrowed inferred/CI command must NEVER advance `from` and promote to ScopeFull.
+	r := runOf(t,
+		edit(1, "pkgA/a.go"),
+		call{seq: 2, tool: "Bash", prog: "go", class: shape.VerbExecute, outcome: store.ExecOK, loc: "d:repo"},
+		call{seq: 3, tool: "Bash", prog: "go", class: shape.VerbExecute, outcome: store.ExecOK, loc: "d:repo"},
+	)
+	recorded(t, r, 2, "go test -run TestFoo ./pkgA")
+	recorded(t, r, 3, "go test -run TestFoo ./pkgA")
+	root := t.TempDir()
+	scopeIndex(t, root, graph.Header{})
+	ranIn(r, root, "")
+	v := EvaluateStop(inPrompt(r, "p1"), nil, scopeSpec(), dgPoint(100), time.Time{}, StopInput{PromptID: "p1", Key: dgKey, Root: root})
+	g, ok := gateNamed(v.Snap.Gates, "spec:unit")
+	if !ok || g.VerifiedGreen() {
+		t.Fatalf("P0-13: repeated narrowed test promoted to VerifiedGreen: %+v (present=%v)", g, ok)
+	}
+
+	// P0-17: learned gate run with empty runnerName ("") must evaluate ScopePartial.
+	lg := []GateState{{Kind: kindTest, Source: sourceLearned, State: Green, LastRun: &RunRef{Seq: 2}}}
+	lruns := []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "zig", Location: "d:repo"}}
+	evaluateLearnedScopes(lg, lruns, dgKey, root, 10, &classified{checkScope: true})
+	if lg[0].scope.scope != ScopePartial {
+		t.Fatalf("P0-17: unmapped learned run got %s, want ScopePartial", lg[0].scope.scope)
+	}
+
+	// P1-71: unknown CI/inferred runner with no narrowing flags verifies on 1 honest green run.
+	if lang.IsKnownNarrowed("", []string{"zig", "test"}) {
+		t.Fatal("P1-71: bare zig test flagged as IsKnownNarrowed")
+	}
+	rZig := runOf(t, edit(1, "src/main.zig"), call{seq: 2, tool: "Bash", prog: "zig", class: shape.VerbExecute, outcome: store.ExecOK, loc: "d:repo"})
+	recorded(t, rZig, 2, "zig test")
+	spZig := dgSpec(spec.Trusted, dgGate("zig", "zig", "test"))
+	ranIn(rZig, root, "")
+	vZig := EvaluateStop(inPrompt(rZig, "p1"), nil, spZig, dgPoint(100), time.Time{}, StopInput{PromptID: "p1", Key: dgKey, Root: root})
+	gz, ok := gateNamed(vZig.Snap.Gates, "spec:zig")
+	if !ok || !gz.VerifiedGreen() {
+		t.Fatalf("P1-71: honest unknown CI run did not verify: %+v (present=%v)", gz, ok)
 	}
 }

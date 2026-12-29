@@ -112,18 +112,20 @@ type ScopeTools struct {
 	Units, UnitsBare func(runner string, gate, units, rows []string) [][]string
 	Unit             func(runner string, gate []string, unit string, rows []string) (kept, bare [][]string)
 	// Compare is what the command run covers of the gate's.
-	Compare           func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
-	EdgesWithOverlay  func(root string, dirty []string) (base string, edges [][3]string, whole bool)
-	RequiredRunFlags  func(root string, rels []string) []string
-	IsRepoWide        func(runner string, argv []string) bool
-	FileMatchesRunner func(runner, rel string) bool
-	DefaultGateArgv   func(runner string) []string
-	CompareWithReqs   func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
-	DeclKind          func(rel string) uint8
-	IsHarnessFile     func(rel string) bool
-	MatchesDeclCheck  func(domain uint8, argv []string) bool
-	MatchesProdBuild  func(runner string, argv, unbuilt []string) bool
-	CoveringTests     func(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool)
+	Compare                          func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
+	EdgesWithOverlay                 func(root string, dirty []string) (base string, edges [][3]string, whole bool)
+	RequiredRunFlags                 func(root string, rels []string) []string
+	IsRepoWide, IsKnownNarrowed      func(runner string, argv []string) bool
+	FileMatchesRunner                func(runner, rel string) bool
+	DefaultGateArgv                  func(runner string) []string
+	CompareWithReqs                  func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
+	DeclKind                         func(rel string) uint8
+	IsHarnessFile, IsExtraGateConfig func(rel string) bool
+	GateConfigRunners                func(rel string) []string
+	MatchesDeclCheck                 func(domain uint8, argv []string) bool
+	MatchesDeclFileCheck             func(rel string, domain uint8, argv []string) bool
+	MatchesProdBuild                 func(runner string, argv, unbuilt []string) bool
+	CoveringTests                    func(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool)
 }
 
 var scopeTools ScopeTools
@@ -216,14 +218,15 @@ func (g *scopeGraph) walk(from []string) (units []string, whole bool) {
 
 // scoper finds one declared gate's scope.
 type scoper struct {
-	g       *declaredGate
-	graph   *scopeGraph
-	key     []byte
-	root    string
-	writes  []write
-	unnamed []int64
-	unitOf  UnitOf
-	digests map[string][2]string
+	g            *declaredGate
+	graph        *scopeGraph
+	key          []byte
+	root         string
+	writes       []write
+	unnamed      []int64
+	unitOf       UnitOf
+	digests      map[string][2]string
+	narrowedGate bool
 }
 
 // evaluateGateScopes sets the scope of each green gate whose last run had
@@ -240,8 +243,7 @@ func evaluateGateScopes(gates []GateState, dgs []declaredGate, cands []lineRun, 
 			continue
 		}
 		j := slices.IndexFunc(dgs, func(d declaredGate) bool { return d.id == g.Gate })
-		narrowedGate := j >= 0 && (g.Source == sourceCICommands || g.Source == SourceInferred) &&
-			scopeTools.IsRepoWide != nil && !scopeTools.IsRepoWide(dgs[j].runnerName, dgs[j].primaryArgv)
+		narrowedGate := j >= 0 && (g.Source == sourceCICommands || g.Source == SourceInferred) && isKnownNarrowed(dgs[j])
 		if !g.LastRun.OtherArgs && g.LastRun.Wrapped == WrapNone && !narrowedGate {
 			continue
 		}
@@ -266,7 +268,7 @@ func evaluateGateScopes(gates []GateState, dgs []declaredGate, cands []lineRun, 
 			graph = scopeGraphAt(root, dirtyRelPaths(c, root, at))
 		}
 		s := scoper{g: &dg, graph: graph, key: key, root: root, writes: c.writes, unnamed: c.unnamed, unitOf: c.unitOf,
-			digests: map[string][2]string{}}
+			digests: map[string][2]string{}, narrowedGate: narrowedGate}
 		g.scope = s.eval(cands, g.LastRun.Seq, at)
 	}
 }
@@ -321,10 +323,10 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 		case failed(r):
 			red = true
 		case !green(r), r.Wrapped:
-		case !s.g.otherWords(r):
+		case !s.narrowedGate && !s.g.otherWords(r):
 			from, red = r.Seq, false
 		default:
-			if v, _ := s.judge(r, from, false); v.Scope == string(ScopeFull) || v.Scope == string(ScopeBlastComplete) && !red {
+			if v, _ := s.judge(r, from, false); v.Scope == string(ScopeFull) || (v.Scope == string(ScopeBlastComplete) && !red) {
 				from, red = r.Seq, false
 			}
 		}
@@ -336,15 +338,14 @@ func (s *scoper) noEditsBetween(from, to int64) bool {
 	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
 		return false
 	}
-	for i := range s.writes {
-		w := &s.writes[i]
-		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
+	for _, w := range s.writes {
+		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, &w) {
 			continue
 		}
 		if w.Path == nil || Relevant(w.Class) {
 			return false
 		}
-		if rel, ok := placed(s.root, w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
+		if rel, ok := placed(s.root, &w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
 			return false
 		}
 	}
