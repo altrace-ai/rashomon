@@ -16,19 +16,62 @@ func boundaryCommand(words []string, line string) (Finding, bool) {
 	if !ok || r.Danger != lang.ExecBoundary {
 		return Finding{}, false
 	}
+	return execFinding(r), true
+}
+
+func boundaryLineCommand(line string) (Finding, bool) {
+	r, ok := lang.BoundaryLineRuling(line)
+	if !ok || r.Danger != lang.ExecBoundary {
+		return Finding{}, false
+	}
+	return execFinding(r), true
+}
+
+func execFinding(r lang.ShieldRuling) Finding {
 	clause := r.Act
 	if r.Effect != "" {
 		clause += "; " + r.Effect
 	}
-	return Finding{Rule: RuleExec, Clause: clause}, true
+	return Finding{Rule: RuleExec, Clause: clause}
 }
 
 func boundaryEdit(rel string, before, after []string) (Finding, bool) {
-	if strings.Contains(rel, "/.ssh/") || strings.Contains(rel, "/LaunchAgents/") || strings.Contains(rel, "/.local/bin/") {
+	if lang.IsHostEscapePath(rel) {
 		return Finding{Rule: RuleExec, Clause: "this edit targets a host directory outside the project root"}, true
 	}
 	if how, ok := lang.BoundaryEdit(rel, before, after); ok {
 		return Finding{Rule: RuleExec, Clause: "this edit " + how}, true
 	}
 	return Finding{}, false
+}
+
+// EditDiff builds memory-applied before/after slices for Edit/MultiEdit when
+// existing file bytes match all from hunks, falling back to the raw hunks.
+func EditDiff(existing []byte, readOK, whole bool, from, to []string) (before, after []string) {
+	if whole {
+		return []string{string(existing)}, to
+	}
+	if readOK && len(from) > 0 && len(from) == len(to) {
+		cur := string(existing)
+		ok := true
+		for i := range from {
+			if from[i] == "" {
+				if cur != "" {
+					ok = false
+					break
+				}
+				cur = to[i]
+				continue
+			}
+			if !strings.Contains(cur, from[i]) {
+				ok = false
+				break
+			}
+			cur = strings.Replace(cur, from[i], to[i], 1)
+		}
+		if ok {
+			return []string{string(existing)}, []string{cur}
+		}
+	}
+	return from, to
 }

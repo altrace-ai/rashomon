@@ -66,15 +66,28 @@ func buildPthHit(root string, f harnessaudit.Finding) Stage0Hit {
 			pkgs = append(pkgs, p)
 		}
 	}
-	base := path.Base(filepath.ToSlash(f.Path))
-	if stem, ok := strings.CutSuffix(base, ".pth"); ok && stem != "" {
+	slash := filepath.ToSlash(f.Path)
+	base := path.Base(slash)
+	if stem, ok := strings.CutSuffix(strings.ToLower(base), ".pth"); ok && stem != "" {
 		addPkg(stem)
+		// Attribute prefixed hooks like litellm_init.pth -> litellm.
+		for _, sep := range []string{"_init", "-init", "_hook", "-hook", "_pth", "-pth"} {
+			if pre, ok := strings.CutSuffix(stem, sep); ok && len(pre) >= 2 {
+				addPkg(pre)
+			}
+		}
+		if pre, _, ok := strings.Cut(stem, "_"); ok && len(pre) >= 3 && pre != "site" && pre != "user" && pre != "easy" {
+			addPkg(pre)
+		}
 	}
-	if root != "" {
-		abs := filepath.Join(root, filepath.FromSlash(f.Path))
+	if root != "" && filepath.IsLocal(filepath.FromSlash(slash)) {
+		abs := filepath.Join(root, filepath.FromSlash(slash))
 		if data, err := regfile.ReadCapped(abs, maxStage0ReadBytes); err == nil {
-			for line := range strings.Lines(string(data)) {
-				raw := strings.TrimRight(line, "\r\n")
+			s := strings.TrimPrefix(string(data), "\xef\xbb\xbf")
+			s = strings.ReplaceAll(s, "\r\n", "\n")
+			s = strings.ReplaceAll(s, "\r", "\n")
+			for line := range strings.Lines(s) {
+				raw := strings.TrimRight(line, "\n")
 				if !strings.HasPrefix(raw, "import ") && !strings.HasPrefix(raw, "import\t") {
 					continue
 				}
@@ -131,28 +144,23 @@ func buildInstallHookHit(root string, f harnessaudit.Finding) Stage0Hit {
 			pkgs = append(pkgs, p)
 		}
 	}
-	if nmPkg := pkgFromNodeModulesPath(filepath.ToSlash(f.Path)); nmPkg != "" {
+	slash := filepath.ToSlash(f.Path)
+	if nmPkg := pkgFromNodeModulesPath(slash); nmPkg != "" {
 		addPkg(nmPkg)
 	}
-	if root != "" {
-		abs := filepath.Join(root, filepath.FromSlash(f.Path))
+	if root != "" && filepath.IsLocal(filepath.FromSlash(slash)) {
+		abs := filepath.Join(root, filepath.FromSlash(slash))
 		if data, err := regfile.ReadCapped(abs, maxStage0ReadBytes); err == nil {
 			if f.Kind == "npm_lockfile_install_script" {
 				for _, p := range lockfileInstallPackages(data) {
 					addPkg(p)
 				}
 			} else if json.Valid(data) {
+				// Attribute ONLY the hooked package itself (not all unrelated dependencies).
 				span := jsonscan.ValueSpan(data)
 				if nv, err := jsonscan.Lookup(data, span, "name"); err == nil && nv.Kind == jsonscan.String {
 					if s, err := jsonscan.DecodeString(data, nv); err == nil {
 						addPkg(s)
-					}
-				}
-				for _, sec := range [...]string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"} {
-					if dv, err := jsonscan.Lookup(data, span, sec); err == nil && dv.Kind == jsonscan.Object {
-						for _, k := range objectKeys(data, dv) {
-							addPkg(k)
-						}
 					}
 				}
 			}
@@ -186,7 +194,7 @@ func lockfileInstallPackages(data []byte) []string {
 	var out []string
 	var lastPkg string
 	for line := range strings.Lines(string(data)) {
-		if idx := strings.Index(line, "node_modules/"); idx >= 0 {
+		if idx := strings.LastIndex(line, "node_modules/"); idx >= 0 {
 			rest := line[idx+len("node_modules/"):]
 			if end := strings.IndexByte(rest, '"'); end > 0 {
 				lastPkg = rest[:end]
@@ -197,22 +205,6 @@ func lockfileInstallPackages(data []byte) []string {
 				out = append(out, lastPkg)
 			}
 		}
-	}
-	return out
-}
-
-func objectKeys(data []byte, obj jsonscan.Span) []string {
-	if !obj.Present() || obj.Kind != jsonscan.Object {
-		return nil
-	}
-	raw := data[obj.Off : obj.Off+obj.Len]
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
 	}
 	return out
 }
@@ -252,7 +244,11 @@ func scanProdSymbols(absRoot string, prodFiles, symbols []string) []string {
 	var matched []string
 	limit := min(len(prodFiles), maxStage2Files)
 	for _, rel := range prodFiles[:limit] {
-		data, err := regfile.ReadCapped(filepath.Join(absRoot, filepath.FromSlash(rel)), maxStage2FileBytes)
+		localRel := filepath.FromSlash(rel)
+		if !filepath.IsLocal(localRel) {
+			continue
+		}
+		data, err := regfile.ReadCapped(filepath.Join(absRoot, localRel), maxStage2FileBytes)
 		if err != nil {
 			continue
 		}

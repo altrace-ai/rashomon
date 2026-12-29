@@ -7,18 +7,19 @@ import (
 )
 
 func isWorkflowOrActionRel(rel, base string) bool {
-	if base == "action.yml" || base == "action.yaml" {
+	lowRel := strings.ToLower(rel)
+	lowBase := strings.ToLower(base)
+	if lowBase == "action.yml" || lowBase == "action.yaml" {
 		return true
 	}
-	return (strings.HasPrefix(rel, ".github/workflows/") || strings.Contains(rel, "/.github/workflows/")) &&
-		(strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml"))
+	return (strings.HasPrefix(lowRel, ".github/workflows/") || strings.Contains(lowRel, "/.github/workflows/")) &&
+		(strings.HasSuffix(lowBase, ".yml") || strings.HasSuffix(lowBase, ".yaml"))
 }
 
 func auditActions(rel string, data []byte) []Finding {
 	s := string(data)
 	var out []Finding
 	hasPRTarget := false
-	prTargetLine := 0
 	headCheckoutLine := 0
 	lineNo := 0
 	for line := range strings.Lines(s) {
@@ -36,18 +37,16 @@ func auditActions(rel string, data []byte) []Finding {
 		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if strings.Contains(trimmed, "pull_request_target") || strings.Contains(trimmed, "workflow_run") {
-			if !hasPRTarget {
-				hasPRTarget = true
-				prTargetLine = lineNo
-			}
+		if strings.Contains(trimmed, "pull_request_target") ||
+			strings.Contains(trimmed, "workflow_run") ||
+			strings.Contains(trimmed, "issue_comment") {
+			hasPRTarget = true
 		}
 		if headCheckoutLine == 0 && containsPRHeadCheckout(trimmed) {
 			headCheckoutLine = lineNo
 		}
 	}
 	if hasPRTarget && headCheckoutLine > 0 {
-		_ = prTargetLine
 		out = append(out, Finding{
 			Kind:     "pr_target_head_checkout",
 			Severity: SeverityCritical,
@@ -67,5 +66,5 @@ func containsPRHeadCheckout(s string) bool {
 			return true
 		}
 	}
-	return false
+	return strings.Contains(s, "git fetch") && strings.Contains(s, "pull/")
 }

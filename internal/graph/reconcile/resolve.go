@@ -42,7 +42,6 @@ func Resolve(view graph.View, rev graph.Rev, configs []TenantConfig) ([]Binding,
 					ConfigContract: graph.ID("contract:cfg:" + entry.Key),
 					ConfigKey:      entry.Key,
 					Tenant:         tc.Tenant,
-					RawValue:       entry.Value,
 					TargetKind:     entry.Kind,
 					TargetTemplate: entry.Template,
 					TargetContract: graph.ID(entry.ContractID),
@@ -63,7 +62,6 @@ func Resolve(view graph.View, rev graph.Rev, configs []TenantConfig) ([]Binding,
 					ConfigContract: edge.Dst,
 					ConfigKey:      entry.Key,
 					Tenant:         tc.Tenant,
-					RawValue:       entry.Value,
 					TargetKind:     entry.Kind,
 					TargetTemplate: entry.Template,
 					TargetContract: graph.ID(entry.ContractID),
@@ -145,11 +143,14 @@ func parseCfgContractKey(id graph.ID) (string, bool) {
 		k := strings.TrimPrefix(rest, "?:")
 		return k, k != ""
 	}
-	// If scoped as contract:cfg:comp:name:key or contract:cfg:repo:key (3+ segments), take tail.
+	// Handle contract:cfg:<scope>:<name>:<key> and 2-segment contract:cfg:<scope>:<key>.
 	if skind, after, hasColon := strings.Cut(rest, ":"); hasColon {
 		if skind == "comp" || skind == "repo" || skind == "svc" || skind == "db" || skind == "broker" {
 			if _, tail, ok2 := strings.Cut(after, ":"); ok2 && tail != "" {
 				return tail, true
+			}
+			if after != "" {
+				return after, true
 			}
 		}
 	}

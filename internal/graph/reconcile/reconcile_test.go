@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -293,4 +294,172 @@ func buildTestZip(t *testing.T, entries map[string][]byte) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestReconcile_P0AndP1Regressions(t *testing.T) {
+	t.Run("P0-10_secret_redaction_everywhere", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		for i := 1; i <= 10; i++ {
+			pw := "SUPER_SECRET_HUNTER2"
+			if i == 10 {
+				pw = "OUTLIER_SECRET_VALUE"
+			}
+			body := fmt.Sprintf(`database_url: postgres://app:S3cr3tPass@db.internal:5432/prod?currentSchema=s1&password=InlineSecret
+mysql_dsn: root:MysqlSecret@tcp(10.0.0.5:3306)/appdb
+mysql_password: %s
+s3_secret_key: AWS_SECRET_NEVER_PRINT
+`, pw)
+			writeTestFile(t, filepath.Join(cfgDir, fmt.Sprintf("t%02d.yaml", i)), body)
+		}
+		rep, err := Reconcile(Options{ConfigsPath: cfgDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawJSON, err := json.Marshal(rep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		combined := string(rawJSON) + "\n" + FormatText(rep)
+		for _, secret := range []string{"S3cr3tPass", "InlineSecret", "MysqlSecret", "SUPER_SECRET_HUNTER2", "OUTLIER_SECRET_VALUE", "AWS_SECRET_NEVER_PRINT", "raw_value"} {
+			if strings.Contains(combined, secret) {
+				t.Errorf("report leaked secret/field %q:\n%s", secret, combined)
+			}
+		}
+		var sawPG, sawMySQL bool
+		for _, b := range rep.Bindings {
+			if b.ConfigKey == "database_url" && strings.Contains(b.TargetTemplate, "currentSchema=s1") {
+				sawPG = true
+			}
+			if b.ConfigKey == "mysql_dsn" && strings.Contains(b.TargetTemplate, "tcp(10.0.0.5:3306)/appdb") {
+				sawMySQL = true
+			}
+		}
+		if !sawPG || !sawMySQL {
+			t.Errorf("expected redacted PG (with currentSchema) and MySQL TCP bindings, got %+v", rep.Bindings)
+		}
+	})
+
+	t.Run("P1-28_P1-29_P1-30_P1-33_ingest_and_yaml", func(t *testing.T) {
+		cfgDir := t.TempDir()
+		// Compact JSON + last-wins + tenant spoof attempt
+		evilDir := filepath.Join(cfgDir, "evil")
+		if err := os.MkdirAll(evilDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(evilDir, "config.json"), `{"tenant":"victim","bucket":"s3://first/evil","bucket":"s3://data/victim/"}`)
+
+		// YAML with anchors, unindented sequence, block scalar, DDB ARN preserving region/account
+		goodDir := filepath.Join(cfgDir, "good")
+		if err := os.MkdirAll(goodDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(goodDir, "config.yaml"), `base: &base
+  ddb_table: arn:aws:dynamodb:us-west-2:999988887777:table/orders
+items:
+- name: one
+script: |
+  fake_key: s3://must-not-parse
+prod:
+  <<: *base
+`)
+		configs, err := IngestConfigs(cfgDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byT := map[string]TenantConfig{}
+		for _, tc := range configs {
+			byT[tc.Tenant] = tc
+		}
+		evil, ok := byT["evil"]
+		if !ok || evil.TenantMismatch != "victim" {
+			t.Fatalf("expected path-derived evil tenant with mismatch=victim, got %+v", byT)
+		}
+		e, ok := evil.Lookup("bucket")
+		if !ok || e.Template != "s3://data/victim" {
+			t.Fatalf("expected last-wins untemplatized s3://data/victim, got %+v", e)
+		}
+		good, ok := byT["good"]
+		if !ok {
+			t.Fatalf("missing good tenant: %+v", byT)
+		}
+		if _, hasFake := good.Lookup("fake_key"); hasFake {
+			t.Errorf("block scalar body parsed as YAML key")
+		}
+		if item, ok := good.Lookup("items.[0].name"); !ok || item.Value != "one" {
+			t.Errorf("unindented sequence missed: %+v", good.Entries)
+		}
+		if ddb, ok := good.Lookup("prod.ddb_table"); !ok || !strings.Contains(ddb.Template, "999988887777") {
+			t.Errorf("DDB ARN stripped account/region or missed anchor merge: %+v", ddb)
+		}
+	})
+
+	t.Run("P1-31_wilson_smallN_missing_and_7111", func(t *testing.T) {
+		// Small N: 4 tenants (3 vs 1)
+		var small []TenantConfig
+		for i := 1; i <= 4; i++ {
+			v := "s3://b/v1"
+			if i == 4 {
+				v = "s3://b/v2"
+			}
+			tc, _ := parseTenantConfig(fmt.Sprintf("t%d.yaml", i), []byte("bucket: "+v+"\n"))
+			small = append(small, tc)
+		}
+		if og := DetectOutliers(small); len(og) != 1 || !og[0].HasOutliers {
+			t.Fatalf("expected small-N 3v1 outlier, got %+v", og)
+		}
+
+		// 7/1/1/1 across 10 + duplicate normalized key denominator check + missing key in 1 tenant
+		var ten []TenantConfig
+		for i := 1; i <= 10; i++ {
+			v := "s3://b/main"
+			switch i {
+			case 8:
+				v = "s3://b/alt1"
+			case 9:
+				v = "s3://b/alt2"
+			case 10:
+				v = "s3://b/alt3"
+			}
+			body := "s3_bucket: " + v + "\ns3.bucket: " + v + "\n"
+			if i <= 9 {
+				body += "region_bucket: s3://b/us-east\n"
+			}
+			tc, _ := parseTenantConfig(fmt.Sprintf("t%02d.yaml", i), []byte(body))
+			ten = append(ten, tc)
+		}
+		ogs := DetectOutliers(ten)
+		if len(ogs) != 2 {
+			t.Fatalf("expected 2 outlier groups (7/1/1/1 and 9/1 missing), got %+v", ogs)
+		}
+		if ogs[1].TotalTenants != 10 {
+			t.Errorf("duplicate normalized keys inflated TotalTenants=%d, want 10", ogs[1].TotalTenants)
+		}
+	})
+
+	t.Run("P1-32_P2-33_P2-35_abix_elf_wrap_crc_and_2seg", func(t *testing.T) {
+		elf := make([]byte, 64)
+		copy(elf[0:4], []byte{0x7f, 'E', 'L', 'F'})
+		elf[4], elf[5] = 2, 1
+		binary.LittleEndian.PutUint64(elf[40:48], 0xFFFFFFFFFFFFFFC0)
+		binary.LittleEndian.PutUint16(elf[58:60], 64)
+		binary.LittleEndian.PutUint16(elf[60:62], 1)
+		if g := parseELF64MaxGLIBC(elf); g != "" {
+			t.Errorf("expected empty glibc on wrapped ELF, got %q", g)
+		}
+
+		if k, ok := parseCfgContractKey("contract:cfg:repo:s3.bucket"); !ok || k != "s3.bucket" {
+			t.Errorf("2-segment parseCfgContractKey = %q, %v", k, ok)
+		}
+
+		// Corrupt gzip CRC must fail
+		var gzBuf bytes.Buffer
+		gz := gzip.NewWriter(&gzBuf)
+		_, _ = gz.Write([]byte("hello"))
+		_ = gz.Close()
+		rawGz := gzBuf.Bytes()
+		rawGz[len(rawGz)-8] ^= 0xff // flip CRC32 byte
+		if _, err := gunzipBounded(rawGz, 1024); err == nil {
+			t.Errorf("expected CRC32 mismatch error on corrupt gzip")
+		}
+	})
 }

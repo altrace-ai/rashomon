@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -85,9 +86,16 @@ func ingestDir(dir string) ([]TenantConfig, error) {
 		if totalBytes > MaxBundleBytes {
 			return nil, errArchiveLimit
 		}
-		if tc, ok := parseTenantConfig(rel, raw); ok {
+		tc, ok, perr := parseTenantConfigChecked(rel, raw)
+		if perr != nil {
+			return nil, perr
+		}
+		if ok {
 			out = append(out, tc)
 		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("reconcile: no valid tenant configs found")
 	}
 	return out, nil
 }
@@ -115,9 +123,16 @@ func ingestArchive(archivePath string) ([]TenantConfig, error) {
 		if !isConfigFilename(path.Base(e.Name)) {
 			continue
 		}
-		if tc, ok := parseTenantConfig(e.Name, e.Data); ok {
+		tc, ok, perr := parseTenantConfigChecked(e.Name, e.Data)
+		if perr != nil {
+			return nil, perr
+		}
+		if ok {
 			out = append(out, tc)
 		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("reconcile: no valid tenant configs found")
 	}
 	return out, nil
 }
@@ -135,31 +150,35 @@ func isConfigFilename(name string) bool {
 }
 
 func parseTenantConfig(rel string, raw []byte) (TenantConfig, bool) {
+	tc, ok, err := parseTenantConfigChecked(rel, raw)
+	return tc, ok && err == nil
+}
+
+func parseTenantConfigChecked(rel string, raw []byte) (TenantConfig, bool, error) {
 	kvs := parseConfigKVs(string(raw))
 	if len(kvs) == 0 {
-		return TenantConfig{}, false
+		return TenantConfig{}, false, nil
 	}
+	// Derive tenant identity strictly from path so self-declared tenant fields
+	// cannot spoof cross-tenant bucket/resource templating (P1-28).
 	tenant := tenantFromPath(rel)
+	var declaredMismatch string
 	for _, kv := range kvs {
-		switch kv.key {
-		case "tenant", "tenant_id", "client", "client_id":
-			if kv.val != "" {
-				tenant = kv.val
+		switch normalizeConfigKey(kv.key) {
+		case "tenant", "tenant.id", "client", "client.id":
+			if kv.val != "" && !strings.EqualFold(kv.val, tenant) {
+				declaredMismatch = kv.val
 			}
 		}
 	}
 	tc := TenantConfig{
-		Tenant: tenant,
-		Source: rel,
-		byKey:  make(map[string]ConfigEntry, len(kvs)),
+		Tenant:         tenant,
+		TenantMismatch: declaredMismatch,
+		Source:         rel,
+		byKey:          make(map[string]ConfigEntry, min(len(kvs), MaxKeysPerTenant)),
 	}
+	var order []string
 	for _, kv := range kvs {
-		if len(tc.Entries) >= MaxKeysPerTenant {
-			break
-		}
-		if _, dup := tc.byKey[kv.key]; dup {
-			continue
-		}
 		kind, tmpl, cid := classifyResource(kv.key, kv.val, tenant)
 		e := ConfigEntry{
 			Key:        kv.key,
@@ -168,10 +187,20 @@ func parseTenantConfig(rel string, raw []byte) (TenantConfig, bool) {
 			Template:   tmpl,
 			ContractID: cid,
 		}
-		tc.Entries = append(tc.Entries, e)
+		if _, exists := tc.byKey[kv.key]; !exists {
+			if len(order) >= MaxKeysPerTenant {
+				return TenantConfig{}, false, errArchiveLimit
+			}
+			order = append(order, kv.key)
+		}
+		// Last-wins semantics match standard YAML/JSON overrides (P1-29).
 		tc.byKey[kv.key] = e
 	}
-	return tc, len(tc.Entries) > 0
+	tc.Entries = make([]ConfigEntry, 0, len(order))
+	for _, k := range order {
+		tc.Entries = append(tc.Entries, tc.byKey[k])
+	}
+	return tc, len(tc.Entries) > 0, nil
 }
 
 func tenantFromPath(rel string) string {

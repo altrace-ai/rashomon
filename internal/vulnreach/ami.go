@@ -180,7 +180,8 @@ func elfArchName(machine uint16) string {
 func parseELF64MaxGLIBC(raw []byte, bo binary.ByteOrder) lang.RuntimeVersion {
 	shoff := bo.Uint64(raw[40:48])
 	shent, shnum := int(bo.Uint16(raw[58:60])), int(bo.Uint16(raw[60:62]))
-	if shoff == 0 || shnum == 0 || shent < 64 || shnum > 4096 || shoff+uint64(shnum)*uint64(shent) > uint64(len(raw)) {
+	if shoff == 0 || shnum == 0 || shent < 64 || shnum > 4096 ||
+		shoff > uint64(len(raw)) || uint64(shnum)*uint64(shent) > uint64(len(raw))-shoff {
 		return lang.RuntimeVersion{}
 	}
 	var maxG lang.RuntimeVersion
@@ -198,7 +199,8 @@ func parseELF64MaxGLIBC(raw []byte, bo binary.ByteOrder) lang.RuntimeVersion {
 		strSz := bo.Uint64(raw[int(shoff)+link*shent+32 : int(shoff)+link*shent+40])
 		vnOff := bo.Uint64(raw[off+24 : off+32])
 		vnSz := bo.Uint64(raw[off+32 : off+40])
-		if strOff+strSz > uint64(len(raw)) || vnOff+vnSz > uint64(len(raw)) || strSz > 4<<20 {
+		if strSz > 4<<20 || strOff > uint64(len(raw)) || strSz > uint64(len(raw))-strOff ||
+			vnOff > uint64(len(raw)) || vnSz > uint64(len(raw))-vnOff {
 			continue
 		}
 		strtab := raw[strOff : strOff+strSz]
@@ -212,10 +214,17 @@ func parseELF64MaxGLIBC(raw []byte, bo binary.ByteOrder) lang.RuntimeVersion {
 
 func scanVerneedGLIBC(data, strtab []byte, count int, bo binary.ByteOrder) lang.RuntimeVersion {
 	var maxG lang.RuntimeVersion
-	for i, off := 0, 0; i < count && off+16 <= len(data); i++ {
+	totalAux := 0
+	const maxTotalAux = 8192
+	for i, off := 0, 0; i < count && off+16 <= len(data) && totalAux < maxTotalAux; i++ {
+		ver := bo.Uint16(data[off : off+2])
 		cnt := int(bo.Uint16(data[off+2 : off+4]))
+		if ver != 1 || cnt > 4096 {
+			break
+		}
 		aux, next := int(bo.Uint32(data[off+8:off+12])), int(bo.Uint32(data[off+12:off+16]))
-		for j, aOff := 0, off+aux; j < cnt && aOff >= 0 && aOff+16 <= len(data); j++ {
+		for j, aOff := 0, off+aux; j < cnt && aOff >= 0 && aOff+16 <= len(data) && totalAux < maxTotalAux; j++ {
+			totalAux++
 			nameOff := int(bo.Uint32(data[aOff+8 : aOff+12]))
 			if sym := readCStr(strtab, nameOff); strings.HasPrefix(sym, "GLIBC_") {
 				if v, ok := ParseVersion(strings.TrimPrefix(sym, "GLIBC_")); ok && (maxG.Parts == 0 || cmpFull(v, maxG) > 0) {
@@ -365,14 +374,15 @@ func affectedAppliesToAMI(aff Affected, prof AMIProfile) bool {
 		}
 	}
 	if len(oses) > 0 && prof.OS != "" {
-		if !slices.ContainsFunc(oses, func(o string) bool { return strings.EqualFold(strings.TrimSpace(o), prof.OS) }) {
+		if !slices.ContainsFunc(oses, func(o string) bool { return osCompatible(o, prof.OS) }) {
 			return false
 		}
 	}
 	if len(kernels) > 0 && len(prof.KernelConfigs) > 0 {
 		anyEnabled := false
 		for _, k := range kernels {
-			if prof.KernelConfigs[strings.TrimSpace(k)] {
+			val, known := prof.KernelConfigs[strings.TrimSpace(k)]
+			if !known || val {
 				anyEnabled = true
 				break
 			}
@@ -382,6 +392,21 @@ func affectedAppliesToAMI(aff Affected, prof AMIProfile) bool {
 		}
 	}
 	return true
+}
+
+func osCompatible(advOS, targetOS string) bool {
+	a := normAMIOS(advOS)
+	b := normAMIOS(targetOS)
+	return a == b
+}
+
+func normAMIOS(s string) string {
+	low := strings.ToLower(strings.TrimSpace(s))
+	switch low {
+	case "linux", "amzn2", "amzn2023", "amazonlinux", "ubuntu", "debian", "alpine", "rhel", "centos", "rocky", "almalinux":
+		return "linux"
+	}
+	return low
 }
 
 func buildAMIFilterReason(adv Advisory, prof AMIProfile) string {

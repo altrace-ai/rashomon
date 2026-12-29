@@ -29,16 +29,22 @@ func Reconcile(opts Options) (Report, error) {
 	slices.SortFunc(fleet.Repos, compareRepoABIs)
 
 	tenants := make([]string, 0, len(configs))
+	var mismatches []string
 	for _, tc := range configs {
 		tenants = append(tenants, tc.Tenant)
+		if tc.TenantMismatch != "" {
+			mismatches = append(mismatches, fmt.Sprintf("%s (path=%s, declared=%s)", tc.Source, tc.Tenant, tc.TenantMismatch))
+		}
 	}
 	slices.Sort(tenants)
+	slices.Sort(mismatches)
 
 	rep := Report{
 		ConfigsPath:        opts.ConfigsPath,
 		RepoRoot:           idxRoot,
 		IndexStatus:        idxStatus,
 		Tenants:            tenants,
+		TenantMismatches:   mismatches,
 		Bindings:           nonNilSlice(bindings),
 		UnresolvedUpstream: nonNilSlice(discoveries),
 		Outliers:           nonNilSlice(outliers),
@@ -105,15 +111,27 @@ func nonNilSlice[T any](s []T) []T {
 // FormatText renders a deterministic, human-readable reconciliation report.
 func FormatText(r Report) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "graph reconcile: %s (%d tenant(s), index %s)\n", r.ConfigsPath, r.Summary.Tenants, r.IndexStatus)
+	fmt.Fprintf(&b, "graph reconcile: %s (%d tenant(s), index %s)\n", safeText(r.ConfigsPath), r.Summary.Tenants, safeText(r.IndexStatus))
 	fmt.Fprintf(&b, "summary: %d binding(s), %d resolved in graph, %d unresolved upstream, %d outlier group(s), %d fleet repo(s), %d fleet drift(s)\n",
 		r.Summary.Bindings, r.Summary.ResolvedInGraph, r.Summary.UnresolvedUpstream, r.Summary.OutlierGroups, r.Summary.FleetRepos, r.Summary.FleetDrifts)
+	if len(r.TenantMismatches) > 0 {
+		fmt.Fprintf(&b, "tenant mismatches (%d): %s\n", len(r.TenantMismatches), safeText(strings.Join(r.TenantMismatches, "; ")))
+	}
 
 	formatBindings(&b, r.Bindings)
 	formatOutliers(&b, r.Outliers)
 	formatUpstream(&b, r.UnresolvedUpstream)
 	formatFleet(&b, r.Fleet)
 	return b.String()
+}
+
+func safeText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 func formatBindings(b *strings.Builder, bindings []Binding) {
@@ -130,7 +148,7 @@ func formatBindings(b *strings.Builder, bindings []Binding) {
 		} else if x.EdgePred != "" {
 			src += " -[" + string(x.EdgePred) + "]->"
 		}
-		fmt.Fprintf(b, "  [%s] %s %s -> %s (%s)\n", x.Tenant, src, x.ConfigContract, x.TargetContract, x.Status)
+		fmt.Fprintf(b, "  [%s] %s %s -> %s (%s)\n", safeText(x.Tenant), safeText(src), safeText(string(x.ConfigContract)), safeText(string(x.TargetContract)), safeText(x.Status))
 	}
 	if len(bindings) > limit {
 		fmt.Fprintf(b, "  ... and %d more binding(s)\n", len(bindings)-limit)

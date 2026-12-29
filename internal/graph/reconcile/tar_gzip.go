@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"path"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ func gunzipBounded(raw []byte, maxOut int) ([]byte, error) {
 		if !ok || len(body) < 8 {
 			return nil, errBadArchive
 		}
-		inf := gunzipInflate{in: body, out: make([]byte, 0, min(maxOut-len(out), 64*1024)), most: maxOut - len(out)}
+		inf := gunzipInflate{in: body, most: maxOut - len(out)}
 		for last := false; !last && !inf.bad; {
 			last = inf.bits(1) == 1
 			switch inf.bits(2) {
@@ -55,8 +56,9 @@ func gunzipBounded(raw []byte, maxOut int) ([]byte, error) {
 			}
 			return nil, errBadArchive
 		}
+		wantCRC := binary.LittleEndian.Uint32(inf.in[0:4])
 		wantSize := binary.LittleEndian.Uint32(inf.in[4:8])
-		if uint32(len(inf.out)) != wantSize {
+		if crc32.ChecksumIEEE(inf.out) != wantCRC || uint32(len(inf.out)) != wantSize {
 			return nil, errBadArchive
 		}
 		out = append(out, inf.out...)
@@ -102,15 +104,22 @@ func stripGzipHeader(raw []byte) ([]byte, bool) {
 func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
 	var out []tarEntry
 	var paxPath, gnuLongName string
+	paxSize := -1
 	for off := 0; off+512 <= len(raw); {
 		hdr := raw[off : off+512]
 		if isZeroBlock(hdr) {
 			break
 		}
+		if !tarChecksumValid(hdr) {
+			return nil, errBadArchive
+		}
 		off += 512
 		size, err := parseTarSize(hdr[124:136])
 		if err != nil || size < 0 {
 			return nil, errBadArchive
+		}
+		if paxSize >= 0 {
+			size = paxSize
 		}
 		padded := ((size + 511) / 512) * 512
 		if off+padded > len(raw) || padded < size {
@@ -130,15 +139,20 @@ func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
 			if size > maxEntryBytes {
 				return nil, errArchiveLimit
 			}
-			if p := parsePAXPath(payload); p != "" {
-				paxPath = p
+			if p, psz := parsePAXAttrs(payload); p != "" || psz >= 0 {
+				if p != "" {
+					paxPath = p
+				}
+				if psz >= 0 {
+					paxSize = psz
+				}
 			}
 			continue
 		case 'g':
 			continue
 		}
 		name := tarHeaderName(hdr, paxPath, gnuLongName)
-		paxPath, gnuLongName = "", ""
+		paxPath, gnuLongName, paxSize = "", "", -1
 		if tf != 0 && tf != '0' {
 			continue
 		}
@@ -211,17 +225,43 @@ func parseTarSize(b []byte) (int, error) {
 	return int(n), nil
 }
 
-func parsePAXPath(payload []byte) string {
+func tarChecksumValid(hdr []byte) bool {
+	want, err := parseTarSize(hdr[148:156])
+	if err != nil {
+		return false
+	}
+	var sum int
+	for i := 0; i < 512; i++ {
+		if i >= 148 && i < 156 {
+			sum += ' '
+		} else {
+			sum += int(hdr[i])
+		}
+	}
+	return sum == want
+}
+
+func parsePAXAttrs(payload []byte) (pathVal string, sizeVal int) {
+	sizeVal = -1
 	for _, line := range strings.Split(string(payload), "\n") {
 		_, kv, ok := strings.Cut(line, " ")
 		if !ok {
 			continue
 		}
-		if k, v, ok := strings.Cut(kv, "="); ok && k == "path" {
-			return v
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "path":
+			pathVal = v
+		case "size":
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 && n <= MaxBundleBytes {
+				sizeVal = n
+			}
 		}
 	}
-	return ""
+	return pathVal, sizeVal
 }
 
 type gunzipHuffman struct {

@@ -86,12 +86,15 @@ type doctorReport struct {
 }
 
 type doctorSecurityReport struct {
-	HarnessFindings []harnessaudit.Finding     `json:"harness_findings,omitempty"`
-	Stage0Hits      []vulnreach.Stage0Hit      `json:"stage0_hits,omitempty"`
-	IndexComplete   bool                       `json:"index_complete"`
-	IndexReason     string                     `json:"index_reason,omitempty"`
-	Advisories      []vulnreach.AdvisoryResult `json:"advisories,omitempty"`
-	OpenVEX         *vulnreach.Document        `json:"openvex,omitempty"`
+	HarnessFindings      []harnessaudit.Finding     `json:"harness_findings,omitempty"`
+	HarnessTruncated     bool                       `json:"harness_truncated,omitempty"`
+	HarnessUnread        int                        `json:"harness_unread,omitempty"`
+	HarnessUnreadReasons []string                   `json:"harness_unread_reasons,omitempty"`
+	Stage0Hits           []vulnreach.Stage0Hit      `json:"stage0_hits,omitempty"`
+	IndexComplete        bool                       `json:"index_complete"`
+	IndexReason          string                     `json:"index_reason,omitempty"`
+	Advisories           []vulnreach.AdvisoryResult `json:"advisories,omitempty"`
+	OpenVEX              *vulnreach.Document        `json:"openvex,omitempty"`
 }
 
 type doctorSecurityOpts struct {
@@ -154,11 +157,7 @@ func isVexOutPathArg(args []string, idx int) bool {
 	if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
 		return false
 	}
-	if idx+1 < len(args) && !strings.HasPrefix(args[idx+1], "-") {
-		return true
-	}
-	low := strings.ToLower(cand)
-	return strings.HasSuffix(low, ".json") || strings.HasSuffix(low, ".vex")
+	return true
 }
 
 // doctorEco is one runtime the project has a sign of, and a source file of it
@@ -240,7 +239,12 @@ func graphDoctor(args []string, stdout io.Writer) error {
 }
 
 func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout io.Writer) (bool, error) {
-	hRep, err := harnessaudit.Run(r.Root, harnessaudit.Options{})
+	var hOpts harnessaudit.Options
+	if st, err := openStoreForRead(); err == nil {
+		hOpts.StoreRoot = st.Root()
+		hOpts.StoreKey = st.Key()
+	}
+	hRep, err := harnessaudit.Run(r.Root, hOpts)
 	if err != nil {
 		return false, err
 	}
@@ -253,12 +257,15 @@ func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout 
 		return false, err
 	}
 	r.Security = &doctorSecurityReport{
-		HarnessFindings: hRep.Findings,
-		Stage0Hits:      vRep.Stage0Hits,
-		IndexComplete:   vRep.Index.Complete,
-		IndexReason:     vRep.Index.Reason,
-		Advisories:      vRep.Results,
-		OpenVEX:         &vRep.VEX,
+		HarnessFindings:      hRep.Findings,
+		HarnessTruncated:     hRep.Truncated,
+		HarnessUnread:        hRep.UnreadCount,
+		HarnessUnreadReasons: hRep.UnreadReasons,
+		Stage0Hits:           vRep.Stage0Hits,
+		IndexComplete:        vRep.Index.Complete,
+		IndexReason:          vRep.Index.Reason,
+		Advisories:           vRep.Results,
+		OpenVEX:              &vRep.VEX,
 	}
 	if !opts.openvex {
 		return false, nil
@@ -279,6 +286,9 @@ func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout 
 
 func printDoctorSecurity(w io.Writer, sec *doctorSecurityReport) {
 	fmt.Fprintf(w, "\nsecurity:\n  harness findings: %d\n", len(sec.HarnessFindings))
+	if sec.HarnessTruncated || sec.HarnessUnread > 0 {
+		fmt.Fprintf(w, "  harness scan incomplete: truncated=%v unread=%d\n", sec.HarnessTruncated, sec.HarnessUnread)
+	}
 	for _, f := range sec.HarnessFindings {
 		fmt.Fprintf(w, "    [%s] %s %s: %s\n", shown(string(f.Severity)), shown(f.Kind), shown(f.Path), shown(f.Detail))
 	}

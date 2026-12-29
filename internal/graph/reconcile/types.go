@@ -43,10 +43,11 @@ type ConfigEntry struct {
 
 // TenantConfig holds all entries parsed for one tenant configuration file.
 type TenantConfig struct {
-	Tenant  string        `json:"tenant"`
-	Source  string        `json:"source"`
-	Entries []ConfigEntry `json:"entries"`
-	byKey   map[string]ConfigEntry
+	Tenant         string        `json:"tenant"`
+	TenantMismatch string        `json:"tenant_mismatch,omitempty"`
+	Source         string        `json:"source"`
+	Entries        []ConfigEntry `json:"entries"`
+	byKey          map[string]ConfigEntry
 }
 
 // Lookup finds an entry by exact key or separator-normalized key (. vs _).
@@ -70,7 +71,6 @@ type Binding struct {
 	ConfigContract graph.ID   `json:"config_contract"`
 	ConfigKey      string     `json:"config_key"`
 	Tenant         string     `json:"tenant"`
-	RawValue       string     `json:"raw_value"`
 	TargetKind     string     `json:"target_kind"`
 	TargetTemplate string     `json:"target_template"`
 	TargetContract graph.ID   `json:"target_contract"`
@@ -131,6 +131,7 @@ type RepoABI struct {
 	BaseImage     string            `json:"base_image,omitempty"`
 	PreflightNote string            `json:"preflight_note,omitempty"`
 	Disagreements []string          `json:"disagreements,omitempty"`
+	ScanTruncated bool              `json:"scan_truncated,omitempty"`
 }
 
 // FleetDrift records cross-repo version or ABI divergence on one dimension.
@@ -164,6 +165,7 @@ type Report struct {
 	IndexStatus        string              `json:"index_status"`
 	Summary            Summary             `json:"summary"`
 	Tenants            []string            `json:"tenants"`
+	TenantMismatches   []string            `json:"tenant_mismatches,omitempty"`
 	Bindings           []Binding           `json:"bindings"`
 	UnresolvedUpstream []UpstreamDiscovery `json:"unresolved_upstream"`
 	Outliers           []OutlierGroup      `json:"outliers"`

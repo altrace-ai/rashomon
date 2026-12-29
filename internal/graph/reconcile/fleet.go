@@ -229,6 +229,7 @@ func scanRepoArtifacts(root string, repo *RepoABI) {
 			return nil
 		}
 		if seen++; seen > fleetWalkCap {
+			repo.ScanTruncated = true
 			return fs.SkipAll
 		}
 		name := d.Name()
@@ -352,8 +353,8 @@ func extractSparkVersionFromText(text string) string {
 func firstVersionAfterSep(s string) string {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= '0' && s[i] <= '9' {
-			// Skip Scala binary suffix _2.12 / _2.13 before actual Spark version.
-			if i > 0 && s[i-1] == '_' && (strings.HasPrefix(s[i:], "2.12") || strings.HasPrefix(s[i:], "2.13")) {
+			// Skip Scala binary suffix _2.11 / _2.12 / _2.13 before actual Spark version.
+			if i > 0 && s[i-1] == '_' && (strings.HasPrefix(s[i:], "2.11") || strings.HasPrefix(s[i:], "2.12") || strings.HasPrefix(s[i:], "2.13")) {
 				continue
 			}
 			if v := cleanVer(s[i:]); v != "" && strings.Contains(v, ".") {

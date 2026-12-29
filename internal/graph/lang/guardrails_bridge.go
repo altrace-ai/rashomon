@@ -65,13 +65,25 @@ func BoundaryRuling(words []string, line string) (ShieldRuling, bool) {
 	return guardrails.BoundaryRuling(words, line)
 }
 
+func BoundaryLineRuling(line string) (ShieldRuling, bool) {
+	return guardrails.BoundaryLineRuling(line)
+}
+
 func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 	return guardrails.BoundaryEdit(rel, before, after)
 }
 
-func IsPythonStartupFile(base string) bool       { return guardrails.IsPythonStartupFile(base) }
-func IsNPMPackageFile(base string) bool          { return guardrails.IsNPMPackageFile(base) }
-func IsNPMLockFile(base string) bool             { return guardrails.IsNPMLockFile(base) }
-func IsNPMInstallHook(name string) bool          { return guardrails.IsNPMInstallHook(name) }
+func IsHostEscapePath(raw string) bool            { return guardrails.IsHostEscapePath(raw) }
+func ExpandHostPath(home, cwd, raw string) string { return guardrails.ExpandHostPath(home, cwd, raw) }
+func IsPythonStartupFile(base string) bool        { return guardrails.IsPythonStartupFile(base) }
+func IsNPMPackageFile(base string) bool           { return guardrails.IsNPMPackageFile(base) }
+func IsNPMLockFile(base string) bool              { return guardrails.IsNPMLockFile(base) }
+func IsNPMInstallHook(name string) bool           { return guardrails.IsNPMInstallHook(name) }
+func IsBiDiAuditExt(ext string) bool              { return guardrails.IsBiDiAuditExt(ext) }
+func IsEcosystemManifestOrLock(base string) bool  { return guardrails.IsEcosystemManifestOrLock(base) }
+func EcosystemFileKind(base string) (string, string) {
+	return guardrails.EcosystemFileKind(base)
+}
+func NormalizeJSONC(raw []byte) []byte           { return guardrails.NormalizeJSONC(raw) }
 func IsRemoteBaseURLValue(name, val string) bool { return guardrails.IsRemoteBaseURLValue(name, val) }
 func UnpinnedActionRef(line string) string       { return guardrails.UnpinnedActionRef(line) }

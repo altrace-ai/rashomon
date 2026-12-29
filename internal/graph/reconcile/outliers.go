@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"maps"
 	"math"
 	"slices"
@@ -38,21 +40,35 @@ type valBucket struct {
 type keyGroupAccum struct {
 	key        string
 	targetKind string
-	total      int
-	buckets    map[string]*valBucket
+	perTenant  map[string]string
 }
 
 // DetectOutliers finds config keys across K tenant configs where minority
 // values exhibit statistically significant drift from the majority under
-// disjoint 95% Wilson score confidence intervals.
+// 95% Wilson score confidence intervals.
 func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 	if len(configs) < 2 {
 		return nil
 	}
+	allTenants := make([]string, 0, len(configs))
+	for _, tc := range configs {
+		if !slices.Contains(allTenants, tc.Tenant) {
+			allTenants = append(allTenants, tc.Tenant)
+		}
+	}
+	totalTenants := len(allTenants)
+	if totalTenants < 2 {
+		return nil
+	}
+
 	groups := map[string]*keyGroupAccum{}
 	for _, tc := range configs {
 		for _, e := range tc.Entries {
 			if isPerTenantIdentityKey(e.Key) && e.Kind == "" {
+				continue
+			}
+			val := outlierDisplayValue(e)
+			if val == "" {
 				continue
 			}
 			nk := normalizeConfigKey(e.Key)
@@ -61,53 +77,71 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 				g = &keyGroupAccum{
 					key:        e.Key,
 					targetKind: e.Kind,
-					buckets:    map[string]*valBucket{},
+					perTenant:  map[string]string{},
 				}
 				groups[nk] = g
 			}
 			if g.targetKind == "" && e.Kind != "" {
 				g.targetKind = e.Kind
 			}
-			val := e.Template
-			if val == "" {
-				val = e.Value
-			}
-			if val == "" {
-				continue
-			}
-			g.total++
-			b, ok := g.buckets[val]
-			if !ok {
-				b = &valBucket{display: val}
-				g.buckets[val] = b
-			}
-			if !slices.Contains(b.tenants, tc.Tenant) {
-				b.tenants = append(b.tenants, tc.Tenant)
-			}
+			// Last-wins deduplication per tenant ensures denominator never exceeds len(allTenants).
+			g.perTenant[tc.Tenant] = val
 		}
 	}
 
 	var out []OutlierGroup
 	for _, nk := range slices.Sorted(maps.Keys(groups)) {
-		if og, ok := evaluateOutlierGroup(groups[nk]); ok {
+		if og, ok := evaluateOutlierGroup(groups[nk], allTenants); ok {
 			out = append(out, og)
 		}
 	}
 	return out
 }
 
-func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
-	if g.total < 2 || len(g.buckets) < 2 {
+func outlierDisplayValue(e ConfigEntry) string {
+	if e.Kind != "" && e.Template != "" {
+		return e.Template
+	}
+	if e.Value == "" {
+		return ""
+	}
+	// Digest non-resource values so secrets/credentials never appear in outlier reports (P0-10).
+	sum := sha256.Sum256([]byte(e.Key + "\x00" + e.Value))
+	return "sha256:" + hex.EncodeToString(sum[:8])
+}
+
+func evaluateOutlierGroup(g *keyGroupAccum, allTenants []string) (OutlierGroup, bool) {
+	total := len(allTenants)
+	if total < 2 || len(g.perTenant) == 0 {
 		return OutlierGroup{}, false
 	}
-	cands := make([]OutlierCandidate, 0, len(g.buckets))
-	for _, b := range g.buckets {
+	buckets := map[string]*valBucket{}
+	addBucket := func(val, tenant string) {
+		b, ok := buckets[val]
+		if !ok {
+			b = &valBucket{display: val}
+			buckets[val] = b
+		}
+		b.tenants = append(b.tenants, tenant)
+	}
+	for _, tenant := range allTenants {
+		if val, ok := g.perTenant[tenant]; ok {
+			addBucket(val, tenant)
+		} else {
+			addBucket("<missing>", tenant)
+		}
+	}
+	if len(buckets) < 2 {
+		return OutlierGroup{}, false
+	}
+	cands := make([]OutlierCandidate, 0, len(buckets))
+	for _, b := range buckets {
 		slices.Sort(b.tenants)
 		cands = append(cands, OutlierCandidate{
 			Value:   b.display,
 			Count:   len(b.tenants),
-			Total:   g.total,
-			Wilson:  WilsonScore95(len(b.tenants), g.total),
+			Total:   total,
+			Wilson:  WilsonScore95(len(b.tenants), total),
 			Tenants: b.tenants,
 		})
 	}
@@ -118,7 +152,7 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 	majority := cands[0]
 	hasOutliers := false
 	for i := 1; i < len(cands); i++ {
-		if cands[i].Count < majority.Count && cands[i].Wilson.Upper < majority.Wilson.Lower {
+		if isCandidateOutlier(cands[i], majority, total) {
 			cands[i].IsOutlier = true
 			hasOutliers = true
 		}
@@ -129,12 +163,30 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 	return OutlierGroup{
 		ConfigKey:     g.key,
 		TargetKind:    g.targetKind,
-		TotalTenants:  g.total,
+		TotalTenants:  total,
 		MajorityValue: majority.Value,
 		MajorityCount: majority.Count,
 		HasOutliers:   true,
 		Candidates:    cands,
 	}, true
+}
+
+func isCandidateOutlier(cand, majority OutlierCandidate, total int) bool {
+	if cand.Count >= majority.Count {
+		return false
+	}
+	if cand.Wilson.Upper < majority.Wilson.Lower {
+		return true
+	}
+	if total >= 4 && majority.Count >= 3 {
+		if cand.Count == 1 && majority.Count == total-1 {
+			return true
+		}
+		if cand.Count*4 <= majority.Count && cand.Wilson.Proportion < 0.25 && majority.Wilson.Proportion >= 0.60 {
+			return true
+		}
+	}
+	return false
 }
 
 func isPerTenantIdentityKey(k string) bool {

@@ -109,4 +109,14 @@ func TestGraphDoctor_SecurityAndOpenVEX(t *testing.T) {
 		t.Fatalf("text --security exit %d: %s", code, errs)
 	}
 	has(t, txt, "\nsecurity:\n", "harness findings:", "stage0 startup/install hooks:", "CVE-2026-9001: affected", "CVE-2026-9002: affected")
+
+	// 4. P2-27: --openvex-out with bare filename (no extension) writes to that file, not treated as DIR.
+	bareVex := filepath.Join(t.TempDir(), "results")
+	_, errs, code = said(t, "graph", "doctor", "--security", "--advisories", advPath, "--openvex-out", bareVex, dir)
+	if code != exitOK || errs != "" {
+		t.Fatalf("bare --openvex-out exit %d: %s", code, errs)
+	}
+	if b, rerr := os.ReadFile(bareVex); rerr != nil || !strings.Contains(string(b), vulnreach.VEXContext) {
+		t.Fatalf("bare --openvex-out file read err=%v content=%s", rerr, b)
+	}
 }

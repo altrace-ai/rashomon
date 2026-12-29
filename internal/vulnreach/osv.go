@@ -64,7 +64,7 @@ type EcosystemSpec struct {
 	Kernel  []string        `json:"kernel_configs,omitempty"`
 }
 
-// ImportSymbols captures per-import symbol lists inside ecosystem_specific.
+// ImportSymbols captures per-import vulnerable symbols.
 type ImportSymbols struct {
 	Path    string   `json:"path,omitempty"`
 	Symbols []string `json:"symbols,omitempty"`
@@ -340,10 +340,54 @@ func normPkgEqual(ecoName, a, b string) bool {
 	if a == b {
 		return true
 	}
-	if ecoName == "Python" {
-		return normPyName(a) == normPyName(b)
+	switch ecoName {
+	case "Python":
+		na, nb := normPyName(a), normPyName(b)
+		return na == nb || pyImportAlias(na) == nb || pyImportAlias(nb) == na
+	case "Java":
+		if strings.EqualFold(a, b) {
+			return true
+		}
+		return mavenArtifactMatch(a, b) || mavenArtifactMatch(b, a)
+	case "PHP":
+		return strings.EqualFold(strings.ReplaceAll(a, `\`, "/"), strings.ReplaceAll(b, `\`, "/"))
+	case "Go":
+		return strings.EqualFold(a, b) || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 	}
 	return strings.EqualFold(a, b)
+}
+
+func pyImportAlias(norm string) string {
+	switch norm {
+	case "yaml":
+		return "pyyaml"
+	case "pil":
+		return "pillow"
+	case "cv2":
+		return "opencv-python"
+	case "bs4":
+		return "beautifulsoup4"
+	case "sklearn":
+		return "scikit-learn"
+	case "dotenv":
+		return "python-dotenv"
+	case "jwt":
+		return "pyjwt"
+	case "dateutil":
+		return "python-dateutil"
+	}
+	return norm
+}
+
+func mavenArtifactMatch(graphPkg, osvName string) bool {
+	grp, art, ok := strings.Cut(osvName, ":")
+	if !ok || art == "" {
+		return false
+	}
+	lg := strings.ToLower(graphPkg)
+	lart := strings.ToLower(art)
+	lgrp := strings.ToLower(grp)
+	return lg == lart || lg == lgrp+"."+lart || lg == lgrp+"/"+lart || strings.HasPrefix(lg, lgrp+"."+lart+".")
 }
 
 func normPyName(s string) string {
@@ -361,113 +405,4 @@ func normPyName(s string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
-}
-
-// ParseVersion parses a numeric semver/PEP440 prefix into lang.RuntimeVersion.
-func ParseVersion(s string) (lang.RuntimeVersion, bool) {
-	s = strings.TrimLeft(strings.TrimSpace(s), "vV=")
-	var v lang.RuntimeVersion
-	for v.Parts < 3 {
-		n := 0
-		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
-			n++
-		}
-		if n == 0 || n > 5 {
-			break
-		}
-		x := 0
-		for i := range n {
-			x = x*10 + int(s[i]-'0')
-		}
-		switch v.Parts {
-		case 0:
-			v.Major = x
-		case 1:
-			v.Minor = x
-		case 2:
-			v.Patch = x
-		}
-		v.Parts++
-		if s = s[n:]; !strings.HasPrefix(s, ".") {
-			break
-		}
-		s = s[1:]
-	}
-	return v, v.Parts > 0
-}
-
-// MatchVersion reports whether rawVer/ver falls in aff's vulnerable version range.
-func MatchVersion(aff Affected, ver lang.RuntimeVersion, rawVer string) (matched bool, fixed string) {
-	fixed = firstFixed(aff)
-	rawNorm := strings.TrimPrefix(strings.TrimSpace(rawVer), "v")
-	for _, v := range aff.Versions {
-		vn := strings.TrimPrefix(strings.TrimSpace(v), "v")
-		if rawNorm != "" && strings.EqualFold(rawNorm, vn) {
-			return true, fixed
-		}
-		if pv, ok := ParseVersion(v); ok && ver.Parts > 0 && cmpFull(ver, pv) == 0 && ver.Parts == pv.Parts {
-			return true, fixed
-		}
-	}
-	if ver.Parts == 0 {
-		return false, fixed
-	}
-	for _, r := range aff.Ranges {
-		if !strings.EqualFold(r.Type, "SEMVER") && !strings.EqualFold(r.Type, "ECOSYSTEM") {
-			continue
-		}
-		if eventsContain(r.Events, ver) {
-			return true, fixed
-		}
-	}
-	return false, fixed
-}
-
-func firstFixed(aff Affected) string {
-	for _, r := range aff.Ranges {
-		for _, ev := range r.Events {
-			if ev.Fixed != "" {
-				return ev.Fixed
-			}
-		}
-	}
-	return ""
-}
-
-func eventsContain(events []Event, ver lang.RuntimeVersion) bool {
-	inRange := false
-	for _, ev := range events {
-		if ev.Introduced != "" {
-			if ev.Introduced == "0" {
-				inRange = true
-			} else if iv, ok := ParseVersion(ev.Introduced); ok {
-				inRange = cmpFull(ver, iv) >= 0
-			}
-		}
-		if inRange && ev.Fixed != "" {
-			if fv, ok := ParseVersion(ev.Fixed); ok && cmpFull(ver, fv) >= 0 {
-				inRange = false
-			}
-		}
-		if inRange && ev.LastAffected != "" {
-			if lv, ok := ParseVersion(ev.LastAffected); ok && cmpFull(ver, lv) > 0 {
-				inRange = false
-			}
-		}
-	}
-	return inRange
-}
-
-func cmpFull(a, b lang.RuntimeVersion) int {
-	ax := [3]int{a.Major, a.Minor, a.Patch}
-	bx := [3]int{b.Major, b.Minor, b.Patch}
-	for i := range 3 {
-		if ax[i] < bx[i] {
-			return -1
-		}
-		if ax[i] > bx[i] {
-			return 1
-		}
-	}
-	return 0
 }

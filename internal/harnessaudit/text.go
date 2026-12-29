@@ -1,40 +1,41 @@
 package harnessaudit
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 func isTextAuditTarget(rel, base string) bool {
 	switch base {
-	case "CLAUDE.md", "AGENTS.md", "SKILL.md", ".cursorrules", ".windsurfrules":
+	case "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", "SKILL.md", ".cursorrules", ".windsurfrules":
 		return true
 	}
-	if strings.HasPrefix(rel, ".claude/") || strings.Contains(rel, "/.claude/") ||
-		strings.HasPrefix(rel, ".cursor/") || strings.Contains(rel, "/.cursor/") ||
-		strings.HasPrefix(rel, ".github/") || strings.Contains(rel, "/.github/") {
+	lowRel := strings.ToLower(rel)
+	if strings.HasPrefix(lowRel, ".claude/") || strings.Contains(lowRel, "/.claude/") ||
+		strings.HasPrefix(lowRel, ".cursor/") || strings.Contains(lowRel, "/.cursor/") ||
+		strings.HasPrefix(lowRel, ".vscode/") || strings.Contains(lowRel, "/.vscode/") ||
+		strings.HasPrefix(lowRel, ".github/") || strings.Contains(lowRel, "/.github/") {
 		return true
 	}
-	switch strings.ToLower(filepath.Ext(base)) {
-	case ".md", ".txt", ".yml", ".yaml", ".json", ".toml":
-		return true
-	}
-	return false
+	return lang.IsBiDiAuditExt(filepath.Ext(base))
 }
 
 func auditTextBiDi(rel string, data []byte) []Finding {
-	if !utf8.Valid(data) {
-		return nil
-	}
-	s := string(data)
 	var out []Finding
+	total := 0
 	lineNo := 1
 	reportedLine := 0
-	for i := 0; i < len(s); {
-		r, w := utf8.DecodeRuneInString(s[i:])
+	for i := 0; i < len(data); {
+		r, w := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && w == 1 {
+			i++
+			continue
+		}
 		if r == '\n' {
 			lineNo++
 			i += w
@@ -46,15 +47,21 @@ func auditTextBiDi(rel string, data []byte) []Finding {
 		}
 		if spec.IsInvisibleRune(r) && reportedLine != lineNo {
 			reportedLine = lineNo
-			out = append(out, Finding{
-				Kind:     "trojan_source_bidi",
-				Severity: SeverityHigh,
-				Path:     rel,
-				Line:     lineNo,
-				Detail:   "Trojan Source BiDi or invisible Unicode character detected",
-			})
+			total++
+			if len(out) < maxFindingsPerFile {
+				out = append(out, Finding{
+					Kind:     "trojan_source_bidi",
+					Severity: SeverityHigh,
+					Path:     rel,
+					Line:     lineNo,
+					Detail:   "Trojan Source BiDi or invisible Unicode character detected",
+				})
+			}
 		}
 		i += w
+	}
+	if total > maxFindingsPerFile {
+		out[len(out)-1].Detail = fmt.Sprintf("%s (+%d more in file)", out[len(out)-1].Detail, total-maxFindingsPerFile)
 	}
 	return out
 }

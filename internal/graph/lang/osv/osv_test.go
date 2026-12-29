@@ -164,3 +164,20 @@ func TestJoinDependenciesAndPkgNodeID(t *testing.T) {
 		t.Fatalf("requests match = %+v", matches[1])
 	}
 }
+
+func TestMatchVersionState_PrereleaseAndGIT(t *testing.T) {
+	aff := Affected{
+		Package: Package{Ecosystem: "npm", Name: "x"},
+		Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3"}}}},
+	}
+	if st, _ := MatchVersionState(aff, "1.2.3-rc1"); st != MatchVulnerable {
+		t.Fatalf("1.2.3-rc1 vs 1.2.3 = %v, want MatchVulnerable", st)
+	}
+	gitAff := Affected{
+		Package: Package{Ecosystem: "Go", Name: "example.com/x"},
+		Ranges:  []Range{{Type: "GIT", Events: []Event{{Introduced: "0"}, {Fixed: "deadbeef"}}}},
+	}
+	if st, _ := MatchVersionState(gitAff, "1.0.0"); st != MatchUnknown {
+		t.Fatalf("GIT range = %v, want MatchUnknown", st)
+	}
+}

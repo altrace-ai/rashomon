@@ -47,7 +47,12 @@ func isFatMachO(head []byte) bool {
 	if len(head) < 8 {
 		return false
 	}
-	if binary.BigEndian.Uint32(head[:4]) != 0xcafebabe {
+	magic := binary.BigEndian.Uint32(head[:4])
+	if magic == 0xcafebabf {
+		nfat := binary.BigEndian.Uint32(head[4:8])
+		return nfat > 0 && nfat < 45
+	}
+	if magic != 0xcafebabe {
 		return false
 	}
 	nfat := binary.BigEndian.Uint32(head[4:8])

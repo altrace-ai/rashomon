@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
 )
 
 func putTestFiles(t *testing.T, root string, files map[string]string) {
@@ -333,4 +334,149 @@ func buildMinimalELF64(machine uint16) []byte {
 	binary.LittleEndian.PutUint16(buf[18:20], machine)
 	b.Write(buf)
 	return b.Bytes()
+}
+
+func TestVulnReach_P0AndP1Regressions(t *testing.T) {
+	t.Run("P0-6_harness_truncated_blocks_not_affected", func(t *testing.T) {
+		dir := t.TempDir()
+		putTestFiles(t, dir, map[string]string{
+			"app/a.py":           "import safe_pkg\n",
+			"tests/test_only.py": "import test_pkg\n",
+			"requirements.txt":   "safe_pkg==1.0.0\ntest_pkg==1.0.0\n",
+		})
+		commit := gitInitCommit(t, dir)
+		rev := graph.RevCommit(commit)
+		s := graph.NewStore()
+		s.AssertNode(graph.Node{ID: "file:tests/test_only.py", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertNode(graph.Node{ID: "pkg:py:test_pkg", Kind: "pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertEdge(graph.Edge{Src: "file:tests/test_only.py", Pred: graph.Imports, Dst: "pkg:py:test_pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		saveIndexAt(t, dir, commit, s, nil)
+
+		adv := Advisory{ID: "CVE-2026-P06", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "test_pkg"}}}}
+		rep, err := Analyze(Options{
+			Root:          dir,
+			Advisories:    []Advisory{adv},
+			HarnessReport: &harnessaudit.Report{Root: dir, Truncated: true, UnreadCount: 1},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Results[0].Status != StatusUnderInvestigation {
+			t.Fatalf("got %s, want under_investigation when harness truncated", rep.Results[0].Status)
+		}
+	})
+
+	t.Run("P0-7_P0-8_P0-9_P1-22_P1-23_P1-27", func(t *testing.T) {
+		dir := t.TempDir()
+		putTestFiles(t, dir, map[string]string{
+			"app/main.py":                    "import yaml\nimport requests\n",
+			"requirements.txt":               "PyYAML==6.0\nrequests==2.31.0\nurllib3==1.26.5\n",
+			"uv.lock":                        "[[package]]\nname = \"requests\"\nversion = \"2.31.0\"\ndependencies = [\n  { name = \"urllib3\" },\n]\n\n[[package]]\nname = \"urllib3\"\nversion = \"1.26.5\"\n",
+			"go.mod":                         "module example.com/m\ngo 1.22\nrequire golang.org/x/net v0.0.0-20210921155107-089bfa567519\n",
+			"site-packages/litellm_init.pth": "import os\n",
+		})
+		commit := gitInitCommit(t, dir)
+		rev := graph.RevCommit(commit)
+		s := graph.NewStore()
+		s.AssertNode(graph.Node{ID: "file:app/main.py", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertNode(graph.Node{ID: "pkg:py:yaml", Kind: "pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertNode(graph.Node{ID: "pkg:py:requests", Kind: "pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertNode(graph.Node{ID: "unit:py:app", Kind: "unit", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertNode(graph.Node{ID: "pkg:py:unit_pkg", Kind: "pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertEdge(graph.Edge{Src: "file:app/main.py", Pred: graph.Imports, Dst: "pkg:py:yaml", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertEdge(graph.Edge{Src: "file:app/main.py", Pred: graph.Imports, Dst: "pkg:py:requests", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertEdge(graph.Edge{Src: "unit:py:app", Pred: graph.Contains, Dst: "file:app/main.py", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertEdge(graph.Edge{Src: "unit:py:app", Pred: graph.Imports, Dst: "pkg:py:unit_pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		saveIndexAt(t, dir, commit, s, nil)
+
+		advs := []Advisory{
+			{ID: "GHSA-empty-affected"}, // P0-7: affected: []
+			{ID: "GHSA-go-stdlib", Affected: []Affected{{Package: Package{Ecosystem: "Go", Name: "stdlib"}}}},                                                                                                                                // P0-7: stdlib
+			{ID: "GHSA-pyyaml", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "PyYAML"}, EcosystemSpecific: &EcosystemSpec{Symbols: []string{"yaml.load"}}}}},                                                              // P0-7 alias
+			{ID: "GHSA-transitive-urllib3", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "urllib3"}, Ranges: []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "1.26.18"}}}}}}},                      // P0-8 transitive
+			{ID: "GHSA-git-range", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "requests"}, Ranges: []Range{{Type: "GIT", Events: []Event{{Introduced: "abc"}, {Fixed: "def"}}}}}}},                                      // P0-9 GIT range
+			{ID: "GHSA-go-pseudo", Affected: []Affected{{Package: Package{Ecosystem: "Go", Name: "golang.org/x/net"}, Ranges: []Range{{Type: "SEMVER", Events: []Event{{Fixed: "0.0.0-20220314234659-1baeb1ce4c0b"}, {Introduced: "0"}}}}}}}, // P0-9 pseudo-ver + unordered events
+			{ID: "GHSA-unit-contains", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "unit_pkg"}}}},                                                                                                                        // P1-27 unit -> contains -> file
+			{ID: "GHSA-pth-litellm", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "litellm"}}}},                                                                                                                           // P1-25 litellm_init.pth
+			{ID: "GHSA-absent-pkg", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "definitely-not-installed-xyz"}, Ranges: []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}}}}}}},                             // proved absent
+		}
+		rep, err := Analyze(Options{Root: dir, Advisories: advs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]AdvisoryResult{}
+		for _, r := range rep.Results {
+			byID[r.Advisory.ID] = r
+		}
+		for _, id := range []string{"GHSA-empty-affected", "GHSA-go-stdlib", "GHSA-pyyaml", "GHSA-transitive-urllib3", "GHSA-git-range", "GHSA-go-pseudo", "GHSA-unit-contains"} {
+			if r := byID[id]; r.Status == StatusNotAffected {
+				t.Errorf("%s unexpectedly emitted not_affected: %+v", id, r)
+			}
+		}
+		if r := byID["GHSA-transitive-urllib3"]; len(r.ProdFiles) == 0 {
+			t.Errorf("GHSA-transitive-urllib3 should trace transitive prod path via requests: %+v", r)
+		}
+		if r := byID["GHSA-unit-contains"]; len(r.ProdFiles) == 0 {
+			t.Errorf("GHSA-unit-contains should traverse unit -> contains -> file: %+v", r)
+		}
+		if r := byID["GHSA-pth-litellm"]; r.Status != StatusAffected || r.Stage != "stage0" {
+			t.Errorf("GHSA-pth-litellm = %+v, want stage0 affected", r)
+		}
+		if r := byID["GHSA-absent-pkg"]; r.Status != StatusNotAffected || r.Justification != JustificationComponentNotPresent {
+			t.Errorf("GHSA-absent-pkg = %+v, want not_affected(component_not_present)", r)
+		}
+
+		// P1-22: outdated producer must block not_affected.
+		saveIndexAt(t, dir, commit, s, func(h *graph.Header) {
+			h.Producers = map[string]string{"py": "pylite/1"}
+		})
+		repOld, err := Analyze(Options{Root: dir, Advisories: []Advisory{{ID: "GHSA-absent-pkg", Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "definitely-not-installed-xyz"}}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repOld.Results[0].Status != StatusUnderInvestigation || repOld.Index.ProducersOK {
+			t.Errorf("outdated producer should block not_affected, got %+v (index=%+v)", repOld.Results[0], repOld.Index)
+		}
+	})
+
+	t.Run("P0-9_semver_prerelease_and_4part", func(t *testing.T) {
+		aff := Affected{
+			Package: Package{Ecosystem: "npm", Name: "foo"},
+			Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3"}}}},
+		}
+		if st, _ := MatchVersionState(aff, "1.2.3-rc1"); st != MatchVulnerable {
+			t.Errorf("1.2.3-rc1 vs fixed 1.2.3 = %v, want MatchVulnerable", st)
+		}
+		if st, _ := MatchVersionState(aff, "1.2.3"); st != MatchSafe {
+			t.Errorf("1.2.3 vs fixed 1.2.3 = %v, want MatchSafe", st)
+		}
+		aff4 := Affected{
+			Package: Package{Ecosystem: "PyPI", Name: "bar"},
+			Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.9.10.4"}}}},
+		}
+		if st, _ := MatchVersionState(aff4, "2.9.10.3"); st != MatchVulnerable {
+			t.Errorf("2.9.10.3 vs fixed 2.9.10.4 = %v, want MatchVulnerable", st)
+		}
+	})
+
+	t.Run("P1-26_ami_elf_wrap_and_unknown_kernel", func(t *testing.T) {
+		// Crafted ELF64 with uint64 e_shoff wrap must not panic.
+		elf := buildMinimalELF64(62)
+		binary.LittleEndian.PutUint64(elf[40:48], 0xFFFFFFFFFFFFFFC0)
+		binary.LittleEndian.PutUint16(elf[58:60], 64)
+		binary.LittleEndian.PutUint16(elf[60:62], 1)
+		gl, _ := ParseVersion("2.31")
+		prof := AMIProfile{Configured: true, TargetGLIBC: gl}
+		checkELF64Compat("bad.so", elf, &prof)
+
+		// Unknown kernel config must NOT filter out advisory; amzn2 must match linux.
+		prof2 := AMIProfile{Configured: true, OS: "amzn2", KernelConfigs: map[string]bool{"CONFIG_64BIT": true}}
+		adv := Advisory{ID: "CVE-K", Affected: []Affected{{
+			Package:           Package{Ecosystem: "PyPI", Name: "kmod"},
+			EcosystemSpecific: &EcosystemSpec{OS: []string{"linux"}, Kernel: []string{"CONFIG_UNKNOWN_FEAT"}},
+		}}}
+		if filtered, _ := FilterAdvisoryByAMI(adv, prof2); filtered {
+			t.Errorf("unknown kernel config should not filter advisory out")
+		}
+	})
 }
