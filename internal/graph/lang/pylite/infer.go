@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
@@ -32,22 +33,22 @@ func (r Resolver) Infer(files []string) lang.Inferred { return r.InferAmong(file
 // InferAmong is Python's units under a root with no configuration, by the
 // layout alone (no manifest is parsed): a directory holding a manifest is a
 // project, one Fallbacks names only as it says, and a bare root (bare) is
-// one that no manifest marks; a project inside another is
-// one of its own, as a nested Go module is, but one in a directory a
-// default pytest run does not enter is left out, named at that directory
-// (skippedAt); and a file belongs to the nearest project at or above
-// it. A project's modules start at its src directory when that holds a
+// one that no manifest marks; a project inside another is one of its own, as
+// a nested Go module is, but one in a directory a default pytest run does not
+// enter is left out, named at that directory (skippedAt); and a file belongs
+// to the nearest project at or above it. A project's modules start at its src directory when that holds a
 // package (a directory with an __init__.py), else at the project's own
 // directory, and each name there that a module is imported by is a unit
 // owning that module: a package, a directory of .py files with no
 // __init__.py directly in it, and a .py file but the setup.py manifest and
 // an __init__.py, which no import names. When the modules start at src, so
 // is each such name outside it, its modules starting at the project's
-// directory. The packages of the projects no fallback marks come first;
-// every other unit yields (lang.Unit.Yields), is left out, named, when its
-// directory is one a default pytest run does not enter (pytestSkipped), and,
-// in path order, is left out, naming the owner, when another unit of its
-// project already owns its module. Each .py file in no project is left out under the
+// directory; when they do not, a container directory there (containers) is
+// a modules' root of its own. The packages of the projects no fallback marks
+// come first; every other unit yields (lang.Unit.Yields), is left out, named,
+// when its directory is one a default pytest run does not enter
+// (pytestSkipped), and, in path order, is left out, naming the owner, when
+// another unit of its project already owns its module (guard). Each .py file in no project is left out under the
 // shallowest directory above it that holds no project, of Python or of
 // another language the index reads (others, the directory of each of that
 // language's manifests: lang.InferrerAmong), or by itself when each one
@@ -55,6 +56,13 @@ func (r Resolver) Infer(files []string) lang.Inferred { return r.InferAmong(file
 // this rule checked, but leftPytestSkip, which is pytest's rule in its own
 // words.
 func (r Resolver) InferAmong(files, others []string) lang.Inferred {
+	return r.InferWithManifests(files, others, nil)
+}
+
+// InferWithManifests is InferAmong, but where manifests, the bytes of each
+// manifest a caller read, by its path in files, says where a project's
+// modules lie (ParseManifestHints), they start there. It reads no file.
+func (r Resolver) InferWithManifests(files, others []string, manifests map[string][]byte) lang.Inferred {
 	strong, weak := map[string]string{}, map[string]string{} // a directory: its first manifest of the kind
 	for _, f := range files {
 		name := path.Base(f)
@@ -93,7 +101,7 @@ func (r Resolver) InferAmong(files, others []string) lang.Inferred {
 			got.Left = append(got.Left, lang.Left{Path: at, Why: leftPytestSkip})
 			continue
 		}
-		units = append(units, inferProject(p, m, owned[p], strong[p] == "")...)
+		units = append(units, inferProject(p, m, owned[p], strong[p] == "", r.hintsAt(p, manifests))...)
 	}
 	units, skipped := pytestOut(units)
 	units, taken := guard(units)
@@ -192,22 +200,24 @@ func depth(dir string) int {
 
 // The words of an inferred unit's rule: its shape, then its place.
 const (
-	shapePackage = "a package (a directory holding __init__.py)"
-	shapeDir     = "a directory of .py files with no __init__.py directly in it"
-	shapeFile    = "a .py file"
-	placeAt      = "at the project's directory"
-	placeSrc     = "in the project's src directory"
-	placeOutside = "outside the project's src directory"
+	shapePackage   = "a package (a directory holding __init__.py)"
+	shapeDir       = "a directory of .py files with no __init__.py directly in it"
+	shapeFile      = "a .py file"
+	placeAt        = "at the project's directory"
+	placeSrc       = "in the project's src directory"
+	placeOutside   = "outside the project's src directory"
+	placeContainer = "in a container directory of the project"
+	placeManifest  = "in a directory the project's manifest names"
 )
 
 // inferProject is the units of the project at p, whose manifest is from,
-// out of files, the files it owns: each name directly under its modules'
-// root that a module is imported by, a package, a directory of .py files
-// that is no package, and a .py file but the setup.py manifest and an
-// __init__.py; and, when the modules start at src, each such name outside
-// src, its modules starting at p. A package under the modules' root yields
-// only when a fallback manifest marks the project; every other unit yields.
-func inferProject(p, from string, files []string, fallback bool) []lang.Unit {
+// out of files, the files it owns: those of each directory that is a
+// modules' root of its own, by hints or as a container directory (claim);
+// of the rest, those under the project's modules' root (rootUnits); and,
+// when the modules start at src, each such name outside src, its modules
+// starting at p. A package under a modules' root yields only when a
+// fallback manifest marks the project; every other unit yields.
+func inferProject(p, from string, files []string, fallback bool, hints ManifestHints) []lang.Unit {
 	rels := make([]string, 0, len(files))
 	src := false
 	for _, f := range files {
@@ -219,80 +229,111 @@ func inferProject(p, from string, files []string, fallback bool) []lang.Unit {
 		parts := strings.Split(rel, "/")
 		src = src || len(parts) == 3 && parts[0] == "src" && parts[2] == "__init__.py"
 	}
-	modRoot, place := p, placeAt
-	if src {
-		modRoot, place = path.Join(p, "src"), placeSrc
+	us, rels := claim(p, from, rels, src, fallback, hints)
+	if !src {
+		return append(us, rootUnits(p, placeAt, from, rels, false, fallback)...)
 	}
-	pkgs, pyDirs, mods := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	outside, outPkg := map[string]bool{}, map[string]bool{} // each first name of a .py path outside src: true for a directory; true for one holding __init__.py
+	inside, outside := under("src", "", rels)
+	us = append(us, rootUnits(path.Join(p, "src"), placeSrc, from, inside, true, fallback)...)
+	return append(us, rootUnits(p, placeOutside, from, outside, false, true)...)
+}
+
+// under is each of rels under dir, from it, with as before it, and each
+// that is not.
+func under(dir, as string, rels []string) (in, rest []string) {
 	for _, rel := range rels {
-		py := strings.HasSuffix(rel, ".py")
-		if src {
-			var ok bool
-			if rel, ok = strings.CutPrefix(rel, "src/"); !ok {
-				if first, rest, dir := strings.Cut(rel, "/"); py && rel != "setup.py" && rel != "__init__.py" {
-					outside[first] = dir
-					outPkg[first] = outPkg[first] || rest == "__init__.py"
-				}
-				continue
-			}
-		}
-		parts := strings.Split(rel, "/")
-		switch {
-		case len(parts) == 1 && py && (src || rel != "setup.py") && rel != "__init__.py":
-			mods[rel] = true
-		case len(parts) == 2 && parts[1] == "__init__.py":
-			pkgs[parts[0]] = true
-		case len(parts) >= 2 && py:
-			pyDirs[parts[0]] = true
+		if r, ok := strings.CutPrefix(rel, dir+"/"); ok {
+			in = append(in, as+r)
+		} else {
+			rest = append(rest, rel)
 		}
 	}
+	return in, rest
+}
+
+// containers is each container directory among rels, the paths of a
+// project's files from its directory, in order: a directory directly there
+// that is no package but holds one directly (python/pyspark/__init__.py),
+// so an import names what it holds and never it. One pytest skips, one in
+// atTop and one nothing shows to be no namespace package (isContainer) is none.
+func containers(rels []string, atTop map[string]bool) []string {
+	holds := map[string]bool{}
+	for _, rel := range rels {
+		if parts := strings.Split(rel, "/"); len(parts) == 3 && parts[2] == "__init__.py" && !pytestSkipped(parts[1]) {
+			holds[parts[0]] = true
+		}
+	}
+	maps.DeleteFunc(holds, func(d string, _ bool) bool {
+		return pytestSkipped(d) || atTop[d] || slices.Contains(rels, d+"/__init__.py") || !isContainer(d, rels)
+	})
+	return slices.Sorted(maps.Keys(holds))
+}
+
+// isContainer reports whether something shows d, a directory of packages,
+// to be no PEP 420 namespace package (google/api_core/__init__.py): a name
+// no import can spell, one projects give a directory of Python source, or a
+// file directly in it, among rels, that no namespace package holds.
+func isContainer(d string, rels []string) bool {
+	if slices.Contains([]string{"python", "py", "lib", "packages", "pkg"}, d) || strings.IndexFunc(d, unicode.IsDigit) == 0 ||
+		strings.ContainsFunc(d, func(c rune) bool { return c != '_' && !unicode.In(c, unicode.L, unicode.N, unicode.M) }) {
+		return true
+	}
+	return slices.ContainsFunc([]string{"run-tests.py", "mypy.ini", "MANIFEST.in", ".coveragerc", "tox.ini", "noxfile.py"},
+		func(name string) bool { return slices.Contains(rels, d+"/"+name) })
+}
+
+// rootUnits is a unit for each name directly under root, a directory
+// modules start at, that a module is imported by, out of rels, the paths
+// under it: a package, which yields as fallback says, and, each yielding, a
+// directory of .py files that is no package and a .py file but an
+// __init__.py and, unless setup, a setup.py.
+func rootUnits(root, place, from string, rels []string, setup, fallback bool) []lang.Unit {
+	pkgs, pyDirs := map[string]bool{}, map[string]bool{}
 	var us []lang.Unit
-	add := func(root, name, module, shape, place string, yields bool) {
+	add := func(name, module, shape string, yields bool) {
 		us = append(us, lang.Unit{Path: path.Join(root, name), ModRoot: root, Modules: []string{module},
 			From: from, Rule: shape + " " + place, Yields: yields})
 	}
+	for _, rel := range rels {
+		py := strings.HasSuffix(rel, ".py")
+		first, rest, dir := strings.Cut(rel, "/")
+		switch {
+		case !py:
+		case rest == "__init__.py":
+			pkgs[first] = true
+		case dir:
+			pyDirs[first] = true
+		case rel != "__init__.py" && (setup || rel != "setup.py"):
+			add(rel, strings.TrimSuffix(rel, ".py"), shapeFile, true)
+		}
+	}
 	for d := range pkgs {
-		add(modRoot, d, d, shapePackage, place, fallback)
+		add(d, d, shapePackage, fallback)
 	}
 	for d := range pyDirs {
 		if !pkgs[d] {
-			add(modRoot, d, d, shapeDir, place, true)
-		}
-	}
-	for f := range mods {
-		add(modRoot, f, strings.TrimSuffix(f, ".py"), shapeFile, place, true)
-	}
-	for name, dir := range outside {
-		switch {
-		case !dir:
-			add(p, name, strings.TrimSuffix(name, ".py"), shapeFile, placeOutside, true)
-		case outPkg[name]:
-			add(p, name, name, shapePackage, placeOutside, true)
-		default:
-			add(p, name, name, shapeDir, placeOutside, true)
+			add(d, d, shapeDir, true)
 		}
 	}
 	return us
 }
 
-// guard is units less each that yields whose module another unit of its
-// project, the directory of the manifest that marks it (the root for
-// fromBare), already owns, and
-// those left out, each naming the owner; a unit of another project owning
-// the same module takes nothing from it. The units that do not yield come
-// first, so one that yields never displaces one, then those that do, in
-// path order; of two that do not, both stay, as before.
+// guard is units less each that yields whose module another unit of the same
+// manifest's directory (the root for fromBare) and the same project (project,
+// so a container is one of its own) already owns, and those left out, each
+// naming the owner. The units that do not yield come first, so one that
+// yields never displaces one, then those that do, in path order; of two that
+// do not, both stay, as before.
 func guard(units []lang.Unit) ([]lang.Unit, []lang.Left) {
 	slices.SortFunc(units, func(a, b lang.Unit) int {
 		return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(a.Path, b.Path))
 	})
-	owner := map[[2]string]string{} // a project's directory and a module: the unit that owns it
+	owner := map[[3]string]string{} // a manifest's directory, a project and a module: the unit that owns it
 	var kept []lang.Unit
 	var left []lang.Left
 	for _, u := range units {
 		m := u.Modules[0]
-		k := [2]string{path.Dir(u.From), m}
+		k := [3]string{path.Dir(u.From), project(Unit{ModRoot: u.ModRoot}), m}
 		if o, ok := owner[k]; ok && u.Yields {
 			left = append(left, lang.Left{Path: u.Path, Why: lang.LeftNameTaken + " (" + m + ", owned by " + o + ")"})
 			continue
