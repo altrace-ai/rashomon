@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
@@ -239,4 +241,135 @@ func TestLearnCorrections_AnAgentAppliesNothing(t *testing.T) {
 	if after := treeState(t, p.root, p.dir); after != before {
 		t.Errorf("a refused --apply changed a file:\n%s\nwas:\n%s", after, before)
 	}
+}
+
+func writeShellCopy(t *testing.T, sessionID, cmd string) {
+	t.Helper()
+	key, dir, err := bodiesProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := map[string]any{"sessionId": sessionID, "cwd": key, "promptId": "p1", "permissionMode": "default"}
+	line := func(typ, at string, block, result map[string]any) string {
+		m := map[string]any{"type": typ, "timestamp": at, "message": map[string]any{"content": []any{block}}}
+		for k, v := range head {
+			m[k] = v
+		}
+		if result != nil {
+			m["toolUseResult"] = result
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	body := line("assistant", "2026-11-02T10:00:00Z", map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash",
+		"input": map[string]any{"command": cmd}}, nil) +
+		line("user", "2026-11-02T10:00:01Z", map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"},
+			map[string]any{"stdout": "ok", "stderr": "", "interrupted": false})
+	root, err := store.DefaultRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, store.DirBodies, dir, sessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeDeniedShellCopy(t *testing.T, sessionID, cmd string) {
+	t.Helper()
+	key, dir, err := bodiesProject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := map[string]any{"sessionId": sessionID, "cwd": key, "promptId": "p1", "permissionMode": "default"}
+	line := func(typ, at string, block map[string]any) string {
+		m := map[string]any{"type": typ, "timestamp": at, "message": map[string]any{"content": []any{block}}}
+		for k, v := range head {
+			m[k] = v
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n"
+	}
+	body := line("assistant", "2026-11-02T10:00:00Z", map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash",
+		"input": map[string]any{"command": cmd}}) +
+		line("user", "2026-11-02T10:00:01Z", map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": true,
+			"content": "The user doesn't want to proceed with this tool use. The tool use was rejected."})
+	root, err := store.DefaultRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, store.DirBodies, dir, sessionID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLearnCorrections_ApplyDisclosesColdStartAndBlocksReplayBypass(t *testing.T) {
+	t.Run("cold start discloses no evidence", func(t *testing.T) {
+		p := newSpecProject(t, specUnit)
+		repeatedPush(t, p.root)
+		code, stdout, stderr := learnRun(t, "corrections", "--apply")
+		if code != 0 {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		has(t, stdout, "cold-start n=0", "evidence_status=no_evidence", "upper_fpr_95=1.000")
+	})
+
+	t.Run("denied session plus clean session succeeds replay backed", func(t *testing.T) {
+		p := newSpecProject(t, specUnit)
+		repeatedPush(t, p.root)
+		writeDeniedShellCopy(t, "s0", "git push origin main")
+		writeShellCopy(t, "s-clean-status", "git status")
+		code, stdout, stderr := learnRun(t, "corrections", "--apply")
+		if code != 0 {
+			t.Fatalf("expected replay-backed apply to succeed, exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		has(t, stdout, "wrote 1 drafted rules", "evidence_status=replay_backed", "true_hits=1", "false_blocks=0", "clean_sessions=1")
+		f := parsedSpec(t, p.path)
+		if len(f.Rules) != 1 || f.Rules[0].Origin == nil || f.Rules[0].Origin.SourceKind != spec.OriginCorrection {
+			t.Fatalf("unexpected written rules: %+v", f.Rules)
+		}
+	})
+
+	t.Run("conflicts with clean session are refused", func(t *testing.T) {
+		p := newSpecProject(t, specUnit)
+		repeatedPush(t, p.root)
+		writeShellCopy(t, "s-clean-push", "git push origin main")
+		code, stdout, stderr := learnRun(t, "corrections", "--apply")
+		if code == 0 {
+			t.Fatalf("expected conflict refusal, got exit 0 stdout %q", stdout)
+		}
+		has(t, stdout, "evidence_status=conflict", "false_blocks=1")
+		has(t, stderr, "conflicted with recorded clean sessions")
+		if len(parsedSpec(t, p.path).Rules) != 0 {
+			t.Fatalf("conflicting rule was written to %s", p.path)
+		}
+	})
+
+	t.Run("unmatched target with clean sessions is refused", func(t *testing.T) {
+		p := newSpecProject(t, specUnit)
+		repeatedPush(t, p.root)
+		writeShellCopy(t, "s-clean-status", "git status")
+		code, stdout, stderr := learnRun(t, "corrections", "--apply")
+		if code == 0 {
+			t.Fatalf("expected unmatched target refusal, got exit 0 stdout %q", stdout)
+		}
+		has(t, stdout, "evidence_status=unmatched_target", "true_hits=0")
+		has(t, stderr, "matched no recorded failure")
+		if len(parsedSpec(t, p.path).Rules) != 0 {
+			t.Fatalf("unverified correction rule was written to %s", p.path)
+		}
+	})
 }

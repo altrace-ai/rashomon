@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,6 +47,12 @@ const specDraftUsage = `  rashomon spec compile --id ID --kind KIND [--path GLOB
                                without it, and count the sessions it would
                                have stopped; fails when it would have stopped
                                a clean one; writes nothing
+  rashomon spec lock --id ID (--protect GLOB | --forbid-code PAT |
+           --forbid-command CMD) [--why TEXT] [--local] [--json]
+           [--failure-session ID]...
+                               compile one rule, auto-select matching denied
+                               sessions if omitted, replay, print its Evidence
+                               Card, upsert it, and prompt to trust on a TTY
 `
 
 // defaultHardControl is a compiled rule's hard_control when none is given.
@@ -220,14 +225,6 @@ func writeSpecFile(path string, f spec.File) error {
 	return store.ReplaceFile(path, append(b, '\n'))
 }
 
-// specBacktestDoc is `rashomon spec backtest --json`.
-type specBacktestDoc struct {
-	FalseBlocks   int  `json:"false_blocks"`
-	TrueHits      int  `json:"true_hits"`
-	CleanSessions int  `json:"clean_sessions"`
-	Passed        bool `json:"passed"`
-}
-
 // cmdSpecBacktest is `rashomon spec backtest [--json] [--failure-session ID] [PATH]`:
 // the promotion gate (Q1) over this project's transcript copies. It writes
 // nothing outside the replay's scratch stores.
@@ -283,11 +280,11 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	doc := buildBacktestDoc(score, ok)
 	if asJSON {
-		err = json.NewEncoder(stdout).Encode(specBacktestDoc{score.FalseBlocks, score.TrueHits, score.CleanSessions, ok})
+		err = json.NewEncoder(stdout).Encode(doc)
 	} else {
-		_, err = fmt.Fprintf(stdout, "%s: replayed over %d recorded sessions; it stops %d of %d clean ones, and %d with the failure it is for\n",
-			shown(path), len(sessions), score.FalseBlocks, score.CleanSessions, score.TrueHits)
+		_, err = io.WriteString(stdout, formatBacktestLine(path, len(sessions), doc))
 	}
 	switch {
 	case err != nil:
@@ -298,43 +295,6 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s holds a rule mined from sessions that stops no recorded session with its failure, so it does not pass", shown(path))
 	}
 	return nil
-}
-
-// readSpecFile is the spec file at path, parsed. Its errors name the path as
-// it may print, not as the file system's error spells it.
-func readSpecFile(path string) (*spec.File, error) {
-	data, err := spec.OSFS{}.ReadFile(path)
-	if err != nil {
-		if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
-			err = pe.Err
-		}
-		return nil, fmt.Errorf("%s: %w", shown(path), err)
-	}
-	f, _, err := spec.Parse(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", shown(path), err)
-	}
-	return f, nil
-}
-
-// gateOrigin is the origin the spec at path is held to: the first mined one
-// among its gates and rules, which must hit its target failure (Q1: TrueHits >= 1,
-// so 0 sessions fails). A proactive author-declared spec, a team pack's and the
-// local spec need only stop no clean session (FalseBlocks == 0).
-func gateOrigin(path string, f *spec.File) *spec.RuleOrigin {
-	if !spec.IsLocalPath(path) {
-		for _, g := range f.Gates {
-			if g.Origin.Mined() {
-				return g.Origin
-			}
-		}
-		for _, r := range f.Rules {
-			if r.Origin.Mined() {
-				return r.Origin
-			}
-		}
-	}
-	return &spec.RuleOrigin{SourceKind: spec.OriginTeamPack}
 }
 
 // recordedSessions is the working directory's project root, the sessions its

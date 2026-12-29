@@ -20,6 +20,7 @@ import (
 
 // graphCollisionsUsage is the usage screen's graph collisions entry.
 const graphCollisionsUsage = `  rashomon graph collisions [--exit-code] [DIR]
+  rashomon graph collisions --semantic [--json] [--exit-code] [DIR]
                                where the changes in the git worktree at DIR
                                (default the working directory), committed or
                                not, meet those of the repository's other
@@ -27,6 +28,9 @@ const graphCollisionsUsage = `  rashomon graph collisions [--exit-code] [DIR]
                                key one took off the wire that a file the other
                                changed still has, and the files one changed
                                that use at depth 1 what the other's declare.
+                               --semantic checks cross-worktree and
+                               live-session write-skew on shared contracts.
+                               --json prints structured output.
                                --exit-code exits 1 when any meet, or when a
                                changed source file could not be read for its
                                dependents, and 0 when disjoint. Runs no git,
@@ -77,6 +81,8 @@ func (n errDependentsUnread) Error() string {
 // compared and read and none met it is 0 either way.
 func graphCollisions(args []string, stdout io.Writer) error {
 	args, exitCode := takeFlag(args, flagExitCode)
+	args, semantic := takeFlag(args, flagSemantic)
+	args, asJSON := takeFlag(args, flagJSON)
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
 			return fmt.Errorf("unknown argument %q", a)
@@ -85,6 +91,9 @@ func graphCollisions(args []string, stdout io.Writer) error {
 	dir, err := oneDir("graph collisions", args)
 	if err != nil {
 		return err
+	}
+	if semantic || asJSON {
+		return graphCollisionsSemantic(dir, exitCode, asJSON, stdout)
 	}
 	root := baseline.Key(dir)
 	gitDir, common, err := baseline.GitDirsErr(root)
