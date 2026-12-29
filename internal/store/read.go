@@ -44,6 +44,8 @@ type Run struct {
 	// Instructions are the run's instructions records, in file order: each
 	// file of instructions the session loaded (PF-HD9).
 	Instructions []Instructions
+	// Directives are the run's directive records, in file order.
+	Directives []DirectiveRecord
 	// Skipped counts lines that did not parse, carried an unknown type, or
 	// carried a schema version this reader does not understand. They are
 	// counted rather than failed on so that one bad line cannot hide a run.
@@ -358,6 +360,12 @@ func readAccepted(run *Run, line []byte, kind string, version int) error {
 		return readOutcomeJoin(run, line, kind, version)
 	case TypeInstructions:
 		return readInstructions(run, line, kind, version)
+	case TypeDirective:
+		var rec DirectiveRecord
+		if err := decodeAs(line, &rec, kind, version); err != nil {
+			return err
+		}
+		run.Directives = append(run.Directives, rec)
 	default:
 		// A kind introduced at 1.2.0, at its version. Its readers land
 		// with its writers; until then the record is checked to be the

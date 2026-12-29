@@ -40,3 +40,21 @@ m("NOTES3-10 Compaction triage drops Bucket-2 negative-lock pin", BT,
   "\t\t\tpinned: d.Kind == KindCorrection || isNegativeLock(d.Said),\n",
   "\t\t\tpinned: false,\n",
   "TestBriefingTriage_StandingProhibitionsSurviveTurn35Nudges")
+
+IB = "internal/graph/lang/inert_bridge.go"
+m("NOTES3-04 InertBridge treats invalid lexical digest as identical", IB,
+  "\tif !okA {\n\t\treturn false\n\t}\n",
+  "",
+  "TestInert_LexErrorOrTestFileIsNeverInert")
+
+GC2 = "internal/graph/lang/gopg/csth.go"
+m("NOTES3-05 GoCSTH drops //go: directive check for gate staleness", GC2,
+  "\t\tbytes.HasPrefix(line, []byte(\"// +build\")) ||\n",
+  "",
+  "TestInert_GoDirectiveChangeMarksGateStale")
+
+AD = "internal/recap/adherence.go"
+m("NOTES3-18 AdherencePct emits zero instead of nil when unobservable", AD,
+  "\tif out.Adhered+out.Ignored > 0 {\n\t\tpct := (out.Adhered * 100) / (out.Adhered + out.Ignored)\n\t\tout.AdherencePct = &pct\n\t}\n",
+  "\tif out.Adhered+out.Ignored > 0 {\n\t\tpct := (out.Adhered * 100) / (out.Adhered + out.Ignored)\n\t\tout.AdherencePct = &pct\n\t} else {\n\t\tz := 0\n\t\tout.AdherencePct = &z\n\t}\n",
+  "TestTelemetry_UnobservableNotesRenderNullNeverZeroPct")

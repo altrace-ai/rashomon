@@ -63,13 +63,16 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return nil
 		}
 		env := steerEnv(id, time.Now(), st.Root())
-		cdFound, cdSuppress := contractDeltaJoin(st, p, env)
-		var ubFound []steer.Finding
-		if !cdSuppress {
-			ubFound = unitBriefJoin(st, p, env)
-		}
-		if len(ubFound) > 0 {
-			cdFound = nil
+		var cdFound, ubFound []steer.Finding
+		var cdSuppress bool
+		if !p.IsInertEdit() {
+			cdFound, cdSuppress = contractDeltaJoin(st, p, env)
+			if !cdSuppress {
+				ubFound = unitBriefJoin(st, p, env)
+			}
+			if len(ubFound) > 0 {
+				cdFound = nil
+			}
 		}
 		// Contract delta and conflict outrank unit brief by priority (card m2-seam1 D6).
 		env.Join = append(append(cdFound, conflictJoin(st, p, env)...), ubFound...)

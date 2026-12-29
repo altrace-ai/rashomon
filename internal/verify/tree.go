@@ -303,6 +303,7 @@ type StatePin struct {
 	SkippedRun     int  `json:"skipped_run,omitempty"`
 	SkippedNow     int  `json:"skipped_now,omitempty"`
 	CallSame       bool `json:"call_same,omitempty"`
+	InertChanged   int  `json:"inert_changed,omitempty"`
 }
 
 // pinOf is the pin of a gate's verdict v, nil for none, and bind b.
@@ -322,9 +323,12 @@ func pinOf(v *StateVerdict, b treeBind) *TreePin {
 func (s *StatePin) valid() bool {
 	files := func(n int) bool { return n >= 0 && n <= treestate.MaxFiles }
 	folders := func(n, most int) bool { return n >= 0 && n <= most }
-	return files(s.Changed) && files(s.Gone) && files(s.IgnoredChanged) && files(s.IgnoredGone) &&
+	if files(s.InertChanged) && files(s.Changed) && files(s.Gone) && files(s.IgnoredChanged) && files(s.IgnoredGone) &&
 		folders(s.SkippedRun, treestate.MaxSkipped) && folders(s.SkippedNow, treestate.MaxSkipped) &&
-		folders(s.Skipped, 2*treestate.MaxSkipped)
+		folders(s.Skipped, 2*treestate.MaxSkipped) {
+		return true
+	}
+	return false
 }
 
 // verdict is the StateVerdict the pin keeps, its lists as many empty names
@@ -423,6 +427,7 @@ func (pt *Point) pinTo(f *fam, root string, unnamed []int64, at int64, vc *vouch
 	if pin.State != nil {
 		v := pin.State.verdict()
 		f.state = &v
+		f.inertChanged = pin.State.InertChanged
 	}
 	*vc = vouchOf(pt, f.state, f.green, unnamed, at)
 	return true

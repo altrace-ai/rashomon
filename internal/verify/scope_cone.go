@@ -119,6 +119,11 @@ type ScopeTools struct {
 	FileMatchesRunner func(runner, rel string) bool
 	DefaultGateArgv   func(runner string) []string
 	CompareWithReqs   func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
+	DeclKind          func(rel string) uint8
+	IsHarnessFile     func(rel string) bool
+	MatchesDeclCheck  func(domain uint8, argv []string) bool
+	MatchesProdBuild  func(runner string, argv, unbuilt []string) bool
+	CoveringTests     func(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool)
 }
 
 var scopeTools ScopeTools
@@ -327,7 +332,29 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 	return gateScopeEval{scope: ScopePartial}
 }
 
+func (s *scoper) noEditsBetween(from, to int64) bool {
+	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
+		return false
+	}
+	for i := range s.writes {
+		w := &s.writes[i]
+		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
+			continue
+		}
+		if w.Path == nil || Relevant(w.Class) {
+			return false
+		}
+		if rel, ok := placed(s.root, w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
+	if from > 0 && !red && s.noEditsBetween(from, r.Seq) {
+		return gateScopeEval{scope: ScopeFull}
+	}
 	v, known := s.judge(r, from, true)
 	e := gateScopeEval{scope: GateScope(v.Scope), impactedUnitsTotal: v.ImpactedUnitsTotal, impactedUnitsTested: v.ImpactedUnitsTested,
 		narrowedFilter: v.NarrowedFilter, blastConeComplete: v.BlastConeComplete, untestedUnits: v.UntestedUnits}

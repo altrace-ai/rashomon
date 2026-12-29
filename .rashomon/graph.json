@@ -1,7 +1,8 @@
 {
   "units": [
     {"path": ".", "mod_root": ".", "modules": [], "lang": "go"},
-    {"path": "pgraph", "mod_root": "pgraph", "modules": [], "lang": "go"}
+    {"path": "pgraph", "mod_root": "pgraph", "modules": [], "lang": "go"},
+    {"path": "packages/npm-rashomon", "mod_root": "packages/npm-rashomon", "modules": [], "lang": "ts"}
   ],
   "service_map": {},
   "knowledge": []

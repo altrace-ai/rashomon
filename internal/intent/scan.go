@@ -131,6 +131,7 @@ func classTable() map[string]Verb {
 		"migrate": VerbMigrate, "migration": VerbMigrate, "upgrade": VerbMigrate, "port": VerbMigrate,
 		"deploy": VerbDeploy, "deploying": VerbDeploy, "release": VerbDeploy, "ship": VerbDeploy, "publish": VerbDeploy,
 		"document": VerbDocument, "documentation": VerbDocument, "docs": VerbDocument, "readme": VerbDocument,
+		"explain": VerbQuery, "analyze": VerbQuery, "review": VerbQuery, "audit": VerbQuery,
 	}
 }
 

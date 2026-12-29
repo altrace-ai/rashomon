@@ -249,7 +249,37 @@ func autosteerAt(st *store.Store, sessionID string) (*report.Autosteer, stopRepl
 	for _, u := range im.Unknown {
 		a.Unknown = append(a.Unknown, report.AutosteerUnknown{Kind: u.Kind, Seq: u.Seq})
 	}
+	if tel := recap.TelemetryOf(r.Run, v, lines, st.Key()); tel.Delivered > 0 || tel.HoldoutTriggers > 0 {
+		a.Telemetry = reportTelemetryOf(tel)
+	}
 	return a, r, true
+}
+
+func reportTelemetryOf(t recap.Telemetry) *report.AutosteerTelemetry {
+	out := &report.AutosteerTelemetry{
+		Delivered:             t.Delivered,
+		Adhered:               t.Adhered,
+		Ignored:               t.Ignored,
+		Unobservable:          t.Unobservable,
+		AdherencePct:          t.AdherencePct,
+		PreventedRoundTrips:   t.PreventedCalls,
+		HoldoutShadowTriggers: t.HoldoutTriggers,
+		Verdicts:              make([]report.AutosteerNoteVerdict, 0, len(t.Verdicts)),
+		Prevented:             make([]report.AutosteerPreventedRecord, 0, len(t.Witnesses)),
+	}
+	for _, nv := range t.Verdicts {
+		out.Verdicts = append(out.Verdicts, report.AutosteerNoteVerdict{
+			ID: nv.NoteID, Pattern: nv.Pattern, Kind: nv.Kind,
+			Seq: nv.NoteSeq, Outcome: string(nv.Outcome), WitnessSeq: nv.WitnessSeq,
+		})
+	}
+	for _, w := range t.Witnesses {
+		out.Prevented = append(out.Prevented, report.AutosteerPreventedRecord{
+			NoteID: w.NoteID, Mechanism: w.Mechanism,
+			NoteSeq: w.NoteSeq, WitnessSeq: w.WitnessSeq, SavedCalls: w.SavedCalls,
+		})
+	}
+	return out
 }
 
 // reposOf is the box's repositories (commit 2b): verify.NotVerifiedOf over

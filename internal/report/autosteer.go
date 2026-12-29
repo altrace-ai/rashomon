@@ -60,6 +60,9 @@ type Autosteer struct {
 	// was kept or the directory could not be read, which the Lessons row
 	// states by saying nothing. It holds no JSON key, as Repos holds none.
 	HeldRows int `json:"-"`
+	// Telemetry is the read-time closed-loop note adherence and prevented
+	// round-trip join over steer.ndjson and records.ndjson (Zero-Write TRU-23).
+	Telemetry *AutosteerTelemetry `json:"telemetry,omitempty"`
 }
 
 // AutosteerClaim is one strict claim not green, named by its class and

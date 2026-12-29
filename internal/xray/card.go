@@ -10,16 +10,20 @@ import (
 // made to be posted, so no word read from a transcript, a path or a graph can
 // be in it, and the type is what holds that.
 type Card struct {
-	Sessions    int `json:"sessions"`
-	Compactions int `json:"compactions"`
-	Score       int `json:"score"` // -1: nothing measured
-	Checks      int `json:"checks"`
-	Dropped     int `json:"dropped"`
-	Retries     int `json:"retries"`
-	Failures    int `json:"failures"`
-	Regressions int `json:"regressions"`
-	Reverts     int `json:"reverts"`
-	Stops       int `json:"stops"`
+	Sessions            int `json:"sessions"`
+	Compactions         int `json:"compactions"`
+	Score               int `json:"score"` // -1: nothing measured
+	Checks              int `json:"checks"`
+	Dropped             int `json:"dropped"`
+	Retries             int `json:"retries"`
+	Failures            int `json:"failures"`
+	Regressions         int `json:"regressions"`
+	Reverts             int `json:"reverts"`
+	Stops               int `json:"stops"`
+	NotesMeasured       int `json:"notesMeasured"`
+	NotesAdhered        int `json:"notesAdhered"`
+	AdherenceScore      int `json:"adherenceScore"`
+	PreventedRoundTrips int `json:"preventedRoundTrips"`
 	// Sample marks a card made from made-up sessions, so it is not posted as
 	// anyone's measurement.
 	Sample bool `json:"sample"`
@@ -36,7 +40,18 @@ func (c Card) origin() string {
 // CardOf takes the counts from a model.
 func CardOf(sessions int, a Amnesia, m Mistakes) Card {
 	return Card{Sessions: sessions, Compactions: a.Compactions, Score: a.Score, Checks: a.Checks, Dropped: a.Dropped,
-		Retries: m.Retries, Failures: m.Failures, Regressions: m.Regressions, Reverts: m.Reverts, Stops: m.Stops}
+		Retries: m.Retries, Failures: m.Failures, Regressions: m.Regressions, Reverts: m.Reverts, Stops: m.Stops,
+		AdherenceScore: -1}
+}
+
+// CardOfWithTelemetry adds closed-loop steering note metrics to Card.
+func CardOfWithTelemetry(sessions int, a Amnesia, m Mistakes, nt NoteTelemetry) Card {
+	c := CardOf(sessions, a, m)
+	c.NotesMeasured = nt.Adhered + nt.Ignored
+	c.NotesAdhered = nt.Adhered
+	c.AdherenceScore = nt.AdherenceScore
+	c.PreventedRoundTrips = nt.WitnessedPrevented
+	return c
 }
 
 // headline is the card's one sentence.
@@ -102,6 +117,7 @@ func (c Card) tiles() [][2]string {
 		{c.Regressions, tileRegressions},
 		{c.Retries, tileRetries},
 		{c.Reverts, tileReverts},
+		{c.PreventedRoundTrips, "round-trips prevented"},
 	} {
 		if t.n > 0 && t.label != said && len(out) < 4 {
 			out = append(out, [2]string{strconv.Itoa(t.n), t.label})

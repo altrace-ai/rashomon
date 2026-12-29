@@ -182,8 +182,14 @@ func fitted(v verify.StopView, lead string) string {
 			s = short
 		}
 	}
-	if v.Summary.Row == verify.RowScopedPass && s != "" {
-		return wrapScopedFit(lead, s) + scopedRider(v)
+	if (v.Summary.Row == verify.RowScopedPass || v.Summary.Row == verify.RowDisjointRun) && s != "" {
+		if rider := extraCompletionRider(v); rider != "" {
+			return wrapScopedFit(lead, s) + rider
+		}
+		if v.Summary.Row == verify.RowScopedPass {
+			return wrapScopedFit(lead, s) + scopedRider(v)
+		}
+		return wrapScopedFit(lead, s)
 	}
 	return s
 }
@@ -364,6 +370,9 @@ func rowSentence(v verify.StopView, k int, short bool, step int) string {
 	t.short = short
 	t.step = step
 	files := filesEdited(v.Turn.FilesEdited())
+	if s, ok := completionSentence(t, v, k, files); ok {
+		return s
+	}
 	switch v.Summary.Row {
 	case verify.RowUnknown:
 		if v.Snap.Recording != verify.Complete {

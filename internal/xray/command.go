@@ -188,7 +188,14 @@ func Run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer g.Close() //nolint:errcheck // read only
-	m := BuildModel(o.root, ss, unread, g, time.Now(), o.sample)
+	storeRoot := ""
+	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+		cand := filepath.Join(home, ".claude", "rashomon")
+		if _, serr := os.Stat(cand); serr == nil {
+			storeRoot = cand
+		}
+	}
+	m := BuildModelWithStore(o.root, ss, unread, g, storeRoot, time.Now(), o.sample)
 	// With no graph there is nothing for the graph page to draw: an empty
 	// page is not written, and this page does not link to one. Both pages are
 	// made before either is written, so a page that cannot be made writes

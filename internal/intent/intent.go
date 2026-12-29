@@ -39,12 +39,13 @@ const (
 	VerbMigrate  Verb = "migrate"
 	VerbDeploy   Verb = "deploy"
 	VerbDocument Verb = "document"
+	VerbQuery    Verb = "query"
 	VerbOther    Verb = "other"
 )
 
 // Verbs is the closed class list.
 func Verbs() []Verb {
-	return []Verb{VerbAdd, VerbFix, VerbRefactor, VerbTest, VerbMigrate, VerbDeploy, VerbDocument, VerbOther}
+	return []Verb{VerbAdd, VerbFix, VerbRefactor, VerbTest, VerbMigrate, VerbDeploy, VerbDocument, VerbQuery, VerbOther}
 }
 
 // Brief is the project facts the first prompt's note carries: the fields of
@@ -98,7 +99,7 @@ type Project struct {
 // is no spec's trust and prints as its mark. The inferred gate's ID is the
 // Stop's row for it (verify.InferredGateID).
 func projectGates(v Verb, p Project) []Gate {
-	if v == VerbDocument {
+	if v == VerbDocument || v == VerbQuery {
 		return nil
 	}
 	var gates []Gate
@@ -190,6 +191,8 @@ type Intent struct {
 	// request it changes: a request that named something is resolved as it
 	// always was.
 	Opening bool
+	// Scope holds the T3 deferral/draft/spike ticket extracted from the prompt.
+	Scope ScopeTicket
 }
 
 // The unknown values Resolve and Finding say, from EnumPreflightUnknown.
@@ -220,6 +223,7 @@ func classEvidence(v Verb) []string {
 // already cut it.
 func Resolve(prompt []byte, cut bool, p Project) Intent {
 	in := Intent{Truncated: cut || len(prompt) > MaxPromptBytes}
+	in.Scope = ParseScopeTicket(prompt)
 	if len(prompt) > MaxPromptBytes {
 		prompt = prompt[:MaxPromptBytes]
 	}
@@ -267,7 +271,7 @@ func Resolve(prompt []byte, cut bool, p Project) Intent {
 	if p.Index != nil {
 		in.Learned = 0
 		for _, e := range p.Index.Entries {
-			if in.Verb != VerbDocument && e.Kind == "test" && p.Index.Required(e.Family, p.NowMS) {
+			if in.Verb != VerbDocument && in.Verb != VerbQuery && e.Kind == "test" && p.Index.Required(e.Family, p.NowMS) {
 				in.Learned++
 			}
 		}
