@@ -86,6 +86,9 @@ type Options struct {
 	// caller read it; nil ranks by the shipped sum. They order the related
 	// lines and settle no role.
 	RankWeights *RankWeights
+	// Turn1Routing trims UserPromptSubmit routing briefs without contract,
+	// table, or cross-repo edges to Turn1RoutingMaxLines (3) post-withhold.
+	Turn1Routing bool
 	// Unclaimed is the kinds of source file no reader of the index claimed,
 	// each as its header labels it (".ext (12 files)"), so the tables say
 	// what the index does not hold. UnclaimedNote, when set, is the caller's
@@ -162,7 +165,7 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	for _, c := range b.Candidates {
 		byID[c.ID] = c
 	}
-	b.Lines, b.Decisions = merge(g, rev, b.Roles, related, decisions, byID, opt.band())
+	b.Lines, b.Decisions = merge(g, rev, b.Roles, related, decisions, byID, opt.band(), opt.Turn1Routing)
 	b.Decisions = append(b.Decisions, yielded...)
 	b.keepPinned(g, pinned)
 	b.floor(c, req, pinned, byID)

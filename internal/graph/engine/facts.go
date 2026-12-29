@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
@@ -73,6 +75,12 @@ func codeFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate, rel 
 	case RoleConsumer:
 		f.Role = slot.RoleConsumer
 	}
+	type symRank struct {
+		name     string
+		exported bool
+		fanIn    int
+	}
+	var syms []symRank
 	for _, m := range l.Members {
 		c := byID[m]
 		n, ok := g.Node(m, rev)
@@ -83,10 +91,15 @@ func codeFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate, rel 
 			if v, err := strconv.Atoi(n.Attrs["value"]); n.Attrs["symkind"] == "const" && err == nil {
 				f.Consts = append(f.Consts, slot.ConstFact{Name: slot.Ident(short(m)), Value: v})
 			} else {
-				f.Names = appendIdent(f.Names, short(m))
+				name := short(m)
+				syms = append(syms, symRank{
+					name:     name,
+					exported: isExportedSym(name, n.Attrs["sig"]),
+					fanIn:    externalFanIn(g, rev, m, l.Key),
+				})
 			}
 		}
-		for _, e := range g.Out(m, rev, graph.Calls, graph.Reads, graph.Writes, graph.Migrates, graph.References) {
+		for _, e := range g.Out(m, rev, graph.Calls, graph.Reads, graph.Writes, graph.Migrates, graph.References, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes) {
 			switch e.Pred {
 			case graph.Calls:
 				f.Calls = appendIdent(f.Calls, short(e.Dst))
@@ -102,7 +115,45 @@ func codeFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate, rel 
 		}
 		f.Lessons = appendKnowledge(f.Lessons, c.Knowledge)
 	}
+	sort.SliceStable(syms, func(i, j int) bool {
+		if syms[i].exported != syms[j].exported {
+			return syms[i].exported
+		}
+		if syms[i].fanIn != syms[j].fanIn {
+			return syms[i].fanIn > syms[j].fanIn
+		}
+		return syms[i].name < syms[j].name
+	})
+	for _, s := range syms {
+		f.Names = appendIdent(f.Names, s.name)
+	}
 	return f
+}
+
+func isExportedSym(name, sig string) bool {
+	if name == "" || strings.HasPrefix(name, "_") {
+		return false
+	}
+	if strings.HasPrefix(sig, "func") {
+		last := name
+		if dot := strings.LastIndexByte(name, '.'); dot >= 0 && dot+1 < len(name) {
+			last = name[dot+1:]
+		}
+		for _, r := range last {
+			return unicode.IsUpper(r)
+		}
+	}
+	return true
+}
+
+func externalFanIn(g Reader, rev graph.Rev, symID, fileID graph.ID) int {
+	n := 0
+	for _, e := range g.In(symID, rev, graph.Calls, graph.MayCall, graph.References) {
+		if declaring(g, rev, e.Src) != fileID {
+			n++
+		}
+	}
+	return n
 }
 
 // tableFact is a table line's facts: who writes it or makes, alters or drops

@@ -60,6 +60,9 @@ type Phrase struct {
 	// takes it only when a symbol's name resolves it (W-M1.28). A phrase
 	// a use word also names is a plain use.
 	Destination bool
+	// VerbClass is the governing clause's verb class ("edit", "inspect",
+	// "verify", "doc", ...) so verify-only targets yield to domain clauses.
+	VerbClass string
 	// already is whether "already" follows the phrase. It makes the
 	// phrase definite, and an anchor only where a place word opens it
 	// (placed): elsewhere it marks a precedent the request points to, not
@@ -79,7 +82,8 @@ type Frame struct {
 	// word and the gerund after it ("without changing"): they frame the
 	// thing left alone and name neither it nor the work, so no stage
 	// weighs them (W-M1.33, O7).
-	Aside []string
+	Aside    []string
+	rawVerbs []string
 }
 
 // Parse reads the frame of prompt. A sentence with no verb clause is a
@@ -105,7 +109,7 @@ func Parse(prompt string) Frame {
 		verbs = append(verbs, c.verbs...)
 		aside = append(aside, c.aside...)
 	}
-	if len(f.Targets) == 0 && len(f.Additions) == 0 {
+	if (!f.HasMutatingTarget() && len(f.Additions) == 0) || (len(f.Targets) == 0 && len(f.Additions) == 0) {
 		if len(verbs) == 0 {
 			f.Targets = addPhrases(f.Targets, firstSubject(prompt))
 		} else {
@@ -113,6 +117,7 @@ func Parse(prompt string) Frame {
 		}
 	}
 	orderPhrases(f.Targets)
+	f.rawVerbs = append([]string(nil), verbs...)
 	f.Verbs = uniq(Tokens(strings.Join(verbs, " ")))
 	f.Aside = uniq(Tokens(strings.Join(aside, " ")))
 	return f
@@ -240,8 +245,8 @@ func parseSentence(s string) clauses {
 			switch cls {
 			case "add", "show":
 				c.additions, c.targets = addPhrases(c.additions, thing), addPhrases(c.targets, place)
-			case "edit":
-				c.targets = addPhrases(addPhrases(c.targets, thing), place)
+			case "edit", "inspect", "verify", "doc":
+				c.targets = addPhrases(addPhrases(c.targets, tagVerbClass(thing, cls)), tagVerbClass(place, cls))
 			case "keep":
 				if excluded || head == "leave" && st == stanceExcluded {
 					for k := range thing {
@@ -583,6 +588,9 @@ func addPhrases(ps, add []Phrase) []Phrase {
 				ps[i].Definite = ps[i].Definite || p.Definite
 				ps[i].Anchor = ps[i].Anchor || p.Anchor
 				ps[i].Destination = ps[i].Destination && p.Destination
+				if ps[i].VerbClass == "" || (ps[i].VerbClass == "verify" && p.VerbClass != "verify") {
+					ps[i].VerbClass = p.VerbClass
+				}
 				found = true
 			}
 		}
@@ -603,6 +611,10 @@ func orderPhrases(ps []Phrase) {
 }
 
 func before(a, b Phrase) bool {
+	av, bv := a.VerbClass == "verify", b.VerbClass == "verify"
+	if av != bv {
+		return !av
+	}
 	if a.Count != b.Count {
 		return a.Count > b.Count
 	}

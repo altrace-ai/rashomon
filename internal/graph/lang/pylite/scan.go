@@ -25,6 +25,7 @@ type def struct {
 	name   string
 	class  string
 	sig    string
+	csig   string
 	min    int
 	max    string
 	line   int
@@ -420,7 +421,7 @@ func readDef(lines []string, i int, name string, open int) (def, int, error) {
 	if firstWord(strings.TrimSpace(lines[i])) != "async" {
 		d.ret = returnClass(between(lines, end, closeAt+1, colon, col))
 	}
-	var shown []string
+	var shown, cshown []string
 	total, stop := 0, -1
 	for _, p := range params {
 		p = strings.TrimSpace(p)
@@ -429,14 +430,23 @@ func readDef(lines []string, i int, name string, open int) (def, int, error) {
 		}
 		switch {
 		case p == "" || p == "/" || p == "*":
+			if p == "/" || p == "*" {
+				cshown = append(cshown, p)
+			}
 		case strings.HasPrefix(p, "*"):
 			d.max = "*"
+			stars := "*"
+			if strings.HasPrefix(p, "**") {
+				stars = "**"
+			}
 			if n := paramName(strings.TrimLeft(p, "*")); n != "" {
 				d.params = append(d.params, n)
 				d.anns = append(d.anns, "?")
+				cshown = append(cshown, contractParam(stars+n, p))
 			}
 		default:
 			shown = append(shown, paramName(p))
+			cshown = append(cshown, contractParam(paramName(p), p))
 			d.params = append(d.params, paramName(p))
 			d.anns = append(d.anns, annotation(p))
 			if p == "self" || p == "cls" {
@@ -456,6 +466,7 @@ func readDef(lines []string, i int, name string, open int) (def, int, error) {
 		d.pos = stop
 	}
 	d.sig = "(" + strings.Join(shown, ", ") + ")"
+	d.csig = formatContractSig(cshown, between(lines, end, closeAt+1, colon, col))
 	return d, colon, nil
 }
 

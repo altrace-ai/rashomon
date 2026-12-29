@@ -539,6 +539,9 @@ func landedUnitBrief(st *store.Store, p *hook.Post, env hook.SteerEnv, lu landed
 	if err != nil {
 		return unsaid(store.UnitBriefRefused)
 	}
+	if !unitBriefHasProdBlast(sb.Brief, lu.hdr.Refused == 0 && len(lu.hdr.Unclaimed) == 0) {
+		return nil
+	}
 	digest, err := unitBriefDigest(data)
 	if err != nil {
 		return miss(store.UnitBriefRefused)

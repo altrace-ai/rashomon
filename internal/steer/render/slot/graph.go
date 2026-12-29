@@ -157,6 +157,31 @@ type CodeFact struct {
 	Lessons []KnowledgeID
 }
 
+// IsTestConsumer reports whether c is a consumer line whose path lives in a
+// test directory or follows language-neutral test filename conventions.
+func (c CodeFact) IsTestConsumer() bool {
+	if c.Role != RoleConsumer {
+		return false
+	}
+	p := strings.ToLower(string(c.Path))
+	for _, seg := range strings.Split(p, "/") {
+		switch seg {
+		case "test", "tests", "__tests__", "testdata", "spec", "specs":
+			return true
+		}
+	}
+	base := p
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		base = p[i+1:]
+	}
+	stem := base
+	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
+		stem = base[:dot]
+	}
+	return strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") ||
+		strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, "_spec") || strings.HasSuffix(stem, ".spec")
+}
+
 // TableFact is a table of the brief with the code that writes and reads it,
 // some of it another repository's (Elsewhere).
 type TableFact struct {

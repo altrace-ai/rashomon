@@ -56,8 +56,8 @@ m("TB-1 the brief is sent", R,
   "TestPF1i_FirstPromptCarriesTheBrief")
 # The gates clause (what can hide a test's result) ends the gates line of the
 # preflight note and the gates sentence of the done note.
-m("TB-1 the preflight gates line is sent without its clause", R,
-  "\t\"gates before done: {gates}\" + gatesCaveat\n", "\t\"gates before done: {gates}\"\n",
+m("TB-1 the preflight gates line leaks the static caveat", R,
+  "\t\"gates before done: {gates}\"\n", "\t\"gates before done: {gates}\" + gatesCaveat\n",
   "TestNHR1_TheGatesLineEndsWithTheClause")
 m("TB-1 the done note's gates sentence is sent without its clause", R,
   "\t\t\t\tgatesCaveat + \".\",\n", "\t\t\t\t\".\",\n",

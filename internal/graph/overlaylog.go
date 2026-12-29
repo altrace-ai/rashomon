@@ -113,12 +113,15 @@ func logRecord(r Record) Record {
 	return r
 }
 
-// logNode is n with no Prov and no "sig", its attributes copied when it has one.
+// logNode is n with no Prov and no "sig"/"contract_sig", its attributes copied when it has one.
 func logNode(n Node) Node {
 	n.Prov = Prov{}
-	if _, ok := n.Attrs["sig"]; ok {
+	_, hasSig := n.Attrs["sig"]
+	_, hasCSig := n.Attrs["contract_sig"]
+	if hasSig || hasCSig {
 		n.Attrs = maps.Clone(n.Attrs)
 		delete(n.Attrs, "sig")
+		delete(n.Attrs, "contract_sig")
 	}
 	return n
 }
