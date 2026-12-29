@@ -7,9 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
+	"io/fs"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
@@ -19,15 +20,19 @@ import (
 // decoding the graph into heap records.
 type RidxReader struct {
 	mu      sync.RWMutex
-	file    *os.File
 	unmap   func() error
 	data    []byte
 	closed  bool
+	fault   atomic.Pointer[error]
 	hdrBin  ridxHeader
 	hdr     Header
 	commit  string
 	preds   []Pred
 	predStr []uint32
+
+	decodedNodeMetas []ridxDecodedNodeMeta
+	decodedEdgeMetas []ridxDecodedEdgeMeta
+	decodedIDs       []ID
 
 	// Section slices into data.
 	idOffs    []byte
@@ -80,14 +85,14 @@ func OpenRidx(path string, maxBytes int64) (*RidxReader, error) {
 	}
 	if maxBytes > 0 && fi.Size() > maxBytes {
 		_ = f.Close()
-		return nil, &regfile.OverCapError{Size: fi.Size(), Max: maxBytes}
+		return nil, &fs.PathError{Op: "stat", Path: path, Err: &regfile.OverCapError{Size: fi.Size(), Max: maxBytes}}
 	}
 	data, unmap, err := mmapRidxFile(f, fi.Size())
+	_ = f.Close()
 	if err != nil {
-		_ = f.Close()
 		return nil, err
 	}
-	r := &RidxReader{file: f, unmap: unmap, data: data}
+	r := &RidxReader{unmap: unmap, data: data}
 	if err := r.init(); err != nil {
 		_ = r.Close()
 		return nil, err
@@ -114,13 +119,16 @@ func (r *RidxReader) init() error {
 }
 
 func parseSectionTable(data []byte, h ridxHeader) (map[uint32][]byte, error) {
+	if h.SectionCount > ridxMaxSecCount {
+		return nil, errRidxCorrupt
+	}
 	secs := make(map[uint32][]byte, h.SectionCount)
 	for i := uint32(0); i < h.SectionCount; i++ {
 		off := h.SectionTableOff + uint64(i)*ridxSecEntrySize
 		kind, ok1 := readU32At(data, off)
 		secOff, ok2 := readU64At(data, off+8)
 		secLen, ok3 := readU64At(data, off+16)
-		if !ok1 || !ok2 || !ok3 || secOff < ridxHeaderSize {
+		if !ok1 || !ok2 || !ok3 || secOff < ridxHeaderSize || kind < secIDs || kind > secHeader {
 			return nil, errRidxCorrupt
 		}
 		sl, ok := sliceBounds(data, secOff, secLen)
@@ -161,7 +169,7 @@ func (r *RidxReader) bindSections(secs map[uint32][]byte) error {
 
 func (r *RidxReader) bindStrings(sec []byte) error {
 	cnt, ok := readU32At(sec, 0)
-	if !ok || cnt == 0 {
+	if !ok || cnt == 0 || cnt >= ridxMaxCount {
 		return errRidxCorrupt
 	}
 	offLen := align8(4 + uint64(cnt+1)*4)
@@ -173,7 +181,7 @@ func (r *RidxReader) bindStrings(sec []byte) error {
 	r.strBytes = sec[offLen:]
 	prev := uint32(0)
 	for i := uint32(0); i <= cnt; i++ {
-		v := binary.LittleEndian.Uint32(r.strOffs[i*4:])
+		v := binary.LittleEndian.Uint32(r.strOffs[uint64(i)*4:])
 		if v < prev || uint64(v) > uint64(len(r.strBytes)) {
 			return errRidxCorrupt
 		}
@@ -191,7 +199,7 @@ func (r *RidxReader) bindIDsAndNodes(idsSec, nodesSec, stratSec []byte, n uint32
 	r.idBytes = idsSec[offLen:]
 	prev := uint32(0)
 	for i := uint32(0); i <= n; i++ {
-		v := binary.LittleEndian.Uint32(r.idOffs[i*4:])
+		v := binary.LittleEndian.Uint32(r.idOffs[uint64(i)*4:])
 		if v < prev || uint64(v) > uint64(len(r.idBytes)) {
 			return errRidxCorrupt
 		}
@@ -232,7 +240,8 @@ func (r *RidxReader) bindMetaAndHash(secs map[uint32][]byte, n uint32) error {
 	nmSec, emSec := secs[secNodeMeta], secs[secEdgeMeta]
 	nmCnt, ok1 := readU32At(nmSec, 0)
 	emCnt, ok2 := readU32At(emSec, 0)
-	if !ok1 || !ok2 || uint64(len(nmSec)) < 8+uint64(nmCnt)*ridxNodeMetaSize || uint64(len(emSec)) < 8+uint64(emCnt)*ridxEdgeMetaSize {
+	if !ok1 || !ok2 || nmCnt >= ridxMaxCount || emCnt >= ridxMaxCount ||
+		uint64(len(nmSec)) < 8+uint64(nmCnt)*ridxNodeMetaSize || uint64(len(emSec)) < 8+uint64(emCnt)*ridxEdgeMetaSize {
 		return errRidxCorrupt
 	}
 	r.nmCount, r.nodeMetas = nmCnt, nmSec[8:8+uint64(nmCnt)*ridxNodeMetaSize]
@@ -241,7 +250,8 @@ func (r *RidxReader) bindMetaAndHash(secs map[uint32][]byte, n uint32) error {
 	apSec, evSec := secs[secAttrPairs], secs[secEvidence]
 	apCnt, ok3 := readU32At(apSec, 0)
 	evCnt, ok4 := readU32At(evSec, 0)
-	if !ok3 || !ok4 || uint64(len(apSec)) < 8+uint64(apCnt)*8 || uint64(len(evSec)) < 4+uint64(evCnt)*4 {
+	if !ok3 || !ok4 || apCnt >= ridxMaxCount || evCnt >= ridxMaxCount ||
+		uint64(len(apSec)) < 8+uint64(apCnt)*8 || uint64(len(evSec)) < 4+uint64(evCnt)*4 {
 		return errRidxCorrupt
 	}
 	r.apCount, r.attrPairs = apCnt, apSec[8:8+uint64(apCnt)*8]
@@ -250,7 +260,7 @@ func (r *RidxReader) bindMetaAndHash(secs map[uint32][]byte, n uint32) error {
 	xSec, cSec := secs[secXor8], secs[secCHD]
 	xSeed, ok5 := readU64At(xSec, 0)
 	xBlk, ok6 := readU32At(xSec, 8)
-	if !ok5 || !ok6 || uint64(len(xSec)) < 16+uint64(xBlk)*3 {
+	if !ok5 || !ok6 || xBlk >= ridxMaxCount || uint64(len(xSec)) < 16+uint64(xBlk)*3 {
 		return errRidxCorrupt
 	}
 	r.xorSeed, r.xorBlock, r.xorFps = xSeed, xBlk, xSec[16:16+uint64(xBlk)*3]
@@ -258,7 +268,10 @@ func (r *RidxReader) bindMetaAndHash(secs map[uint32][]byte, n uint32) error {
 	cSeed, ok7 := readU64At(cSec, 0)
 	cBkt, ok8 := readU32At(cSec, 8)
 	cKeys, ok9 := readU32At(cSec, 12)
-	if !ok7 || !ok8 || !ok9 || cKeys != n {
+	if !ok7 || !ok8 || !ok9 || cBkt >= ridxMaxCount || cKeys != n {
+		return errRidxCorrupt
+	}
+	if n > 0 && (xBlk == 0 || cBkt == 0) {
 		return errRidxCorrupt
 	}
 	slotsOff := align8(16 + uint64(cBkt)*4)
@@ -280,11 +293,14 @@ func (r *RidxReader) bindPredsAndHeader(predSec, hdrSec []byte) error {
 	r.predStr = make([]uint32, pCnt)
 	for i := uint32(0); i < pCnt; i++ {
 		si := binary.LittleEndian.Uint32(predSec[4+uint64(i)*4:])
-		if si >= r.strCount {
+		if si >= r.strCount || r.strLen(si) > ridxMaxMetaStr {
 			return errRidxCorrupt
 		}
 		r.predStr[i] = si
 		r.preds[i] = Pred(r.strAt(si))
+		if i > 0 && r.preds[i] <= r.preds[i-1] {
+			return errRidxCorrupt
+		}
 	}
 	hLen, ok2 := readU32At(hdrSec, 0)
 	if !ok2 || uint64(len(hdrSec)) < 4+uint64(hLen) {
@@ -294,96 +310,6 @@ func (r *RidxReader) bindPredsAndHeader(predSec, hdrSec []byte) error {
 		return errRidxCorrupt
 	}
 	r.commit = r.hdr.Rev.Commit
-	return nil
-}
-
-func (r *RidxReader) validateTables() error {
-	n, e := r.hdrBin.NodeCount, r.hdrBin.EdgeCount
-	if err := validateMonotonic(r.nodeAttr, n+1, r.apCount); err != nil {
-		return err
-	}
-	if err := validateMonotonic(r.edgeAttr, e+1, r.apCount); err != nil {
-		return err
-	}
-	if err := validateMonotonic(r.outHead, n+1, e); err != nil {
-		return err
-	}
-	if err := validateMonotonic(r.inHead, n+1, e); err != nil {
-		return err
-	}
-	for i := uint32(0); i < n; i++ {
-		m := binary.LittleEndian.Uint32(r.nodeMeta[i*4:])
-		if m != ridxAbsentMeta && m >= r.nmCount {
-			return errRidxCorrupt
-		}
-	}
-	for i := uint32(0); i < e; i++ {
-		src := binary.LittleEndian.Uint32(r.edgeSrc[i*4:])
-		dst := binary.LittleEndian.Uint32(r.edgeDst[i*4:])
-		p := r.edgePred[i]
-		m := binary.LittleEndian.Uint32(r.edgeMeta[i*4:])
-		inOrd := binary.LittleEndian.Uint32(r.inOrd[i*4:])
-		if src >= n || dst >= n || int(p) >= len(r.preds) || m >= r.emCount || inOrd >= e {
-			return errRidxCorrupt
-		}
-	}
-	for i := uint32(0); i < r.apCount; i++ {
-		k := binary.LittleEndian.Uint32(r.attrPairs[i*8:])
-		v := binary.LittleEndian.Uint32(r.attrPairs[i*8+4:])
-		if k >= r.strCount || v >= r.strCount {
-			return errRidxCorrupt
-		}
-	}
-	for i := uint32(0); i < r.evCount; i++ {
-		if binary.LittleEndian.Uint32(r.evBytes[i*4:]) >= r.strCount {
-			return errRidxCorrupt
-		}
-	}
-	return r.validateMetaBounds()
-}
-
-func validateMonotonic(buf []byte, count, maxVal uint32) error {
-	prev := uint32(0)
-	for i := uint32(0); i < count; i++ {
-		v := binary.LittleEndian.Uint32(buf[i*4:])
-		if v < prev || v > maxVal {
-			return errRidxCorrupt
-		}
-		prev = v
-	}
-	if count > 0 && prev != maxVal && maxVal > 0 {
-		// Allow attr spans to end <= apCount, heads must end at e.
-	}
-	return nil
-}
-
-func (r *RidxReader) validateMetaBounds() error {
-	for i := uint32(0); i < r.nmCount; i++ {
-		off := uint64(i) * ridxNodeMetaSize
-		for _, field := range [5]uint64{8, 12, 16, 20, 24} {
-			if binary.LittleEndian.Uint32(r.nodeMetas[off+field:]) >= r.strCount {
-				return errRidxCorrupt
-			}
-		}
-		evOff := binary.LittleEndian.Uint32(r.nodeMetas[off+28:])
-		evLen := binary.LittleEndian.Uint32(r.nodeMetas[off+32:])
-		if evLen != ridxNilEvidence && uint64(evOff)+uint64(evLen) > uint64(r.evCount) {
-			return errRidxCorrupt
-		}
-	}
-	for i := uint32(0); i < r.emCount; i++ {
-		off := uint64(i) * ridxEdgeMetaSize
-		for _, field := range [4]uint64{8, 12, 16, 20} {
-			if binary.LittleEndian.Uint32(r.edgeMetas[off+field:]) >= r.strCount {
-				return errRidxCorrupt
-			}
-		}
-		evOff := binary.LittleEndian.Uint32(r.edgeMetas[off+24:])
-		evLen := binary.LittleEndian.Uint32(r.edgeMetas[off+28:])
-		if evLen != ridxNilEvidence && uint64(evOff)+uint64(evLen) > uint64(r.evCount) {
-			return errRidxCorrupt
-		}
-	}
 	return nil
 }
 
@@ -402,11 +328,26 @@ func (r *RidxReader) Close() error {
 	if r.unmap != nil {
 		errs = append(errs, r.unmap())
 	}
-	if r.file != nil {
-		errs = append(errs, r.file.Close())
-	}
 	r.data = nil
 	return errors.Join(errs...)
+}
+
+// Err returns the sticky fault error captured during mapped reads, if any.
+func (r *RidxReader) Err() error {
+	if r == nil {
+		return nil
+	}
+	if p := r.fault.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func (r *RidxReader) recordFault(err error) {
+	if err != nil {
+		e := err
+		r.fault.CompareAndSwap(nil, &e)
+	}
 }
 
 // Header returns the decoded Header stored inside the .ridx index.
@@ -440,15 +381,22 @@ func (r *RidxReader) guardErr(fn func() error) error {
 	return guardFaultErr(fn)
 }
 
-func (r *RidxReader) guardRead(fn func()) {
+func (r *RidxReader) guardRead(fn func()) bool {
+	if r.Err() != nil {
+		return false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if r.closed || r.data == nil {
-		return
+	if r.closed || r.data == nil || r.Err() != nil {
+		return false
 	}
 	prev := debug.SetPanicOnFault(true)
 	defer debug.SetPanicOnFault(prev)
-	_ = safe.Guard(func() error { fn(); return nil })
+	if err := safe.Guard(func() error { fn(); return nil }); err != nil {
+		r.recordFault(err)
+		return false
+	}
+	return true
 }
 
 func guardFaultErr(fn func() error) error {
@@ -457,18 +405,37 @@ func guardFaultErr(fn func() error) error {
 	return safe.Guard(fn)
 }
 
+func (r *RidxReader) idLen(ord uint32) uint32 {
+	off := uint64(ord) * 4
+	lo := binary.LittleEndian.Uint32(r.idOffs[off:])
+	hi := binary.LittleEndian.Uint32(r.idOffs[off+4:])
+	return hi - lo
+}
+
 func (r *RidxReader) idBytesAt(ord uint32) []byte {
-	lo := binary.LittleEndian.Uint32(r.idOffs[ord*4:])
-	hi := binary.LittleEndian.Uint32(r.idOffs[ord*4+4:])
+	off := uint64(ord) * 4
+	lo := binary.LittleEndian.Uint32(r.idOffs[off:])
+	hi := binary.LittleEndian.Uint32(r.idOffs[off+4:])
 	return r.idBytes[lo:hi]
 }
 
 func (r *RidxReader) idAt(ord uint32) ID {
+	if int(ord) < len(r.decodedIDs) {
+		return r.decodedIDs[ord]
+	}
 	return ID(string(r.idBytesAt(ord)))
 }
 
+func (r *RidxReader) strLen(idx uint32) uint32 {
+	off := uint64(idx) * 4
+	lo := binary.LittleEndian.Uint32(r.strOffs[off:])
+	hi := binary.LittleEndian.Uint32(r.strOffs[off+4:])
+	return hi - lo
+}
+
 func (r *RidxReader) strAt(idx uint32) string {
-	lo := binary.LittleEndian.Uint32(r.strOffs[idx*4:])
-	hi := binary.LittleEndian.Uint32(r.strOffs[idx*4+4:])
+	off := uint64(idx) * 4
+	lo := binary.LittleEndian.Uint32(r.strOffs[off:])
+	hi := binary.LittleEndian.Uint32(r.strOffs[off+4:])
 	return string(r.strBytes[lo:hi])
 }

@@ -141,6 +141,7 @@ type Program struct {
 	files   []File
 	pkgs    []*packages.Package // sorted by PkgPath
 	skipped []string            // sorted PkgPaths of broken leaf packages skipped during load
+	modDirs []string            // sorted module directories loaded by this Program
 	fset    *token.FileSet
 	// deps says the dependencies of pkgs were type-checked from source and
 	// carry syntax, so SSA can be built for their bodies (Dispatch needs it).
@@ -164,6 +165,11 @@ func (p *Program) PackagePaths() []string {
 // that were skipped while loading healthy packages.
 func (p *Program) SkippedPackages() []string {
 	return append([]string(nil), p.skipped...)
+}
+
+// ModuleDirs returns the sorted module directories covered by this Program.
+func (p *Program) ModuleDirs() []string {
+	return append([]string(nil), p.modDirs...)
 }
 
 // Digest identifies the snapshot's inputs: the config and every file's path
@@ -275,7 +281,9 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 		return nil, refused
 	}
 	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].PkgPath < pkgs[j].PkgPath })
-	prog := &Program{cfg: cfg, pkgs: pkgs, skipped: skipped, fset: token.NewFileSet(), deps: deps, root: abs}
+	sortedMods := append([]string(nil), modDirs...)
+	sort.Strings(sortedMods)
+	prog := &Program{cfg: cfg, pkgs: pkgs, skipped: skipped, modDirs: sortedMods, fset: token.NewFileSet(), deps: deps, root: abs}
 	if len(pkgs) > 0 {
 		prog.fset = pkgs[0].Fset
 	}
@@ -315,13 +323,20 @@ func workspaceSpec(abs string, hasMod bool, modErr error) (patterns, modDirs []s
 			patterns = append(patterns, "./"+rel+"/...")
 		}
 	}
-	if hasMod {
+	if hasMod && len(uses) == 0 {
 		addUse(".", abs)
 	}
 	for _, u := range uses {
-		cand := filepath.Join(abs, filepath.FromSlash(u))
+		cand := filepath.FromSlash(u)
+		isAbs := filepath.IsAbs(cand)
+		if !isAbs {
+			cand = filepath.Join(abs, cand)
+		}
 		realDir, err := filepath.EvalSymlinks(cand)
 		if err != nil {
+			if isAbs {
+				return nil, nil, "", &LoadError{[]string{u + " is outside the scan root"}}
+			}
 			continue
 		}
 		rel, err := filepath.Rel(abs, realDir)

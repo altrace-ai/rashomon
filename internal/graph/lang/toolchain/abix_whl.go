@@ -27,6 +27,8 @@ type WhlPlatformTag struct {
 
 type WhlMismatch struct{ Kind, Entry, Required, Target, Source string }
 
+type WhlUnverified struct{ Entry, Reason string }
+
 type WhlReport struct {
 	Package, Version, RequiresPython string
 	FilenameTags, WheelTags          []string
@@ -34,6 +36,7 @@ type WhlReport struct {
 	TagGLIBC, MaxELFGLIBC            Version
 	SharedLibs                       int
 	Mismatches                       []WhlMismatch
+	Unverified                       []WhlUnverified
 }
 
 func ParseWhlFilename(name string) (pkg, ver string, tags []string, ok bool) {
@@ -129,8 +132,14 @@ func WhlTargetFromTree(t Tree, dir string) (WhlTarget, bool) {
 }
 
 func imageLibc(img string) (string, Version, bool) {
-	base, tag, _ := strings.Cut(strings.ToLower(img), ":")
-	tag, _, _ = strings.Cut(tag, "@")
+	lower := strings.ToLower(img)
+	lower, _, _ = strings.Cut(lower, "@")
+	slash := strings.LastIndexByte(lower, '/')
+	colon := strings.LastIndexByte(lower, ':')
+	base, tag := lower, ""
+	if colon > slash {
+		base, tag = lower[:colon], lower[colon+1:]
+	}
 	b := path.Base(base)
 	if strings.Contains(tag, "alpine") || b == "alpine" {
 		return "musl", Version{}, true
@@ -185,10 +194,10 @@ func verifyWhlZip(src abixZipSource, filename string, target WhlTarget) (WhlRepo
 	if pkg, ver, tags, ok := ParseWhlFilename(filename); ok {
 		rep.Package, rep.Version, rep.FilenameTags = pkg, ver, tags
 	}
-	budget := abixMaxZipTotalOut
+	budget := newABIXZipBudget()
 	var soEntries []abixZipEntry
 	for _, e := range entries {
-		if strings.HasSuffix(e.name, ".dist-info/WHEEL") || strings.HasSuffix(e.name, ".dist-info/METADATA") {
+		if isTopWhlDistInfo(e.name, ".dist-info/WHEEL") || isTopWhlDistInfo(e.name, ".dist-info/METADATA") {
 			if err := readWhlHeader(src, e, &budget, strings.HasSuffix(e.name, "WHEEL"), &rep); err != nil {
 				return rep, err
 			}
@@ -203,7 +212,11 @@ func verifyWhlZip(src abixZipSource, filename string, target WhlTarget) (WhlRepo
 	return rep, checkWhlSharedLibs(src, soEntries, &budget, &rep, target)
 }
 
-func readWhlHeader(src abixZipSource, e abixZipEntry, budget *int, isWheel bool, rep *WhlReport) error {
+func isTopWhlDistInfo(name, suffix string) bool {
+	return strings.Count(name, "/") == 1 && !strings.HasPrefix(name, "/") && strings.HasSuffix(name, suffix)
+}
+
+func readWhlHeader(src abixZipSource, e abixZipEntry, budget *abixZipBudget, isWheel bool, rep *WhlReport) error {
 	raw, err := abixReadZipEntry(src, e, abixMaxWhlMetaBytes, budget)
 	if err != nil {
 		return err
@@ -266,7 +279,7 @@ func checkWhlTags(rep *WhlReport, target WhlTarget) {
 	rep.Mismatches = append(rep.Mismatches, WhlMismatch{"tag-glibc", pt.Raw, pt.GLIBC.String(), target.GLIBC.String(), target.Source})
 }
 
-func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *int, rep *WhlReport, target WhlTarget) error {
+func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *abixZipBudget, rep *WhlReport, target WhlTarget) error {
 	wantArch, floorGLIBC, floorSrc := normWhlArch(target.Arch), target.GLIBC, target.Source
 	if floorGLIBC.Parts == 0 && rep.TagGLIBC.Parts > 0 {
 		floorGLIBC, floorSrc = rep.TagGLIBC, "WHEEL tag"
@@ -279,9 +292,14 @@ func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *int, 
 		if err != nil {
 			return err
 		}
+		if reason, nonELF64 := sniffNonELF64(raw); nonELF64 {
+			rep.Unverified = append(rep.Unverified, WhlUnverified{Entry: e.name, Reason: reason})
+			continue
+		}
 		info, err := ParseELF64(raw)
 		if err != nil {
-			return err
+			rep.Unverified = append(rep.Unverified, WhlUnverified{Entry: e.name, Reason: err.Error()})
+			continue
 		}
 		rep.SharedLibs++
 		if info.MaxGLIBC.Parts > 0 && (rep.MaxELFGLIBC.Parts == 0 || abixCompareVersion(info.MaxGLIBC, rep.MaxELFGLIBC) > 0) {
@@ -295,6 +313,36 @@ func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *int, 
 		}
 	}
 	return nil
+}
+
+func sniffNonELF64(raw []byte) (string, bool) {
+	if len(raw) < 4 {
+		return "unverified: truncated shared object", true
+	}
+	if !bytes.Equal(raw[0:4], []byte{0x7f, 'E', 'L', 'F'}) {
+		m := binary.BigEndian.Uint32(raw[0:4])
+		switch m {
+		case 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca:
+			return "unverified: Mach-O binary", true
+		default:
+			return "unverified: non-ELF binary or linker script", true
+		}
+	}
+	if len(raw) < 5 || raw[4] != elfClass64 {
+		if len(raw) >= 5 && raw[4] == 1 {
+			return "unverified: ELF32 binary", true
+		}
+		return "unverified: non-ELF64 binary", true
+	}
+	return "", false
+}
+
+type abixZipBudget struct {
+	comp, uncomp int
+}
+
+func newABIXZipBudget() abixZipBudget {
+	return abixZipBudget{comp: abixMaxArchiveBytes, uncomp: abixMaxZipTotalOut}
 }
 
 type abixZipSource struct {
@@ -327,8 +375,8 @@ func abixOpenZipFile(filePath string) (*os.File, abixZipSource, error) {
 	return nil, abixZipSource{}, ErrZipLimitExceeded
 }
 
-func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *int) ([]byte, error) {
-	if int(e.uncompSize) > maxOut || int(e.uncompSize) > *budget || int(e.compSize) > abixMaxArchiveBytes {
+func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *abixZipBudget) ([]byte, error) {
+	if int(e.uncompSize) > maxOut || int(e.uncompSize) > budget.uncomp || int(e.compSize) > abixMaxArchiveBytes || int(e.compSize) > budget.comp {
 		return nil, ErrZipLimitExceeded
 	}
 	var hdr [30]byte
@@ -338,8 +386,14 @@ func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *int
 	if binary.LittleEndian.Uint16(hdr[6:8])&0x0041 != 0 {
 		return nil, ErrEncryptedZip
 	}
+	dataOff := e.localOff + 30 + int64(binary.LittleEndian.Uint16(hdr[26:28])) + int64(binary.LittleEndian.Uint16(hdr[28:30]))
+	if dataOff+int64(e.compSize) > src.sz {
+		return nil, ErrZipTruncated
+	}
+	budget.comp -= int(e.compSize)
+	budget.uncomp -= int(e.uncompSize)
 	comp := make([]byte, e.compSize)
-	if err := src.readAt(e.localOff+30+int64(binary.LittleEndian.Uint16(hdr[26:28]))+int64(binary.LittleEndian.Uint16(hdr[28:30])), comp); err != nil {
+	if err := src.readAt(dataOff, comp); err != nil {
 		return nil, err
 	}
 	switch e.method {
@@ -347,7 +401,6 @@ func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *int
 		if e.compSize != e.uncompSize {
 			return nil, ErrZipTruncated
 		}
-		*budget -= len(comp)
 		return comp, nil
 	case 8:
 		x := surfInflater{in: comp, out: make([]byte, 0, e.uncompSize), most: int(e.uncompSize)}
@@ -367,7 +420,6 @@ func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *int
 		if x.bad || len(x.out) != int(e.uncompSize) {
 			return nil, ErrZipTruncated
 		}
-		*budget -= len(x.out)
 		return x.out, nil
 	default:
 		return nil, fmt.Errorf("%w: %d", ErrUnsupportedMethod, e.method)

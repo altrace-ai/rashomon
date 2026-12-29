@@ -14,6 +14,12 @@ const (
 	ridxSecEntrySize        = 24
 	ridxAbsentMeta          = ^uint32(0)
 	ridxNilEvidence         = ^uint32(0)
+	ridxMaxSecCount  uint32 = 32
+	ridxMaxCount     uint32 = 1 << 28
+	ridxMaxMetaStr   uint32 = 4096
+	ridxMaxMetaEv    uint32 = 64
+	ridxMaxIDBytes   uint32 = 16 << 10
+	ridxMaxEvTotal   uint64 = 1 << 20
 )
 
 // Section kinds stored in the .ridx section table.
@@ -98,6 +104,9 @@ func decodeRidxHeader(src []byte) (ridxHeader, error) {
 	copy(h.ContentDigest[:], src[24:56])
 	if h.Version != ridxVersion {
 		return ridxHeader{}, errRidxVersion
+	}
+	if h.NodeCount >= ridxMaxCount || h.EdgeCount >= ridxMaxCount || h.SectionCount > ridxMaxSecCount {
+		return ridxHeader{}, errRidxCorrupt
 	}
 	if h.FileSize != uint64(len(src)) || h.SectionTableOff < ridxHeaderSize || h.SectionTableOff > h.FileSize {
 		return ridxHeader{}, errRidxCorrupt

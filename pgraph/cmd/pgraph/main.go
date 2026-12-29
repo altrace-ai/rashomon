@@ -166,8 +166,13 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		s, err := hookSync(ctx, start, *debounce)
 		if err != nil {
 			fmt.Fprintln(stderr, hookLine(ctx, err))
-		} else if *timings && s.modules > 0 {
-			reportTimings(stderr, s)
+		} else {
+			if msg := skippedWarning(s.SkippedPackages); msg != "" {
+				fmt.Fprint(stderr, msg)
+			}
+			if *timings && s.modules > 0 {
+				reportTimings(stderr, s)
+			}
 		}
 		return 0
 	}
@@ -182,6 +187,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			if *timings {
 				reportTimings(stdout, s)
 			}
+			fmt.Fprint(stderr, skippedWarning(s.SkippedPackages))
 			fmt.Fprint(stderr, sizeWarning(s.sizes))
 			return 0
 		}
@@ -240,6 +246,20 @@ func report(stdout io.Writer, s synced) {
 	}
 	fmt.Fprintf(stdout, "pgraph: facts PROVEN +%d -%d, ALGORITHMIC +%d -%d\n",
 		s.Proven.Asserted, s.Proven.Retracted, s.Algorithmic.Asserted, s.Algorithmic.Retracted)
+}
+
+func skippedWarning(skipped []string) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	show := skipped
+	more := ""
+	if len(show) > 5 {
+		more = fmt.Sprintf(" (and %d more)", len(show)-5)
+		show = show[:5]
+	}
+	return fitted(fmt.Sprintf("warning: skipped %s with errors (any prior facts retracted): %s%s",
+		count(len(skipped), "broken package"), strings.Join(show, ", "), more))
 }
 
 // reportTimings is the line -timings adds: the load both tiers read, then
@@ -441,6 +461,25 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 		}
 		progs = []*pgraph.Program{p}
 		snapMods = []string{abs}
+		covered := map[string]bool{}
+		for _, md := range p.ModuleDirs() {
+			covered[md] = true
+		}
+		modCount := len(covered)
+		for _, m := range mods {
+			if m == abs || covered[m] {
+				continue
+			}
+			mp, err := load(ctx, m, pgraph.Config{})
+			if err != nil {
+				rel, _ := filepath.Rel(abs, m)
+				return synced{}, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
+			}
+			progs = append(progs, mp)
+			snapMods = append(snapMods, m)
+			modCount++
+		}
+		s.modules = modCount
 	} else {
 		progs = make([]*pgraph.Program, 0, len(mods))
 		for _, m := range mods {

@@ -155,12 +155,13 @@ func graphOff(root, rec string) error {
 	} else if err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Join(root, filepath.FromSlash(graph.RidxFile)))
-	err := os.Remove(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	var errs []error
+	for _, rel := range []string{graph.RidxFile, graph.GraphFile} {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 // indexHeader is the header of the index at root, from its first line

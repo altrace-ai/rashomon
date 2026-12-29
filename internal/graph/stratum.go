@@ -63,30 +63,30 @@ func ClassifyPathStratum(rel string) Stratum {
 	if rel == "" {
 		return StratumUnknown
 	}
-	norm := "/" + strings.TrimPrefix(strings.ToLower(rel), "/")
+	norm := strings.ToLower(path.Clean("/" + strings.TrimPrefix(rel, "/")))
 	base := path.Base(norm)
+	first, _, _ := strings.Cut(strings.TrimPrefix(norm, "/"), "/")
 	switch {
 	case strings.Contains(norm, "/vendor/") || strings.Contains(norm, "/node_modules/") ||
 		strings.Contains(norm, "/third_party/") || strings.Contains(norm, "/.venv/") ||
-		strings.Contains(norm, "/venv/"):
+		strings.Contains(norm, "/venv/") || first == "vendor" || first == "node_modules" ||
+		first == "third_party" || first == ".venv" || first == "venv":
 		return StratumVendor
 	case strings.Contains(norm, "/testdata/") || strings.Contains(norm, "/fixtures/") ||
 		strings.Contains(norm, "/__tests__/") || strings.Contains(norm, "/tests/") ||
-		strings.Contains(norm, "/test/") ||
+		strings.Contains(norm, "/test/") || first == "testdata" || first == "fixtures" ||
+		first == "__tests__" || first == "tests" || first == "test" ||
 		strings.Contains(base, "_test.") || strings.HasPrefix(base, "test_") ||
 		strings.Contains(base, ".test.") || strings.Contains(base, ".spec."):
 		return StratumTest
-	case strings.Contains(norm, "/generated/") || strings.Contains(norm, "/gen/") ||
-		strings.Contains(norm, "/dist/") || strings.Contains(norm, "/build/") ||
+	case first == "generated" || first == "gen" || first == "dist" || first == "build" ||
 		strings.Contains(base, ".pb.") || strings.Contains(base, "_pb2.") ||
 		strings.Contains(base, ".gen.") || strings.Contains(base, "_gen.") ||
 		strings.HasPrefix(base, "zz_generated"):
 		return StratumGen
-	case strings.Contains(norm, "/scripts/") || strings.Contains(norm, "/.github/") ||
-		strings.Contains(norm, "/deploy/") || strings.Contains(norm, "/infra/") ||
-		strings.Contains(norm, "/terraform/") || strings.Contains(norm, "/k8s/") ||
-		strings.Contains(norm, "/helm/") || strings.HasPrefix(base, "dockerfile") ||
-		base == "makefile":
+	case first == "scripts" || first == ".github" || first == "deploy" || first == "infra" ||
+		first == "terraform" || first == "k8s" || first == "helm" ||
+		strings.HasPrefix(base, "dockerfile") || base == "makefile":
 		return StratumInfra
 	default:
 		return StratumProd

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,16 +19,18 @@ const (
 	maxABICacheEntries = 1024
 	maxABICachePersist = 128
 	maxABICacheFileCap = 64 << 20
+	maxABIFieldBytes   = 1024
 )
 
 // ErrABIFileTooLarge is returned when ABIFileIdentity exceeds the byte cap.
 var ErrABIFileTooLarge = errors.New("store: binary artifact exceeds ABI hash cap")
 
-// ABICacheKey identifies a binary artifact by its SHA-256 digest and mtime, plus an optional target tag.
+// ABICacheKey identifies a binary artifact by its SHA-256 digest and mtime, plus an optional target tag and verifier version.
 type ABICacheKey struct {
-	SHA256        string `json:"sha256"`
-	MtimeUnixNano int64  `json:"mtime_unix_nano"`
-	Target        string `json:"target,omitempty"`
+	SHA256          string `json:"sha256"`
+	MtimeUnixNano   int64  `json:"mtime_unix_nano"`
+	Target          string `json:"target,omitempty"`
+	VerifierVersion string `json:"verifier_version,omitempty"`
 }
 
 // ABIResult is one cached binary compatibility outcome.
@@ -73,12 +76,22 @@ func (c *ABICache) Get(key ABICacheKey) (ABIResult, bool) {
 
 // Put stores res under res.Key, evicting the oldest entry if the cache is full.
 func (c *ABICache) Put(res ABIResult) {
-	if res.Key.SHA256 == "" {
+	if !validABIResult(res) {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.putLocked(res)
+}
+
+func validABIResult(res ABIResult) bool {
+	return res.Key.SHA256 != "" &&
+		len(res.Key.SHA256) <= maxABIFieldBytes &&
+		len(res.Key.Target) <= maxABIFieldBytes &&
+		len(res.Key.VerifierVersion) <= maxABIFieldBytes &&
+		len(res.Kind) <= maxABIFieldBytes &&
+		len(res.Actual) <= maxABIFieldBytes &&
+		len(res.Reason) <= maxABIFieldBytes
 }
 
 func (c *ABICache) putLocked(res ABIResult) {
@@ -163,7 +176,7 @@ func (c *ABICache) LoadConfig(root string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, item := range items {
-		if item.Key.SHA256 != "" {
+		if validABIResult(item) {
 			c.putLocked(item)
 		}
 	}
@@ -181,7 +194,7 @@ func (c *ABICache) SaveConfig(root string) error {
 		if cfg.extra == nil {
 			cfg.extra = map[string]json.RawMessage{}
 		}
-		if len(items) == 0 {
+		if len(items) == 0 || bytes.Equal(raw, []byte("[]")) {
 			delete(cfg.extra, abiCacheConfigKey)
 			return
 		}
@@ -199,10 +212,10 @@ func encodeBoundedABICache(items []ABIResult, budget int) (json.RawMessage, erro
 		if len(b) <= budget {
 			return json.RawMessage(b), nil
 		}
-		items = items[len(items)/2:]
-		if len(items) == 0 {
+		if len(items) == 1 {
 			break
 		}
+		items = items[len(items)/2:]
 	}
 	return json.RawMessage("[]"), nil
 }

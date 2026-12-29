@@ -235,13 +235,18 @@ func loadRecords(h Header, dec *json.Decoder) (*Store, Header, error) {
 	return s, h, nil
 }
 
-func storeFromView(v View, rev Rev) *Store {
+func storeFromView(v View, rev Rev) (*Store, error) {
 	s := NewStore()
 	v.ForEachNode(rev, func(n Node) { s.AssertNode(n) })
 	for _, e := range v.Edges(rev) {
 		s.AssertEdge(e)
 	}
-	return s
+	if rx, ok := v.(*RidxReader); ok {
+		if err := rx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 // SaveFile writes graph.ridx and graph.jsonl under root through a single
@@ -367,7 +372,11 @@ func LoadFile(root string) (*Store, Header, error) {
 		if ridx.HeaderDigest() != h.Ridx || ridx.Header().Rev.Commit != h.Rev.Commit {
 			return nil, h, errors.New("graph: ridx digest mismatch")
 		}
-		return storeFromView(ridx, RevCommit(h.Rev.Commit)), h, nil
+		s, err := storeFromView(ridx, RevCommit(h.Rev.Commit))
+		if err != nil {
+			return nil, h, overCap(err)
+		}
+		return s, h, nil
 	}
 	if Schema != h.Schema {
 		return nil, h, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
@@ -381,7 +390,12 @@ func LoadFile(root string) (*Store, Header, error) {
 func overCap(err error) error {
 	var oc *regfile.OverCapError
 	if errors.As(err, &oc) {
-		return fmt.Errorf("graph: the index %s is %w; run rashomon graph index to write it again", GraphFile, oc)
+		name := GraphFile
+		var pe *os.PathError
+		if errors.As(err, &pe) && filepath.Base(pe.Path) == filepath.Base(RidxFile) {
+			name = RidxFile
+		}
+		return fmt.Errorf("graph: the index %s is %w; run rashomon graph index to write it again", name, oc)
 	}
 	return err
 }

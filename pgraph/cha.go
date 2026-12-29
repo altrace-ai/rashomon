@@ -24,7 +24,7 @@ import (
 // function that calls a func value of that signature. v3 names the ids of
 // ExtractorVersion v3 and omits calls on type-parameter receivers in
 // uninstantiated generic bodies.
-const CHAVersion = "v3"
+const CHAVersion = "v4"
 
 func chaProducer() Producer {
 	p, err := newProducer("cha", CHAVersion, Algorithmic)
@@ -150,7 +150,7 @@ func Dispatch(p *Program) ([]Triple, error) {
 				continue
 			}
 			if !e.Site.Common().IsInvoke() {
-				if strings.HasPrefix(fn.Synthetic, "instance of ") && typeParamCallPos[e.Site.Pos()] {
+				if strings.HasPrefix(outermost(fn).Synthetic, "instance of ") && typeParamCallPos[e.Site.Pos()] {
 					if obj := concreteRootTarget(e.Callee.Func, roots); obj != nil {
 						for _, from := range c.callers(node) {
 							facts[Triple{from, MayCall, nm.id(obj)}] = struct{}{}

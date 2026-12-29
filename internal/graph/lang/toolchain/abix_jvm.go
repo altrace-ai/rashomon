@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 )
 
 const (
 	JVMClassMagic       uint32 = 0xCAFEBABE
 	abixMinClassMajor          = 45
+	abixMaxClassMajor          = 256
 	abixMaxArchiveBytes        = 64 << 20
 	abixMaxCDBytes             = 8 << 20
 	abixMaxZipEntries          = 16384
@@ -80,6 +82,9 @@ func ParseJVMClassHeader(b []byte) (minor, major uint16, v Version, err error) {
 		return 0, 0, Version{}, ErrMachOFatBinary
 	}
 	minor, major = binary.BigEndian.Uint16(b[4:6]), binary.BigEndian.Uint16(b[6:8])
+	if major > abixMaxClassMajor {
+		return 0, 0, Version{}, ErrNotJVMClass
+	}
 	v, ok := JVMVersionFromMajor(major)
 	if !ok {
 		return 0, 0, Version{}, ErrNotJVMClass
@@ -96,7 +101,7 @@ func ParseJVMClass(b []byte) (JVMClassInfo, error) {
 	info := JVMClassInfo{Minor: minor, Major: major, JavaVersion: v}
 	utf8, cls, off, ok := parseJVMCP(b, 8)
 	if !ok || off+8 > len(b) {
-		return info, nil
+		return JVMClassInfo{}, ErrNotJVMClass
 	}
 	info.ClassName, info.SuperName = utf8[cls[binary.BigEndian.Uint16(b[off+2:off+4])]], utf8[cls[binary.BigEndian.Uint16(b[off+4:off+6])]]
 	if strings.HasPrefix(info.ClassName, "org/apache/spark/") {
@@ -118,36 +123,57 @@ func parseJVMCP(b []byte, off int) (map[uint16]string, map[uint16]uint16, int, b
 		return nil, nil, 0, false
 	}
 	count := int(binary.BigEndian.Uint16(b[off : off+2]))
+	if count < 1 {
+		return nil, nil, 0, false
+	}
 	off += 2
 	utf8, cls := map[uint16]string{}, map[uint16]uint16{}
-	for i := 1; i < count && off < len(b); i++ {
+	for i := 1; i < count; i++ {
+		if off >= len(b) {
+			return nil, nil, 0, false
+		}
 		tag := b[off]
 		off++
 		switch tag {
 		case 1:
-			if off+2 > len(b) || off+2+int(binary.BigEndian.Uint16(b[off:off+2])) > len(b) {
+			if off+2 > len(b) {
 				return nil, nil, 0, false
 			}
 			n := int(binary.BigEndian.Uint16(b[off : off+2]))
+			if off+2+n > len(b) {
+				return nil, nil, 0, false
+			}
 			utf8[uint16(i)], off = string(b[off+2:off+2+n]), off+2+n
 		case 7:
-			cls[uint16(i)], off = binary.BigEndian.Uint16(b[off:min(len(b), off+2)]), off+2
+			if off+2 > len(b) {
+				return nil, nil, 0, false
+			}
+			cls[uint16(i)], off = binary.BigEndian.Uint16(b[off:off+2]), off+2
 		case 8, 16, 19, 20:
+			if off+2 > len(b) {
+				return nil, nil, 0, false
+			}
 			off += 2
 		case 15:
+			if off+3 > len(b) {
+				return nil, nil, 0, false
+			}
 			off += 3
 		case 3, 4, 9, 10, 11, 12, 17, 18:
+			if off+4 > len(b) {
+				return nil, nil, 0, false
+			}
 			off += 4
 		case 5, 6:
+			if off+8 > len(b) || i+1 >= count {
+				return nil, nil, 0, false
+			}
 			off, i = off+8, i+1
 		default:
 			return nil, nil, 0, false
 		}
-		if off > len(b) {
-			return nil, nil, 0, false
-		}
 	}
-	return utf8, cls, off, count >= 1 && off <= len(b)
+	return utf8, cls, off, off <= len(b)
 }
 
 func scanJVMMembers(b []byte, off int, utf8 map[uint16]string, collect bool) (int, []JVMSig, bool) {
@@ -233,7 +259,7 @@ func verifyJVMZip(src abixZipSource, pins Pins) (JVMArchiveReport, error) {
 	floor, hasFloor := pins.EffectiveFloor()
 	floorJava := normal(Java, floor.Version)
 	var rep JVMArchiveReport
-	budget := abixMaxZipTotalOut
+	budget := newABIXZipBudget()
 	for _, e := range entries {
 		if strings.HasPrefix(e.name, "META-INF/versions/") {
 			rep.SkippedMR++
@@ -292,6 +318,9 @@ type abixZipEntry struct {
 }
 
 func abixReadZipDir(src abixZipSource) ([]abixZipEntry, error) {
+	if src.sz > abixMaxArchiveBytes {
+		return nil, ErrZipLimitExceeded
+	}
 	if src.sz < 22 {
 		return nil, ErrZipTruncated
 	}
@@ -330,7 +359,37 @@ func abixReadZipDir(src abixZipSource) ([]abixZipEntry, error) {
 	if err := src.readAt(int64(cdOff), cd); err != nil {
 		return nil, err
 	}
-	return abixParseCD(cd, int(tn))
+	entries, err := abixParseCD(cd, int(tn))
+	if err != nil {
+		return nil, err
+	}
+	if err := abixValidateZipLayout(entries, int64(cdOff)); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func abixValidateZipLayout(entries []abixZipEntry, cdOff int64) error {
+	type span struct{ start, end int64 }
+	spans := make([]span, len(entries))
+	for i, e := range entries {
+		if e.localOff < 0 || int64(e.compSize) > cdOff || e.localOff+30+int64(e.compSize) > cdOff {
+			return ErrZipTruncated
+		}
+		spans[i] = span{start: e.localOff, end: e.localOff + 30 + int64(e.compSize)}
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end < spans[j].end
+	})
+	for i := 1; i < len(spans); i++ {
+		if spans[i].start < spans[i-1].end {
+			return ErrZipLimitExceeded
+		}
+	}
+	return nil
 }
 
 func abixParseCD(cd []byte, tn int) ([]abixZipEntry, error) {

@@ -98,3 +98,35 @@ func TestHeadCommit_DoesNotLeakGitdirPathInPathError(t *testing.T) {
 		t.Errorf("commondir over-cap error leaked path: %v", err)
 	}
 }
+
+func TestHeadCommit_SymlinkEscapeRefusedAndPackedRefsCRLF(t *testing.T) {
+	// P2-38: symlinked .git/HEAD pointing outside .git (e.g. to 64-hex install.key) must be refused.
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "install.key")
+	secretHash := strings.Repeat("c", 64)
+	if err := os.WriteFile(keyPath, []byte(secretHash+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(keyPath, filepath.Join(gitDir, "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := headCommit(dir); err == nil {
+		t.Fatalf("symlinked HEAD outside .git succeeded: %q", got)
+	}
+
+	// P2-37: packed-refs with CRLF and multiple entries matches accurately.
+	dir2 := t.TempDir()
+	h1 := strings.Repeat("1", 40)
+	h2 := strings.Repeat("2", 40)
+	putFiles(t, dir2, map[string]string{
+		".git/HEAD":        "ref: refs/heads/target\n",
+		".git/packed-refs": "# pack-refs with: peeled\r\n" + h1 + " refs/heads/other\r\n" + h2 + " refs/heads/target\r\n",
+	})
+	if got, err := headCommit(dir2); err != nil || got != h2[:12] {
+		t.Fatalf("packed-refs CRLF = (%q, %v), want %q", got, err, h2[:12])
+	}
+}
