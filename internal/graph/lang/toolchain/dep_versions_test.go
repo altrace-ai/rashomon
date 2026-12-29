@@ -677,6 +677,50 @@ func TestDepDottedImport(t *testing.T) {
 	})
 }
 
+// TestDepDottedGuess asks for submodules of a package that is Python's own, or
+// that a manifest names without a version: neither is the one named for the
+// whole path, though a lockfile holds that.
+func TestDepDottedGuess(t *testing.T) {
+	lock := func(name, version string) string {
+		return "[[package]]\nname = \"" + name + "\"\nversion = \"" + version + "\"\n"
+	}
+	const backport = site + "importlib_metadata-6.0.0.dist-info/"
+	testing := lock("Flask-Testing", "0.10.1")
+	cases := []depCase{
+		{"the standard library, a backport locked", map[string]string{"uv.lock": lock("importlib-metadata", "6.0.0")}, "", "importlib.metadata", want{}},
+		{"the standard library, a backport pinned", map[string]string{"requirements.txt": "importlib-metadata==6.0.0\n"}, "", "importlib.metadata", want{}},
+		{"the standard library, a backport installed", map[string]string{"requirements.txt": "importlib-metadata==6.0.0\n",
+			backport + "METADATA": metadata("importlib-metadata", "6.0.0"), backport + "top_level.txt": "importlib_metadata\n"}, "", "importlib.metadata", want{}},
+		{"the backport by its own module", map[string]string{"uv.lock": lock("importlib-metadata", "6.0.0")}, "", "importlib_metadata",
+			want{"importlib-metadata", "6.0.0", "6.0.0", "uv.lock", DepLockfile}},
+		{"a known one, pinned", map[string]string{"requirements.txt": "google-genai==1.2.0\n"}, "", "google.genai",
+			want{"google-genai", "1.2.0", "==1.2.0", "requirements.txt", DepLockfile}},
+		{"a known one, bare and locked", map[string]string{"requirements.txt": "google-genai\n", "uv.lock": lock("google-genai", "1.2.0")}, "", "google.genai",
+			want{"google-genai", "1.2.0", "1.2.0", "uv.lock", DepLockfile}},
+		{"another package bare", map[string]string{"requirements.txt": "-r flask.txt\n-flask\nflask-login\n", "uv.lock": testing}, "", "flask.testing",
+			want{"Flask-Testing", "0.10.1", "0.10.1", "uv.lock", DepLockfile}},
+		{"a quoted name that only starts alike", map[string]string{"pyproject.toml": "[tool.poetry.dependencies]\n\"flask.x\" = {path = \"x\"}\n", "uv.lock": testing}, "", "flask.testing",
+			want{"Flask-Testing", "0.10.1", "0.10.1", "uv.lock", DepLockfile}},
+	}
+	for file, bodies := range map[string][]string{
+		"requirements.txt":     {"flask\n", "Flask[async] ; python_version > \"3.8\" # x\n", "flask @ https://x.test/f.tar.gz\n"},
+		"requirements-dev.txt": {"flask\n"},
+		"pyproject.toml": {
+			"[project]\ndependencies = [\"rich>=1\", \"Flask\"]\n", "[project.optional-dependencies]\nweb = [\"flask\"]\n", "[dependency-groups]\nweb = [\"flask\"]\n",
+			"[tool.poetry.dependencies]\nflask = {path = \"../flask\"}\n", "[tool.poetry.dependencies]\n\"flask\" = {path = \"../flask\"}\n",
+			"[tool.poetry.group.dev.dependencies]\nflask.git = \"https://x.test/f.git\"\n", "[tool.poetry.dependencies.flask]\npath = \"../flask\"\n",
+		},
+	} {
+		for _, body := range bodies {
+			cases = append(cases,
+				depCase{"beside: " + body, map[string]string{file: body, "uv.lock": testing}, "", "flask.testing", want{}},
+				depCase{"above: " + body, map[string]string{file: body, "svc/uv.lock": testing}, "svc/a.py", "flask.testing", want{}})
+		}
+	}
+	cases = append(cases, depCase{"bare beside the pin", map[string]string{"requirements.txt": "flask\nFlask-Testing==0.10.1\n"}, "", "flask.testing", want{}})
+	runCases(t, Python, cases)
+}
+
 // TestDepModulesIncomplete leaves a claim to a module unread: the claims that
 // were read then prove nothing.
 func TestDepModulesIncomplete(t *testing.T) {
@@ -725,6 +769,35 @@ func TestDepBunLockLinear(t *testing.T) {
 			t.Errorf("%q took %v", unit, took)
 		}
 	}
+}
+
+// TestDepTomlTableLinear puts many keys under a table of a long name, which
+// takes minutes where the name is scanned again for each key.
+func TestDepTomlTableLinear(t *testing.T) {
+	long := strings.Repeat("a", 1<<20)
+	for _, tc := range []struct {
+		eco        Ecosystem
+		file, open string
+	}{
+		{Rust, "Cargo.toml", "[" + long + "]\n"},
+		{Rust, "Cargo.toml", "[target." + long + "]\n"},
+		{Python, "pyproject.toml", "[" + long + "]\n"},
+	} {
+		body := tc.open + strings.Repeat("a = \"1.0\"\n", 90_000)
+		start := time.Now()
+		if d, ok := ResolvePackage(newMem(map[string]string{tc.file: body}), tc.eco, "x", "a.b"); ok {
+			t.Errorf("%s %.9s = %+v, want nothing", tc.file, tc.open, d)
+		}
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s %.9s took %v", tc.file, tc.open, took)
+		}
+	}
+	// The keys of such a table are no other's, and the next table is read.
+	over := "[dependencies]\n[target." + strings.Repeat("a", 512) + ".dependencies]\nlost = \"1.0\"\n[dependencies]\nkept = \"2.0\"\n"
+	runCases(t, Rust, []depCase{
+		{"under the long name", map[string]string{"Cargo.toml": over}, "", "lost", want{}},
+		{"after it", map[string]string{"Cargo.toml": over}, "", "kept", want{"kept", "2.0", "2.0", "Cargo.toml", DepManifest}},
+	})
 }
 
 func TestDepGoReplace(t *testing.T) {

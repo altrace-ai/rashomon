@@ -12,6 +12,8 @@ const (
 	// length, since a property may name another many times over.
 	maxPomRefs  = 64
 	maxPomValue = 512
+	// maxTomlTable bounds a table's name, which is looked at again for its keys.
+	maxTomlTable = 512
 )
 
 // lineEnd is where the line at i ends, its newline not counted.
@@ -23,9 +25,10 @@ func lineEnd(s string, i int) int {
 }
 
 // tomlEach calls fn with each key of a TOML file and its value, comments and
-// line breaks dropped, and with an empty key where a table opens.
+// line breaks dropped, and with an empty key where a table opens. A table named
+// past maxTomlTable opens as "", and its keys are passed over.
 func tomlEach(body string, fn func(table, key, value string)) {
-	table := ""
+	table, skip := "", false
 	for i := 0; i < len(body); {
 		end := lineEnd(body, i)
 		line := strings.TrimSpace(body[i:end])
@@ -35,12 +38,17 @@ func tomlEach(body string, fn func(table, key, value string)) {
 		case line[0] == '[':
 			line, _, _ = strings.Cut(line, " #")
 			table = strings.Trim(line, "[] \t")
+			if skip = len(table) > maxTomlTable; skip {
+				table = ""
+			}
 			fn(table, "", "")
 		case eq >= 0:
 			var value string
 			key := strings.TrimSpace(body[i : i+eq])
 			value, i = tomlValue(body, i+eq+1)
-			fn(table, key, value)
+			if key != "" && !skip {
+				fn(table, key, value)
+			}
 			continue
 		}
 		i = end + 1
@@ -149,20 +157,26 @@ func tomlVersion(v string) string {
 }
 
 // tomlDep is the first dependency same holds for that states a version, in a
-// table deps holds for or a table of its own under one.
+// table deps holds for or a table of its own under one. What a table is, is
+// settled once, where it opens.
 func tomlDep(body string, deps, same func(string) bool) (pkg, spec string) {
+	inDeps, subPkg := false, ""
 	tomlEach(body, func(table, key, value string) {
-		if spec != "" || key == "" {
+		switch {
+		case spec != "":
 			return
-		}
-		if deps(table) {
-			key = strings.TrimSuffix(key, ".version")
-		} else {
-			i := strings.LastIndexByte(table, '.')
-			if i < 0 || key != "version" || !deps(table[:i]) {
-				return
+		case key == "":
+			inDeps, subPkg = deps(table), ""
+			if i := strings.LastIndexByte(table, '.'); !inDeps && i >= 0 && deps(table[:i]) {
+				subPkg = table[i+1:]
 			}
-			key = table[i+1:]
+			return
+		case inDeps:
+			key = strings.TrimSuffix(key, ".version")
+		case subPkg != "" && key == "version":
+			key = subPkg
+		default:
+			return
 		}
 		if key = strings.Trim(key, " \t\"'"); same(key) {
 			if s := tomlVersion(value); s != "" {
@@ -171,6 +185,41 @@ func tomlDep(body string, deps, same func(string) bool) (pkg, spec string) {
 		}
 	})
 	return pkg, spec
+}
+
+// pyNamedBare reports that a Python manifest of the base directory or one above
+// names one of names, asked where none states its version: bare, or by a URL.
+func (r *DepResolver) pyNamedBare(names []string) bool {
+	found := false
+	state := func(s string) { // an option, "-r base.txt", is no name
+		found = found || !strings.HasPrefix(s, "-") && slices.Contains(names, normalizePyPkg(scalar(s)))
+	}
+	for _, dir := range r.dirs {
+		body, _ := r.read(at(dir, "pyproject.toml"), maxDepMetadataBytes)
+		tomlEach(string(body), func(table, key, value string) {
+			dot := strings.LastIndexByte(table, '.')
+			switch {
+			case key == "" && poetryTable(table[:max(dot, 0)]):
+				state(table[dot+1:])
+			case key != "" && poetryTable(table):
+				key, _, _ = strings.Cut(key, ".") // flask.git
+				state(key)
+			case table == "project" && key == "dependencies", table == "project.optional-dependencies", table == "dependency-groups":
+				for _, item := range tomlItems(value) {
+					name, _ := splitReq(scalar(item))
+					state(name)
+				}
+			}
+		})
+		for _, f := range r.requirementFiles(dir) {
+			body, _ := r.read(at(dir, f), maxDepMetadataBytes)
+			for line := range strings.Lines(string(body)) {
+				name, _ := splitReq(line)
+				state(name)
+			}
+		}
+	}
+	return found
 }
 
 // tomlPackages is the versions the [[package]] tables of a lockfile hold of

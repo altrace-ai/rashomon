@@ -144,9 +144,10 @@ func (r *DepResolver) ResolvePackage(eco Ecosystem, importOrPkgName string) (Res
 	q.names, q.nested = depNames(eco, importOrPkgName)
 	var a depAnswer
 	a.dep, a.ok = r.resolve(q, DepInstalled, DepLockfile, DepManifest)
-	if !a.ok && len(q.nested) > 0 {
-		// Only where nothing states the module's own package is one named for
-		// the whole path taken. What is installed of those was asked above.
+	if !a.ok && len(q.nested) > 0 && !pyStdlibParent(q.asked) && !r.pyNamedBare(q.names) {
+		// Only where nothing names the module's own package, and Python has no
+		// such module itself, is one named for the whole path taken. What is
+		// installed of those was asked above.
 		q.names, q.nested = q.nested, nil
 		a.dep, a.ok = r.resolve(q, DepLockfile, DepManifest)
 	}
@@ -322,6 +323,17 @@ func pyAlias(module string) string {
 		return "python-dateutil"
 	}
 	return ""
+}
+
+// pyStdlibParent reports a dotted module whose top level is Python's own:
+// importlib.metadata is no importlib-metadata, though that is a package too.
+func pyStdlibParent(name string) bool {
+	switch top, _, _ := strings.Cut(strings.TrimSpace(name), "."); top {
+	case "importlib", "concurrent", "xml", "email", "urllib", "http", "json", "asyncio", "unittest", "logging", "multiprocessing", "os", "sys", "collections", "functools", "itertools", "pathlib", "typing", "dataclasses", "sqlite3", "html", "csv", "re", "io", "datetime", "subprocess", "socket", "ssl", "hashlib", "hmac", "base64", "tarfile", "zipfile", "shutil", "tempfile", "argparse", "configparser", "inspect", "traceback", "warnings", "contextlib", "decimal", "fractions", "statistics", "math", "random", "secrets", "time", "zoneinfo",
+		"enum", "abc", "copy", "pickle", "struct", "codecs", "ctypes", "signal", "threading", "queue", "select", "selectors", "mmap", "glob", "fnmatch", "linecache", "pprint", "textwrap", "difflib", "string", "unicodedata", "distutils", "venv", "sysconfig", "platform", "errno", "gc", "weakref", "types", "operator", "numbers", "heapq", "bisect", "array", "graphlib", "tomllib":
+		return true
+	}
+	return false
 }
 
 // lockedDep is one version a lockfile holds of a package.
