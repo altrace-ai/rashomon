@@ -223,7 +223,7 @@ func (e *refusedLoad) Unwrap() error { return e.LoadError }
 // missing body would read as a dependency that calls nothing. LoadScanRoot is
 // the cheaper load for callers that need only the scan root's own facts.
 func Load(ctx context.Context, root string, cfg Config) (*Program, error) {
-	return load(ctx, root, cfg, true)
+	return load(ctx, root, cfg, true, false)
 }
 
 // LoadScanRoot is Load without dependency bodies: dependencies are read from
@@ -231,10 +231,21 @@ func Load(ctx context.Context, root string, cfg Config) (*Program, error) {
 // refuses it, because on it every call made inside a dependency would be
 // silently absent.
 func LoadScanRoot(ctx context.Context, root string, cfg Config) (*Program, error) {
-	return load(ctx, root, cfg, false)
+	return load(ctx, root, cfg, false, false)
 }
 
-func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, error) {
+// LoadStandalone loads root as a standalone Go module, ignoring any go.work at
+// root. Used when syncing a root go.mod that is excluded from a sibling go.work.
+func LoadStandalone(ctx context.Context, root string, cfg Config) (*Program, error) {
+	return load(ctx, root, cfg, true, true)
+}
+
+// LoadScanRootStandalone is LoadScanRoot ignoring any go.work at root.
+func LoadScanRootStandalone(ctx context.Context, root string, cfg Config) (*Program, error) {
+	return load(ctx, root, cfg, false, true)
+}
+
+func load(ctx context.Context, root string, cfg Config, deps, ignoreWork bool) (*Program, error) {
 	cfg = cfg.canon()
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -248,7 +259,7 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	}
 	_, modErr := os.Stat(filepath.Join(abs, "go.mod"))
 	hasMod := modErr == nil
-	patterns, modDirs, goWorkPath, err := workspaceSpec(abs, hasMod, modErr)
+	patterns, modDirs, goWorkPath, err := workspaceSpec(abs, hasMod, modErr, ignoreWork)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +304,13 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	return prog, nil
 }
 
-func workspaceSpec(abs string, hasMod bool, modErr error) (patterns, modDirs []string, goWorkPath string, err error) {
+func workspaceSpec(abs string, hasMod bool, modErr error, ignoreWork bool) (patterns, modDirs []string, goWorkPath string, err error) {
+	if ignoreWork {
+		if !hasMod {
+			return nil, nil, "", fmt.Errorf("pgraph: scan root is not a Go module: %w", modErr)
+		}
+		return []string{"./..."}, []string{abs}, "", nil
+	}
 	gw := filepath.Join(abs, "go.work")
 	fi, werr := os.Lstat(gw)
 	if werr != nil {

@@ -33,6 +33,7 @@ type RidxReader struct {
 	decodedNodeMetas []ridxDecodedNodeMeta
 	decodedEdgeMetas []ridxDecodedEdgeMeta
 	decodedIDs       []ID
+	decodedAttrs     []ridxAttrKV
 
 	// Section slices into data.
 	idOffs    []byte
@@ -352,6 +353,9 @@ func (r *RidxReader) recordFault(err error) {
 
 // Header returns the decoded Header stored inside the .ridx index.
 func (r *RidxReader) Header() Header { return r.hdr }
+
+// FileSize returns the mapped .ridx file length from the binary header.
+func (r *RidxReader) FileSize() uint64 { return r.hdrBin.FileSize }
 
 // HeaderDigest returns the hex SHA-256 content digest from the 128-byte header.
 func (r *RidxReader) HeaderDigest() string {

@@ -238,7 +238,56 @@ func prepareRidx(s *Store, h Header, stratumFn func(Node) Stratum) (*ridxPrepare
 	if len(ids) > 0 && (p.xorBlock == 0 || p.chdBkt == 0 || len(p.chdSlots) != len(ids)) {
 		return nil, errors.New("graph: failed to build ridx lookup tables")
 	}
+	if err := p.validateCaps(); err != nil {
+		return nil, err
+	}
 	return p, nil
+}
+
+func (p *ridxPrepared) validateCaps() error {
+	if len(p.ids) >= int(ridxMaxCount) || len(p.edgeSrc) >= int(ridxMaxCount) ||
+		len(p.tbl.strs.strs) >= int(ridxMaxCount) || len(p.tbl.attrKeys) >= int(ridxMaxCount) ||
+		len(p.tbl.evRefs) >= int(ridxMaxCount) || len(p.tbl.nodeMetas) >= int(ridxMaxCount) ||
+		len(p.tbl.edgeMetas) >= int(ridxMaxCount) || uint64(len(p.tbl.evRefs)) > ridxMaxEvTotal {
+		return errors.New("graph: ridx record or table count exceeds format cap")
+	}
+	for _, id := range p.ids {
+		if len(id) > int(ridxMaxIDBytes) {
+			return errors.New("graph: ridx node id exceeds format cap")
+		}
+	}
+	for _, pred := range p.preds {
+		if len(pred) > int(ridxMaxMetaStr) {
+			return errors.New("graph: ridx predicate exceeds metadata cap")
+		}
+	}
+	strs := p.tbl.strs.strs
+	for _, si := range p.tbl.evRefs {
+		if len(strs[si]) > int(ridxMaxMetaStr) {
+			return errors.New("graph: ridx evidence string exceeds metadata cap")
+		}
+	}
+	for _, nm := range p.tbl.nodeMetas {
+		for _, si := range [5]uint32{nm.kind, nm.tier, nm.status, nm.ext, nm.ver} {
+			if len(strs[si]) > int(ridxMaxMetaStr) {
+				return errors.New("graph: ridx node metadata string exceeds cap")
+			}
+		}
+		if nm.evLen != ridxNilEvidence && nm.evLen > ridxMaxMetaEv {
+			return errors.New("graph: ridx node evidence span exceeds cap")
+		}
+	}
+	for _, em := range p.tbl.edgeMetas {
+		for _, si := range [4]uint32{em.tier, em.status, em.ext, em.ver} {
+			if len(strs[si]) > int(ridxMaxMetaStr) {
+				return errors.New("graph: ridx edge metadata string exceeds cap")
+			}
+		}
+		if em.evLen != ridxNilEvidence && em.evLen > ridxMaxMetaEv {
+			return errors.New("graph: ridx edge evidence span exceeds cap")
+		}
+	}
+	return nil
 }
 
 func collectIDsAndPreds(nodes []Node, edges []Edge) (map[string]uint32, []string, map[string]Node) {

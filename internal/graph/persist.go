@@ -329,10 +329,16 @@ func LoadView(root string) (View, Header, error) {
 		ridx, rerr := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
 		if rerr == nil {
 			if ridx.HeaderDigest() == h.Ridx && ridx.Header().Rev.Commit == h.Rev.Commit {
-				return ridx, h, nil
+				if ridx.FileSize() <= MaxGraphFileBytes {
+					rerr = ridx.VerifyContentDigest()
+				}
+				if rerr == nil {
+					return ridx, h, nil
+				}
+			} else {
+				rerr = fmt.Errorf("graph: ridx digest mismatch")
 			}
 			_ = ridx.Close()
-			rerr = fmt.Errorf("graph: ridx digest mismatch")
 		}
 		if h.Schema == SchemaRidx {
 			return nil, h, overCap(rerr)
@@ -371,6 +377,9 @@ func LoadFile(root string) (*Store, Header, error) {
 		defer ridx.Close() //nolint:errcheck // read only
 		if ridx.HeaderDigest() != h.Ridx || ridx.Header().Rev.Commit != h.Rev.Commit {
 			return nil, h, errors.New("graph: ridx digest mismatch")
+		}
+		if verr := ridx.VerifyContentDigest(); verr != nil {
+			return nil, h, verr
 		}
 		s, err := storeFromView(ridx, RevCommit(h.Rev.Commit))
 		if err != nil {

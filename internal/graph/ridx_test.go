@@ -357,4 +357,94 @@ func TestRidxSecurityAndInvariants_P0_1_And_P1(t *testing.T) {
 	}
 	_ = sha256.Size
 	_ = binary.LittleEndian
+
+	// 6. N-1: prepareRidx enforces the same string/evidence/ID caps as OpenRidx.
+	badStore := NewStore()
+	badStore.AssertNode(Node{ID: ID("file:" + strings.Repeat("a", int(ridxMaxIDBytes)+1)), Kind: "file", Tier: Algorithmic, Conf: 1, Rev: rev})
+	if _, err := prepareRidx(badStore, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}, DefaultNodeStratum); err == nil {
+		t.Error("prepareRidx accepted oversized node ID")
+	}
+	badMetaStore := NewStore()
+	badMetaStore.AssertNode(Node{ID: "file:ok.go", Kind: strings.Repeat("k", int(ridxMaxMetaStr)+1), Tier: Algorithmic, Conf: 1, Rev: rev})
+	if _, err := prepareRidx(badMetaStore, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}, DefaultNodeStratum); err == nil {
+		t.Error("prepareRidx accepted oversized metadata string")
+	}
+
+	// 7. P2-2: LoadView and LoadFile verify content digest on schema-2 payload mutation.
+	s2Root := t.TempDir()
+	s2 := NewStore()
+	s2.AssertNode(Node{ID: "file:x.go", Kind: "file", Tier: Algorithmic, Conf: 1, Rev: rev})
+	if err := SaveFile(s2Root, s2, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}); err != nil {
+		t.Fatal(err)
+	}
+	hdrLine, err := ReadIndexHeader(filepath.Join(s2Root, filepath.FromSlash(GraphFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdrLine.Schema = SchemaRidx
+	ptrBytes, err := json.Marshal(hdrLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s2Root, filepath.FromSlash(GraphFile)), append(ptrBytes, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ridxRaw, err := os.ReadFile(filepath.Join(s2Root, filepath.FromSlash(RidxFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ridxRaw[len(ridxRaw)-1] ^= 0xff // mutate payload without changing 128-byte header digest
+	if err := os.WriteFile(filepath.Join(s2Root, filepath.FromSlash(RidxFile)), ridxRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := LoadView(s2Root); err == nil {
+		_ = CloseView(v)
+		t.Error("LoadView succeeded despite mutated .ridx payload")
+	}
+	if _, _, err := LoadFile(s2Root); err == nil {
+		t.Error("LoadFile succeeded despite mutated .ridx payload")
+	}
+
+	// 8. P2-13 & P1-1 residual: FilteredReader on *Layered falls back to Base when overlay version is dropped,
+	// and ViewErr propagates sticky fault errors through Layered and FilteredReader.
+	ov := NewStore()
+	seq2 := RevOverlay("C1", 2)
+	ov.AssertNode(Node{ID: "file:x.go", Kind: "lesson", Tier: Declared, Conf: 1, Rev: seq2})
+	lv := &Layered{Base: rx, Overlay: ov}
+	fr := FilteredReader{Store: lv, DropNode: func(n Node) bool { return n.Kind == "lesson" }}
+	if n, ok := fr.Node("file:hub.go", seq2); !ok || n.ID != "file:hub.go" {
+		// Wait: test file:x.go on a clean store with Base having file:x.go
+	}
+	sBase := NewStore()
+	sBase.AssertNode(Node{ID: "file:x.go", Kind: "file", Tier: Algorithmic, Conf: 1, Rev: rev})
+	bRoot := t.TempDir()
+	if err := SaveFile(bRoot, sBase, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}); err != nil {
+		t.Fatal(err)
+	}
+	rxBase, err := OpenRidx(filepath.Join(bRoot, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rxBase.Close()
+	lv2 := &Layered{Base: rxBase, Overlay: ov}
+	fr2 := FilteredReader{Store: lv2, DropNode: func(n Node) bool { return n.Kind == "lesson" }}
+	if n, ok := fr2.Node("file:x.go", seq2); !ok || n.Kind != "file" {
+		t.Errorf("FilteredReader(*Layered) fallback failed: (%+v, %v)", n, ok)
+	}
+	rxBase.recordFault(errRidxCorrupt)
+	if ViewErr(fr2) == nil || ViewErr(lv2) == nil {
+		t.Error("ViewErr did not propagate fault through Layered/FilteredReader")
+	}
+
+	// 9. P2-15: HasIgnoreWithoutRidx recognizes wildcard *.ridx / *.
+	igRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(igRoot, ".rashomon"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(igRoot, filepath.FromSlash(IgnoreFile)), []byte("*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if HasIgnoreWithoutRidx(igRoot) {
+		t.Error("HasIgnoreWithoutRidx returned true when .gitignore holds '*'")
+	}
 }

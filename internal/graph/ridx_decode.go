@@ -37,10 +37,8 @@ func (r *RidxReader) unpackAttrs(lo, hi uint32) map[string]string {
 	}
 	out := make(map[string]string, hi-lo)
 	for i := lo; i < hi; i++ {
-		off := uint64(i) * 8
-		k := r.strAt(binary.LittleEndian.Uint32(r.attrPairs[off:]))
-		v := r.strAt(binary.LittleEndian.Uint32(r.attrPairs[off+4:]))
-		out[k] = v
+		kv := r.decodedAttrs[i]
+		out[kv.k] = kv.v
 	}
 	return out
 }

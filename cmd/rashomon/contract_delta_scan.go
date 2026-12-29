@@ -102,6 +102,9 @@ func populateSitesFromView(root string, v graph.View, rev graph.Rev, editedRel s
 		d.Sites = sites
 		out = append(out, d)
 	}
+	if graph.ViewErr(v) != nil {
+		return nil
+	}
 	return out
 }
 
