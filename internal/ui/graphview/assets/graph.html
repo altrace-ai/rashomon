@@ -78,7 +78,7 @@ svg text{fill:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI"
 /* sizes are in the drawing's own units, 1200 across: on a field 850px wide
    17 of them are drawn at 12px. Larger, and the labels of a full inner ring
    run into one another */
-.node text{font-size:17px;fill:var(--mute)}
+.node text{font-size:12px;fill:var(--mute)}
 .node.lit text,.node.hot text{fill:var(--ink)}
 /* a line of the drawing that runs behind a label stops short of its letters */
 .node text{paint-order:stroke;stroke:var(--plane);stroke-width:5px;stroke-linejoin:round}
@@ -89,8 +89,8 @@ svg text{fill:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI"
 .mark{fill:var(--plane);stroke:var(--know);stroke-width:1.5}.mark.lesson{fill:var(--know)}
 .dim{opacity:.14}
 @media (prefers-reduced-motion:no-preference){.node{transition:opacity .15s ease-out}}
-.ring{fill:none;stroke:var(--line)}
-.ringname{font-size:16px;fill:var(--mute)}
+.ring{fill:none;stroke:var(--line);stroke-dasharray:4 4;stroke-opacity:.55}
+.ringname{font-size:15px;fill:var(--mute);font-weight:600}
 .risk{fill:none;stroke:var(--session);stroke-width:1.5;stroke-dasharray:3 3}
 .pulse{fill:none;stroke:var(--session);stroke-width:2;opacity:0;pointer-events:none}
 .pulse.go{animation:pulse .7s ease-out}
@@ -187,7 +187,7 @@ button.arch-card:hover{border-color:var(--platform)}
 </head>
 <body>
 <header><a id="back" hidden>← Agent X-Ray</a><h1 id="name"></h1><span id="sample" hidden title="These sessions are made up to show what the page reports.">Sample data</span><span class="from" id="from"></span><div class="layers" id="layers"></div><button id="help" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-keyshortcuts="?" aria-expanded="false" aria-controls="keys">?</button></header>
-<div id="graph-bar"><div class="switch" role="group" aria-label="View of the units"><button id="view-arch" type="button">Architecture Flow</button><button id="view-chord" type="button" aria-current="true">Chord Ring</button></div><button id="toggle-tests" class="pill" type="button" aria-pressed="false" hidden></button><button id="theme" class="pill" type="button"></button></div>
+<div id="graph-bar"><div class="switch" role="group" aria-label="View of the units"><button id="view-arch" type="button">Architecture Flow</button><button id="view-chord" type="button" aria-current="true">Subsystem DAG</button></div><button id="toggle-tests" class="pill" type="button" aria-pressed="false" hidden></button><button id="theme" class="pill" type="button"></button></div>
 <!-- The controls come before the drawing, so the keys reach them without
      going through every node first; the grid sets them over its corners. -->
 <div class="tools" id="find"><input id="seek" type="search" list="names" placeholder="Find a unit or decision (/, Enter)" aria-keyshortcuts="/" aria-label="Find a unit or decision" autocomplete="off"><datalist id="names"></datalist><output id="missed"></output></div>
@@ -246,28 +246,30 @@ const ASIDES = new Map(Object.entries(V.unreplayed || {}));
 // path made fit to show, which may be cut short.
 const byPath = new Map(allUnits.map(u => [u.path, u]));
 const nameOf = u => u.label || u.path;
-const RADIUS = { edited: 172, dependency: 262, read: 262, dependent: 345 };
-const NOTE_R = 470;
+const NOTE_RX = 485, NOTE_RY = 465;
+const CORE_X = 490, CORE_Y = -445;
 const short = p => p === "." ? "(root)" : p.split("/").slice(-2).join("/").replace(/^internal\//, "");
-const at = (a, r) => [Math.cos(a) * r, Math.sin(a) * r];
-// A wedge at 12 o'clock is left to the ring captions, so no label runs
-// through them: units and decisions are set round the rest of the circle.
-const WEDGE = .25, TURN = Math.PI * 2, FIRST = -Math.PI / 2 + WEDGE, SPAN = TURN - 2 * WEDGE;
+const subsystemOf = u => u.subsystem || (() => {
+  const p = (u.path || "").replace(/^\/+|\/+$/g, "");
+  if (!p || p === ".") return "(root)";
+  const parts = p.split("/");
+  return parts.length >= 2 ? parts[0] + "/" + parts[1] : parts[0];
+})();
+const at = (a, rx, ry = rx) => [Math.cos(a) * rx, Math.sin(a) * ry];
+// A top wedge leaves room for captions, and a top-right corner gap leaves room for the core badge.
+const WEDGE = .28, TURN = Math.PI * 2, FIRST = -Math.PI / 2 + WEDGE, SPAN = TURN - 2 * WEDGE;
+const CORE_LO = -0.95, CORE_HI = -0.50;
 const angle = new Map();
-// A label is cut to the room it has: out to the ring of the decisions, where
-// some are drawn, or to the drawing's edge. The end of a path tells units
-// apart, so its front goes first. The whole of it is shown while the unit is
-// pointed at or picked.
-const LETTER = 8.6;
-function fitted(u) {
-  const name = short(nameOf(u)), room = u.role === "dependent" && notes.length ? NOTE_R - RADIUS.dependent - 34 : 220;
-  const most = Math.floor(room / LETTER), last = name.split("/").pop();
+const LETTER = 6.9;
+function fitted(u, room = 104) {
+  const name = short(nameOf(u)), most = Math.max(6, Math.floor(room / LETTER)), last = name.split("/").pop();
   return name.length <= most ? name : last.length <= most ? last : last.slice(0, most - 1) + "…";
 }
-// a brought into the arc; one inside the wedge goes to its nearer edge
 function inArc(a) {
   const t = ((a - FIRST) % TURN + TURN) % TURN;
-  return FIRST + (t <= SPAN ? t : t - SPAN < TURN - t ? SPAN : 0);
+  let out = FIRST + (t <= SPAN ? t : t - SPAN < TURN - t ? SPAN : 0);
+  if (out > CORE_LO && out < CORE_HI) out = (out - CORE_LO < CORE_HI - out) ? CORE_LO : CORE_HI;
+  return out;
 }
 
 const field = $("field");
@@ -276,86 +278,205 @@ const field = $("field");
 const layer = (name, gad) => s("g", { "data-layer": name, "data-gad": gad }, field);
 const g = { rings: s("g", {}, field), calls: layer("platform", "G"), ties: layer("knowledge", "G"),
   spokes: layer("session", "A"), units: layer("platform", "G"), notes: layer("knowledge", "G"), core: layer("session", "A") };
-const RINGS = REPLAY ? [[RADIUS.edited, "edited"], [RADIUS.read, "read or called"], [RADIUS.dependent, "depends on an edit"]]
-  : [[RADIUS.dependent, "most depended-on units"]];
-if (notes.length) RINGS.push([NOTE_R, "decisions and lessons"]); // no empty ring for none
-for (const [r, name] of RINGS) {
-  s("circle", { class: "ring", r }, g.rings);
-  s("text", { class: "ringname", x: 0, y: -r - 5, "text-anchor": "middle" }, g.rings, name);
+g.core.setAttribute("transform", `translate(${CORE_X},${CORE_Y})`);
+const CAPTION_Y = REPLAY
+  ? [[-380, "depends on an edit"], [-158, "edited"], [188, "read or called"]]
+  : [[-385, "most depended-on units"]];
+if (notes.length) CAPTION_Y.push([-492, "decisions and lessons"]);
+for (const [y, name] of CAPTION_Y) {
+  s("text", { class: "ringname", x: 0, y, "text-anchor": "middle" }, g.rings, name);
 }
+const bandGuides = s("g", {}, g.rings);
 
 const unitEls = new Map(), callEls = [], spokeEls = new Map(), tieEls = [];
 for (const u of allUnits) for (const c of u.calls || []) {
-  if (byPath.has(c)) callEls.push({ el: s("path", { class: "call", "stroke-opacity": .16 }, g.calls), a: u.path, b: c });
+  if (byPath.has(c)) callEls.push({ el: s("path", { class: "call", "stroke-opacity": .14 }, g.calls), a: u.path, b: c });
 }
 for (const u of allUnits) {
-  spokeEls.set(u.path, s("line", { class: "spoke", x1: 0, y1: 0, "stroke-opacity": 0 }, g.spokes));
+  spokeEls.set(u.path, s("line", { class: "spoke", x1: CORE_X, y1: CORE_Y, "stroke-opacity": 0 }, g.spokes));
   const n = s("g", { class: "node", tabindex: 0, "aria-label": nameOf(u) }, g.units);
-  const risk = s("circle", { class: "risk", r: 13, visibility: "hidden" }, n);
+  const risk = s("circle", { class: "risk", r: 12, visibility: "hidden" }, n);
   const pulse = s("circle", { class: "pulse", r: 8 }, n);
-  const size = 4 + Math.min(8, Math.sqrt(u.callers) * 2);
+  const size = 4 + Math.min(7, Math.sqrt(u.callers) * 1.8);
   const dot = s("circle", { class: "dot", r: size }, n);
-  const label = s("text", { y: 5 }, n, fitted(u));
+  const label = s("text", { x: 0, y: size + 13, "text-anchor": "middle" }, n, fitted(u));
   s("title", {}, n, nameOf(u));
-  unitEls.set(u.path, { n, dot, risk, pulse, label, size });
+  unitEls.set(u.path, { n, dot, risk, pulse, label, size, room: 104 });
 }
 const isShown = p => { const u = byPath.get(p); return !!u && units.includes(u); };
-// Where each unit goes: once for the page, and again when the tests come or go.
+function groupRows(list, maxCols) {
+  const bySub = new Map();
+  for (const u of list) {
+    const sub = subsystemOf(u);
+    if (!bySub.has(sub)) bySub.set(sub, []);
+    bySub.get(sub).push(u);
+  }
+  const ordered = [...bySub.entries()].sort((a, b) => a[0].localeCompare(b[0])).flatMap(([, items]) => items);
+  const rows = [];
+  for (let i = 0; i < ordered.length; i += maxCols) rows.push(ordered.slice(i, i + maxCols));
+  return rows;
+}
+function dagLayers(list) {
+  const shownSet = new Set(list.map(u => u.path));
+  const inDeg = new Map(list.map(u => [u.path, 0]));
+  const adj = new Map(list.map(u => [u.path, []]));
+  for (const u of list) {
+    for (const c of u.calls || []) {
+      if (c !== u.path && shownSet.has(c)) {
+        adj.get(u.path).push(c);
+        inDeg.set(c, (inDeg.get(c) || 0) + 1);
+      }
+    }
+  }
+  const rem = new Set(list.map(u => u.path));
+  const layers = [];
+  while (rem.size) {
+    let layer = [...rem].filter(p => (inDeg.get(p) || 0) === 0);
+    if (!layer.length) {
+      let best = null;
+      for (const p of rem) {
+        const u = byPath.get(p);
+        const deg = inDeg.get(p) || 0;
+        const out = (adj.get(p) || []).length;
+        if (!best || deg < best.deg || (deg === best.deg && (out > best.out || (out === best.out && u.callers > best.callers)))) {
+          best = { p, deg, out, callers: u.callers };
+        }
+      }
+      layer = [best.p];
+    }
+    layer.sort((a, b) => {
+      const sa = subsystemOf(byPath.get(a)), sb = subsystemOf(byPath.get(b));
+      return sa === sb ? a.localeCompare(b) : sa.localeCompare(sb);
+    });
+    layers.push(layer.map(p => byPath.get(p)));
+    for (const p of layer) {
+      rem.delete(p);
+      for (const c of adj.get(p) || []) inDeg.set(c, Math.max(0, (inDeg.get(c) || 0) - 1));
+    }
+  }
+  if (layers.length <= 1) return groupRows(list, 8);
+  const maxTiers = 7;
+  let merged = layers;
+  if (layers.length > maxTiers) {
+    merged = Array.from({ length: maxTiers }, () => []);
+    layers.forEach((l, i) => merged[Math.min(maxTiers - 1, Math.floor(i * maxTiers / layers.length))].push(...l));
+    merged = merged.filter(l => l.length > 0);
+  }
+  const rows = [];
+  for (const l of merged) for (const r of groupRows(l, 8)) rows.push(r);
+  if (rows.length > 9) return groupRows(merged.flat(), Math.ceil(list.length / 8));
+  return rows;
+}
+function placeBand(rows, yMin, yMax, halfW, maxColW = 112) {
+  if (!rows.length) return;
+  const n = rows.length;
+  const yCenter = (yMin + yMax) / 2;
+  const spanY = yMax - yMin;
+  rows.forEach((row, r) => {
+    const y = n === 1 ? yCenter : yMin + (r + .5) / n * spanY;
+    const k = row.length;
+    const colW = Math.min(maxColW, (2 * halfW) / Math.max(1, k));
+    const rowSpan = colW * Math.max(0, k - 1);
+    row.forEach((u, c) => {
+      const x = k === 1 ? 0 : -rowSpan / 2 + c * colW;
+      const e = unitEls.get(u.path);
+      u.x = x; u.y = y;
+      e.room = Math.max(58, colW - 8);
+      e.label.textContent = fitted(u, e.room);
+      e.label.setAttribute("x", 0);
+      e.label.setAttribute("y", e.size + 13);
+      e.label.setAttribute("text-anchor", "middle");
+      e.label.removeAttribute("transform");
+      e.n.setAttribute("transform", `translate(${x},${y})`);
+      spokeEls.get(u.path).setAttribute("x2", x);
+      spokeEls.get(u.path).setAttribute("y2", y);
+      angle.set(u.path, Math.atan2(y, x));
+    });
+  });
+}
+// Where each unit goes: subsystem-grouped layered DAG, once for the page and again when tests toggle.
 function layout() {
   angle.clear();
-  units.forEach((u, i) => angle.set(u.path, FIRST + (i + .5) / Math.max(1, units.length) * SPAN));
+  bandGuides.textContent = "";
+  const dagHalfW = notes.length ? 355 : 415;
   for (const u of allUnits) {
-    const e = unitEls.get(u.path), a = angle.get(u.path), here = a !== undefined;
+    const e = unitEls.get(u.path), here = units.includes(u);
     e.n.style.display = spokeEls.get(u.path).style.display = here ? "" : "none";
-    if (!here) continue;
-    const [x, y] = at(a, RADIUS[u.role]), left = Math.cos(a) < 0, deg = a * 180 / Math.PI;
-    u.x = x; u.y = y;
-    e.n.setAttribute("transform", `translate(${x},${y})`);
-    for (const [k, v] of Object.entries({ transform: `rotate(${left ? deg + 180 : deg})`, x: left ? -(e.size + 7) : e.size + 7, "text-anchor": left ? "end" : "start" })) e.label.setAttribute(k, v);
-    spokeEls.get(u.path).setAttribute("x2", x);
-    spokeEls.get(u.path).setAttribute("y2", y);
   }
-  for (const c of callEls) {
+  if (REPLAY) {
+    const dep = units.filter(u => u.role === "dependent");
+    const ed = units.filter(u => u.role === "edited");
+    const rc = units.filter(u => u.role !== "dependent" && u.role !== "edited");
+    placeBand(groupRows(dep, 8), -362, -205, dagHalfW, 104);
+    const edCols = ed.length <= 4 ? Math.max(1, ed.length) : ed.length <= 9 ? 3 : 4;
+    const edHalfW = ed.length > 20 ? 280 : 148;
+    placeBand(groupRows(ed, edCols), -136, 136, edHalfW, ed.length > 20 ? 90 : 88);
+    placeBand(groupRows(rc, 8), 210, 362, dagHalfW, 104);
+    for (const y of [-174, 174]) s("line", { class: "ring", x1: -dagHalfW - 20, x2: dagHalfW + 20, y1: y, y2: y }, bandGuides);
+  } else {
+    const rows = dagLayers(units);
+    const yTop = -360, yBot = notes.length ? 355 : 390;
+    placeBand(rows, yTop, yBot, dagHalfW, 112);
+    for (let i = 1; i < rows.length; i++) {
+      const y = yTop + (i / rows.length) * (yBot - yTop);
+      s("line", { class: "ring", x1: -dagHalfW - 15, x2: dagHalfW + 15, y1: y, y2: y }, bandGuides);
+    }
+  }
+  callEls.forEach((c, idx) => {
     const u = byPath.get(c.a), d = byPath.get(c.b), here = isShown(c.a) && isShown(c.b);
     c.el.style.display = here ? "" : "none";
-    if (here) c.el.setAttribute("d", `M${u.x},${u.y} Q${(u.x + d.x) * .22},${(u.y + d.y) * .22} ${d.x},${d.y}`);
-  }
+    if (!here) return;
+    const dx = d.x - u.x, dy = d.y - u.y;
+    if (Math.abs(dy) < 8) {
+      const arc = 18 + Math.min(44, Math.abs(dx) * .14), dir = idx % 2 === 0 ? -1 : 1;
+      c.el.setAttribute("d", `M${u.x},${u.y} Q${(u.x + d.x) / 2},${u.y + dir * arc} ${d.x},${d.y}`);
+    } else {
+      const lane = Math.abs(dx) < 8 && Math.abs(dy) > 90 ? (idx % 2 === 0 ? -1 : 1) * 24 : 0;
+      c.el.setAttribute("d", `M${u.x},${u.y} C${u.x + lane},${u.y + dy * .45} ${d.x + lane},${d.y - dy * .45} ${d.x},${d.y}`);
+    }
+  });
   for (const t of tieEls) {
     const d = byPath.get(t.unit);
-    t.el.setAttribute("d", `M${t.x},${t.y} L${d.x},${d.y}`);
+    if (d) t.el.setAttribute("d", `M${t.x},${t.y} L${d.x},${d.y}`);
   }
 }
 layout();
 
-// notes sit at the mean angle of their units, then are pushed apart.
+// notes sit at the mean angle of their units on the outer perimeter, then are pushed apart cleanly.
 const placed = notes.map(n => {
   let x = 0, y = 0;
-  for (const u of n.units) { const a = angle.get(u); if (a !== undefined) { x += Math.cos(a); y += Math.sin(a); } }
+  for (const u of n.units) { const d = byPath.get(u); if (d && d.x !== undefined) { x += d.x; y += d.y; } }
   return { n, a: inArc(Math.atan2(y, x)) };
 }).sort((p, q) => p.a - q.a);
-// Pushed apart forwards, then back from the far end of the arc, so a crowd
-// just before the wedge spreads backwards instead of running into it.
-const gap = SPAN / Math.max(44, placed.length);
-for (let i = 0; i < placed.length; i++) placed[i].a = Math.max(placed[i].a, i ? placed[i - 1].a + gap : FIRST);
-for (let i = placed.length - 1; i >= 0; i--) placed[i].a = Math.min(placed[i].a, i < placed.length - 1 ? placed[i + 1].a - gap : FIRST + SPAN);
+const gap = (SPAN - (CORE_HI - CORE_LO)) / Math.max(40, placed.length);
+for (let i = 0; i < placed.length; i++) {
+  let a = Math.max(placed[i].a, i ? placed[i - 1].a + gap : FIRST);
+  if (a > CORE_LO && a < CORE_HI) a = CORE_HI;
+  placed[i].a = a;
+}
+for (let i = placed.length - 1; i >= 0; i--) {
+  let a = Math.min(placed[i].a, i < placed.length - 1 ? placed[i + 1].a - gap : FIRST + SPAN);
+  if (a > CORE_LO && a < CORE_HI) a = CORE_LO;
+  placed[i].a = a;
+}
 const noteEls = new Map();
 for (const p of placed) {
-  const [x, y] = at(p.a, NOTE_R);
+  const [x, y] = at(p.a, NOTE_RX, NOTE_RY);
   for (const u of p.n.units) {
     const d = byPath.get(u);
     if (d) tieEls.push({ el: s("path", { class: "tie", d: `M${x},${y} L${d.x},${d.y}`, "stroke-opacity": .09 }, g.ties), note: p.n.id, unit: u, x, y });
   }
   const e = s("g", { class: "node", tabindex: 0, transform: `translate(${x},${y})`, "aria-label": p.n.id + " " + p.n.title }, g.notes);
   s("rect", { x: -6, y: -6, width: 12, height: 12, transform: "rotate(45)", class: p.n.kind === "lesson" ? "mark lesson" : "mark" }, e);
-  const left = Math.cos(p.a) < 0, deg = p.a * 180 / Math.PI;
-  s("text", { transform: `rotate(${left ? deg + 180 : deg})`, x: left ? -13 : 13, y: 4, "text-anchor": left ? "end" : "start" }, e, p.n.id);
+  const left = Math.cos(p.a) < 0;
+  s("text", { x: left ? -13 : 13, y: 4, "text-anchor": left ? "end" : "start" }, e, p.n.id);
   s("title", {}, e, p.n.title);
   noteEls.set(p.n.id, e);
 }
 
 // What the code alone shows, where no session was found.
 const SUM = !REPLAY && !WORKED && V.summary || null;
-s("circle", { r: 86, style: `fill:var(--surface);stroke:var(${REPLAY ? "--session" : SUM ? "--platform" : "--line"});stroke-width:2` }, g.core);
+s("circle", { r: 82, style: `fill:var(--surface);stroke:var(${REPLAY ? "--session" : SUM ? "--platform" : "--line"});stroke-width:2` }, g.core);
 // The count at the centre is the replay's. With no session it is not a zero:
 // nothing was counted, and the centre says what the code holds, or that no
 // session was found.
@@ -490,20 +611,6 @@ function dimAll(keepUnits, keepNotes) {
   for (const [p, e] of unitEls) e.n.classList.toggle("dim", !keepUnits.has(p));
   for (const [id, e] of noteEls) e.classList.toggle("dim", !keepNotes.has(id));
 }
-function clearFocus() {
-  for (const [p, e] of unitEls) {
-    e.n.classList.remove("dim", "lit");
-    e.label.textContent = fitted(byPath.get(p));
-  }
-  for (const e of noteEls.values()) e.classList.remove("dim", "lit");
-  for (const c of callEls) c.el.setAttribute("stroke-opacity", .16);
-  for (const t of tieEls) t.el.setAttribute("stroke-opacity", .09);
-  for (const d of noteRows.values()) d.classList.remove("on");
-  // What was clicked stays in view once the pointer has moved on.
-  if (chosen && chosen.unit) focusUnit(chosen.unit, chosen.symbol);
-  if (chosen && chosen.step) focusStep(chosen.step);
-  if (chosen && chosen.note) focusNote(chosen.note);
-}
 let chosen = null; // {unit}, {unit, symbol}, {step} or {note}, as last clicked or found
 let choosing = false; // while select() writes the panel
 // The panel, emptied for new words. While one of its buttons has the focus the
@@ -587,6 +694,20 @@ function focusUnit(u, symbol) {
     : `${plural(u.callers, "unit calls", "units call")} it directly, ${plural(u.reach, "depends", "depend")} on it in all.`), picked);
   h("div", "", plural(kn.size, "decision or lesson applies.", "decisions or lessons apply."), picked);
   if (symbol) h("div", "", `${symbol.name}: ${calledBy(symbol)}.`, picked);
+}
+function clearFocus() {
+  for (const [p, e] of unitEls) {
+    e.n.classList.remove("dim", "lit");
+    e.label.textContent = fitted(byPath.get(p), e.room);
+  }
+  for (const e of noteEls.values()) e.classList.remove("dim", "lit");
+  for (const c of callEls) c.el.setAttribute("stroke-opacity", .14);
+  for (const t of tieEls) t.el.setAttribute("stroke-opacity", .09);
+  for (const d of noteRows.values()) d.classList.remove("on");
+  // What was clicked stays in view once the pointer has moved on.
+  if (chosen && chosen.unit) focusUnit(chosen.unit, chosen.symbol);
+  if (chosen && chosen.step) focusStep(chosen.step);
+  if (chosen && chosen.note) focusNote(chosen.note);
 }
 function focusNote(n) {
   dimAll(new Set(n.units), new Set([n.id]));
@@ -862,7 +983,7 @@ if (!REPLAY) {
   // A symbol is found by its name, and is shown on the card of its unit.
   const places = [
     ...allUnits.map(u => ({ name: nameOf(u), also: "", get x() { return u.x; }, get y() { return u.y; }, node: unitEls.get(u.path).n, what: { unit: u } })),
-    ...placed.map(p => { const [x, y] = at(p.a, NOTE_R); return { name: p.n.id, also: p.n.title, x, y, node: noteEls.get(p.n.id), what: { note: p.n } }; }),
+    ...placed.map(p => { const [x, y] = at(p.a, NOTE_RX, NOTE_RY); return { name: p.n.id, also: p.n.title, x, y, node: noteEls.get(p.n.id), what: { note: p.n } }; }),
     ...allUnits.flatMap(u => (u.topSymbols || []).map(t => ({ name: t.name, also: "in " + nameOf(u), get x() { return u.x; }, get y() { return u.y; }, node: unitEls.get(u.path).n, what: { unit: u, symbol: t } })))];
   for (const p of places) {
     const o = h("option", "", undefined, $("names"));
@@ -923,7 +1044,8 @@ for (const n of fnodes) {
   s("rect", { x: x - 30, y: 46, width: 60, height: 54, fill: "transparent" }, e);
   s("circle", { cx: x, cy: 58, r: aside ? 5 : 6 }, e);
   if (aside) s("title", {}, e, `${n.name}: ${aside}. Counted in the order of work, not a step of the replay.`);
-  s("text", { x, y: 80, "text-anchor": "middle", "font-size": 12 }, e, n.name);
+  else if (n.name.length > 16) s("title", {}, e, n.name);
+  s("text", { x, y: 80, "text-anchor": "middle", "font-size": 12 }, e, n.name.length > 16 ? n.name.slice(0, 15) + "…" : n.name);
   s("text", { x, y: 94, "text-anchor": "middle", "font-size": 10, class: "runs" }, e, n.count + "×");
   pressable(e, () => select(chosen && chosen.step && chosen.step.name === n.name ? null : { step: n }));
   stepEls.set(n.name, e);

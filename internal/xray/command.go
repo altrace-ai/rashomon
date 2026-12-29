@@ -152,6 +152,9 @@ func whole(b []byte) func(io.Writer) error {
 
 func (o options) transcripts() (Found, error) {
 	if len(o.dirs) == 0 {
+		if o.sample {
+			return Discover("", o.root, Query{Sample: true})
+		}
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return Found{}, err
@@ -238,7 +241,11 @@ func (o options) load(stderr io.Writer) (ss []Session, unread int, g Graph, err 
 		}
 		fmt.Fprintf(stderr, "xray: some sessions could not be looked for: %v\n", err)
 	}
-	if g, err = LoadGraph(o.graphRoot); err != nil {
+	if o.sample && len(o.dirs) == 0 {
+		if g, err = loadSampleGraph(o.graphRoot); err != nil {
+			return nil, 0, g, err
+		}
+	} else if g, err = LoadGraph(o.graphRoot); err != nil {
 		return nil, 0, g, err
 	}
 	ss, unread = LoadSessions(found.Files)
@@ -295,9 +302,13 @@ func summary(m Model, out string) string {
 // written beside it, which the graph page links back to, "" when the graph
 // page is written alone. m is told the name the page is written under.
 func explorerPage(o options, ss []Session, g Graph, m *Model, back string) ([]byte, error) {
-	in := graphview.Input{Name: m.Name, Store: g.Store, Rev: g.Rev, Rows: g.Rows, From: g.From, Sample: m.Sample, Back: back, Gates: gatesOf(o.root), Header: g.Header}
+	var gates []graphview.Gate
+	if !g.sampleSkipWalk {
+		gates = gatesOf(o.root)
+	}
+	in := graphview.Input{Name: m.Name, Store: g.Store, Rev: g.Rev, Rows: g.Rows, From: g.From, Sample: m.Sample, Back: back, Gates: gates, Header: g.Header}
 	switch {
-	case len(ss) > 0:
+	case len(ss) > 0, g.sampleSkipWalk:
 	case m.Day0 != nil:
 		in.Completeness = m.Day0.seen // the X-Ray page has looked already
 	default:

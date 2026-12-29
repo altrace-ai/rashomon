@@ -253,3 +253,46 @@ say("focused", document.activeElement === one(".chain-tools input"));
 	html := dom(t, bytes.Replace(b, []byte("</body>"), []byte("<script>"+helpers+js+"</script></body>"), 1))
 	holds(t, html, `opts="2"`, `shown="session newest-sess"`, `focused="true"`)
 }
+
+func TestReportHTML_MasksStoreMACAndRedactedGateDigests(t *testing.T) {
+	seq := int64(4)
+	rep := &report.Report{
+		GeneratedAtUnixMS: 1735200000000,
+		Sessions: []report.Session{{
+			SessionID: "sess-mac",
+			Coverage:  report.Coverage{State: store.StateVerified},
+			Autosteer: &report.Autosteer{
+				Stop:  &report.AutosteerStop{Seq: 5, Row: "verified", Sentence: "verified - 'secret.corp.example' passed"},
+				Gates: []report.AutosteerGate{{Name: "secret.corp.example", Kind: "test", State: "green", LastGreenSeq: &seq}},
+			},
+			Knowledge: &report.Knowledge{
+				Project:  "/work/secret-repo",
+				Retained: report.Retained{BindingsUnsigned: true},
+			},
+		}},
+	}
+	red := report.Redact(rep, []byte("install-secret-key"))
+	b, err := reportview.Render(reportview.Page{Report: red})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const helpers = `const one = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
+const say = (k, v) => document.body.setAttribute("data-" + k, v);
+`
+	html := dom(t, bytes.Replace(b, []byte("</body>"), []byte("<script>"+helpers+`
+say("stopbody", one(".hero .verdict-card:nth-child(1) .status-body").textContent);
+say("pills", all(".hero .verdict-card:nth-child(1) .pill").map(n => n.textContent).join("|"));
+say("gad", all(".gad3 .card")[0].textContent);
+`+"</script></body>"), 1))
+	for _, bad := range []string{"lacks store MAC", "HMAC-redacted", "secret.corp.example"} {
+		if strings.Contains(html, bad) {
+			t.Errorf("report HTML leaked %q", bad)
+		}
+	}
+	if !strings.Contains(html, "spec-trust.json is unsigned (no spec rules checked).") {
+		t.Errorf("report HTML missing clean unsigned-spec wording")
+	}
+	if !strings.Contains(html, "gate #1 (redacted)") {
+		t.Errorf("report HTML did not mask redacted gate digest in pills: %s", html)
+	}
+}

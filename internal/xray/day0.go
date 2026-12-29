@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/gateinfer"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
@@ -45,8 +47,25 @@ type Day0 struct {
 	// no index too. It is here alone and not in Summary as well, so that the
 	// page holds it once.
 	Completeness *graphview.Completeness `json:"completeness,omitempty"`
+	// Security summarizes bounded, projectRoot-confined execution-boundary findings.
+	Security *SecurityPosture `json:"security,omitempty"`
 	// seen is what the look at the disk found, kept for the graph page.
 	seen *graphview.Completeness
+}
+
+// SecurityPosture summarizes bounded, projectRoot-confined static
+// execution-boundary findings from internal/harnessaudit.
+type SecurityPosture struct {
+	FilesScanned  int                    `json:"filesScanned"`
+	DirsScanned   int                    `json:"dirsScanned"`
+	UnreadCount   int                    `json:"unreadCount"`
+	Truncated     bool                   `json:"truncated,omitempty"`
+	TotalFindings int                    `json:"totalFindings"`
+	Critical      int                    `json:"critical"`
+	High          int                    `json:"high"`
+	Medium        int                    `json:"medium"`
+	Info          int                    `json:"info"`
+	Sample        []harnessaudit.Finding `json:"sample,omitempty"`
 }
 
 // Folder is a directory and how many files of source it holds.
@@ -59,10 +78,13 @@ type Folder struct {
 // an index, else from the names of its files. It is nil where root is no
 // directory on this machine, as the root of made-up sessions is not.
 func BuildDay0(root string, g Graph) *Day0 {
+	if g.sampleSkipWalk {
+		return &Day0{GAD: gad.KindG, Setup: day0Setup}
+	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return nil
 	}
-	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root)}
+	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root), Security: securityPostureOf(root)}
 	f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
 	d.Completeness = graphview.Complete(f, g.Header, d.seen)
 	if g.Store == nil {
@@ -73,6 +95,63 @@ func BuildDay0(root string, g Graph) *Day0 {
 	routes, tables := f.Contracts("route"), f.Contracts("table")
 	d.Routes, d.Tables = routes[:min(len(routes), day0Contracts)], tables[:min(len(tables), day0Contracts)]
 	return d
+}
+
+const maxSecuritySample = 8
+
+func severityRank(s harnessaudit.Severity) int {
+	switch s {
+	case harnessaudit.SeverityCritical:
+		return 0
+	case harnessaudit.SeverityHigh:
+		return 1
+	case harnessaudit.SeverityMedium:
+		return 2
+	default:
+		return 3
+	}
+}
+
+// securityPostureOf runs bounded, projectRoot-confined static auditing
+// (TestCRIT4) without blocking on non-regular files (NeverHolds).
+func securityPostureOf(root string) *SecurityPosture {
+	rep, err := harnessaudit.Run(root, harnessaudit.Options{})
+	if err != nil {
+		return nil
+	}
+	sp := &SecurityPosture{
+		FilesScanned:  rep.FilesScanned,
+		DirsScanned:   rep.DirsScanned,
+		UnreadCount:   rep.UnreadCount,
+		Truncated:     rep.Truncated,
+		TotalFindings: len(rep.Findings),
+	}
+	ranked := slices.Clone(rep.Findings)
+	for _, f := range ranked {
+		switch f.Severity {
+		case harnessaudit.SeverityCritical:
+			sp.Critical++
+		case harnessaudit.SeverityHigh:
+			sp.High++
+		case harnessaudit.SeverityMedium:
+			sp.Medium++
+		default:
+			sp.Info++
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return severityRank(ranked[i].Severity) < severityRank(ranked[j].Severity)
+	})
+	for _, f := range ranked[:min(len(ranked), maxSecuritySample)] {
+		sp.Sample = append(sp.Sample, harnessaudit.Finding{
+			Kind:     pagetext.Clean(f.Kind, 48),
+			Severity: f.Severity,
+			Path:     pagetext.Clean(f.Path, 120),
+			Line:     f.Line,
+			Detail:   pagetext.Clean(f.Detail, 160),
+		})
+	}
+	return sp
 }
 
 // gatesOf is the command that tests the project at root, read from its own

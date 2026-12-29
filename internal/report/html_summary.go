@@ -1,5 +1,10 @@
 package report
 
+import (
+	"fmt"
+	"strings"
+)
+
 // SummaryBox is one verdict card of the HTML session overview, derived from
 // the same fail-closed rules as the terminal overview box.
 type SummaryBox struct {
@@ -73,8 +78,8 @@ func summaryTitle(head string) string {
 func summaryItemOf(it ovItem, bad bool, cmd string) SummaryAttention {
 	return SummaryAttention{
 		Bad:      bad,
-		Title:    it.title,
-		Body:     it.body,
+		Title:    cleanHTMLSummary(it.title, 20),
+		Body:     cleanHTMLSummary(it.body, 42),
 		Rows:     it.rows,
 		Why:      it.why,
 		Next:     it.next,
@@ -82,6 +87,104 @@ func summaryItemOf(it ovItem, bad bool, cmd string) SummaryAttention {
 		Note:     it.note,
 		Command:  cmd,
 	}
+}
+
+const maxHTMLSummaryWords = 42
+
+func isRedactedDigestToken(tok string) bool {
+	s := strings.Trim(tok, ".,;:()'\"`")
+	if strings.HasPrefix(s, "[redacted") {
+		return true
+	}
+	if len(s) != redactedHostLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanHTMLSummary formats summary prose for HTML cards: replaces semicolon
+// list dumps with crisp commas, masks leaked 8-hex MAC digests or raw redacted
+// markers, and bounds text to maxWords.
+func cleanHTMLSummary(raw string, maxWords int) string {
+	s := printable(strings.TrimSpace(raw))
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "[redacted: no install key available to digest with]") {
+		s = strings.ReplaceAll(s, "[redacted: no install key available to digest with]", "redacted")
+	}
+	s = strings.ReplaceAll(s, "; ", ", ")
+	s = strings.ReplaceAll(s, ";", ",")
+	words := strings.Fields(s)
+	for i, w := range words {
+		if isRedactedDigestToken(w) {
+			suffix := ""
+			trimmed := strings.TrimRight(w, ".,:)")
+			if len(trimmed) < len(w) {
+				suffix = w[len(trimmed):]
+			}
+			words[i] = "redacted" + suffix
+		}
+	}
+	if maxWords > 0 && len(words) > maxWords {
+		words = words[:maxWords]
+		last := strings.TrimRight(words[len(words)-1], ".,;:")
+		words[len(words)-1] = last + "…"
+	}
+	return strings.Join(words, " ")
+}
+
+func htmlGateCountSummary(gates []AutosteerGate) string {
+	if len(gates) == 0 {
+		return ""
+	}
+	green, red, other := 0, 0, 0
+	for _, g := range gates {
+		switch g.State {
+		case "green":
+			green++
+		case "red":
+			red++
+		default:
+			other++
+		}
+	}
+	var parts []string
+	if red > 0 {
+		parts = append(parts, fmt.Sprintf("%d red", red))
+	}
+	if other > 0 {
+		parts = append(parts, fmt.Sprintf("%d stale/unknown", other))
+	}
+	if green > 0 {
+		parts = append(parts, fmt.Sprintf("%d green", green))
+	}
+	return fmt.Sprintf(" %d gate%s checked (%s).", len(gates), plural(len(gates)), strings.Join(parts, ", "))
+}
+
+func htmlStopBody(s *Session, st ovRecording) string {
+	a := s.Autosteer
+	if a == nil || a.Stop == nil || a.Stop.Incomplete || len(a.Gates) == 0 {
+		return cleanHTMLSummary(st.body, maxHTMLSummaryWords)
+	}
+	var lead string
+	switch a.Stop.From {
+	case StopFromUnrebuilt, StopFromOlder:
+		lead = ovStopAt(a.Stop)
+	default:
+		if sent := strings.TrimSpace(a.Stop.Sentence); sent != "" && (isRedactedDigestToken(sent) || strings.HasPrefix(sent, "[redacted")) {
+			lead = fmt.Sprintf("At the last Stop (call %d): state summary redacted.", a.Stop.Seq)
+		} else {
+			lead = ovStopAt(a.Stop)
+		}
+	}
+	return cleanHTMLSummary(lead+htmlGateCountSummary(a.Gates)+ovMarkerSays(a), maxHTMLSummaryWords)
 }
 
 // SummaryOf computes the HTML overview verdicts and attention items for s
@@ -99,11 +202,11 @@ func SummaryOf(s *Session) SessionSummary {
 		QuotedSessionID: quoted,
 		Recording: SummaryBox{
 			Mark: rec.mark, Tone: summaryTone(rec.mark), Head: rec.head,
-			Title: summaryTitle(rec.head), Body: rec.body, Complete: rec.complete,
+			Title: summaryTitle(rec.head), Body: cleanHTMLSummary(rec.body, maxHTMLSummaryWords), Complete: rec.complete,
 		},
 		Stop: SummaryBox{
 			Mark: st.mark, Tone: summaryTone(st.mark), Head: st.head,
-			Title: summaryTitle(st.head), Body: st.body, GatesUnread: gatesUnread,
+			Title: summaryTitle(st.head), Body: htmlStopBody(s, st), GatesUnread: gatesUnread,
 		},
 		Attention: []SummaryAttention{},
 	}
