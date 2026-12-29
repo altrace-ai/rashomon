@@ -29,7 +29,6 @@ const (
 	Exposes     Pred = "exposes"
 	Consumes    Pred = "consumes"
 	Crosses     Pred = "crosses"
-	References  Pred = "references"
 	Algorithmic Tier = "algorithmic"
 )
 

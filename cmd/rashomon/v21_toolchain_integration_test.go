@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 )
 
@@ -111,30 +112,91 @@ func TestV21Toolchain_ThePlanCheckReadsWhatIsInstalled(t *testing.T) {
 	}
 }
 
-// TestV21Toolchain_AnEditIsHeldToWhatIsInstalled: the guardrail after an edit
-// says the same of what the edit put in, once for the file, and nothing of
-// what the file held before it. Break: open the tree with no hooks.
+// railSays is the note an edit of rel from prev to cur is given, as the agent
+// reads it, and what the record keeps of it, each "" for none.
+func railSays(t *testing.T, root, rel, prev, cur string) (said, kept string) {
+	t.Helper()
+	st, p := zfPost(t)
+	r := newRail(st, p, hook.SteerEnv{}, hook.CallFacts{Seq: 1, Tool: "Edit", Cwd: root}, root)
+	defer r.close()
+	found := r.note(r.scan(rel, []byte(prev), []byte(cur)))
+	if len(found) == 0 {
+		return "", ""
+	}
+	return found[0].Message.Text(), found[0].Record.Text()
+}
+
+// TestV21Toolchain_AnEditIsHeldToWhatIsInstalled: the note after an edit, as it
+// is rendered, says the same of what the edit put in, whole to its last word,
+// and nothing of what the file held before it. Of two findings there is no room
+// for both, so the first is said alone and not cut. Where the full wording does
+// not fit, where the package is goes first; where a version of four numbers
+// reads as an address, the version does, and the note stands. Break: open the
+// tree with no hooks; say two findings and let the sanitizer cut them; put the
+// version in the bare form.
 func TestV21Toolchain_AnEditIsHeldToWhatIsInstalled(t *testing.T) {
 	mcpStore(t)
 	sdk, web := sdkProject(t), typedProject(t)
+	putFiles(t, sdk, map[string]string{
+		sdkSite + "cv2/__init__.pyi":                                                                 "def imread(filename: str): ...\n",
+		sdkSite + "opencv_python-4.8.1.78.dist-info/METADATA":                                        "Metadata-Version: 2.1\nName: opencv-python\nVersion: 4.8.1.78\n",
+		"services/billing/reports/exports/" + sdkSite + "botocore/data/s3/2006-03-01/service-2.json": `{"operations":{"ListObjectsV2":{}},"shapes":{}}`,
+		"services/billing/reports/exports/" + sdkSite + "botocore-1.34.0.dist-info/METADATA":         "Name: botocore\nVersion: 1.34.0\n",
+	})
+	const deep = "services/billing/reports/exports/op.py"
 	for name, c := range map[string]struct{ root, rel, prev, cur, want string }{
 		"an operation":       {sdk, "op.py", sdkHead, sdkOp, sdkSaid + noOp},
 		"an argument":        {sdk, "arg.py", sdkHead, sdkArg, sdkSaid + noArg},
+		"both":               {sdk, "op.py", sdkHead, sdkOp + strings.TrimPrefix(sdkArg, sdkHead), sdkSaid + noOp},
+		"a long path":        {sdk, deep, sdkHead, sdkOp, "botocore 1.34.0 conflicts with " + noOp},
+		"four numbers":       {sdk, "cv.py", "x = 1\n", "from cv2 import imraed\n", "cv2 (" + sdkSite + "cv2) conflicts with the name imraed of cv2 (closest: imread)"},
 		"what is there":      {sdk, "good.py", sdkHead, sdkGood, ""},
 		"what it held":       {sdk, "arg.py", sdkArg, sdkArg + "\n\n\n\n\nx = 1\n", ""},
-		"a name":             {web, "bad.ts", "export {};\n", webBad, webSaid + noName},
+		"a name":             {web, "bad.ts", "export {};\n", webBad, strings.ReplaceAll(webSaid, "@", " ") + noName},
 		"names handed on":    {web, "good.ts", "export {};\n", webGood, ""},
 		"a file with no use": {sdk, "plain.py", "x = 1\n", "x = 2\n", ""},
 	} {
-		var said []string
-		for _, h := range toolchainHits(c.root, "", newRailChange(c.rel, []byte(c.prev), []byte(c.cur))) {
-			if h.kind == "toolchain-dialect" {
-				said = append(said, h.clauses...)
+		said, kept := railSays(t, c.root, c.rel, c.prev, c.cur)
+		if c.want == "" {
+			if said != "" {
+				t.Errorf("%s: %q, want nothing", name, said)
 			}
+			continue
 		}
-		if c.want == "" && len(said) != 0 || c.want != "" && (len(said) != 2 || said[0] != c.want) {
-			t.Errorf("%s: %q, want %q", name, said, c.want)
+		// The sanitizer writes one space for several.
+		const frame = "rashomon record: project guardrail guardrail-toolchain-dialect records '"
+		words := strings.Fields(c.want)
+		if want := frame + strings.Join(words, " ") + "'."; said != want {
+			t.Errorf("%s:\n got %q\nwant %q", name, said, want)
 		}
+		if want := frame + words[0] + " library dialect mismatch'."; kept != want {
+			t.Errorf("%s: the record keeps %q, want %q", name, kept, want)
+		}
+	}
+}
+
+// TestV21Toolchain_TwoFindingsAreSaidWhereBothFit: the next finding stands
+// beside the first where the note has room for both whole.
+func TestV21Toolchain_TwoFindingsAreSaidWhereBothFit(t *testing.T) {
+	note := func(construct string) lang.ToolchainNote {
+		return lang.ToolchainNote{Class: lang.NoteDialect, Runtime: "lib", Floor: "lib 1.2", Source: "v/lib", Construct: construct}
+	}
+	const first = "lib 1.2 (v/lib) conflicts with the name a of lib"
+	if got, bare := surfaceClauses([]lang.ToolchainNote{note("the name a of lib"), note("the name b of lib")}); got[0] != first+", and with the name b of lib" || got[1] != first || bare != "lib library dialect mismatch" {
+		t.Errorf("clauses %q, bare %q", got, bare)
+	}
+	if got, _ := surfaceClauses([]lang.ToolchainNote{note("the name a of lib"), note("the name " + strings.Repeat("b", 120))}); got[0] != first {
+		t.Errorf("with no room for both: %q", got)
+	}
+}
+
+// TestV21Toolchain_TheScansOfAnEditShareATree: one file's scans are given one
+// project, and another file's another.
+func TestV21Toolchain_TheScansOfAnEditShareATree(t *testing.T) {
+	r := &rail{root: t.TempDir()}
+	a := r.project("a.py")
+	if r.project("a.py") != a || r.project("b.py") == a {
+		t.Error("the tree is not one for each file")
 	}
 }
 

@@ -126,22 +126,37 @@ func TestBuild_TheWireEdgesSurviveTheFile(t *testing.T) {
 
 // TestWireFiles_AnEditOfACallerKeepsItsEdges: an edited file is read again by
 // its language's reader, which says nothing of a bridge or a remote method, so
-// the overlay of the edit retracts neither. Break: write one under a predicate
-// that reader's overlay carries.
+// the overlay of the edit retracts neither, nor what an import of a whole
+// package takes in. Break: write one under a predicate that reader's overlay
+// carries.
 func TestWireFiles_AnEditOfACallerKeepsItsEdges(t *testing.T) {
-	root := wireRoot(t, wiredFiles())
+	files := wiredFiles()
+	files["app/gate.py"] = "from py4j.java_gateway import java_import\n\n\ndef wire(jvm):\n    java_import(jvm, \"org.acme.core.*\")\n"
+	root := wireRoot(t, files)
 	r, err := BuildInMemory(root, "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := wireEdges(r.Store, graph.RevCommit("c1"))
+	for _, class := range []string{"Conf", "Bill"} {
+		if !slices.ContainsFunc(before, func(e string) bool {
+			return strings.HasPrefix(e, "file:app/gate.py crosses ") && strings.Contains(e, class)
+		}) {
+			t.Errorf("the package import crosses to no %s: %q", class, before)
+		}
+	}
+	for _, e := range r.Store.Out("file:app/gate.py", graph.RevCommit("c1"), graph.Crosses) {
+		if e.Attrs["kind"] != "java_import" || e.Attrs["target"] != "org.acme.core.*" {
+			t.Errorf("the package import's edge says %v", e.Attrs)
+		}
+	}
 	ov := graph.RevOverlay("c1", 1)
-	for _, rel := range []string{"app/client.py", "app/fast.py", "app/session.py"} {
+	for _, rel := range []string{"app/client.py", "app/fast.py", "app/gate.py", "app/session.py"} {
 		res, ok, err := Wire().Claim(root, rel)
 		if !ok || err != nil {
 			t.Fatalf("Claim(%s) = %v, %v", rel, ok, err)
 		}
-		src := []byte(wiredFiles()[rel] + "\nX = 1\n")
+		src := []byte(files[rel] + "\nX = 1\n")
 		recs, err := res.Overlay(rel, src, graph.RevCommit("c1"), 1)
 		if err != nil {
 			t.Fatal(err)

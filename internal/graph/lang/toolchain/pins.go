@@ -286,6 +286,40 @@ func (p Pins) Disagreements() []Pin {
 	return out
 }
 
+// conflict is two pins that cannot both be right: what the project declares
+// and a version it is deployed or tested on that is older, or the floor and a
+// tool's or a local version that is older. A version above the floor is none,
+// since a project may run or test on more than the least it supports.
+func (p Pins) conflict(floor Pin) (above, below Pin, ok bool) {
+	low := floor.Version.Short()
+	if m, ok := p.lowest(Manifest); ok && m.Version.Short().Compare(low) > 0 {
+		return m, floor, true
+	}
+	for _, d := range p.Disagreements() {
+		if d.Version.Short().Compare(low) < 0 {
+			return floor, d, true
+		}
+	}
+	return above, below, false
+}
+
+// Constraint is what p's pins say that is worth knowing before an edit: two
+// that conflict, or a floor that is old. It is "" where they are current.
+func (p Pins) Constraint() string {
+	floor, ok := p.EffectiveFloor()
+	if !ok {
+		return ""
+	}
+	if above, below, ok := p.conflict(floor); ok {
+		return p.Eco.Name() + " pins disagree (" + above.Source + " " + above.Version.String() + " vs " +
+			below.Source + " " + below.Version.String() + ")"
+	}
+	if IsLegacyFloor(p.Eco, floor.Version) {
+		return p.Eco.Name() + " floor " + floor.Version.String() + " (" + floor.Source + ")"
+	}
+	return ""
+}
+
 // Of is the lowest pin of kind, false for none.
 func (p Pins) Of(kind PinKind) (Pin, bool) { return p.lowest(kind) }
 

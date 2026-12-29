@@ -68,7 +68,9 @@ type ReuseClaim struct {
 // read through its call edges: the thing it reuses is the thing to
 // reuse), then by their mass on the addition phrases a symbol claims
 // (a symbol naming what the request adds, wherever it lives, over a
-// neighbour inside the unit), then inside the unit first, then a file one
+// neighbour inside the unit), then inside the unit first, then a file that a
+// lesson or a decision applies to, itself or a hit symbol of it (of two files
+// the request names as well, the one the project has ruled on), then a file one
 // of whose hit symbols code outside the unit already calls, then the mass
 // of every hit weighed by the share of the name the request's words
 // hold, then the path. At
@@ -142,6 +144,9 @@ func reuse(g Reader, c corpus, rows []ScopeRow, r Roles, weights map[string]floa
 	for k := range dests {
 		settleDestination(found, order, k)
 	}
+	for _, cl := range found {
+		cl.recorded = hasKnowledge(g, c.rev, &RoleFile{File: cl.file, Members: cl.nodes})
+	}
 	sort.SliceStable(order, func(i, j int) bool { return found[order[i]].before(*found[order[j]]) })
 	var out []RoleFile
 	var claims []ReuseClaim
@@ -164,13 +169,14 @@ const ReuseFloor = 0.5
 // reuseClaim is one file's claim on the reuse role while it is built:
 // the best of its symbols' masses, whether it is inside the unit, whether
 // the addition's existing code calls one of its symbols, whether code
-// outside the unit calls one, whether a callable carries it, its hit
-// symbols, callables first, and the best of its symbols' resolutions of
-// each destination.
+// outside the unit calls one, whether a callable carries it, whether
+// knowledge applies to it, its hit symbols, callables first, and the best of
+// its symbols' resolutions of each destination.
 type reuseClaim struct {
 	file                       graph.ID
 	use, add, mass             float64
 	in, viaAdd, reused, called bool
+	recorded                   bool
 	nodes                      []graph.ID
 	resolved                   []resolution
 }
@@ -211,7 +217,7 @@ func (cl *reuseClaim) take(id graph.ID, h reuseHit, reused bool) {
 }
 
 // before is the reuse rank: use, via the addition's code, add, inside,
-// reused, mass, path.
+// recorded, reused, mass, path.
 func (cl reuseClaim) before(o reuseClaim) bool {
 	switch {
 	case cl.use != o.use:
@@ -222,6 +228,8 @@ func (cl reuseClaim) before(o reuseClaim) bool {
 		return cl.add > o.add
 	case cl.in != o.in:
 		return cl.in
+	case cl.recorded != o.recorded:
+		return cl.recorded
 	case cl.reused != o.reused:
 		return cl.reused
 	case cl.mass != o.mass:

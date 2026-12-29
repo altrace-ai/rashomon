@@ -39,6 +39,21 @@ func (t *Tree) ReadCapped(rel string, maxBytes int64) ([]byte, bool) {
 	return b, err == nil
 }
 
+// Keep is what fresh gave the first time key was asked for. It is for what a
+// reader makes of a large file, which ReadCapped does not hold: asked again of
+// one Tree, the reader need not read and parse it again.
+func (t *Tree) Keep(key string, fresh func() any) any {
+	v, ok := t.kept[key]
+	if !ok {
+		v = fresh()
+		if t.kept == nil {
+			t.kept = map[string]any{}
+		}
+		t.kept[key] = v
+	}
+	return v
+}
+
 // ListBounded is the names in a directory, sorted, none for one that cannot
 // be read or holds more than limit.
 func (t *Tree) ListBounded(dir string, limit int) []string {

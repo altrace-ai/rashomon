@@ -135,6 +135,44 @@ func TestUnclaimedGaps_OfWhichNeeds(t *testing.T) {
 	}
 }
 
+// TestImpact_ACutWirePassIsAGap: an index whose pass over statements, interface
+// files or bridges stopped at a bound states no whole count of who uses a table
+// or a contract, nor of who depends on what provides one; a function that
+// provides none is counted as before. Break: read the header's left-out root as
+// a directory no one can use a table from.
+func TestImpact_ACutWirePassIsAGap(t *testing.T) {
+	for _, c := range []struct {
+		id             graph.ID
+		name           string
+		provides, uses graph.Pred
+	}{
+		{"contract:http:comp:core:GET:/items", "GET:/items", graph.Exposes, graph.Consumes},
+		{"tbl:orders", "tbl:orders", graph.Writes, graph.Reads},
+	} {
+		b := newImpactGraph(t)
+		b.h.LeftOut, b.h.LeftOutDirs = 2, []graph.LeftDir{{Path: ".", Why: graph.WireCut}, {Path: "env", Why: "an environment"}}
+		provider := b.file("app/core/h.x", "types", "provider", "plain")
+		user := b.file("app/core/c.x", "types", "user")
+		b.node(c.id, "joint")
+
+		none := b.impact(c.name)
+		wantFigure(t, c.name+": FanIn with no user", none.FanIn, figure.Figure{})
+		if want := []Gap{{Pred: c.uses, Why: Unread, Files: 1, Named: []string{"."}}}; !reflect.DeepEqual(none.Gaps, want) {
+			t.Errorf("%s: Gaps = %+v, want %+v", c.name, none.Gaps, want)
+		}
+
+		b.edge(provider, c.provides, c.id, graph.Algorithmic)
+		b.edge(user, c.uses, c.id, graph.Algorithmic)
+		wantFigure(t, c.name+": FanIn", b.impact(c.name).FanIn, figure.Figure{Inclusive: 2, InclusiveKnown: true, Truncated: true})
+		wantFigure(t, c.name+": FanIn of its provider", b.impact("provider").FanIn, atLeast(0, 1))
+		plain := b.impact("plain")
+		wantFigure(t, c.name+": FanIn of one that provides none", plain.FanIn, exact(0, 0))
+		if len(plain.Gaps) != 0 {
+			t.Errorf("%s: Gaps of one that provides none = %+v", c.name, plain.Gaps)
+		}
+	}
+}
+
 // TestImpact_AnUnclaimedFileCanUseAContractOrATable: with files no reader
 // claims, of whatever language, no user found of a contract or a table is
 // unknown, one found is the least there are, and so it is for the function

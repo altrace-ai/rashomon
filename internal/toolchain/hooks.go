@@ -190,9 +190,7 @@ func ConstraintFor(t *Tree, rel string) string {
 }
 
 // constraintOf is the directory whose pins of eco bind dir, "" for none, and
-// what they say: a pin below what the project declares, or a floor that is
-// old. A CI or a local version above the floor is neither, since a project
-// may test on more than the least it supports.
+// what they say, in the words the session's first note has (Pins.Constraint).
 func constraintOf(t *Tree, eco lang.Ecosystem, dir string) (home, clause string) {
 	pins := lang.ReadRuntimePins(t, eco, path.Join(dir, "x"))
 	floor, ok := pins.EffectiveFloor()
@@ -202,30 +200,7 @@ func constraintOf(t *Tree, eco lang.Ecosystem, dir string) (home, clause string)
 	for home = dir; home != "." && home != "/" && !strings.HasPrefix(floor.Source, home+"/"); {
 		home = path.Dir(home)
 	}
-	if above, below, ok := conflict(pins, floor); ok {
-		return home, eco.Name() + " pins disagree (" + above.Source + " " + above.Version.String() + " vs " +
-			below.Source + " " + below.Version.String() + ")"
-	}
-	if lang.IsLegacyFloor(eco, floor.Version) {
-		return home, eco.Name() + " floor " + floor.Version.String() + " (" + floor.Source + ")"
-	}
-	return home, ""
-}
-
-// conflict is two pins that cannot both be right: what the project declares
-// and a version it is deployed or tested on that is older, or the floor and a
-// tool's or a local version that is older.
-func conflict(pins lang.RuntimePins, floor lang.RuntimePin) (above, below lang.RuntimePin, ok bool) {
-	low := floor.Version.Short()
-	if m, ok := pins.Of(lang.ManifestPinKind); ok && m.Version.Short().Compare(low) > 0 {
-		return m, floor, true
-	}
-	for _, d := range pins.Disagreements() {
-		if d.Version.Short().Compare(low) < 0 {
-			return floor, d, true
-		}
-	}
-	return above, below, false
+	return home, pins.Constraint()
 }
 
 // dialects is the libraries the lockfiles of dir hold at an old major version,

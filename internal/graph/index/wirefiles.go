@@ -9,10 +9,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
-// wireCut is why the root is among what an index left out though it was read:
-// the index holds what one pass found and may lack more.
-const wireCut = "holds more than one pass reads of the files that name tables, remote methods and bridges to other languages: some were not read"
-
 // wireFiles writes into s, which holds what each language's reader wrote, what
 // no one of them can say (PF-W05, PF-W06): the tables a file of statements
 // names, the remote methods an interface file declares with the files that
@@ -22,7 +18,7 @@ const wireCut = "holds more than one pass reads of the files that name tables, r
 // file is an edge's end or a contract's evidence and no node, since no reader
 // answers for the rest of it: it stays one of the files with no reader. What a
 // reader wrote of a table or a contract stands. The answer is the root, where a
-// bound stopped a pass, and nothing otherwise.
+// bound stopped a pass (graph.WireCut), and nothing otherwise.
 //
 // The automatic index of a session's prompt (indexAutoBounded) does not call
 // it: each pass walks the tree again.
@@ -61,7 +57,7 @@ func wireFiles(s *graph.Store, root string, rev graph.Rev, w walked) ([]graph.Le
 		}
 	}
 	if cut {
-		return []graph.LeftDir{{Path: ".", Why: wireCut}}, nil
+		return []graph.LeftDir{{Path: ".", Why: graph.WireCut}}, nil
 	}
 	return nil, nil
 }

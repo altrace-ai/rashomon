@@ -21,6 +21,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 	"github.com/altrace-ai/rashomon/v2/internal/treestate"
 )
 
@@ -101,6 +102,8 @@ type rail struct {
 	standing, fixed map[string]bool
 	rightRuntime    bool
 
+	tree   *toolchain.Tree // the project, as the scans of treeOf read it
+	treeOf string
 	opened map[string]openRail
 	headOf func(string) ([]byte, bool)
 	commit string
@@ -244,6 +247,17 @@ func (r *rail) judge(rel string, base, cur []byte, mine func(kind string) bool) 
 	}
 }
 
+// project is the tree the scans of the file rel share: an edit is scanned two
+// or three times, and what an installed package holds is parsed once for them.
+// Another file has another, so that a command that wrote many holds the files
+// read for one of them at a time.
+func (r *rail) project(rel string) *toolchain.Tree {
+	if r.tree == nil || r.treeOf != rel {
+		r.tree, r.treeOf = toolchain.Open(r.root), rel
+	}
+	return r.tree
+}
+
 // scan is every guardrail that rel changed from prev to cur violates.
 func (r *rail) scan(rel string, prev, cur []byte) []railHit {
 	if bytes.Equal(prev, cur) {
@@ -259,7 +273,7 @@ func (r *rail) scan(rel string, prev, cur []byte) []railHit {
 	}
 	add(fenceHit(r.root, c))
 	add(wireHit(r.root, c))
-	for _, h := range toolchainHits(r.root, r.p.TranscriptPath(), c) {
+	for _, h := range toolchainHits(r.project(rel), r.p.TranscriptPath(), c) {
 		add(h, true)
 	}
 	add(testSkipHit(c))

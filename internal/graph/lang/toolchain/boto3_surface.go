@@ -66,7 +66,8 @@ func surfaceSites(t Tree, dir string) []string {
 	return nil
 }
 
-// surfaceVersion is the version the METADATA of dist states, "" for none.
+// surfaceVersion is the version the METADATA of dist states, "" for none and
+// for a line that is no version (publicVersion).
 func surfaceVersion(t Tree, site, dist string) string {
 	norm := func(s string) string { return strings.ToLower(strings.NewReplacer("_", "-", ".", "-").Replace(s)) }
 	for _, name := range t.List(site) {
@@ -78,7 +79,7 @@ func surfaceVersion(t Tree, site, dist string) string {
 		head, _, _ := strings.Cut(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n\n")
 		if _, v, ok := strings.Cut("\n"+head, "\nVersion:"); ok {
 			v, _, _ = strings.Cut(v, "\n")
-			return strings.TrimSpace(v)
+			return publicVersion(v)
 		}
 	}
 	return ""

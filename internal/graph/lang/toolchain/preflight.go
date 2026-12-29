@@ -7,7 +7,8 @@ import (
 )
 
 // PreflightNote returns a compact factual constraint clause ONLY when the
-// project has a Dockerfile/manifest floor disagreement, a legacy/strict floor
+// project has pins that conflict (Pins.Constraint: one below what the project
+// declares or runs on, never one above its floor), a legacy/strict floor
 // (python < 3.10, go < 1.22, java < 17, node < 18, php < 8.1, ruby < 3.1,
 // c++ < 20), or a curated v1/legacy lockfile dialect (pydantic 1.x, sqlalchemy
 // 1.x, zod 3.x, javax.*, openai 0.x). Modern repos return "".
@@ -22,15 +23,8 @@ func PreflightNote(t Tree) string {
 		if !hasShared && !hasEcoIndicator(names, eco) {
 			continue
 		}
-		pins := ReadPins(t, eco, ecoProbeFile(eco))
-		if d := pins.Disagreements(); len(d) > 0 {
-			floor, _ := pins.EffectiveFloor()
-			parts = append(parts, fmt.Sprintf("%s pins disagree (%s %s vs %s %s)",
-				eco.Name(), d[0].Source, d[0].Version, floor.Source, floor.Version))
-			continue
-		}
-		if f, ok := pins.EffectiveFloor(); ok && IsLegacyFloor(eco, f.Version) {
-			parts = append(parts, fmt.Sprintf("%s floor %s (%s)", eco.Name(), f.Version, f.Source))
+		if clause := ReadPins(t, eco, ecoProbeFile(eco)).Constraint(); clause != "" {
+			parts = append(parts, clause)
 		}
 	}
 	if hasAnyName(names, "requirements.txt", "uv.lock", "poetry.lock", "Pipfile.lock", "pyproject.toml", "package-lock.json", "pnpm-lock.yaml", "yarn.lock") {

@@ -123,11 +123,11 @@ func findSurface(t Tree, rel, pkg string) (*surface, bool) {
 func openSurface(t Tree, root, pkg string) (*surface, bool) {
 	sf := &surface{t: t, pkg: pkg, root: root, names: map[string]bool{}}
 	manifest := root + "/package.json"
-	body, ok := t.Read(manifest)
+	body, ok := surfaceRead(t, manifest, maxDTS)
 	if !ok && !t.Has(manifest) {
 		return nil, false
 	}
-	if !ok || len(body) > maxDTS || !json.Valid(body) {
+	if !ok || !json.Valid(body) {
 		return sf, true
 	}
 	if s, ok := jsonText(body, "version"); ok {
@@ -254,8 +254,8 @@ func (sf *surface) walk(want []string) bool {
 			return false
 		}
 		visited[at.file] = true
-		body, ok := sf.t.Read(at.file)
-		if !ok || len(body) > maxDTS {
+		body, ok := surfaceRead(sf.t, at.file, maxDTS)
+		if !ok {
 			return false
 		}
 		d := readDTS(body, sf.pkg)

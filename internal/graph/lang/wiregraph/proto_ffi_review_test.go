@@ -132,9 +132,9 @@ func TestPy4J_ShortNamesGoThroughTheFilesImports(t *testing.T) {
 	}), nodes, testRev)
 	const core, sql = "file:core/src/main/scala/org/apache/spark/", "file:sql/src/main/scala/org/apache/spark/sql/"
 	same(t, "edges", edgesOf(t, recs, "target"), []string{
-		"file:wild.py references " + core + "api/python/PythonUtils.scala target=org.apache.spark.api.python.*",
+		// The class it names, over the package it imported on the line before.
 		"file:wild.py crosses " + core + "api/python/PythonUtils.scala target=org.apache.spark.api.python.PythonUtils.toSeq",
-		"file:exact.py references " + core + "SparkConf.scala target=org.apache.spark.*",
+		"file:exact.py crosses " + core + "SparkConf.scala target=org.apache.spark.*",
 		"file:exact.py crosses " + sql + "SparkConf.scala target=org.apache.spark.sql.SparkConf",
 		"file:lower.py crosses " + sql + "functions.scala target=org.apache.spark.sql.functions",
 	})

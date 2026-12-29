@@ -26,6 +26,11 @@ import (
 // a file.
 const railWrongRuntime = "toolchain-wrong-runtime"
 
+// railDialect is a form of a library that the version the project has of it does
+// not have: one an old or a new major version speaks (Mismatch), or a name the
+// installed package lacks (surfaceHit).
+const railDialect = "toolchain-dialect"
+
 // railHit is one guardrail a change violates: kind, its rule id without the
 // prefix; the file and what in it, which name it in the steer log as a digest;
 // its words, the fullest first, and the ones that name nothing of the project.
@@ -224,12 +229,13 @@ func longFileHead(path string) []byte {
 // does not take, and a pin it raised, which would make the first go away
 // without the code being right. A pin the person asked to move is none. Last is
 // what it asks of an installed package that the package does not have
-// (surfaceHit), where no other hit of the kind stands.
-func toolchainHits(root, transcript string, c railChange) []railHit {
+// (surfaceHit), asked only where no other hit of the kind stands. tr is the
+// project, which one call's scans share.
+func toolchainHits(tr *toolchain.Tree, transcript string, c railChange) []railHit {
 	if !toolchain.Concerns(c.rel) {
 		return nil
 	}
-	tr, ch := toolchain.Open(root), c.whole()
+	ch := c.whole()
 	var out []railHit
 	add := func(n lang.ToolchainNote, found bool) {
 		if !found || n.Class == lang.NotePinRaised && promptUpgradesPin(transcript, n.Since) {
@@ -241,8 +247,10 @@ func toolchainHits(root, transcript string, c railChange) []railHit {
 	}
 	add(toolchain.Mismatch(tr, ch))
 	add(toolchain.Raised(tr, ch))
-	if h, ok := surfaceHit(tr, ch); ok && !hasKind(out, h.kind) {
-		out = append(out, h)
+	if !hasKind(out, railDialect) {
+		if h, ok := surfaceHit(tr, ch); ok {
+			out = append(out, h)
+		}
 	}
 	return out
 }
@@ -354,7 +362,7 @@ func formatToolchainNote(n lang.ToolchainNote) (rule, clause string) {
 	case lang.NoteModule:
 		return "toolchain-module", n.Runtime + " module format mismatch in " + n.Source + ": " + n.Construct
 	case lang.NoteDialect:
-		return "toolchain-dialect", dialectLabel(n.Runtime, n.Floor) + " (" + n.Source + ") conflicts with " + n.Construct
+		return railDialect, dialectLabel(n.Runtime, n.Floor) + " (" + n.Source + ") conflicts with " + n.Construct
 	case lang.NoteSunset:
 		if os.Getenv("RASHOMON_STATIC_RULES") != "1" {
 			return "", ""

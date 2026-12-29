@@ -275,9 +275,13 @@ func (x *jvmIndex) within(pkg string) []ID {
 }
 
 // Py4JRecords is an edge from each Python file to each node of jvmNodes it
-// reaches through Py4J: crosses for a name, references for what a package
-// import takes in. A name no node answers to writes nothing, since an edge to
-// it would end at a node no one declares.
+// reaches through Py4J, by a name or by an import of the package that holds it.
+// Both are crosses: an edit of the file is read again by its own language's
+// reader, whose overlay takes back every predicate that reader writes, and
+// taking in a package is no use of each thing in it. A node a file names itself
+// keeps that edge over the package's, whichever line is first. A name no node
+// answers to writes nothing, since an edge to it would end at a node no one
+// declares.
 func Py4JRecords(pyFiles map[string][]byte, jvmNodes []Node, rev Rev) []Record {
 	x, rec := newJVMIndex(jvmNodes), newRecorder("wiregraph-ffi", rev)
 	for _, rel := range slices.Sorted(maps.Keys(pyFiles)) {
@@ -288,18 +292,28 @@ func Py4JRecords(pyFiles map[string][]byte, jvmNodes []Node, rev Rev) []Record {
 				imports = append(imports, ref.Target)
 			}
 		}
-		for _, ref := range refs {
-			pred, target, ids := Crosses, ref.Target, []ID(nil)
-			if pkg, all := strings.CutSuffix(target, ".*"); all {
-				pred, ids = References, x.within(pkg)
-			} else if ref.Kind == "jvm_ref" && shortName(target) {
-				ids, target = x.imported(target, imports)
-			} else {
-				ids = x.find(target)
-			}
+		named := map[ID]bool{}
+		write := func(ref Py4JRef, target string, ids []ID) {
 			for _, id := range ids {
-				rec.edge(Edge{Src: FileID(rel), Pred: pred, Dst: id, Conf: py4jConf,
+				named[id] = true
+				rec.edge(Edge{Src: FileID(rel), Pred: Crosses, Dst: id, Conf: py4jConf,
 					Attrs: map[string]string{"bridge": "py4j", "target": target, "kind": ref.Kind}}, ref.Line)
+			}
+		}
+		for _, ref := range refs {
+			if strings.HasSuffix(ref.Target, ".*") {
+				continue
+			}
+			if ref.Kind == "jvm_ref" && shortName(ref.Target) {
+				ids, full := x.imported(ref.Target, imports)
+				write(ref, full, ids)
+			} else {
+				write(ref, ref.Target, x.find(ref.Target))
+			}
+		}
+		for _, ref := range refs {
+			if pkg, all := strings.CutSuffix(ref.Target, ".*"); all {
+				write(ref, ref.Target, slices.DeleteFunc(x.within(pkg), func(id ID) bool { return named[id] }))
 			}
 		}
 	}

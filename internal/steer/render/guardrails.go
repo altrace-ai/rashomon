@@ -43,14 +43,14 @@ func templatesGuardrails() map[templateKey]template {
 	}
 }
 
-// maxClauseBytes is where SanitizeClause cuts a clause, inside Approved's 160.
-const maxClauseBytes = 155
+// MaxClauseBytes is where SanitizeClause cuts a clause, inside Approved's 160.
+const MaxClauseBytes = 155
 
 // SanitizeClause converts a short factual guardrail note into a validated
 // slot.Approved value without URLs, hosts, quotes, angle brackets, control
 // bytes, or Approved's banned words. A comparison is written in words, "<="
 // as "at most" and "<" as "under", and "!" stands, so "!=" and "!ok" keep
-// their sense. A clause over maxClauseBytes ends at its last whole word.
+// their sense. A clause over MaxClauseBytes ends at its last whole word.
 func SanitizeClause(s string) (slot.Approved, bool) {
 	var b strings.Builder
 	b.Grow(min(len(s)+16, 160))
@@ -91,10 +91,10 @@ func SanitizeClause(s string) (slot.Approved, bool) {
 		}
 	}
 	out := strings.Join(words, " ")
-	if len(out) > maxClauseBytes {
-		cut := strings.LastIndexByte(out[:maxClauseBytes+1], ' ')
+	if len(out) > MaxClauseBytes {
+		cut := strings.LastIndexByte(out[:MaxClauseBytes+1], ' ')
 		if cut < 0 {
-			cut = maxClauseBytes // one word, longer than a clause
+			cut = MaxClauseBytes // one word, longer than a clause
 		}
 		out = out[:cut]
 	}

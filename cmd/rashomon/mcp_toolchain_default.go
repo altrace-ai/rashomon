@@ -1,7 +1,10 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 )
 
@@ -47,19 +50,53 @@ func (projectDeps) ResolvePackage(t *toolchain.Tree, rel, pkg string) (toolchain
 }
 
 // surfaceHit is what a change asks of the packages installed that they do not
-// have, as one hit: the first in full, with the next beside it where there is
-// room for both. False is none.
+// have, as one hit: the first, with the next beside it where the note has room
+// for both. False is none.
 func surfaceHit(tr *toolchain.Tree, ch lang.LandedChange) (railHit, bool) {
 	tr.SetHooks(defaultToolchainHooks())
 	notes := toolchain.InspectSurface(tr, ch)
 	if len(notes) == 0 {
 		return railHit{}, false
 	}
-	kind, clause := formatToolchainNote(notes[0])
-	bare := formatToolchainBare(notes[0])
-	h := railHit{kind: kind, clauses: []string{clause, bare}, bare: bare}
+	kind, _ := formatToolchainNote(notes[0])
+	clauses, bare := surfaceClauses(notes)
+	return railHit{kind: kind, clauses: clauses, bare: bare}, kind != ""
+}
+
+// surfaceClauses is the first of notes in each wording a note can hold whole,
+// the fullest first, and its bare form. The first clause of a note is cut where
+// it is long and refused where it reads as an address, so one that would be is
+// no wording: where the package is goes first, and its version where that has
+// four numbers, as an address has. The bare form, all a v4 record keeps, names
+// no version.
+func surfaceClauses(notes []lang.ToolchainNote) (clauses []string, bare string) {
+	n := notes[0]
+	bare = n.Runtime + " library dialect mismatch"
+	_, full := formatToolchainNote(n)
 	if len(notes) > 1 {
-		h.clauses = append([]string{clause + ", and with " + notes[1].Construct}, h.clauses...)
+		both := full + ", and with " + notes[1].Construct
+		if san, ok := render.SanitizeClause(both); ok && string(san) == both {
+			clauses = append(clauses, both)
+		}
 	}
-	return h, kind != ""
+	const against = " conflicts with "
+	for _, text := range []string{
+		full,
+		dialectLabel(n.Runtime, n.Floor) + against + n.Construct,
+		n.Runtime + " (" + n.Source + ")" + against + n.Construct,
+		"the installed " + n.Runtime + against + n.Construct,
+		bare,
+	} {
+		if saidWhole(text) {
+			clauses = append(clauses, text)
+		}
+	}
+	return clauses, bare
+}
+
+// saidWhole reports a clause the sanitizer takes and does not cut. It writes
+// some characters otherwise, an "@" as a space, so its text need not be the same.
+func saidWhole(text string) bool {
+	_, ok := render.SanitizeClause(text)
+	return ok && len(text) <= render.MaxClauseBytes && !strings.ContainsAny(text, "<>")
 }

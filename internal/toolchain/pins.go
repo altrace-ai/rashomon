@@ -36,6 +36,7 @@ const (
 type Tree struct {
 	root  string
 	read  map[string][]byte
+	kept  map[string]any
 	hooks Hooks
 }
 

@@ -22,6 +22,7 @@ func gappy() map[string]string {
 	fs := maps.Clone(shopFiles)
 	fs["pyproject.toml"] = "[project]\nname = \"shop\"\nrequires-python = \">=3.8\"\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n"
 	fs["Dockerfile"] = "FROM python:3.12-slim\n"
+	fs[".python-version"] = "3.7\n"
 	fs["ios/A.swift"], fs["ios/B.swift"], fs["db/up.sql"] = "", "", ""
 	fs["node_modules/p/x.swift"], fs[".hid/x.swift"], fs["store/__pycache__/x.swift"] = "", "", ""
 	fs["store/bad.py"] = "def broken(\n"
@@ -43,8 +44,8 @@ func TestDay0SaysWhatTheIndexDoesNotCover(t *testing.T) {
 	if c.Refused != 1 || len(c.RefusedSample) != 1 || c.RefusedSample[0].Path != "store/bad.py" || c.RefusedSample[0].Reason == "" {
 		t.Errorf("refused %d %+v, want store/bad.py and why", c.Refused, c.RefusedSample)
 	}
-	if len(c.Runtimes) != 1 || c.Runtimes[0].Floor != "3.8" || c.Runtimes[0].Source != "pyproject.toml" || !slices.Equal(c.Runtimes[0].Disagree, []string{"Dockerfile 3.12"}) {
-		t.Errorf("runtimes %+v, want the floor 3.8 and the Dockerfile's 3.12", c.Runtimes)
+	if len(c.Runtimes) != 1 || c.Runtimes[0].Floor != "3.8" || c.Runtimes[0].Source != "pyproject.toml" || !slices.Equal(c.Runtimes[0].Disagree, []string{"Dockerfile 3.12", ".python-version 3.7"}) {
+		t.Errorf("runtimes %+v, want the floor 3.8, the Dockerfile's 3.12 and the local 3.7", c.Runtimes)
 	}
 	if !strings.Contains(c.Preflight, "pins disagree") {
 		t.Errorf("the note is %q, want the pins' disagreement", c.Preflight)

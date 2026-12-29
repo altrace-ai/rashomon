@@ -201,6 +201,9 @@ func walkReuse(g Reader, c corpus, rows []ScopeRow, r Roles, weights map[string]
 	for k := range dests {
 		settleDestination(w.files, w.order, k)
 	}
+	for _, cl := range w.files {
+		cl.recorded = hasKnowledge(g, c.rev, &RoleFile{File: cl.file, Members: cl.nodes})
+	}
 	sort.SliceStable(w.order, func(i, j int) bool { return w.files[w.order[i]].before(*w.files[w.order[j]]) })
 	return w
 }

@@ -12,9 +12,39 @@ const (
 	maxSurfaceNotes = 16
 	// maxImportNames bounds the packages one file is said to import.
 	maxImportNames = 32
-	// maxNotedName is the longest name of a file's own a note repeats.
-	maxNotedName = 64
+	// maxNotedName is the longest name of a file's own a note repeats, and
+	// maxNotedVersion the longest version.
+	maxNotedName    = 64
+	maxNotedVersion = 32
 )
+
+// surfaceKeeper is a Tree that keeps a value as long as it lives itself.
+type surfaceKeeper interface {
+	Keep(key string, fresh func() any) any
+}
+
+// pyVerifiers is the two Python verifiers of one directory.
+type pyVerifiers struct {
+	dir  string
+	sdk  *Boto3Verifier
+	mods *PySurfaceVerifier
+}
+
+// pyVerifiersAt is the verifiers for dir. They hold the service models and the
+// modules they parsed, and one edit is scanned more than once, so a t that
+// keeps values has the last directory's ones, and no more than those.
+func pyVerifiersAt(t Tree, dir string) *pyVerifiers {
+	v := &pyVerifiers{}
+	if k, ok := t.(surfaceKeeper); ok {
+		if kept, ok := k.Keep("py-surface", func() any { return v }).(*pyVerifiers); ok {
+			v = kept
+		}
+	}
+	if v.sdk == nil || v.dir != dir {
+		*v = pyVerifiers{dir: dir, sdk: NewBoto3Verifier(t, dir), mods: NewPySurfaceVerifier(t, dir)}
+	}
+	return v
+}
 
 // ScanSurface is what a change asks of an installed package that the package,
 // as it is installed beside the file, does not have: a service, an operation or
@@ -48,9 +78,8 @@ func pySurfaceNotes(t Tree, ch Change) []Note {
 	if !bytes.Contains(ch.Src, []byte("import")) || len(ImportNames(ch.Rel, ch.Src)) == 0 {
 		return nil
 	}
-	dir := path.Dir(ch.Rel)
-	sdk, mods := NewBoto3Verifier(t, dir), NewPySurfaceVerifier(t, dir)
-	found := slices.Concat(sdk.Verify(ch.Rel, ch.Src), mods.Verify(ch.Rel, ch.Src))
+	v := pyVerifiersAt(t, path.Dir(ch.Rel))
+	found := slices.Concat(v.sdk.Verify(ch.Rel, ch.Src), v.mods.Verify(ch.Rel, ch.Src))
 	if len(found) == 0 {
 		return nil
 	}
@@ -61,7 +90,7 @@ func pySurfaceNotes(t Tree, ch Change) []Note {
 			continue
 		}
 		n := f.note()
-		if n.Source = surfaceSource(t, mods.sites(), f.Package); !slices.Contains(out, n) {
+		if n.Source = surfaceSource(t, v.mods.sites(), f.Package); !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
@@ -84,11 +113,16 @@ func surfaceSource(t Tree, sites []string, pkg string) string {
 	return ""
 }
 
-// note is f as a mismatch with the version installed. A name of the file's
-// that is long or no plain word is not repeated.
+// note is f as a mismatch with the version installed. Every word of it that is
+// the file's or the installed package's own is a plain name or a version: one
+// that is long or is neither is not repeated, and a suggestion is left out.
 func (f SurfaceFinding) note() Note {
-	held := strings.TrimSpace(f.Package + " " + f.Version)
-	n := Note{Class: Dialect, Runtime: f.Package, Since: held, Floor: held, Rewrite: "a name the installed package has"}
+	pkg := f.Package
+	if !plainName(pkg) {
+		pkg = "the package"
+	}
+	held := strings.TrimSpace(pkg + " " + publicVersion(f.Version))
+	n := Note{Class: Dialect, Runtime: pkg, Since: held, Floor: held, Rewrite: "a name the installed package has"}
 	name, of := notedName(f.Name), notedName(strings.TrimSuffix(f.Target, "."+f.Name))
 	switch f.Kind {
 	case SurfaceUnknownService:
@@ -102,22 +136,60 @@ func (f SurfaceFinding) note() Note {
 	default:
 		n.Construct = "the name " + name + " of " + of
 	}
-	if len(f.Suggestions) > 0 {
-		n.Rewrite = strings.Join(f.Suggestions, ", ")
-		n.Construct += " (closest: " + f.Suggestions[0] + ")"
+	if near := slices.DeleteFunc(slices.Clone(f.Suggestions), func(s string) bool { return !plainName(s) }); len(near) > 0 {
+		n.Rewrite = strings.Join(near, ", ")
+		n.Construct += " (closest: " + near[0] + ")"
 	}
 	return n
 }
 
-// notedName is s where it is a short name in dots or dashes.
+// notedName is s where it is a plain name.
 func notedName(s string) string {
+	if !plainName(s) {
+		return "it names"
+	}
+	return s
+}
+
+// plainName reports a short name in dots or dashes.
+func plainName(s string) bool {
 	for i := range len(s) {
 		if !isWord(s[i]) && s[i] != '.' && s[i] != '-' {
-			return "it names"
+			return false
 		}
 	}
-	if s == "" || len(s) > maxNotedName {
-		return "it names"
+	return s != "" && len(s) <= maxNotedName
+}
+
+// publicVersion is the public part of the version s, as PEP 440 writes one,
+// and "" where s is none: numbers in dots, and after them only the words a
+// version has for a release that is no plain one. What stands after a "+" is a
+// builder's own word and is left out.
+func publicVersion(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "+")
+	if s == "" || len(s) > maxNotedVersion || !isDigit(s[0]) {
+		return ""
+	}
+	for i := 0; i < len(s); {
+		from := i
+		for i < len(s) && isDigit(s[i]) {
+			i++
+		}
+		if i > from {
+			continue
+		}
+		for i < len(s) && isWord(s[i]) && !isDigit(s[i]) && s[i] != '_' {
+			i++
+		}
+		switch strings.ToLower(s[from:i]) {
+		case "a", "b", "c", "rc", "alpha", "beta", "pre", "preview", "post", "rev", "r", "dev":
+		case "": // a separator, between two parts
+			if i++; !strings.ContainsRune(".-_!", rune(s[from])) || i == len(s) || !isWord(s[i]) || s[i] == '_' {
+				return ""
+			}
+		default:
+			return ""
+		}
 	}
 	return s
 }

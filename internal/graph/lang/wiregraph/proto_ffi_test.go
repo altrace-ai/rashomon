@@ -105,7 +105,7 @@ func bytesOf(files map[string]string) map[string][]byte {
 }
 
 func TestRecords_AreTheGraphsOwn(t *testing.T) {
-	for mine, its := range map[Pred]graph.Pred{Exposes: graph.Exposes, Consumes: graph.Consumes, Crosses: graph.Crosses, References: graph.References} {
+	for mine, its := range map[Pred]graph.Pred{Exposes: graph.Exposes, Consumes: graph.Consumes, Crosses: graph.Crosses} {
 		if string(mine) != string(its) || !graph.IsPredicate(graph.Pred(mine)) {
 			t.Errorf("predicate %q is the graph's %q", mine, its)
 		}
@@ -334,12 +334,12 @@ func TestPy4J_CrossesToTheNodesThereAre(t *testing.T) {
 		nodes = append(nodes, Node{ID: id})
 	}
 	recs := Py4JRecords(map[string][]byte{"s.py": []byte(sparkPy)}, nodes, testRev)
-	same(t, "edges", edgesOf(t, recs, "bridge", "line"), []string{
-		"file:s.py crosses file:sql/src/main/scala/org/apache/spark/sql/Row.scala bridge=py4j line=4",
-		"file:s.py references file:sql/src/main/scala/org/apache/spark/sql/types/StructType.scala bridge=py4j line=5",
-		"file:s.py references file:sql/src/main/scala/org/apache/spark/sql/types/Decimal.scala bridge=py4j line=5",
-		"file:s.py crosses sym:scala:.:method:org.apache.spark.sql.SparkSession.builder bridge=py4j line=6",
-		"file:s.py crosses sym:java:core:class:src/main/java/org/apache/spark/SparkConf.SparkConf bridge=py4j line=7",
+	same(t, "edges", edgesOf(t, recs, "bridge", "kind", "line"), []string{
+		"file:s.py crosses file:sql/src/main/scala/org/apache/spark/sql/Row.scala bridge=py4j kind=java_import line=4",
+		"file:s.py crosses file:sql/src/main/scala/org/apache/spark/sql/types/StructType.scala bridge=py4j kind=java_import line=5",
+		"file:s.py crosses file:sql/src/main/scala/org/apache/spark/sql/types/Decimal.scala bridge=py4j kind=java_import line=5",
+		"file:s.py crosses sym:scala:.:method:org.apache.spark.sql.SparkSession.builder bridge=py4j kind=jvm_ref line=6",
+		"file:s.py crosses sym:java:core:class:src/main/java/org/apache/spark/SparkConf.SparkConf bridge=py4j kind=jvm_ref line=7",
 	})
 	for _, r := range recs {
 		if r.Edge.Conf != 0.7 || r.Edge.Prov.Extractor != "wiregraph-ffi" {

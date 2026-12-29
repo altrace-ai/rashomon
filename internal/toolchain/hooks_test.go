@@ -216,8 +216,8 @@ func TestHooks_WriteNothing(t *testing.T) {
 // TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt: what a project tests on above
 // the floor it declares is no disagreement, and an old floor is still said
 // beside it; a version it is deployed, tested or developed on below that floor
-// is one. The last three rows also hold lang.ManifestPinKind to the kind it stands for.
-// Break: say each pin that differs from the floor.
+// is one. The session's first note says the same of the root's pins. Break: say
+// each pin that differs from the floor, in either.
 func TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt(t *testing.T) {
 	const ci = ".github/workflows/ci.yaml"
 	goMod := func(v string) string { return "module example.com/app\n\ngo " + v + "\n" }
@@ -235,6 +235,8 @@ func TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt(t *testing.T) {
 		"toolchain above an old one":  {map[string]string{"go.mod": goMod("1.20") + "toolchain go1.24.1\n"}, "a.go", "Go floor 1.20 (go.mod)"},
 		"image above a current floor": {map[string]string{"go.mod": goMod("1.25"), "Dockerfile": "FROM golang:1.27\n"}, "a.go", ""},
 		"local above a current floor": {map[string]string{"pyproject.toml": "[project]\nrequires-python = \">=3.11\"\n", ".python-version": "3.13\n"}, "a.py", ""},
+		"a CI matrix from the floor up": {map[string]string{"pyproject.toml": "[project]\nrequires-python = \">=3.10\"\n",
+			ci: "jobs:\n  t:\n    strategy:\n      matrix:\n        python-version: [\"3.10\", \"3.11\", \"3.12\"]\n"}, "a.py", ""},
 		"image below the floor": {map[string]string{"go.mod": goMod("1.25"), "Dockerfile": "FROM golang:1.23\n"}, "a.go",
 			"Go pins disagree (go.mod 1.25 vs Dockerfile 1.23)"},
 		"CI below the floor": {map[string]string{"go.mod": goMod("1.25"), ci: goCI("1.23")}, "a.go",
@@ -249,6 +251,9 @@ func TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt(t *testing.T) {
 		tr := Open(root)
 		if got := PreflightConstraint(tr, "."); got != c.want {
 			t.Errorf("%s: the project: %q, want %q", name, got, c.want)
+		}
+		if got := lang.ToolchainPreflightNote(tr); got != c.want {
+			t.Errorf("%s: the first note: %q, want %q", name, got, c.want)
 		}
 		if got := ConstraintFor(tr, c.rel); got != c.want {
 			t.Errorf("%s: %s: %q, want %q", name, c.rel, got, c.want)

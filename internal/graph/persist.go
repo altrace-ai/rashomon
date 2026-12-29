@@ -80,6 +80,12 @@ type LeftDir struct {
 	Why  string `json:"why"`
 }
 
+// WireCut is why the root (".") is among what an index left out though it was
+// read: a pass over the files that join two languages stopped at a bound, so
+// the index holds what it found and may lack more. A count of who uses a table
+// or a contract is then the least there are.
+const WireCut = "holds more than one pass reads of the files that name tables, remote methods and bridges to other languages: some were not read"
+
 // Refusals is the error a resolver's Extract returns, or what that error
 // is to errors.As, beside the records of every file it read, when it
 // refused some: the index is written without them and names each one.

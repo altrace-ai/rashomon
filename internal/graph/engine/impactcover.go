@@ -154,7 +154,9 @@ func (c coverage) of(name, p string) {
 
 // gaps is the files that can hold a use n names and were not read for it,
 // by cause, and whether the calls of every file that can are proven. A
-// language with no file read, and none refused, is a gap of no file.
+// language with no file read, and none refused, is a gap of no file. A pass
+// over the files that join two languages, cut short (graph.WireCut), is a gap
+// in who uses a table or a contract, and in no language's own calls.
 func (c coverage) gaps(n need) ([]Gap, bool) {
 	missing := map[Cause][]string{}
 	unnamed := map[Cause]int{Refused: c.h.Refused - len(c.h.RefusedFiles)}
@@ -183,6 +185,8 @@ func (c coverage) gaps(n need) ([]Gap, bool) {
 		for _, d := range c.h.LeftOutDirs {
 			if strings.HasPrefix(d.Path, "../") {
 				missing[Apart] = append(missing[Apart], d.Path)
+			} else if d.Why == graph.WireCut && jointPred(n.pred) {
+				missing[Unread] = append(missing[Unread], d.Path)
 			}
 		}
 	} else {

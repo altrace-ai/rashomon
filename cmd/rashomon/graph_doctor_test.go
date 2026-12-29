@@ -157,12 +157,13 @@ func TestGraphDoctor_NoIndex(t *testing.T) {
 	if !reflect.DeepEqual(r.Runtimes, want) {
 		t.Errorf("runtimes %+v\nwant %+v", r.Runtimes, want)
 	}
-	if !strings.Contains(r.PreflightNote, "Python pins disagree") {
+	// Both other pins are above the floor: listed, and no conflict.
+	if r.PreflightNote != "Python floor 3.9 (pyproject.toml)" {
 		t.Errorf("note %q", r.PreflightNote)
 	}
 	out := doctorText(t, dir)
 	has(t, out, "\nindex: missing\n\nsource files", "  Python 3.9 (pyproject.toml)\n", "    disagrees: 3.12 (.python-version)\n", "  Node.js 18 (web/package.json)\n",
-		"  lockfiles: uv.lock\n", "  environments: .venv, node_modules\n", "  note: Python pins disagree", "\nnext:\n", "rashomon graph index "+pathWord(dir))
+		"  lockfiles: uv.lock\n", "  environments: .venv, node_modules\n", "  note: Python floor 3.9 (pyproject.toml)\n", "\nnext:\n", "rashomon graph index "+pathWord(dir))
 	noRashomonDir(t, dir)
 }
 
