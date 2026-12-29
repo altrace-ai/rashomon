@@ -1,0 +1,32 @@
+{
+  "name": "@altrace/rashomon",
+  "version": "2.0.0",
+  "description": "Zero-network coding agent flight recorder, 9-language blast-radius graph, and AutoSteer engine.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/altrace-ai/rashomon.git"
+  },
+  "homepage": "https://github.com/altrace-ai/rashomon",
+  "bugs": {
+    "url": "https://github.com/altrace-ai/rashomon/issues"
+  },
+  "bin": {
+    "rashomon": "bin/rashomon.js",
+    "pgraph": "bin/pgraph.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@altrace/rashomon-darwin-arm64": "2.0.0",
+    "@altrace/rashomon-darwin-x64": "2.0.0",
+    "@altrace/rashomon-linux-arm64": "2.0.0",
+    "@altrace/rashomon-linux-x64": "2.0.0"
+  }
+}

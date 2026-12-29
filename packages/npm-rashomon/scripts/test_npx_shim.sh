@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Test @altrace/rashomon JS shims without copying multi-MB binaries into npm-rashomon/.
+# Symlinks ~/.local/bin/{rashomon,pgraph} into a temporary directory and cleans up on exit.
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+LOCAL_RASHOMON="${RASHOMON_BIN:-$HOME/.local/bin/rashomon}"
+LOCAL_PGRAPH="${PGRAPH_BIN:-$HOME/.local/bin/pgraph}"
+
+if [ ! -x "$LOCAL_RASHOMON" ]; then
+  echo "test_npx_shim: missing executable $LOCAL_RASHOMON" >&2
+  exit 1
+fi
+if [ ! -x "$LOCAL_PGRAPH" ]; then
+  echo "test_npx_shim: missing executable $LOCAL_PGRAPH" >&2
+  exit 1
+fi
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/rashomon-npx-test.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM HUP
+
+mkdir -p "$TMP/bin"
+ln -s "$LOCAL_RASHOMON" "$TMP/bin/rashomon"
+ln -s "$LOCAL_PGRAPH" "$TMP/bin/pgraph"
+
+# 1. JS syntax checks
+node --check "$ROOT_DIR/bin/rashomon.js"
+node --check "$ROOT_DIR/bin/pgraph.js"
+echo "PASS: syntax checks"
+
+# 2. JSON manifest checks (meta + 4 os/cpu platform packages)
+node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const root = process.argv[1];
+  const meta = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  if (meta.name !== "@altrace/rashomon") throw new Error("unexpected meta name");
+  if (!meta.optionalDependencies || Object.keys(meta.optionalDependencies).length !== 4) {
+    throw new Error("expected 4 optionalDependencies");
+  }
+  const want = {
+    "darwin-arm64": ["darwin", "arm64"],
+    "darwin-x64": ["darwin", "x64"],
+    "linux-arm64": ["linux", "arm64"],
+    "linux-x64": ["linux", "x64"],
+  };
+  for (const [dir, [osName, cpuName]] of Object.entries(want)) {
+    const p = JSON.parse(fs.readFileSync(path.join(root, "packages", dir, "package.json"), "utf8"));
+    if (p.name !== `@altrace/rashomon-${dir}`) throw new Error(`bad name in ${dir}`);
+    if (JSON.stringify(p.os) !== JSON.stringify([osName])) throw new Error(`bad os in ${dir}`);
+    if (JSON.stringify(p.cpu) !== JSON.stringify([cpuName])) throw new Error(`bad cpu in ${dir}`);
+    if (p.version !== meta.version) throw new Error(`version mismatch in ${dir}`);
+  }
+' "$ROOT_DIR"
+echo "PASS: package manifests (meta + 4 os/cpu packages)"
+
+# 3. Normal shim execution via symlinked binary (version passthrough)
+ver_out=$(RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" version)
+case "$ver_out" in
+  [0-9]*.[0-9]*.[0-9]*|*rashomon*) echo "PASS: rashomon version passthrough ($ver_out)" ;;
+  *) echo "FAIL: unexpected version output: $ver_out" >&2; exit 1 ;;
+esac
+
+# 4. pgraph shim execution (help/flag passthrough)
+pgraph_rc=0
+RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/pgraph.js" --help >/dev/null 2>&1 || pgraph_rc=$?
+if [ "$pgraph_rc" -eq 0 ] || [ "$pgraph_rc" -eq 2 ]; then
+  echo "PASS: pgraph shim execution (rc=$pgraph_rc)"
+else
+  echo "FAIL: unexpected pgraph rc=$pgraph_rc" >&2
+  exit 1
+fi
+
+# 5. Ephemeral npm_lifecycle_event=npx watch refusal guard
+set +e
+npx_out=$(npm_lifecycle_event=npx RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" watch 2>&1)
+npx_rc=$?
+set -e
+if [ "$npx_rc" -ne 1 ] || ! echo "$npx_out" | grep -q "ephemeral npx cache path"; then
+  echo "FAIL: npm_lifecycle_event=npx guard did not refuse watch (rc=$npx_rc, out=$npx_out)" >&2
+  exit 1
+fi
+echo "PASS: npm_lifecycle_event=npx watch refusal guard"
+
+# 6. Ephemeral _npx path watch refusal guard
+mkdir -p "$TMP/_npx/pkg/bin"
+cp "$ROOT_DIR/bin/rashomon.js" "$TMP/_npx/pkg/bin/rashomon.js"
+set +e
+npx_path_out=$(RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$TMP/_npx/pkg/bin/rashomon.js" watch 2>&1)
+npx_path_rc=$?
+set -e
+if [ "$npx_path_rc" -ne 1 ] || ! echo "$npx_path_out" | grep -q "ephemeral npx cache path"; then
+  echo "FAIL: _npx path guard did not refuse watch (rc=$npx_path_rc, out=$npx_path_out)" >&2
+  exit 1
+fi
+echo "PASS: _npx path watch refusal guard"
+
+# 6b. Leading global flag before watch is also refused, while `help watch` passes
+set +e
+flag_out=$(npm_lifecycle_event=npx RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" -C /tmp watch 2>&1)
+flag_rc=$?
+set -e
+if [ "$flag_rc" -ne 1 ] || ! echo "$flag_out" | grep -q "ephemeral npx cache path"; then
+  echo "FAIL: leading-flag watch guard failed (rc=$flag_rc, out=$flag_out)" >&2
+  exit 1
+fi
+node -e '
+  const { isWatchInvocation } = require(process.argv[1]);
+  if (!isWatchInvocation(["watch"])) throw new Error("watch missed");
+  if (!isWatchInvocation(["-C", "/repo", "watch"])) throw new Error("-C /repo watch missed");
+  if (isWatchInvocation(["help", "watch"])) throw new Error("help watch falsely matched");
+  if (isWatchInvocation(["spec", "lock", "--why", "watch"])) throw new Error("spec lock arg falsely matched");
+' "$ROOT_DIR/bin/rashomon.js"
+echo "PASS: leading-flag watch guard + help watch exemption"
+
+# 7. Native win32 WSL2 refusal guard
+set +e
+win_out=$(node -e '
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const { runBinary } = require(process.argv[1]);
+  runBinary("rashomon");
+' "$ROOT_DIR/bin/rashomon.js" 2>&1)
+win_rc=$?
+set -e
+if [ "$win_rc" -ne 1 ] || ! echo "$win_out" | grep -q "WSL2"; then
+  echo "FAIL: win32 WSL2 guard did not fire (rc=$win_rc, out=$win_out)" >&2
+  exit 1
+fi
+echo "PASS: win32 WSL2 refusal guard"
+
+# 8. Exit code passthrough on unknown command
+set +e
+RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" __no_such_command__ >/dev/null 2>&1
+bad_rc=$?
+set -e
+if [ "$bad_rc" -eq 0 ]; then
+  echo "FAIL: expected non-zero exit code for unknown command" >&2
+  exit 1
+fi
+echo "PASS: non-zero exit-code passthrough (rc=$bad_rc)"
+
+echo "ALL @altrace/rashomon shim tests passed (no binaries copied into package tree)."

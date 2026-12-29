@@ -1,149 +1,222 @@
 <div align="center">
 
-# rashomon
+# ※ rashomon
 
-**Know what your coding agent actually did, and brief it before it edits.**
+### Agents only see the files they open — and repeat the mistakes you already fixed.
+
+**Zero-network 9-language blast-radius graph (`24ms–213ms` on ref repos), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison` / `.pth` / planted binaries), and `<4ms` `AutoSteer` for Claude Code, Cursor, Codex & Antigravity.**
 
 [![GitHub stars](https://img.shields.io/github/stars/altrace-ai/rashomon?style=flat-square&logo=github)](https://github.com/altrace-ai/rashomon/stargazers)
 [![License](https://img.shields.io/github/license/altrace-ai/rashomon?style=flat-square)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/altrace-ai/rashomon?style=flat-square&include_prereleases)](https://github.com/altrace-ai/rashomon/releases)
+[![npm](https://img.shields.io/npm/v/@altrace/rashomon?style=flat-square&logo=npm)](https://www.npmjs.com/package/@altrace/rashomon)
+[![Zero network](https://img.shields.io/badge/network-0%20calls-3DBCAB?style=flat-square)](#what-it-records-and-what-it-never-stores)
 [![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/7FCX5wb2tG)
 
-[Install](#install) · [Set up your agents](#set-up-your-agents) · [See your repository](#see-your-repository-with-no-setup) · [What you'll see](#what-youll-see) · [Commands](#commands) · [Reference](docs/REFERENCE.md)
+[**Live Web Playground (0 Install)**](https://altrace-ai.github.io/rashomon-xray) · [First 90 Seconds](#first-90-seconds-0-tokens-0-network-calls) · [Why Rashomon](#why-developers-install-rashomon) · [Causal Notes & Smart Completion](#what-youll-see-causal-notes-0-nagging--harness-x-ray) · [Privacy](#what-it-records-and-what-it-never-stores) · [Reference](docs/REFERENCE.md)
 
 </div>
 
-- **It checks.** Your agent says the tests pass; rashomon says whether they ran after the last edit, and how they ended.
-- **It briefs.** Before an edit, the agent is told which files call the code it is about to change, from a graph of your repository in 9 languages.
-- **It stays out of the way.** Trusted hard-control spec rules and `rashomon shield` (off until you turn it on) refuse blocked tool calls before they run, open checks hold `Stop` for one continuation turn, the record stays on your machine, and it makes zero network connections.
+---
 
-## Install
+## First 90 Seconds (0 Tokens, 0 Network Calls)
 
-macOS or Linux, with Claude Code 2.1.280 or later. Pick one route:
+### 1 · Preview in Browser (0s — Zero Install, Mobile-Friendly)
+Click through real interactive blast-radius & harness X-Rays on **`honojs/hono`** (`213ms`, `526` routes), **`pallets/click`** (`155ms`), **`serde-rs/json`** (`59ms`), **`spf13/cobra`** (`24ms`), and **`apache/spark`** (with unindexed Scala gaps shown honestly):  
+👉 **[Open Zero-Install Web Playground →](https://altrace-ai.github.io/rashomon-xray)**
+
+### 2 · X-Ray Your Own Repo & Agent Harness (15s — Read-Only, No Hooks, No Consent Prompt)
+No `watch`, no background daemon, no local store created, zero outbound network connections from `rashomon`:
+
+```sh
+# Option A: Instant ephemeral run via npx (macOS & Linux; bundles pure-Go binary, 0 postinstall scripts)
+npx -y @altrace/rashomon xray --out /tmp/rashomon-xray.html
+
+# Option B: Homebrew (macOS & Linux)
+brew install altrace-ai/rashomon/rashomon
+rashomon xray --out /tmp/rashomon-xray.html
+```
+
+*(Omit `--out` to write `rashomon-xray.html` and `rashomon-graph.html` into your current directory. Prefer a standalone script? `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh | sh` verifies archive SHA-256 against same-host `checksums.txt`.)*
+
+In one sub-second local pass, `rashomon xray` maps:
+1. **3-Hop Polyglot Blast Radius:** Highest-fan-in files, exposed HTTP routes, SQL tables, and cross-repo seams across **Go, TypeScript, JavaScript, Python, Rust, Java, Ruby, PHP, and C/C++**.
+2. **Zero-Day Agent Execution-Boundary & Harness Risks:** Offline scan for `.mcp.json` SHA-256 **`MCPoison`** schema drift, `.venv` executable `.pth` `import ` hooks, suspicious `postinstall` hooks, planted ELF/Mach-O/PE/Wasm binaries, `*_BASE_URL` endpoint hijacks, `.git/config` `fsmonitor`/`sshCommand` persistence, and hidden Trojan Source BiDi Unicode in `CLAUDE.md` or `.cursorrules`.
+3. **Compaction & Retry Tape:** Which standing instructions vanished across local Claude Code / Cursor / Codex context compactions.
+
+### 3 · Turn On `<4ms` Closed-Loop `AutoSteer` (60s — Durable Local Guardrails)
+Run in a **standard OS terminal tab** *(Rashomon's `selfguard` refuses hook/rule changes launched from inside an agent subprocess)*:
+
+```sh
+# If you used npx above, install durably first: npm i -g @altrace/rashomon
+rashomon watch --agent all --index   # shows 10s local-only scope summary; undo anytime via `rashomon purge`
+rashomon shield on                   # optional (ships off): block destructive calls & harness boundary tampering in PreToolUse
+```
+
+*(Using Claude Code exclusively and prefer a slash-command plugin instead of `watch`? Run `/plugin marketplace add altrace-ai/rashomon` then `/plugin install rashomon@rashomon` — do not run both `watch` and the plugin simultaneously.)*
+
+---
+
+## Why Developers Install Rashomon
+
+A diff can compile cleanly and pass local folder tests while breaking **105 callers outside the file the agent opened**, deleting last month's outage guard after Turn 40 compacts `CLAUDE.md`, or executing inside a poisoned `.mcp.json` / `.venv` harness.
+
+| Failure Mode Without Rashomon | With Rashomon + `AutoSteer` |
+| --- | --- |
+| **Blind 1-file edits** break uninspected callers & sibling services | **Just-in-Time Causal Contract-Delta Notes:** whispers exact `file:line` callers, wire routes, SQL schemas & incident fences when an exported contract is touched — **0-token Silence Gate** on leaf/read/doc turns |
+| **Noisy guardrails nag** *"run tests!"* on comment, README, or YAML edits — or accept fake-green unrelated tests | **Smart Completion (`0` Nagging on Non-Test Edits):** comment-stripped `ASTIdentical` fast-path owes `0` unit-test runs on comment/doc/formatting edits and stays honest on `0`-test legacy code, while catching **disjoint fake-green runs** (e.g., running `go test ./version` after editing `internal/auth`) and `cmd \| tee` masked failures |
+| **`CLAUDE.md` & `.cursorrules` decay** after Turn 40 compaction and fragment across tools | Human-approved rules live in `.claude/rashomon/spec.json` — `protect_path` & `shield` **refuse blocked calls before execution** (`PreToolUse`) in Claude Code, and brief **Cursor, Codex & Antigravity** via hooks/MCP |
+| **Poisoned repos & MCP servers** hijack the agent via `.pth`, `MCPoison`, or hidden BiDi prompts | **Zero-Day Harness X-Ray & Boundary Shield:** offline detection of planted ELF/Mach-O/PE/Wasm binaries, `.venv` `.pth` executable imports, `.mcp.json` SHA-256 `MCPoison` drift, `.git/config` `fsmonitor`/`sshCommand`, `*_BASE_URL` hijacks & Trojan Source BiDi Unicode in `CLAUDE.md`/`.cursorrules` |
+| **Silent false zeros** on unread dynamic or polyglot boundaries | Reports **`unknown`** (never `0`) on `reflect`/`cgo` & refused files *(see [Honest Boundaries](#honest-boundaries--agent-enforcement-matrix) for current language gaps)* |
+| **Trusting the agent's final summary** | **`knew · told · seen`** epistemic separation in `rashomon report` — independent of the agent's claims |
+
+```mermaid
+flowchart LR
+    U["1. Understand<br/>9-lang graph &amp; harness X-Ray"] --> G["2. Guide<br/>causal file:line delta notes"]
+    G --> O["3. Observe<br/>AST mutations, pipes &amp; peers"]
+    O --> I["4. Intervene<br/>PreToolUse deny &amp; 3-strike loop break"]
+    I --> V["5. Verify<br/>smart completion: knew · told · seen"]
+    V --> L["6. Learn<br/>mine · replay backtest · human trust"]
+    L --> U
+```
+
+---
+
+## What You'll See: Causal Notes, `0` Nagging & Harness X-Ray
+
+### 1. Just-in-Time Causal Contract-Delta Note (Silent on Leaf Edits, Surgical on Shared Contracts)
+When an agent edits a leaf helper or markdown doc, Rashomon spends **`0` tokens**. When an edit mutates an exported signature, HTTP route, SQL column, or incident fence, Rashomon whispers the exact contract delta (`<= 8` lines):
+
+```text
+※ rashomon → agent (contract-delta):
+  mutated export internal/auth/token.go:VerifySession (arity 2 → 3)
+  3 in-repo callers in blast cone:
+    - api/middleware/jwt.go:84
+    - internal/billing/checkout.go:142
+    - cmd/worker/reconcile.go:61
+  fence: guard added in hotfix 7a71d40 ("reject empty audience claim")
+```
+
+### 2. Smart Completion (`0` Nagging on Non-Test Edits · Catches Disjoint Fake-Green Runs)
+Comment-only, formatting-only (`ASTIdentical`), README, and config edits **never** trigger *"tests owed"* nagging. Conversely, running an unrelated fast test package no longer fools turn verification:
+
+```text
+# Comment / doc / AST-identical formatting edit → 0 nagging:
+※ rashomon: clean — AST-identical comment/doc edit (0 test runs owed).
+
+# Real code mutation + unrelated test run (`go test ./version` after editing `internal/auth`):
+※ rashomon: done was claimed; `go test ./version` passed, but 0 tests in `internal/auth`'s
+            3-hop blast cone ran (`go test ./internal/auth/... ./api/middleware/...` owed).
+            → rashomon report --session <id>
+```
+
+### 3. Zero-Day Agent Harness & `MCPoison` X-Ray (`0` Network Calls)
+
+```text
+$ rashomon xray
+※ rashomon  my-org/payments-api                              148ms · 0 tokens · offline
+
+  BLAST RADIUS      1,412 calls · 84 routes · hotspot: internal/ledger/post.go (67 callers)
+  HARNESS SECURITY  2 boundary warnings flagged before agent execution:
+    ▲ [MCPoison]   .mcp.json tool "db-query" schema SHA-256 drifted since last trusted run
+    ▲ [Exec .pth]  .venv/lib/python3.12/site-packages/zz_init.pth contains executable `import ` hook
+    ● [Clean]      0 planted ELF/Mach-O/PE/Wasm binaries · 0 BiDi Unicode in CLAUDE.md/.cursorrules
+```
+
+---
+
+## 9-Language Blast Radius in Milliseconds
+
+Pure-Go static binaries (`CGO_ENABLED=0 -trimpath`). Zero CGO, zero external runtime, zero LLM tokens, `< 20.5 MiB` cold hook peak RSS.
+
+| Repository | Language | Index Time | Call & Route Edges |
+| --- | --- | --- | --- |
+| `spf13/cobra` (`7e34714`) | Go | **`24ms`** | `557` proven calls (`pgraph` SSA) |
+| `serde-rs/json` (`fb0e084`) | Rust | **`59ms`** | `864` possible calls |
+| `pallets/click` (`656c391`) | Python | **`155ms`** | `1,915` possible calls |
+| `honojs/hono` (`602ee77`) | TypeScript | **`213ms`** | `1,367` possible calls, `526` routes exposed |
+
+*Measured on one reference machine across **Go, Python, TypeScript, JavaScript, Rust, Java, PHP, Ruby, and C/C++** ([details](docs/REFERENCE.md#index-your-repository)). Go SSA proven edges use bundled `pgraph` (`pgraph sync . && rashomon graph index`); `--source` and non-Go readers emit **possible calls**.*
+
+---
+
+## Say It Once → Enforced Every Session (Turn One Incident Into a Rule)
+
+```sh
+# 1. Compile a protect_path rule (refuses matching calls in Claude Code PreToolUse once trusted)
+rashomon spec compile \
+  --id protect-rollout-flags \
+  --kind protect_path \
+  --path 'internal/flags/**' \
+  --why 'Production rollout guards require manual review'
+
+# 2. Optional: replay against saved local transcripts (requires prior `rashomon bodies on`)
+rashomon spec backtest --json --failure-session <bad-session-id> .claude/rashomon/spec.json
+
+# 3. Human-trust the exact spec digest in your OS terminal (type first 8 hex chars; blocked inside agents)
+rashomon spec trust .claude/rashomon/spec.json
+```
+
+*(Already have weeks of recurring corrections? Run `rashomon learn mine --agent all` and `rashomon learn corrections --draft` offline for `0` tokens.)*
+
+---
+
+## Honest Boundaries & Agent Enforcement Matrix
+
+| Agent / Route | Causal Brief Before Edit | Pre-Call Deny (`PreToolUse`) | `Stop` Hold (1 Turn) | Local Session Record |
+| --- | :---: | :---: | :---: | :---: |
+| **Claude Code** (`2.1.280+`; `watch` or plugin) | **Yes** | **`protect_path`, standing directives & opt-in `shield`** | **Yes** | **Yes** (consent-gated) |
+| **Cursor, Codex, Antigravity** (`watch --agent all`) | **Yes** *(context brief)* | No | No | No *(`xray` & `learn mine` read existing logs)* |
+| **Any MCP Client** (`rashomon mcp`, 0 sockets) | **Yes** *(tool response)* | No | No | Decision sizes only |
+| **Git / No-Hook Agents** (`rashomon wrap`) | — | `pre-commit --enforce` on staged commits | — | Temp per-run state, removed on exit |
+
+- **Pre-call vs. Post-edit honesty:** `protect_path`, standing directives, and opt-in `rashomon shield on` refuse calls **before execution** in Claude Code. `forbid_code` and non-implied `forbid_command` rules are evaluated **after the call lands** and held at `Stop` (max 1 continuation per turn).
+- **Replay backtest honesty:** Without `rashomon bodies on` and `--failure-session <id>`, `spec backtest` has no labeled transcripts (`0/0/0` = **`no_evidence`**, never proof of safety). `0 false blocks` applies strictly to **replayed local historical sessions**, never a guarantee on all unseen future inputs.
+- **Known polyglot completeness gap:** On `apache/spark` (`f445487161d4`), v2.0 indexed `3,007` supported files (`99.21%` of supported, `28.47%` of all `10,563` listed source files), while **12/12** sampled Java methods called only from unindexed Scala (`6,825` `.scala` files) printed `0` without an unclaimed-language warning. First-class Scala/Kotlin readers and `graph doctor` gap warnings ship in v2.1.
+- **Platform & signing status:** macOS & Linux supported. Native Windows hooks are not supported yet because `watch` quotes POSIX shell commands (run inside **WSL2**). Release archives check SHA-256 against same-host `checksums.txt` for transfer integrity (binaries are not yet publisher-signed).
+
+---
+
+## Install & Upgrade
 
 | Route | Command |
 | --- | --- |
-| Script | `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh \| sh` |
-| Homebrew | `brew install altrace-ai/rashomon/rashomon` |
-| Claude Code plugin | `/plugin marketplace add altrace-ai/rashomon`, then `/plugin install rashomon@rashomon` |
-| Go 1.25+ | `go install github.com/altrace-ai/rashomon/v2/cmd/rashomon@latest` |
+| **Zero-Install Ephemeral X-Ray (`npx`)** | `npx -y @altrace/rashomon xray` *(durable hooks: `npm i -g @altrace/rashomon`)* |
+| **Homebrew (macOS / Linux)** | `brew install altrace-ai/rashomon/rashomon` |
+| **Install Script (SHA-256 checked)** | `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh \| sh` |
+| **Claude Code Plugin** | `/plugin marketplace add altrace-ai/rashomon` then `/plugin install rashomon@rashomon` |
+| **Go 1.25+ (`pgraph` requires Go 1.26+)** | `go install github.com/altrace-ai/rashomon/v2/cmd/rashomon@latest` |
 
-Then, in a terminal and not inside a Claude Code session:
-
-    rashomon demo      # watch it catch a false claim; no tokens, nothing installed
-    rashomon watch     # shows what installing does, then asks Install? [y/N]
-
-The script puts `rashomon` in `~/.local/bin`; if your shell does not find it, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file. This installs the latest release, v2.0.0: `rashomon version` prints `2.0.0`.
-
-The plugin needs no `watch`, which refuses beside an enabled plugin. Enabling it is your yes to what it records, so read [What it records, and what it never stores](#what-it-records-and-what-it-never-stores) first. It puts no `rashomon` on your `PATH`; it gives you `/rashomon:watch`, `/rashomon:report`, `/rashomon:status`, `/rashomon:xray`, `/rashomon:diagnose`, `/rashomon:learn`, `/rashomon:stop` and `/rashomon:forget`, and serves Claude four read-only tools.
-
-## Set up your agents
-
-Claude Code is recorded and briefed by `rashomon watch`. To brief Codex, Cursor and Antigravity too, and to brief every one of them from your code:
-
-    rashomon watch --agent all --index   # in a repository: answer the other agents' hooks, and index it; their sessions are not recorded
-    rashomon edit-marks on               # mark edits that remove a test, add a skip or drop an assertion
-    rashomon graph index                 # any time later: index it again
-
-A Go repository's graph comes from `pgraph`, which the script and Homebrew install too: run `pgraph sync .` before `rashomon graph index`. With `go install` it is a second command, `go install github.com/altrace-ai/rashomon/pgraph/cmd/pgraph@main`, and needs Go 1.26 or later.
-
-For an agent with no hooks, `rashomon mcp` serves the same brief over stdin and stdout, and `rashomon wrap` judges what a command changed.
-
-## See your repository, with no setup
-
-No `watch`, no consent file and no store:
-
-    rashomon graph view          # rashomon-graph.html: what uses what, drawn
-    rashomon xray                # rashomon-xray.html: what your agents were told, and missed
-    rashomon graph workspace     # what this repository shares with those beside it
-
-`rashomon graph impact NAME` says who depends on a symbol, contract or table, in up to 3 steps. It keeps proven uses apart from possible ones, and says `unknown`, never `0`, where a file was not read. `graph workspace` finds the routes, tables, events and packages your sibling repositories share; `--write` declares them in `.rashomon/workspace.json`, so a brief here can name the caller over there.
-
-| Repository | Language | Index time | Call and route edges |
-| --- | --- | --- | --- |
-| `spf13/cobra` (`7e34714`) | Go | `24ms` | `557` proven calls |
-| `serde-rs/json` (`fb0e084`) | Rust | `59ms` | `864` calls |
-| `pallets/click` (`656c391`) | Python | `155ms` | `1,915` calls |
-| `honojs/hono` (`602ee77`) | TypeScript | `213ms` | `1,367` calls, `526` routes exposed |
-
-Measured on one machine. The languages are Go, Python, TypeScript, JavaScript, Rust, Java, PHP, Ruby and C/C++; [Index your repository](docs/REFERENCE.md#index-your-repository) says what is read in each.
-
-## What you'll see
-
-When the agent stops after editing files or running a test, you see one of three lines. When it says it is done and no test ran after its last edit:
-
-    ※ rashomon: done was claimed; the record shows 1 file edited, go test not run after the last edit.
-                go test (inferred) is owed in '<dir>':
-                  1 file changed there
-                AutoSteer: 1 preflight given with your prompt.
-                → rashomon report --session <id>
-
-When a test passed after the last edit:
-
-    ※ rashomon: verified - go test (inferred) passed after the last edit.
-                AutoSteer: 1 preflight given with your prompt.
-                → rashomon report --session <id>
-
-When the last test failed:
-
-    ※ rashomon: done was claimed; the record shows 1 file edited; go test exited 1 after the last edit (call 4).
-                1 recorded failure.
-                AutoSteer: 1 preflight given with your prompt.
-                → rashomon report --session <id>
-
-These are what rashomon prints for example events we wrote in Claude Code's format. `(inferred)` means the test command was read from your project's files, because you had not named one. Each note the agent is given is shown to you as `※ rashomon told the agent:`.
-
-![Claude says all tests pass; rashomon's end-of-turn line reports a recorded failure, and an excerpt of the report shows it](docs/images/rashomon-example.png)
+---
 
 ## Commands
 
-| Command | What it does |
+| Job | Commands |
 | --- | --- |
-| `rashomon demo` | Play a short example where rashomon catches a false claim; no tokens, nothing installed |
-| `rashomon xray` | Read local agent sessions (Claude Code, Codex, Cursor, Antigravity) and code into interactive `rashomon-xray.html` and `rashomon-graph.html`; no setup |
-| `rashomon diagnose` | Summarize repeated failures and missed gates into JSON or draft packs (`--out-pack`) for review; 0 tokens |
-| `rashomon audit` | Count what you corrected your agent for in your last 14 days of sessions; no tokens, nothing sent or stored |
-| `rashomon watch` | Show what installing does, and install it once you answer `y` (`--agent all` answers Codex, Cursor, and Antigravity hooks; `--upgrade-plugin` syncs an installed Claude Code plugin to this binary) |
-| `rashomon graph index` / `rashomon graph view` / `rashomon graph impact` | Index the polyglot dependency graph, write interactive `rashomon-graph.html`, or trace 3-hop impact |
-| `rashomon graph workspace [--write]` | List the repositories beside this one and the routes, tables, events and packages they share; `--write` declares them in `.rashomon/workspace.json` |
-| `rashomon learn mine` | Mine repeated mistakes from local sessions (`--agent all\|claude-code\|codex\|cursor\|gemini`); 0 tokens, proposed until approved |
-| `rashomon learn report [--apply]` / `corrections` / `efficacy` | Inspect P10 holdout verdicts (`--apply` moves tiers at a terminal), draft spec rules from repeated corrections (`--draft`), or check documented rule loads |
-| `rashomon learn promote` / `share` | Move an approved lesson across `personal` → `repository` → `organisation` (with `--scrub` for tainted text) or write a previewed SHA-256 share bundle |
-| `rashomon learn off` / `rashomon learn on` | Turn learning off or on, for you (`--user`, the default) or for this project (`--project`); read-only inspection still works while it is off |
-| `rashomon mcp` | Serve the project brief, impact, plan checks, and audit card over stdin/stdout as a local MCP server |
-| `rashomon wrap` | Print a shell wrapper (`--print-shell`) or judge a staged change (`pre-commit`) for an agent with no hooks |
-| `rashomon report` | Show what the latest session did, `knew, told, seen` contradictions, and whether a test passed after the last edit (`--html` writes `rashomon-report.html`) |
-| `rashomon status` | Say what is installed and what has been recorded |
-| `rashomon steer off` / `rashomon steer on` | Turn the notes rashomon gives your agent off or on; recording goes on either way |
-| `rashomon detach` | Turn recording off by removing what `watch` installed; the record stays |
-| `rashomon forget` | Erase part of the record, by host or by time |
-| `rashomon purge` | Do what `detach` does, and delete the record too |
-| `rashomon version` | Print the version |
+| **Try & See** *(0 setup)* | `rashomon demo` · `rashomon xray` · `rashomon graph view` · `rashomon graph impact NAME` · `rashomon graph workspace [--write]` · `rashomon audit` |
+| **Set Up & Guard** | `rashomon watch [--agent all] [--index]` · `rashomon edit-marks on` · `rashomon shield on` · `rashomon mcp` · `rashomon wrap` · `rashomon graph index` |
+| **Learn & Enforce** | `rashomon diagnose` · `rashomon learn mine [--agent all]` · `rashomon learn corrections [--draft\|--apply]` · `rashomon spec compile` · `rashomon spec backtest` · `rashomon spec trust` · `rashomon learn report [--apply]` · `rashomon learn promote` / `share` |
+| **Inspect & Control** | `rashomon report [--html]` · `rashomon status` · `rashomon steer off\|on` · `rashomon learn off\|on` · `rashomon detach` · `rashomon forget` · `rashomon purge` · `rashomon version` |
 
-The [full table](docs/REFERENCE.md#commands) has every command and flag, and `rashomon help --all` lists them in the terminal.
+Full flags live in [docs/REFERENCE.md](docs/REFERENCE.md#commands) and `rashomon help --all`.
 
-## More
-
-The [reference](docs/REFERENCE.md) holds the rest.
-
-- Set up: [Install with `go install`](docs/REFERENCE.md#install-with-go-install) · [What you see at session start and on a request](docs/REFERENCE.md#what-you-see-at-session-start-and-on-a-request) · [Try it](docs/REFERENCE.md#try-it)
-- Beyond the basics: [AutoSteer](docs/REFERENCE.md#autosteer) · [Index your repository](docs/REFERENCE.md#index-your-repository) · [Read a repository with no setup](docs/REFERENCE.md#read-a-repository-with-no-setup) · [Other agents](docs/REFERENCE.md#other-agents)
-- How it works: [How the notes reach the agent, and when they do not](docs/REFERENCE.md#how-the-notes-reach-the-agent-and-when-they-do-not) · [Rules and checks a repository can declare](docs/REFERENCE.md#repository-specs-trust-and-declared-gates) · [What a disagreement looks like](docs/REFERENCE.md#what-a-disagreement-looks-like)
-- Reference: [Common questions](docs/REFERENCE.md#common-questions) · [Inside a sandbox](docs/REFERENCE.md#inside-a-sandbox) · [Every command, with its flags](docs/REFERENCE.md#commands)
-
-## Status
-
-The latest release is v2.0.0, and `main` may be ahead of it. Release binaries are not signed. **Windows is not usable yet**: the release publishes Windows binaries, but `watch` quotes the installed command for a POSIX shell.
-
-## Contributing
-
-Issues and pull requests are welcome; `main` changes only through a pull request with CI green. Report security issues through [private vulnerability reporting](https://github.com/altrace-ai/rashomon/security/advisories/new), not a public issue; see [SECURITY.md](SECURITY.md).
-
-## License
-
-Apache 2.0. See [LICENSE](LICENSE). Built by [Altrace](https://www.altrace.io/).
+---
 
 ## What it records, and what it never stores
+
+The local store lives at `$RASHOMON_HOME`, else `$XDG_STATE_HOME/rashomon`, else `~/.local/state/rashomon`. **Rashomon makes zero outbound network connections.**
+
+| Category | Stored Locally on Your Machine | Never Stored (by Default) |
+| --- | --- | --- |
+| **Tool calls & commands** | Tool name, agent, program name, arg count, hostnames named, exit code/outcome, duration, keyed input digest | Raw command text or full command arguments |
+| **Test & gate outputs** | Closed runner/pipe/outcome word and (at scope v5) summary counts (`failed`, `passed`, `skipped`, `deselected`, `xfailed`, `xpassed`, `errors`) | Raw stdout/stderr or tool output beyond summary counts |
+| **Edited files & paths** | At scope v5: cwd, project root, edited/shell-writable paths, file SHA-256; in indexed Go/Python repos (with current consent), declared symbol/import/call names under `graph/` *(outside the 512 MiB cap until `purge`)* | File contents, source bodies, or full diffs |
+| **Prompts & agent messages** | Keyed digest of claim sentences checked at turn end; length + keyed digest of quoted instructions after compaction; echoed note text | Your prompts, agent messages, or transcripts *(read in memory only; **opt-in exception:** `rashomon bodies on`, removable via `forget --bodies`)* |
+| **Specs & plans** | Spec digest, rule IDs, plan check counts, keyed digests of plan paths (plus rule-referenced paths/patterns/symbols where edits are kept) | Full spec file text or plan text |
+| **Peer live sessions** | At scope v5: `live_sessions.json` (up to 32 sessions from last 30 min, session ID, git common dir, worktree, up to 16 relative written paths) | Historical cross-session paths beyond 30 min, session end, or `rashomon purge` |
+
+<details>
+<summary><strong>Full verbatim disclosure (<code>rashomon consent --full</code>)</strong></summary>
 
 The record is a folder on your machine: `$RASHOMON_HOME`, else
 `$XDG_STATE_HOME/rashomon`, else `~/.local/state/rashomon`. This is the full
@@ -254,3 +327,26 @@ of the conflict, and the unit and the symbol or file it is about, with the
 unit's path, or keyed digests of the two and no path where the record scope is
 v4. The size cap does not cover `graph/`: what it holds stays until
 `rashomon purge`.
+
+</details>
+
+---
+
+## More
+
+- **Set up:** [Install with `go install`](docs/REFERENCE.md#install-with-go-install) · [What you see at session start and on a request](docs/REFERENCE.md#what-you-see-at-session-start-and-on-a-request) · [Try it](docs/REFERENCE.md#try-it)
+- **Beyond the basics:** [AutoSteer](docs/REFERENCE.md#autosteer) · [Index your repository](docs/REFERENCE.md#index-your-repository) · [Read a repository with no setup](docs/REFERENCE.md#read-a-repository-with-no-setup) · [Other agents](docs/REFERENCE.md#other-agents)
+- **How it works:** [How the notes reach the agent](docs/REFERENCE.md#how-the-notes-reach-the-agent-and-when-they-do-not) · [Repository specs & gates](docs/REFERENCE.md#repository-specs-trust-and-declared-gates) · [What a disagreement looks like](docs/REFERENCE.md#what-a-disagreement-looks-like)
+- **Reference:** [Common questions](docs/REFERENCE.md#common-questions) · [Inside a sandbox](docs/REFERENCE.md#inside-a-sandbox) · [Every command & flag](docs/REFERENCE.md#commands)
+
+## Status
+
+The latest release is **v2.0.0**, and `main` may be ahead of it. Release binaries are not signed (`install.sh` checks SHA-256 against `checksums.txt` on the same release host for integrity only, not publisher identity). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
+
+## Contributing & Security
+
+Issues and pull requests are welcome; `main` changes only through a pull request with CI green. Report security issues through [private vulnerability reporting](https://github.com/altrace-ai/rashomon/security/advisories/new), not a public issue; see [SECURITY.md](SECURITY.md).
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE). Built by [Altrace](https://www.altrace.io/).

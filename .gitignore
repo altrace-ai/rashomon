@@ -29,6 +29,10 @@ coverage.html
 /plugin/bin/rashomon-*
 /plugin/bin/pgraph-*
 
+# packages/npm-rashomon/bin/ holds the JS shims (rashomon.js, pgraph.js);
+# staged Go binaries under packages/npm-rashomon/packages/*/bin/ remain ignored.
+!/packages/npm-rashomon/bin/
+
 # .claude/ itself is NOT ignored: this repository tracks its own project
 # settings and skills. Only the per-machine file is ignored.
 .claude/settings.local.json
