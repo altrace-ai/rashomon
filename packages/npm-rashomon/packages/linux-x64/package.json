@@ -1,0 +1,13 @@
+{
+  "name": "@altrace/rashomon-linux-x64",
+  "version": "2.0.0",
+  "description": "Rashomon and pgraph pure-Go binaries for linux/amd64.",
+  "license": "Apache-2.0",
+  "os": ["linux"],
+  "cpu": ["x64"],
+  "files": ["bin/", "LICENSE", "THIRD_PARTY_NOTICES"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/altrace-ai/rashomon.git"
+  }
+}
