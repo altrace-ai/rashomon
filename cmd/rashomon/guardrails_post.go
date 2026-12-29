@@ -271,7 +271,7 @@ func (r *rail) scan(rel string, prev, cur []byte) []railHit {
 			out = append(out, h)
 		}
 	}
-	add(fenceHit(r.root, c))
+	add(fenceHitTrusted(r.root, r.knowTrustRoot(), c))
 	add(wireHit(r.root, c))
 	for _, h := range toolchainHits(r.project(rel), r.p.TranscriptPath(), c) {
 		add(h, true)

@@ -855,15 +855,17 @@ func (v *StopView) applyCompletion(run *store.Run, c *classified, promptID *stri
 	if turnFrom > 0 && v.Snap.HarnessTamper {
 		v.clearPriorHarnessDocs(turnFrom)
 	}
-	tamper := v.Snap.HarnessTamper || slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
-		return e.Check == StoreTouched || e.Check == GateWeakened
-	})
+	tamper := v.Snap.HarnessTamper
 	ticket := promptScopeTicket(run, promptID, at)
 	cmdArgvs := extractRunCmdArgvs(run, c.runs)
 	v.Completion = evaluateCompletionWithCmds(&v.Snap, v.Turn, c.writes, c.runs, c.unnamed, ticket, v.Scan, turnFrom, at, tamper, cmdArgvs)
 	switch {
 	case v.Completion.Class == ClassHarnessTamper:
-		v.Summary.Row = RowHarnessTamper
+		if v.Summary.Row != RowNoGate || slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
+			return e.Check == GateConfigEdited && (e.Path == "" || isHarnessConfig(e.Path))
+		}) {
+			v.Summary.Row = RowHarnessTamper
+		}
 		v.Snap.RecordGreen = false
 	case v.Completion.Class == ClassInertNonCodeT1 && !v.Snap.RecordGreen && v.Summary.Row == RowNoGate:
 		v.Summary.Row = RowNothingOwed
