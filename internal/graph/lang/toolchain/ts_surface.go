@@ -3,7 +3,6 @@ package toolchain
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -39,7 +38,7 @@ func ScanTSSurfaceAll(t Tree, ch Change) []Note { return tsSurface(t, ch, 0) }
 
 // tsSurface is the first limit notes of a change, all of them for 0.
 func tsSurface(t Tree, ch Change, limit int) []Note {
-	if EcosystemOf(ch.Rel) != Node {
+	if !tsSource(ch.Rel) {
 		return nil
 	}
 	s, ok := newScan(t, ch)
@@ -50,7 +49,7 @@ func tsSurface(t Tree, ch Change, limit int) []Note {
 	wants := map[string][]string{}
 	for _, n := range s.namedImports() {
 		if !n.added || n.name == "default" || !barePackage(n.spec) || slices.Contains(wants[n.spec], n.name) ||
-			s.guarded(n.line) || s.versioned(n.line) || s.augments(n.spec) {
+			s.guarded(n.line) || s.versioned(n.line) || s.augments(n.spec) || s.unchecked(n.line) {
 			continue
 		}
 		if wants[n.spec] == nil {
@@ -60,6 +59,11 @@ func tsSurface(t Tree, ch Change, limit int) []Note {
 	}
 	var out []Note
 	for _, pkg := range order[:min(len(order), maxTSPackages)] {
+		// A package of the workspace is linked, and its declarations are as old
+		// as its last build. Yarn locks one at 0.0.0-use.local.
+		if v, _, locked := Resolved(t, Node, ch.Rel, pkg); !locked || v == V(0, 0, 0) {
+			continue
+		}
 		sf, ok := findSurface(t, ch.Rel, pkg)
 		if !ok || !sf.walk(wants[pkg]) {
 			continue
@@ -92,6 +96,8 @@ type surface struct {
 	// package with none stated in a way this reads has no known exports.
 	entries []string
 	names   map[string]bool
+	// sources says its "exports" give its types by files that declare none.
+	sources bool
 }
 
 // findSurface is the declarations the file rel gets for pkg: the package's
@@ -137,7 +143,11 @@ func openSurface(t Tree, root, pkg string) (*surface, bool) {
 	if !dot.Present() {
 		dot = exports
 	}
-	if sf.conditions(body, dot, 0); len(sf.entries) > 0 {
+	if sf.conditions(body, dot, 0, false); sf.sources {
+		sf.entries = nil
+		return sf, true
+	}
+	if len(sf.entries) > 0 {
 		return sf, true
 	}
 	for _, key := range [...]string{"types", "typings", "main"} {
@@ -149,7 +159,7 @@ func openSurface(t Tree, root, pkg string) (*surface, bool) {
 			sf.entries = []string{file}
 			return sf, true
 		}
-		if key != "main" && strings.HasSuffix(p, "ts") && !isDTS(p) {
+		if tsSource(p) && !isDTS(p) {
 			return sf, true // its types are its sources
 		}
 	}
@@ -161,11 +171,12 @@ func openSurface(t Tree, root, pkg string) (*surface, bool) {
 
 // conditions adds each declaration file an entry of "exports" leads to. A
 // name is missing only where every one of them lacks it, since which condition
-// holds is the compiler's to say.
-func (sf *surface) conditions(body []byte, at jsonscan.Span, depth int) {
+// holds is the compiler's to say. types says the entry stands under "types".
+func (sf *surface) conditions(body []byte, at jsonscan.Span, depth int, types bool) {
 	if at.Kind == jsonscan.String {
 		p, err := jsonscan.DecodeString(body, at)
 		if err != nil || !isDTS(p) {
+			sf.sources = sf.sources || types || tsSource(p)
 			return
 		}
 		if file, ok := sf.declaration(p); ok && !slices.Contains(sf.entries, file) {
@@ -179,7 +190,7 @@ func (sf *surface) conditions(body []byte, at jsonscan.Span, depth int) {
 	for _, key := range [...]string{"types", "import", "default", "require", "module", "module-sync", "node", "browser",
 		"development", "production", "react-server", "edge-light", "worker", "bun", "deno"} {
 		if next, err := jsonscan.Lookup(body, at, key); err == nil && next.Present() {
-			sf.conditions(body, next, depth+1)
+			sf.conditions(body, next, depth+1, types || key == "types")
 		}
 	}
 }
@@ -443,8 +454,7 @@ func (d *dts) declared(i int) []string {
 		}
 		names := []string{next.s}
 		for i += 2; i < len(d.toks); i++ {
-			switch d.toks[i].s {
-			case ";", "export", "declare", "const", "let", "var":
+			if d.toks[i].depth == 0 && slices.Contains([]string{";", "export", "declare", "const", "let", "var"}, d.toks[i].s) {
 				return names
 			}
 			if d.toks[i].depth > 0 && next.s != "{" && next.s != "[" {
@@ -476,25 +486,4 @@ func (sf *surface) note(name string) Note {
 		}
 	}
 	return n
-}
-
-// closest is the export that differs from name in case alone, or else by at
-// most two letters.
-func (sf *surface) closest(name string) string {
-	best, near := "", 3
-	for _, n := range slices.Sorted(maps.Keys(sf.names)) {
-		if len(n) > 50 || !isIdent(n) || strings.IndexByte(n, '$') >= 0 {
-			continue
-		}
-		if strings.EqualFold(n, name) {
-			return n
-		}
-		if d := len(n) - len(name); len(name) < 5 || d > 2 || d < -2 {
-			continue
-		}
-		if d := editDistance(n, name); d < near {
-			best, near = n, d
-		}
-	}
-	return best
 }

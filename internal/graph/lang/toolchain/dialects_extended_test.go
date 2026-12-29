@@ -35,6 +35,8 @@ func TestExtendedDialects(t *testing.T) {
 		{"next headers bound", "app/a.ts", cookies + "const h = headers();\nconst x = h.get(\"x\");\n", next15, next14},
 		{"next cookies renamed", "app/a.ts", "import { cookies as jar } from \"next/headers\";\njar().set(\"a\", \"b\");\n", next15, next14},
 		{"boto3 bound client", "a.py", boto + "queue = boto3.client('sqs')\nqueue.paginate(QueueUrl=u)\n", uv("boto3", "1.34.0"), uv("boto3", "0.0.1")},
+		{"boto3 client on one line", "a.py", boto + "s3 = boto3.client(\"s3\"); s3.paginate(Bucket=\"b\")\n", uv("boto3", "1.34.0"), uv("boto3", "0.0.1")},
+		{"boto3 client over lines", "a.py", boto + "s3 = boto3.client(\n    's3',\n    config=Config(retries={'max': 3}),  # (\n)\ns3.wait('x')\n", uv("boto3", "1.34.0"), uv("boto3", "0.0.1")},
 		{"boto3 session client", "a.py", boto + "self.c = self.session.client('ec2')\nself.c.wait('x')\n", uv("boto3", "1.34.0"), uv("boto3", "0.0.1")},
 		{"boto3 named client", "a.py", boto + "def f(s3_client):\n    s3_client.wait('bucket_exists')\n", uv("boto3", "1.34.0"), uv("boto3", "0.0.1")},
 		{"boto3 called at once", "a.py", boto + "boto3.client('s3').paginate(Bucket=b)\n", uv("boto3", "1.34.0"), uv("boto3", "0.0.1")},
@@ -48,6 +50,11 @@ func TestExtendedDialects(t *testing.T) {
 		{"pandas append", "a.py", pandas + "df = df.append(row)\n", pandas2, pandas1},
 		{"pandas append of a named frame", "a.py", pandas + "out = sales_df.append(row, ignore_index=True)\n", pandas2, pandas1},
 		{"pandas append of a new frame", "a.py", pandas + "out = pd.DataFrame(rows).append(row)\n", pandas2, pandas1},
+		{"pandas append to a frame read", "a.py", pandas + "df = pd.read_csv(\"a.csv\"); df.append(row)\n", pandas2, pandas1},
+		{"pandas append to a series made", "a.py", "import pandas\nseries = pandas.Series(\n    [1, 2],\n)\nshow(series.append(row))\n", pandas2, pandas1},
+		{"pandas append to a field", "a.py", pandas + "self.df = self.df.append(row)\n", pandas2, pandas1},
+		{"langchain loader beside a base", "a.py", "from langchain.document_loaders import BaseLoader, BlobLoader, TextLoader\n", chain3, chain1},
+		{"langchain loader like a base", "a.py", "from langchain.document_loaders import BlackboardLoader\n", chain3, chain1},
 		{"langchain chat", "a.py", "from langchain.chat_models import ChatOpenAI\n", chain3, chain1},
 		{"langchain chat submodule", "a.py", "from langchain.chat_models.anthropic import ChatAnthropic\n", chain3, chain1},
 		{"langchain llms", "a.py", "from langchain.llms import OpenAI\n", chain3, chain1},
@@ -75,6 +82,7 @@ func TestExtendedDialects(t *testing.T) {
 // the language's own, or right.
 func TestExtendedDialectSilent(t *testing.T) {
 	node := npm("aws-sdk", "2.1500.0", "@aws-sdk/client-s3", "3.500.0", "next", "15.1.0")
+	moved := npm("@aws-sdk/client-s3", "3.500.0") // no aws-sdk left
 	py := uv("boto3", "1.34.0", "fastapi", "0.110.0", "pandas", "2.1.0", "langchain", "0.3.1", "google-genai", "1.2.0")
 	const (
 		v2sdk   = "import AWS from \"aws-sdk\";\n"
@@ -99,13 +107,43 @@ func TestExtendedDialectSilent(t *testing.T) {
 		"cookies chained":           cookies + "const jar = cookies();\njar.then((c) => c.get(\"t\"));\n",
 		"another object's headers":  cookies + "const h = response.headers().get(\"x\");\n",
 		"cookies of another module": "import { headers } from \"next/headers\";\nimport { cookies } from \"./jar\";\ncookies().get(\"t\");\n",
+		"cookies dropped":           cookies + "const _ = cookies();\n",
+		"a command function":        v2sdk + "function MyCommand() {}; new MyCommand();\n",
+		"AWS required by name":      v3sdk + "const { AWS } = require(\"./aws\"); AWS.config.update({});\n",
+		"AWS imported by name":      v3sdk + "import {\n  AWS,\n} from \"./aws\";\nAWS.config.update({});\n",
+		"AWS renamed":               v3sdk + "import {\n  sdk as AWS\n} from \"./aws\";\nnew AWS.S3();\n",
+		"AWS a parameter":           v3sdk + "function f(AWS) {\n  return new AWS.S3();\n}\n",
+		"AWS a typed parameter":     v3sdk + "const f = (x: string, AWS: Sdk) => new AWS.S3();\n",
+		"AWS an only parameter":     v3sdk + "const f = AWS => new AWS.S3();\n",
 	} {
+		for _, tree := range []memTree{node, moved} {
+			if n, ok := ScanDialect(tree, whole("lib/a.ts", src)); ok {
+				t.Errorf("%s: %+v", name, n)
+			}
+		}
+	}
+	// A project that still has version 2 may hand this file one of its clients.
+	for _, src := range []string{v3sdk + "await dynamo.get(p).promise();\n", v3sdk + "AWS.config.update({});\n"} {
 		if n, ok := ScanDialect(node, whole("lib/a.ts", src)); ok {
-			t.Errorf("%s: %+v", name, n)
+			t.Errorf("both locked: %+v", n)
+		}
+		if _, ok := ScanDialect(moved, whole("lib/a.ts", src)); !ok {
+			t.Errorf("only version 3 locked: silent on %q", src)
 		}
 	}
 	for name, src := range map[string]string{
 		"boto3 waiter":          "import boto3\nclient = boto3.client('s3')\nclient.get_waiter('x').wait(Bucket=b)\nclient.get_paginator('y').paginate(Bucket=b)\n",
+		"a paginator bound":     "import boto3\npaginator = boto3.client(\"s3\").get_paginator(\"list_objects_v2\"); paginator.paginate(Bucket=\"b\")\n",
+		"a waiter bound":        "import boto3\nwaiter = session.client(\"ec2\").get_waiter(\"instance_running\")\nwaiter.wait(InstanceIds=[\"i-1\"])\n",
+		"a waiter over lines":   "import boto3\nwaiter = boto3.client(\n    \"ec2\",\n).get_waiter(\"x\")\nwaiter.wait()\nother = boto3.client(\"ec2\") \\\n    .get_waiter(\"x\")\nother.wait()\n",
+		"a list by default":     "import pandas as pd\nseries = config.get(\"series\", []); series.append({})\n",
+		"a parameter":           "import pandas as pd\ndef add(series, p): series.append(p)\n",
+		"a bytearray":           "import pandas as pd\nframe = bytearray(); frame.append(1)\n",
+		"a frame's list":        "import pandas as pd\nseries = pd.read_csv(f)[\"a\"].tolist()\nseries.append(1)\n",
+		"a list of frames":      "import pandas as pd\nframe = pd.read_html(u)\nframe.append(1)\n",
+		"a frame bound twice":   "import pandas as pd\nseries = pd.Series(x)\nseries = []\nseries.append(1)\n",
+		"langchain blob":        "from langchain.document_loaders import BlobLoader\n",
+		"langchain base loader": "from langchain.document_loaders import BaseLoader\n",
 		"threads":               "import boto3\nevent.wait(1)\ncond.wait()\nthread.wait()\npage.paginate()\nproc.wait()\n",
 		"a client of its own":   "import boto3\nclient = docker.from_env()\nclient.wait('x')\n",
 		"docker's client":       "import boto3\ndocker_client.wait('x')\n",

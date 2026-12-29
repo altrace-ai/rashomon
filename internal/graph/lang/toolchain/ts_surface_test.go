@@ -8,7 +8,7 @@ import (
 )
 
 // installed is a package lib of version 2.3.4 under node_modules, by the
-// paths of its files and the rest of its package.json.
+// paths of its files and the rest of its package.json, and locked there.
 func installed(manifest string, files ...string) memTree {
 	return installedAs("lib", manifest, files...)
 }
@@ -17,7 +17,12 @@ func installedAs(pkg, manifest string, files ...string) memTree {
 	if manifest != "" {
 		manifest = "," + manifest
 	}
-	t := memTree{"node_modules/" + pkg + "/package.json": `{"version":"2.3.4"` + manifest + `}`}
+	locked := strings.TrimPrefix(pkg, "@types/")
+	if scope, name, ok := strings.Cut(locked, "__"); ok {
+		locked = "@" + scope + "/" + name
+	}
+	t := npm(locked, "2.3.4")
+	t["node_modules/"+pkg+"/package.json"] = `{"version":"2.3.4"` + manifest + `}`
 	for i := 0; i < len(files); i += 2 {
 		t["node_modules/"+pkg+"/"+files[i]] = files[i+1]
 	}
@@ -32,6 +37,8 @@ func TestTSSurfaceExports(t *testing.T) {
 	for _, tc := range []struct{ name, dts, has string }{
 		{"function", "export declare function a(x: string): void;\n", "a"},
 		{"const list", "export declare const a: Map<string, number>, b: { c: string };\n", "b"},
+		{"const list after an object", "export declare const a: { c: string; }, b: number;\n", "b"},
+		{"const list after an object of const", "export declare const a: {\n  const: string;\n  let: 1;\n}, b: number;\n", "b"},
 		{"destructured", "export declare const { a, b }: { a: 1; b: 2 };\n", "b"},
 		{"no semicolons", "export declare const a: string\nexport declare let b: number\n", "b"},
 		{"class", "export declare abstract class A<T> { private x; }\n", "A"},
@@ -98,7 +105,7 @@ func TestTSSurfaceEntry(t *testing.T) {
 		{"index", "lib", "a.tsx", "node_modules/lib/index.d.ts", installed("", "index.d.ts", kept)},
 		{"beside main", "lib", "a.ts", "node_modules/lib/dist/x.d.ts", installed(`"main":"dist/x.js"`, "dist/x.d.ts", kept)},
 		{"types package", "lib", "a.ts", "node_modules/@types/lib/index.d.ts", installedAs("@types/lib", "", "index.d.ts", kept)},
-		{"scoped", "@s/lib", "a.js", "node_modules/@s/lib/index.d.ts", installedAs("@s/lib", "", "index.d.ts", kept)},
+		{"scoped", "@s/lib", "a.mts", "node_modules/@s/lib/index.d.ts", installedAs("@s/lib", "", "index.d.ts", kept)},
 		{"scoped types package", "@s/lib", "a.ts", "node_modules/@types/s__lib/index.d.ts", installedAs("@types/s__lib", `"types":"index.d.ts"`, "index.d.ts", kept)},
 		{"traversal falls through", "lib", "a.ts", "node_modules/lib/index.d.ts", installed(`"exports":{".":{"types":"../../etc/passwd.d.ts"}},"types":"/etc/x.d.ts"`, "index.d.ts", kept)},
 	} {
@@ -173,7 +180,11 @@ func TestTSSurfaceStars(t *testing.T) {
 func TestTSSurfaceNotKnown(t *testing.T) {
 	const a = "export declare const a: 1;\n"
 	for name, tree := range map[string]memTree{
-		"not installed":              {},
+		"not installed":              npm("lib", "2.3.4"),
+		"sources in exports":         installed(`"main":"dist/index.js","exports":{".":{"types":"./src/index.ts","default":"./dist/index.js"}}`, "src/index.ts", a, "dist/index.d.ts", a),
+		"sources in nested types":    installed(`"exports":{".":{"types":{"import":"./src/index.tsx"},"require":"./index.d.ts"}}`, "index.d.ts", a),
+		"sources by an import":       installed(`"exports":{"import":"./src/index.ts"},"types":"index.d.ts"`, "index.d.ts", a),
+		"sources for main":           installed(`"main":"src/index.ts"`, "src/index.ts", a, "index.d.ts", a),
 		"no declarations":            installed(`"main":"index.js"`, "index.js", ""),
 		"only a path out":            installed(`"exports":{".":{"types":"../../etc/passwd"}}`),
 		"only a declaration out":     installed(`"types":"../other/index.d.ts"`, "../other/index.d.ts", a),
@@ -194,7 +205,7 @@ func TestTSSurfaceNotKnown(t *testing.T) {
 		"brackets that never close":  installed("", "index.d.ts", a+"interface A {\n"),
 		"versions of the compiler":   installed(`"typesVersions":{"<4":{"*":["old/*"]}}`, "index.d.ts", a),
 		"sources for types":          installed(`"types":"src/index.ts"`, "src/index.ts", a, "index.d.ts", a),
-		"no manifest that parses":    {"node_modules/lib/package.json": "{", "node_modules/lib/index.d.ts": a},
+		"no manifest that parses":    {"package-lock.json": npm("lib", "2.3.4")["package-lock.json"], "node_modules/lib/package.json": "{", "node_modules/lib/index.d.ts": a},
 		"another condition has it":   installed(`"exports":{".":{"types":"./a.d.ts","browser":{"types":"./b.d.ts"}}}`, "a.d.ts", a, "b.d.ts", "export declare const gone: 1;\n"),
 	} {
 		if n, ok := ScanTSSurface(tree, whole("a.ts", importsGone)); ok {
@@ -203,10 +214,68 @@ func TestTSSurfaceNotKnown(t *testing.T) {
 	}
 }
 
+// TestTSSurfaceLinked: a package no lockfile resolves to a version is one of
+// the workspace's, whose declarations may be older than its sources.
+func TestTSSurfaceLinked(t *testing.T) {
+	for _, tc := range []struct {
+		name, lockfile, body string
+		want                 bool
+	}{
+		{"no lockfile", "", "", false},
+		{"npm link", "package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/lib":{"resolved":"packages/lib","link":true},"packages/lib":{"version":"2.3.4"}}}`, false},
+		{"pnpm link", "pnpm-lock.yaml", "importers:\n  .:\n    dependencies:\n      lib:\n        specifier: workspace:*\n        version: link:packages/lib\n", false},
+		{"pnpm", "pnpm-lock.yaml", "importers:\n  .:\n    dependencies:\n      lib:\n        specifier: ^2\n        version: 2.3.4\n", true},
+		{"yarn workspace", "yarn.lock", "\"lib@workspace:*, lib@workspace:packages/lib\":\n  version: 0.0.0-use.local\n", false},
+		{"yarn", "yarn.lock", "\"lib@npm:^2\":\n  version: 2.3.4\n", true},
+	} {
+		tree := installed("", "index.d.ts", "export declare const kept: 1;\n")
+		delete(tree, "package-lock.json")
+		if tc.lockfile != "" {
+			tree[tc.lockfile] = tc.body
+		}
+		if n, ok := ScanTSSurface(tree, whole("a.ts", importsGone)); ok != tc.want {
+			t.Errorf("%s: %+v %v", tc.name, n, ok)
+		}
+	}
+}
+
+// TestTSSurfaceUnchecked: what tsc does not check, or is told not to, is held
+// to no declarations.
+func TestTSSurfaceUnchecked(t *testing.T) {
+	tree := installedAs("@types/lib", "", "index.d.ts", "export declare const kept: 1;\n")
+	for _, tc := range []struct {
+		rel, src string
+		want     bool
+	}{
+		{"a.ts", importsGone, true},
+		{"a.tsx", importsGone, true},
+		{"a.cts", importsGone, true},
+		{"a.js", importsGone, false},
+		{"a.jsx", importsGone, false},
+		{"a.mjs", importsGone, false},
+		{"a.cjs", importsGone, false},
+		{"a.ts", "// @ts-ignore\n" + importsGone, false},
+		{"a.ts", "const x = 1;\n// @ts-expect-error: not typed\n// yet\n" + importsGone, false},
+		{"a.ts", "import {\n  kept,\n  // @ts-ignore\n  gone,\n} from \"lib\";\n", false},
+		{"a.ts", "// @ts-ignore\nconst x = 1;\n" + importsGone, true},
+		{"a.ts", "const x = \"@ts-ignore\";\n" + importsGone, true},
+		{"a.ts", "/* a header */\n// @ts-nocheck\n\nconst x = 1;\n" + importsGone, false},
+		{"a.ts", importsGone + "// @ts-nocheck\n", true},
+	} {
+		if n, ok := ScanTSSurface(tree, whole(tc.rel, tc.src)); ok != tc.want {
+			t.Errorf("%s %q: %+v %v", tc.rel, tc.src, n, ok)
+		}
+	}
+}
+
 // TestTSSurfaceSilent: an import of no installed package's named export.
 func TestTSSurfaceSilent(t *testing.T) {
 	tree := installed("", "index.d.ts", "export declare const kept: 1;\n")
 	maps.Copy(tree, installedAs("events", "", "index.d.ts", "export {};\n"))
+	maps.Copy(tree, npm("lib", "2.3.4", "events", "2.3.4"))
+	if _, ok := ScanTSSurface(tree, whole("a.ts", importsGone)); !ok {
+		t.Error("the import the rest are told from: silent")
+	}
 	for name, src := range map[string]string{
 		"node builtin":     "import { gone } from \"node:events\";\n",
 		"bare builtin":     "import { gone } from \"events\";\n",

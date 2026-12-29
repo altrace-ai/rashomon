@@ -2,7 +2,10 @@ package toolchain
 
 import (
 	"bytes"
+	"maps"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -25,8 +28,9 @@ func extendedDialects() []dialect {
 			// CacheBackedEmbeddings is langchain's own still.
 			{lo: v0_2, hint: "langchain.embeddings", pattern: from + `embeddings(\.\w+)?\s+import\b.*\b(AzureOpenAI|OpenAI|HuggingFace\w*|SentenceTransformer|Cohere|Bedrock|Ollama|VertexAI|GooglePalm|LlamaCpp|GPT4All|Fake)Embeddings\b`, theirs: "0.1", construct: "a provider from langchain.embeddings", rewrite: "langchain_openai or langchain_community.embeddings"},
 			{lo: v0_2, hint: "langchain.vectorstores", pattern: from + `vectorstores(\.\w+)?\s+import\b.*\b(FAISS|Chroma|Pinecone|Qdrant|Weaviate|Milvus|Zilliz|PGVector|SupabaseVectorStore|Redis|Elastic\w+|OpenSearchVectorSearch|MongoDBAtlasVectorSearch|DocArray\w+|LanceDB|DeepLake|Annoy|Clickhouse|Cassandra|SKLearnVectorStore|Typesense|Vectara|Neo4jVector|AzureSearch)\b`, theirs: "0.1", construct: "a store from langchain.vectorstores", rewrite: "langchain_community.vectorstores"},
-			// BaseLoader is langchain_core's, and langchain hands it on.
-			{lo: v0_2, hint: "langchain.document_loaders", pattern: from + `document_loaders(\.\w+)?\s+import\b.*\b([AC-Z]\w*|B[^a\W]\w*|Ba[^s\W]\w*)Loader\b`, theirs: "0.1", construct: "a loader from langchain.document_loaders", rewrite: "langchain_community.document_loaders"},
+			// BaseLoader and BlobLoader are langchain_core's, and langchain
+			// hands them on.
+			{lo: v0_2, hint: "langchain.document_loaders", pattern: from + `document_loaders(\.\w+)?\s+import\b.*\b([AC-Z]\w*|B[^al\W]\w*|Ba[^s\W]\w*|Bl[^o\W]\w*|Blo[^b\W]\w*|Blob\w+)Loader\b`, theirs: "0.1", construct: "a loader from langchain.document_loaders", rewrite: "langchain_community.document_loaders"},
 		}},
 	}
 }
@@ -180,6 +184,58 @@ func nodeBuiltin(name string) bool {
 	return false
 }
 
+// tsSource reports a TypeScript file, the only kind tsc holds to a package's
+// declarations unasked.
+func tsSource(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".ts", ".tsx", ".mts", ".cts":
+		return true
+	}
+	return false
+}
+
+// unchecked reports whether a comment right over line i, or one at the file's
+// head, tells tsc to pass its errors over.
+func (s *scan) unchecked(i int) bool {
+	if !bytes.Contains(s.ch.Src, []byte("@ts-")) {
+		return false
+	}
+	src := bytes.Split(s.ch.Src, []byte{'\n'})
+	comment := func(j int) bool { return len(bytes.TrimSpace(s.code[j])) == 0 }
+	for j := i - 1; j >= 0 && comment(j); j-- {
+		if bytes.Contains(src[j], []byte("@ts-ignore")) || bytes.Contains(src[j], []byte("@ts-expect-error")) {
+			return true
+		}
+	}
+	for j := 0; j < len(src) && comment(j); j++ {
+		if bytes.Contains(src[j], []byte("@ts-nocheck")) {
+			return true
+		}
+	}
+	return false
+}
+
+// closest is the export that differs from name in case alone, or else by at
+// most two letters.
+func (sf *surface) closest(name string) string {
+	best, near := "", 3
+	for _, n := range slices.Sorted(maps.Keys(sf.names)) {
+		if len(n) > 50 || !isIdent(n) || strings.IndexByte(n, '$') >= 0 {
+			continue
+		}
+		if strings.EqualFold(n, name) {
+			return n
+		}
+		if d := len(n) - len(name); len(name) < 5 || d > 2 || d < -2 {
+			continue
+		}
+		if d := editDistance(n, name); d < near {
+			best, near = n, d
+		}
+	}
+	return best
+}
+
 // editDistance is the letters to add, drop or change to make a of b.
 func editDistance(a, b string) int {
 	row := make([]int, len(b)+1)
@@ -215,7 +271,9 @@ func (s *scan) awsSDK() (Note, bool) {
 		return mismatch(label, "3", v, source, "client.send(new ...Command())", "the client method and its .promise()"), true
 	case clients && !old:
 		v, source, ok := s.awsClient()
-		if !ok {
+		// A project that has both is moving too: a client of version 2 may
+		// come from another of its files.
+		if _, _, hasV2 := Resolved(s.t, Node, s.ch.Rel, "aws-sdk"); !ok || hasV2 {
 			return Note{}, false
 		}
 		// A promise() of a value not just called is some other library's, as
@@ -223,8 +281,11 @@ func (s *scan) awsSDK() (Note, bool) {
 		if !s.imports("mysql2", "jquery") && s.matches(`(\)\s*|^\s*)\.promise\(\)`, always) {
 			return mismatch(label, "2", v, source, ".promise() on a request", "await client.send(new ...Command())"), true
 		}
-		// `import * as AWS from "@aws-sdk/client-s3"` is version 3 all the same.
-		if !regexp.MustCompile(`\bimport\b[^;\n]*\bAWS\b|\bAWS\s*=`).Match(s.v.code) && s.matches(`\bnew\s+AWS\.|\bAWS\.config\.update\(`, always) {
+		// `import * as AWS from "@aws-sdk/client-s3"` is version 3 all the same,
+		// and an AWS the file imports, declares or takes as a parameter is
+		// whatever its giver made it.
+		const bound = `\bimport\b[^;\n]*\bAWS\b|\b(?:as|const|let|var|class|function|namespace)\s+AWS\b|\bAWS\s*=|[({,:]\s*AWS\s*[)},:?]`
+		if !regexp.MustCompile(bound).Match(s.v.code) && s.matches(`\bnew\s+AWS\.|\bAWS\.config\.update\(`, always) {
 			return mismatch(label, "2", v, source, "the AWS namespace", "a client class such as new S3Client()"), true
 		}
 	}
@@ -255,7 +316,7 @@ func (s *scan) ownCommand(name string) bool {
 			return n.spec != "aws-sdk"
 		}
 	}
-	return regexp.MustCompile(`\bclass\s+` + name + `\b|\bimport\s+` + name + `\b|\b` + name + `\s*=|\{[^{}]*\b` + name + `\b[^{}]*\}\s*=`).Match(s.v.code)
+	return regexp.MustCompile(`\b(?:class|function)\s+` + name + `\b|\bimport\s+` + name + `\b|\b` + name + `\s*=|\{[^{}]*\b` + name + `\b[^{}]*\}\s*=`).Match(s.v.code)
 }
 
 // nextHeaders is cookies() or headers() of next/headers read at once, where
@@ -274,7 +335,7 @@ func (s *scan) nextHeaders() (Note, bool) {
 		}
 		call := regexp.QuoteMeta(n.local) + `\(\)`
 		if s.matches(`(?:^|[^\w.$])`+call+`\.(get|getAll|has|set|delete|entries|keys|values|forEach)\(`, always) ||
-			s.matches(`\b(?:const|let|var)\s+(\w+)\s*(?::[^=]+)?=\s*`+call+`\s*;?\s*$`, func(m [][]byte) bool { return !s.promised(string(m[1])) }) {
+			s.matches(`\b(?:const|let|var)\s+(\w+)\s*(?::[^=]+)?=\s*`+call+`\s*;?\s*$`, func(m [][]byte) bool { return string(m[1]) != "_" && !s.promised(string(m[1])) }) {
 			return mismatch("Next.js", "14", v, source, "cookies() or headers() read without await", "await cookies() or await headers() in Next.js 15"), true
 		}
 	}
@@ -311,23 +372,11 @@ func (s *scan) boto3() (Note, bool) {
 		return Note{}, false
 	}
 	const client = `(?:boto3(?:\.(?:session\.)?Session\([^()]*\))?|(?:self\.)?\w*[sS]ession)\.client\(`
-	assign := regexp.MustCompile(`^\s*((?:self\.)?\w+)\s*(?::[^=]+)?=\s*([^=\s].*)$`)
-	made := regexp.MustCompile(`^` + client)
-	clients, others := map[string]bool{}, map[string]bool{}
-	for _, l := range s.code {
-		if m := assign.FindSubmatch(l); m != nil {
-			switch {
-			case made.Match(m[2]):
-				clients[string(m[1])] = true
-			case !bytes.HasPrefix(m[2], []byte("None")):
-				others[string(m[1])] = true
-			}
-		}
-	}
+	clients := s.boundTo(client)
 	named := regexp.MustCompile(`^(?:self\.)?_?(?:boto3|s3|ec2|sqs|sns|ddb|dynamodb|ecs|rds|cfn|cloudformation|iam|kms|ssm|sts|lambda)_client$`)
 	onClient := func(m [][]byte) bool {
-		name := string(m[1])
-		return !others[name] && (clients[name] || named.MatchString(name))
+		is, bound := clients[string(m[1])]
+		return is || !bound && named.Match(m[1])
 	}
 	if !s.matches(`(?:^|[^\w.])((?:self\.)?\w+)\.(?:wait|paginate)\(`, onClient) &&
 		!s.matches(`\b`+client+`[^()]*\)\.(?:wait|paginate)\(`, always) {
@@ -336,8 +385,51 @@ func (s *scan) boto3() (Note, bool) {
 	return mismatch("boto3", "resource", v, source, "wait() or paginate() on a client", "get_waiter() or get_paginator() on the client"), true
 }
 
+// boundTo is the names a Python file assigns: true for one that is only ever
+// what a call of the pattern call returns, false for one that is anything else
+// anywhere. None, and a name's own append(), leave it what it was.
+func (s *scan) boundTo(call string) map[string]bool {
+	code, out := s.v.code, map[string]bool{}
+	assign := regexp.MustCompile(`(?m)(?:^|;)[ \t]*((?:\w+\.)*\w+)[ \t]*(?::[^=\n]+)?=[ \t]*([^=\s])`)
+	made := regexp.MustCompile(`^(?:` + call + `)`)
+	for _, m := range assign.FindAllSubmatchIndex(code, -1) {
+		name, value := string(code[m[2]:m[3]]), code[m[4]:]
+		if bytes.HasPrefix(value, []byte("None")) || bytes.HasPrefix(value, []byte(name+".append(")) {
+			continue
+		}
+		is, bound := out[name]
+		out[name] = (is || !bound) && wholeCall(value, made)
+	}
+	return out
+}
+
+// wholeCall reports whether the statement value starts is a call of made, whose
+// pattern ends at the opening bracket, and nothing read or called of what it
+// returns. A call too long to follow is none.
+func wholeCall(value []byte, made *regexp.Regexp) bool {
+	at := made.FindIndex(value)
+	if at == nil {
+		return false
+	}
+	depth := 1
+	for i := at[1]; i < min(len(value), at[1]+4096); i++ {
+		switch value[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth == 0 {
+				rest, _, _ := bytes.Cut(value[i+1:], []byte{'\n'})
+				rest = bytes.TrimSpace(rest)
+				return len(rest) == 0 || rest[0] == ';'
+			}
+		}
+	}
+	return false
+}
+
 // pandasAppend is append() of a data frame, which pandas 2 dropped, told from
-// a list's by the receiver's name and what the file binds it to.
+// a list's by what only a frame's is: assigned back, where a list's returns
+// None, given ignore_index, or called on what pandas made.
 func (s *scan) pandasAppend() (Note, bool) {
 	if !s.imports("pandas") {
 		return Note{}, false
@@ -346,11 +438,13 @@ func (s *scan) pandasAppend() (Note, bool) {
 	if !ok || v.Compare(v2) < 0 {
 		return Note{}, false
 	}
-	frame := func(m [][]byte) bool {
-		name := string(m[1])
-		return !regexp.MustCompile(`\b` + name + `\s*(?::[^=]+)?=\s*(?:\[|list\(|(?:collections\.)?deque\()|\b` + name + `\s*:\s*(?:typing\.)?(?:[Ll]ist|[Dd]eque)\b`).Match(s.v.code)
-	}
-	if !s.matches(`\b(df|\w+_df|frame|series)\.append\(`, frame) && !s.matches(`\bpd\.(?:DataFrame|Series)\([^()]*\)\.append\(`, always) {
+	const name = `(?:df|\w+_df|frame|series)`
+	// read_html returns a list.
+	frames := s.boundTo(`(?:pd|pandas)\.(?:DataFrame|Series|read_(?:[a-gi-z]\w*|hdf)|concat|merge)\(`)
+	frame := func(m [][]byte) bool { return bytes.Equal(m[1], m[2]) || frames[string(m[2])] }
+	if !s.matches(`(?:^|[^\w.])(?:((?:\w+\.)*\w+)\s*=\s*)?((?:\w+\.)*`+name+`)\.append\(`, frame) &&
+		!s.matches(`\b`+name+`\.append\(.*\bignore_index\s*=`, always) &&
+		!s.matches(`\b(?:pd|pandas)\.(?:DataFrame|Series)\([^()]*\)\.append\(`, always) {
 		return Note{}, false
 	}
 	return mismatch("pandas", "1", v, source, "append() on a DataFrame or Series", "pd.concat([...])"), true
@@ -360,6 +454,9 @@ func (s *scan) pandasAppend() (Note, bool) {
 // in a file and a project that have only the other; or a retired model.
 func (s *scan) googleGenAI() (Note, bool) {
 	const fresh, legacy = "google-genai", "google-generativeai"
+	if !bytes.Contains(s.v.text, []byte("google")) {
+		return Note{}, false
+	}
 	hasNew := regexp.MustCompile(`(?m)^\s*(?:from\s+google\s+import\b.*\bgenai\b|(?:from|import)\s+google\.genai\b)`).Match(s.v.code)
 	hasOld := regexp.MustCompile(`(?m)^\s*(?:from\s+google\s+import\b.*\bgenerativeai\b|(?:from|import)\s+google\.generativeai\b)`).Match(s.v.code)
 	if !hasNew && !hasOld {
