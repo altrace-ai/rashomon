@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
@@ -21,7 +23,7 @@ func gappy() map[string]string {
 	fs["pyproject.toml"] = "[project]\nname = \"shop\"\nrequires-python = \">=3.8\"\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n"
 	fs["Dockerfile"] = "FROM python:3.12-slim\n"
 	fs["jvm/A.scala"], fs["jvm/B.scala"], fs["db/up.sql"] = "", "", ""
-	fs["node_modules/p/x.scala"], fs[".hid/x.scala"], fs["store/__pycache__/x.scala"], fs["vendor/x.scala"] = "", "", "", ""
+	fs["node_modules/p/x.scala"], fs[".hid/x.scala"], fs["store/__pycache__/x.scala"] = "", "", ""
 	fs["store/bad.py"] = "def broken(\n"
 	return fs
 }
@@ -87,6 +89,75 @@ func TestTheLookAtTheDiskIsBounded(t *testing.T) {
 	}
 	if c := scanCompleteness(filepath.Join(dir, "in")); c.SourceFiles != 9 {
 		t.Errorf("%d files under a root that is a link, want 9", c.SourceFiles)
+	}
+}
+
+// The files indexed are among the source files: one a reader claims counts
+// whatever its ending, and so does one in a directory the indexer walks.
+func TestTheFilesIndexedAreAmongTheSourceFiles(t *testing.T) {
+	root := project(t, map[string]string{
+		"CMakeLists.txt": "project(p C)\n", "a.c": "#include \"include/a.h\"\nint f(void) { return 1; }\n", "include/a.h": "int f(void);\n",
+		"package.json": "{\"name\":\"p\"}\n", "web/x.mjs": "export function x() { return 1 }\n", "dist/app.js": "export function app() { return 1 }\n",
+		"vendor/v.sh": "", "build/b.sh": ""})
+	g, err := LoadGraph(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Store == nil {
+		t.Fatalf("no index was made: %s", g.From)
+	}
+	seen := scanCompleteness(root)
+	if seen.SourceFiles != 6 || !slices.Equal(seen.UnclaimedExts, []graphview.ExtCount{{Ext: ".sh", Files: 2}}) {
+		t.Errorf("%d source files, no reader covers %+v; want a.c, a.h, x.mjs, app.js and two .sh", seen.SourceFiles, seen.UnclaimedExts)
+	}
+	f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
+	if c := graphview.Complete(f, g.Header, seen); c.IndexedFiles != 4 || c.IndexedFiles > c.SourceFiles {
+		t.Errorf("%d files indexed of %d source files, want 4 of 6", c.IndexedFiles, c.SourceFiles)
+	}
+}
+
+// A runtime is found by an ending only a reader knows, with no manifest of its
+// language at the root.
+func TestARuntimeIsFoundByAnEndingOnlyAReaderKnows(t *testing.T) {
+	c := scanCompleteness(project(t, map[string]string{"web/x.mjs": "", "Dockerfile": "FROM node:20\n"}))
+	if c.SourceFiles != 1 || len(c.Runtimes) != 1 || !strings.HasPrefix(c.Runtimes[0].Floor, "20") {
+		t.Errorf("%d source files, runtimes %+v, want one file and the Dockerfile's 20", c.SourceFiles, c.Runtimes)
+	}
+}
+
+// A directory a language's rule leaves out of the index is not looked in.
+func TestADirectoryLeftOutByRuleIsNotCounted(t *testing.T) {
+	c := scanCompleteness(project(t, map[string]string{"app/main.py": "",
+		"env/pyvenv.cfg": "", "env/lib/m.py": "", "env/lib/x.scala": "",
+		"target/CACHEDIR.TAG": "", "target/gen.rs": "", "target/x.sh": "",
+		"out/CMakeCache.txt": "", "out/gen.c": "", "out/x.sql": ""}))
+	if c.SourceFiles != 1 || c.UnclaimedFiles != 0 || len(c.UnclaimedExts) != 0 {
+		t.Errorf("%d source files, %d no reader covers %+v; want app/main.py alone", c.SourceFiles, c.UnclaimedFiles, c.UnclaimedExts)
+	}
+}
+
+// A named pipe with a source ending is not counted and holds nothing up. It is
+// made by mkfifo(1), so that this file builds where the system has none.
+func TestANamedPipeIsNoSourceFile(t *testing.T) {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skipf("no mkfifo here: %v", err)
+	}
+	root := project(t, map[string]string{"a.py": ""})
+	for _, name := range []string{"pipe.py", "pipe.sh", "pipe.h"} {
+		if out, err := exec.Command(mkfifo, filepath.Join(root, name)).CombinedOutput(); err != nil {
+			t.Fatalf("mkfifo: %v: %s", err, out)
+		}
+	}
+	done := make(chan *graphview.Completeness, 1)
+	go func() { done <- scanCompleteness(root) }()
+	select {
+	case c := <-done:
+		if c.SourceFiles != 1 || c.UnclaimedFiles != 0 {
+			t.Errorf("%d source files, %d no reader covers; want a.py alone", c.SourceFiles, c.UnclaimedFiles)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scan had not returned after 10s: it waits on a named pipe")
 	}
 }
 

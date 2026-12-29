@@ -279,4 +279,15 @@ func (f Facts) shared() []SharedContract {
 	return inTurn
 }
 
-func kindOrder(kind string) int { return slices.Index([]string{"table", "topic", "route"}, kind) }
+// kindOrder is the place of a kind among those of one turn.
+func kindOrder(kind string) int {
+	switch kind {
+	case "table":
+		return 0
+	case "topic":
+		return 1
+	case "route":
+		return 2
+	}
+	return -1
+}

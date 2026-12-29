@@ -20,8 +20,10 @@ const scanEntries = 50000
 
 // scanCompleteness is what the disk says that the index does not: the source
 // files under root no reader covers, by the names of the files alone, and the
-// runtimes the project's own files pin. It writes nothing, runs nothing and
-// goes through no link. graphview.Complete cleans it and cuts it to size.
+// runtimes the project's own files pin. A source file is one a reader claims
+// or one whose ending is source, in a directory the indexer walks, so the
+// files indexed are among them. It writes nothing, runs nothing and goes
+// through no link. graphview.Complete cleans it and cuts it to size.
 func scanCompleteness(root string) *graphview.Completeness {
 	return scanUpTo(root, scanEntries)
 }
@@ -29,6 +31,7 @@ func scanCompleteness(root string) *graphview.Completeness {
 // scanUpTo is scanCompleteness with the bound as a parameter.
 func scanUpTo(root string, left int) *graphview.Completeness {
 	reg := index.Wire()
+	leavers := reg.Leavers()
 	c := &graphview.Completeness{LangName: reg.Name}
 	unclaimed, ecos := map[string]int{}, map[lang.Ecosystem]bool{}
 	if real, err := filepath.EvalSymlinks(root); err == nil {
@@ -42,23 +45,30 @@ func scanUpTo(root string, left int) *graphview.Completeness {
 		if err != nil {
 			return nil
 		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
 		if e.IsDir() {
-			if p != root && notOurs(e.Name()) {
+			if p != root && (notOurs(e.Name()) || leftByRule(leavers, root, rel)) {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		ext := strings.ToLower(filepath.Ext(p))
-		rel, err := filepath.Rel(root, p)
-		if err != nil || !e.Type().IsRegular() || !lang.IsSourceExt(ext) {
+		if !e.Type().IsRegular() {
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
+		ext := strings.ToLower(filepath.Ext(p))
+		_, claimed := reg.For(root, rel)
+		if !claimed && !lang.IsSourceExt(ext) {
+			return nil
+		}
 		c.SourceFiles++
 		if eco := lang.EcosystemOf(rel); eco != 0 {
 			ecos[eco] = true
 		}
-		if _, ok := reg.For(root, rel); !ok {
+		if !claimed {
 			unclaimed[ext]++
 			c.UnclaimedFiles++
 		}
@@ -81,9 +91,25 @@ func scanUpTo(root string, left int) *graphview.Completeness {
 	return c
 }
 
-// notOurs is a directory of what the project did not write, by its name.
+// notOurs is a directory the indexer's walk skips by its name (skipDir in
+// internal/graph/index). It walks vendor, dist and build, and so does this.
 func notOurs(name string) bool {
-	return strings.HasPrefix(name, ".") || slices.Contains([]string{"node_modules", "__pycache__", "vendor", "dist", "build"}, name)
+	switch name {
+	case "node_modules", "__pycache__":
+		return true
+	}
+	return strings.HasPrefix(name, ".")
+}
+
+// leftByRule is a directory a language's rule leaves out of the index, such
+// as an environment a tool installed packages into.
+func leftByRule(leavers []lang.Leaver, root, rel string) bool {
+	for _, l := range leavers {
+		if _, out := l.LeftOut(root, rel); out {
+			return true
+		}
+	}
+	return false
 }
 
 // runtimesOf is what the files at t's root pin of each runtime in ecos, which
