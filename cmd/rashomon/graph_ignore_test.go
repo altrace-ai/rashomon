@@ -105,8 +105,8 @@ func TestIGNc_GraphConfigWritesTheIgnoreFileThroughNoLink(t *testing.T) {
 		if got, err := os.ReadFile(p); err != nil || string(got) != graph.IgnoreLines {
 			t.Errorf("%s holds %q (err %v); want %q", p, got, err, graph.IgnoreLines)
 		}
-		if got := strings.Join(setupList(t, filepath.Join(dir, ".rashomon")), " "); got != ".gitignore graph.json graph.jsonl" {
-			t.Errorf(".rashomon holds %s; want .gitignore, graph.json and graph.jsonl", got)
+		if got := strings.Join(setupList(t, filepath.Join(dir, ".rashomon")), " "); got != ".gitignore graph.json graph.jsonl graph.ridx" {
+			t.Errorf(".rashomon holds %s; want .gitignore, graph.json, graph.jsonl and graph.ridx", got)
 		}
 	})
 	t.Run(".rashomon a link to another directory", func(t *testing.T) {

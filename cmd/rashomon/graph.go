@@ -179,6 +179,9 @@ func graphIndex(args []string, stdout io.Writer) error {
 	if err := graph.SaveFile(root, r.Store, r.Header); err != nil {
 		return graphSaveFailure(root, wrote, su.inf, stdout, err)
 	}
+	if graph.HasIgnoreWithoutRidx(root) {
+		fmt.Fprintln(stdout, "note: .rashomon/.gitignore does not list graph.ridx; add it to ignore the binary index.")
+	}
 	rev := graph.RevCommit(r.Header.Rev.Commit)
 	for _, f := range r.Refused[:min(len(r.Refused), graph.MaxRefusedNamed)] {
 		fmt.Fprint(stdout, refusalLine(f))
@@ -262,10 +265,11 @@ func graphKnowledge(args []string, stdout io.Writer) error {
 	if root == "" {
 		return errors.New("graph knowledge import: no " + graph.GraphFile + " at or above the working directory; run rashomon graph index first")
 	}
-	s, h, err := graph.LoadFile(root)
+	s, h, err := graph.LoadView(root)
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	rev := graph.RevCommit(h.Rev.Commit)
 	// The rows as they stood before: a list this import moves is the
 	// person's own, which the tail binds again (ruling 95). Rows that do not
@@ -316,10 +320,11 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	if at := graph.FindIndex(root); at != "" {
 		root = at
 	}
-	base, h, err := graph.LoadFile(root)
+	base, h, err := graph.LoadView(root)
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(base) //nolint:errcheck // read only
 	// The typed brief is the prompt's: a row the person has not trusted is
 	// held from it, read under the store raw as the verbs read it; with no
 	// store, or bindings that do not read, every row is held.
@@ -417,6 +422,7 @@ func graphBriefWith(storeRoot, cwd, sessionID, promptID string, prompt []byte, c
 // its brief is one to send (autoBriefKeep); the evidence file of such an
 // index is written only for a brief that holds a line.
 func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
+	defer ri.Close() //nolint:errcheck // releases non-auto mmap view
 	defer ri.HoldMemory()()
 	base, h, root, rev, auto := ri.Store, ri.Header, ri.Root, ri.Rev, ri.Auto && storeRoot != "" && sessionID != ""
 	repoKey, unbound := "", false
@@ -476,7 +482,7 @@ func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID s
 // (engine.ConflictBaseOf). A hold would change it only where a knowledge row
 // carried the id of a file or a symbol, which no index built here holds: a
 // row's id opens with its kind's own prefix (knowledge.NodeID).
-func keepConflictBase(storeRoot, sessionID, root string, h graph.Header, s *graph.Store, rev graph.Rev, specOf func() *spec.Compiled, kh hook.KnowHold, v5 bool) {
+func keepConflictBase(storeRoot, sessionID, root string, h graph.Header, s graph.View, rev graph.Rev, specOf func() *spec.Compiled, kh hook.KnowHold, v5 bool) {
 	writeConflictBase(storeRoot, sessionID, root, h.Repo, s, rev, specOf, kh.Rows, v5)
 }
 

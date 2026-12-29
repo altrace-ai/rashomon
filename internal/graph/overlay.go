@@ -95,27 +95,27 @@ const NamedOnlyAttr = "named_only"
 // and did not declare at prev, with its edges: the index holds it under the
 // file that defines it, or will once it is built again. One that file did
 // declare then is the index's own, and stays.
-func (s *Store) withoutNamed(file ID, prev Rev, recs []Record) []Record {
+func withoutNamed(r View, file ID, prev Rev, recs []Record) []Record {
 	var declared, drop map[ID]bool
-	for _, r := range recs {
-		if r.Node == nil || r.Node.Attrs[NamedOnlyAttr] == "" {
+	for _, rec := range recs {
+		if rec.Node == nil || rec.Node.Attrs[NamedOnlyAttr] == "" {
 			continue
 		}
 		if declared == nil {
 			declared, drop = map[ID]bool{}, map[ID]bool{}
-			for _, d := range s.Out(file, prev, Declares) {
+			for _, d := range r.Out(file, prev, Declares) {
 				declared[d.Dst] = true
 			}
 		}
-		if !declared[r.Node.ID] {
-			drop[r.Node.ID] = true
+		if !declared[rec.Node.ID] {
+			drop[rec.Node.ID] = true
 		}
 	}
 	if len(drop) == 0 {
 		return recs
 	}
-	return slices.DeleteFunc(slices.Clone(recs), func(r Record) bool {
-		return r.Node != nil && drop[r.Node.ID] || r.Edge != nil && (drop[r.Edge.Src] || drop[r.Edge.Dst])
+	return slices.DeleteFunc(slices.Clone(recs), func(rec Record) bool {
+		return rec.Node != nil && drop[rec.Node.ID] || rec.Edge != nil && (drop[rec.Edge.Src] || drop[rec.Edge.Dst])
 	})
 }
 
@@ -138,50 +138,54 @@ func (s *Store) ApplyOverlay(file ID, content []byte, recs []Record, rev Rev, ca
 // digest and not the content: a replay of the session log, whose file node
 // carries the digest. The two write the same records and the same Overlay.
 func (s *Store) ApplyOverlayDigest(file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
+	return applyOverlayDigest(s, s, file, digest, recs, rev, carried)
+}
+
+func applyOverlayDigest(r View, target *Store, file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
 	prev := Rev{Kind: RevKindOverlay, Commit: rev.Commit, Seq: rev.Seq - 1}
-	recs = s.withoutNamed(file, prev, recs)
+	recs = withoutNamed(r, file, prev, recs)
 	kept := map[ID]bool{}
 	produced := map[string]bool{}
-	for _, r := range recs {
-		if r.Node != nil {
-			kept[r.Node.ID] = true
+	for _, rec := range recs {
+		if rec.Node != nil {
+			kept[rec.Node.ID] = true
 		}
-		if r.Edge != nil {
-			produced[r.Edge.Key()] = true
+		if rec.Edge != nil {
+			produced[rec.Edge.Key()] = true
 		}
 	}
-	for _, d := range s.Out(file, prev, Declares) {
+	for _, d := range r.Out(file, prev, Declares) {
 		gone := !kept[d.Dst]
 		if gone {
-			s.RetractNode(d.Dst, rev)
-			s.RetractEdge(d.Src, d.Pred, d.Dst, rev)
+			target.RetractNode(d.Dst, rev)
+			target.RetractEdge(d.Src, d.Pred, d.Dst, rev)
 		}
-		for _, e := range s.Out(d.Dst, prev) {
+		for _, e := range r.Out(d.Dst, prev) {
 			if !produced[e.Key()] && (gone || carried.Has(e.Pred)) {
-				s.RetractEdge(e.Src, e.Pred, e.Dst, rev)
+				target.RetractEdge(e.Src, e.Pred, e.Dst, rev)
 			}
 		}
 	}
-	for _, e := range s.Out(file, prev) {
+	for _, e := range r.Out(file, prev) {
 		if !produced[e.Key()] && carried.Has(e.Pred) {
-			s.RetractEdge(e.Src, e.Pred, e.Dst, rev)
+			target.RetractEdge(e.Src, e.Pred, e.Dst, rev)
 		}
 	}
-	for _, r := range recs {
-		if r.Node != nil {
-			n := *r.Node
+	for _, rec := range recs {
+		if rec.Node != nil {
+			n := *rec.Node
 			n.Rev = rev
-			s.AssertNode(n)
+			target.AssertNode(n)
 		}
-		if r.Edge != nil {
-			e := *r.Edge
+		if rec.Edge != nil {
+			e := *rec.Edge
 			e.Rev = rev
-			s.AssertEdge(e)
+			target.AssertEdge(e)
 		}
 	}
 	ov := Overlay{ID: "ov:" + strconv.FormatInt(rev.Seq, 10), File: file, Base: rev.Commit, Seq: rev.Seq,
 		Digest: digest, State: OverlayLive, Records: len(recs)}
-	s.overlays = append(s.overlays, ov)
+	target.overlays = append(target.overlays, ov)
 	return ov
 }
 

@@ -111,7 +111,7 @@ type mcpServer struct {
 	pushed               bool
 	autoRoot, autoCommit string
 	autoAt               time.Time
-	autoStore            *graph.Store
+	autoStore            graph.View
 	autoHdr              graph.Header
 	hooks                toolchain.Hooks // none unless set
 }

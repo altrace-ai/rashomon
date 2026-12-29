@@ -172,8 +172,8 @@ func TestIGN3_SaveFileWritesTheIgnoreFileBesideTheIndex(t *testing.T) {
 			t.Fatalf("save %d: %v", run, err)
 		}
 		ignoreHolds(t, filepath.Join(root, filepath.FromSlash(IgnoreFile)))
-		if got := ignoreNames(filepath.Join(root, ".rashomon")); strings.Join(got, " ") != ".gitignore graph.jsonl" {
-			t.Errorf("save %d: .rashomon holds %v; want .gitignore and graph.jsonl", run, got)
+		if got := ignoreNames(filepath.Join(root, ".rashomon")); strings.Join(got, " ") != ".gitignore graph.jsonl graph.ridx" {
+			t.Errorf("save %d: .rashomon holds %v; want .gitignore, graph.jsonl and graph.ridx", run, got)
 		}
 	}
 }
@@ -201,8 +201,8 @@ func TestIGN4_AFailedSaveKeepsTheIgnoreFile(t *testing.T) {
 	if got, err := os.ReadFile(in); err != nil || string(got) != "kept\n" {
 		t.Errorf("the directory at graph.jsonl now holds %q (err %v); want it as it was", got, err)
 	}
-	if got := ignoreNames(filepath.Join(root, ".rashomon")); strings.Join(got, " ") != ".gitignore graph.jsonl" {
-		t.Errorf(".rashomon holds %v; want .gitignore and the directory graph.jsonl (no temporary left)", got)
+	if got := ignoreNames(filepath.Join(root, ".rashomon")); strings.Join(got, " ") != ".gitignore graph.jsonl graph.ridx" {
+		t.Errorf(".rashomon holds %v; want .gitignore, graph.jsonl and graph.ridx (no temporary left)", got)
 	}
 }
 
@@ -358,9 +358,11 @@ func TestIGN7_TheLinesKeepWhatTheySayOutOfGit(t *testing.T) {
 		want  bool
 	}{
 		{".rashomon/graph.jsonl", false, true},
+		{".rashomon/graph.ridx", false, true},
 		{".rashomon/knowledge", true, true},
 		{".rashomon/knowledge/ledger.json", false, true},
 		{".rashomon/.graph.jsonl.tmp-3k2j9a", false, true},
+		{".rashomon/.graph.ridx.tmp-3k2j9a", false, true},
 		{".rashomon/..gitignore.tmp-3k2j9a", false, true},
 		{".rashomon/knowledge/.ledger.json.tmp-3k2j9a", false, true},
 		{".rashomon/graph.json", false, false},
@@ -370,7 +372,7 @@ func TestIGN7_TheLinesKeepWhatTheySayOutOfGit(t *testing.T) {
 			t.Errorf("Ignored(%s, dir %v) = %v; want %v", c.rel, c.isDir, got, c.want)
 		}
 	}
-	if !strings.HasSuffix(IgnoreLines, "\n") || strings.Count(IgnoreLines, "\n") != 3 {
-		t.Errorf("IgnoreLines = %q; want three lines, each ended", IgnoreLines)
+	if !strings.HasSuffix(IgnoreLines, "\n") || strings.Count(IgnoreLines, "\n") != 4 {
+		t.Errorf("IgnoreLines = %q; want four lines, each ended", IgnoreLines)
 	}
 }

@@ -39,7 +39,7 @@ type Change struct {
 
 // IsTestOrScript skips test, fixture, generated, and script files.
 func IsTestOrScript(rel string) bool {
-	low := strings.ToLower(rel)
+	low := "/" + strings.TrimPrefix(strings.ToLower(rel), "/")
 	base := path.Base(low)
 	if strings.Contains(low, "/testdata/") || strings.Contains(low, "/fixtures/") ||
 		strings.Contains(low, "/__tests__/") || strings.Contains(low, "/scripts/") ||

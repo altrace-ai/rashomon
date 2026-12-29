@@ -83,7 +83,7 @@ type Dependent struct {
 
 // Impact is what a change to the one node name names can reach, in g at
 // rev, whose index header is h. A name no one node has is a *NameRefused.
-func Impact(g *graph.Store, h graph.Header, rev graph.Rev, name string, opt ImpactOptions) (Blast, error) {
+func Impact(g graph.View, h graph.Header, rev graph.Rev, name string, opt ImpactOptions) (Blast, error) {
 	id, err := resolveName(g, rev, name)
 	if err != nil {
 		return Blast{}, err
@@ -129,7 +129,7 @@ func count(yes bool) int {
 // gaps in the possible calls of each language it came to, and each gap a
 // figure of it rests on.
 type blastWalk struct {
-	g        *graph.Store
+	g        graph.View
 	rev      graph.Rev
 	cover    coverage
 	deps     map[graph.ID][]Dependent

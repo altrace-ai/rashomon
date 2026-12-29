@@ -101,7 +101,7 @@ func (f coveredFile) missing(pred graph.Pred) Cause {
 // coverOf is the coverage of g at rev under header h, by what uses states
 // of each file's extractor. A file whose node names no language, as an older
 // reader wrote it, is of that of the first symbol it declares.
-func coverOf(g *graph.Store, h graph.Header, rev graph.Rev, uses []lang.Uses) coverage {
+func coverOf(g graph.View, h graph.Header, rev graph.Rev, uses []lang.Uses) coverage {
 	type useKey struct{ extractor, lang string }
 	stated := map[useKey]lang.Uses{}
 	c := coverage{h: h, files: map[graph.ID]coveredFile{}, ends: map[string]map[string]bool{}}
@@ -216,7 +216,7 @@ func (c coverage) gaps(n need) ([]Gap, bool) {
 // (unclaimedGaps): with one, a list of callers is of those that were read, and
 // an empty list is no answer. uses is what each extractor states
 // (index.Resolvers.Uses).
-func CallGaps(g *graph.Store, h graph.Header, rev graph.Rev, ids []graph.ID, uses []lang.Uses) []Gap {
+func CallGaps(g graph.View, h graph.Header, rev graph.Rev, ids []graph.ID, uses []lang.Uses) []Gap {
 	var langs []string
 	for _, id := range ids {
 		if l := symbolLang(id); l != "" && !slices.Contains(langs, l) {
@@ -280,7 +280,7 @@ func (e *NameRefused) Error() string {
 // whole name), or by that after its unit's path or the last elements of it
 // (core.T.M). A part of a qualified name, a contract no scope serves and
 // the name of a file name nothing: each is refused with what it may mean.
-func resolveName(g *graph.Store, rev graph.Rev, name string) (graph.ID, error) {
+func resolveName(g graph.View, rev graph.Rev, name string) (graph.ID, error) {
 	id := graph.ID(name)
 	if _, ok := g.Node(id, rev); ok && (userPred(id) != "" || symbolLang(id) != "") {
 		return id, nil

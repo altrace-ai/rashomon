@@ -80,7 +80,7 @@ func conflictBasePath(storeRoot, sessionID, root string) string {
 // no rule, or a base over the cap, no base is left. A failed write is left:
 // the post reads no base and checks nothing. v5 is the store's record scope
 // at v5, as graphBriefWith read it.
-func writeConflictBase(storeRoot, sessionID, root, repo string, s *graph.Store, rev graph.Rev, specOf func() *spec.Compiled, rows []knowledge.Row, v5 bool) {
+func writeConflictBase(storeRoot, sessionID, root, repo string, s graph.View, rev graph.Rev, specOf func() *spec.Compiled, rows []knowledge.Row, v5 bool) {
 	if storeRoot == "" || specOf == nil || !v5 || !store.SessionContentMarker(storeRoot) {
 		return
 	}

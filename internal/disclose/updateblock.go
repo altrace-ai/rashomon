@@ -77,7 +77,7 @@ type UpdateEntry struct {
 // Each fits 80 columns.
 const (
 	lineRashomonFolder = "- writes a .rashomon folder, holding its graph, in a Git repository you work in"
-	lineRemovesIndex   = "- removes .rashomon/graph.jsonl where .rashomon/graph.json is gone"
+	lineRemovesIndex   = "- removes .rashomon/graph.jsonl and graph.ridx when graph.json is gone"
 	lineListsFiles     = "- lists your project's files at each test run; keeps sizes and times, no names"
 	lineSummaryCounts  = "- keeps the numbers a test summary line prints (passed, failed), no other output"
 	lineAfterTests     = "- keeps a count and two bits about what runs after the tests on a command line"
@@ -89,7 +89,7 @@ const (
 	lineTypeChecks     = "- names type checks and build tool targets; 1.0 read them too"
 	lineReasonWord     = "- names the word kept for why a check's output was not read; 1.0 kept it too"
 	lineTestDigest     = "- keeps a digest of the test command read from your files, and up to three bits"
-	lineIgnoreFile     = "- writes .rashomon/.gitignore naming graph.jsonl, knowledge/ and temp files"
+	lineIgnoreFile     = "- writes .rashomon/.gitignore naming graph.jsonl, graph.ridx, knowledge/, tmp"
 	lineTrusted        = "- keeps the id, repository folder and files of each trusted .rashomon row"
 	lineLearnReads     = "- learn commands read Claude Code's transcripts and your instruction files"
 	lineLearnKeeps     = "- learn commands keep fixed failures, lessons and numbers under learn/"

@@ -42,7 +42,7 @@ type EdgeRef struct {
 // CheckBasis is the obligation writer's gate: every ref must be an asserted
 // edge at rev with Certain set. The first failure names the edge; an
 // obligation with a failing basis is never written.
-func CheckBasis(s *Store, at Rev, refs []EdgeRef) error {
+func CheckBasis(s View, at Rev, refs []EdgeRef) error {
 	if len(refs) == 0 {
 		return fmt.Errorf("%w: no basis", ErrUncertainBasis)
 	}

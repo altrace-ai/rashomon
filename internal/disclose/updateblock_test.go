@@ -27,6 +27,8 @@ var updateBlockPins = map[int]string{
 	// hold line (rulings 2B and 3A; C4, C6), which before its release also
 	// came to name the peer-edit note (Wave 2, #469).
 	22: "c6cf7be9bc8d0f0a2e1f464482135c5004dd4d39845a30f7b4b8d4b8b8e55f28",
+	// 23 updates the index removal and ignore lines for graph.ridx.
+	23: "65433ce0a2f158ac1a257773f26ae62457a3c1f7f3016b3381fe11165944fa43",
 }
 
 func TestUPD1_TheBlockShownAtScreen9IsPinned(t *testing.T) {

@@ -302,7 +302,7 @@ func declDigest(rows []knowledge.Row) string {
 // KnowState is each knowledge id the index or the disk rows hold, by id: an
 // id with a node version of a knowledge kind at any revision, or a disk row
 // the index would hold.
-func KnowState(s *graph.Store, rev graph.Rev, rows []knowledge.Row) []KnowItem {
+func KnowState(s graph.View, rev graph.Rev, rows []knowledge.Row) []KnowItem {
 	byID := map[graph.ID]*KnowItem{}
 	var ids []graph.ID
 	item := func(id graph.ID) *KnowItem {

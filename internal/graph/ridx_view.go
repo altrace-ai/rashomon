@@ -1,0 +1,240 @@
+package graph
+
+import (
+	"encoding/binary"
+	"slices"
+	"sort"
+)
+
+func (r *RidxReader) admits(at Rev) bool {
+	return at.Admits(RevCommit(r.commit))
+}
+
+func (r *RidxReader) predIndex(p Pred) (uint8, bool) {
+	i, ok := slices.BinarySearch(r.preds, p)
+	if !ok {
+		return 0, false
+	}
+	return uint8(i), true
+}
+
+func (r *RidxReader) predMask(preds []Pred) ([]bool, bool) {
+	if len(preds) == 0 {
+		return nil, true
+	}
+	keep := make([]bool, len(r.preds))
+	any := false
+	for _, p := range preds {
+		if idx, ok := r.predIndex(p); ok {
+			keep[idx] = true
+			any = true
+		}
+	}
+	return keep, any
+}
+
+// Node returns id's node at rev, false when absent, retracted, or rev differs.
+func (r *RidxReader) Node(id ID, at Rev) (Node, bool) {
+	var out Node
+	var ok bool
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		ord, found := r.lookupOrd(string(id))
+		if !found {
+			return
+		}
+		n, exists := r.unpackNode(ord, true)
+		if exists && n.Status != Retracted {
+			out, ok = n, true
+		}
+	})
+	return out, ok
+}
+
+// HasNode reports whether the index holds a node version for id.
+func (r *RidxReader) HasNode(id ID) bool {
+	var ok bool
+	r.guardRead(func() {
+		ord, found := r.lookupOrd(string(id))
+		if !found {
+			return
+		}
+		mIdx := binary.LittleEndian.Uint32(r.nodeMeta[ord*4:])
+		ok = mIdx != ridxAbsentMeta
+	})
+	return ok
+}
+
+// Out returns outgoing edges from id at rev matching preds, sorted by edgeLess.
+func (r *RidxReader) Out(id ID, at Rev, preds ...Pred) []Edge {
+	var out []Edge
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		ord, found := r.lookupOrd(string(id))
+		if !found {
+			return
+		}
+		keep, any := r.predMask(preds)
+		if !any {
+			return
+		}
+		lo := binary.LittleEndian.Uint32(r.outHead[ord*4:])
+		hi := binary.LittleEndian.Uint32(r.outHead[ord*4+4:])
+		for eOrd := lo; eOrd < hi; eOrd++ {
+			if keep != nil && !keep[r.edgePred[eOrd]] {
+				continue
+			}
+			if e := r.unpackEdge(eOrd); e.Status != Retracted {
+				out = append(out, e)
+			}
+		}
+	})
+	return out
+}
+
+// In returns incoming edges into id at rev matching preds, sorted by edgeLess.
+func (r *RidxReader) In(id ID, at Rev, preds ...Pred) []Edge {
+	var out []Edge
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		ord, found := r.lookupOrd(string(id))
+		if !found {
+			return
+		}
+		keep, any := r.predMask(preds)
+		if !any {
+			return
+		}
+		lo := binary.LittleEndian.Uint32(r.inHead[ord*4:])
+		hi := binary.LittleEndian.Uint32(r.inHead[ord*4+4:])
+		for idx := lo; idx < hi; idx++ {
+			eOrd := binary.LittleEndian.Uint32(r.inOrd[idx*4:])
+			if keep != nil && !keep[r.edgePred[eOrd]] {
+				continue
+			}
+			if e := r.unpackEdge(eOrd); e.Status != Retracted {
+				out = append(out, e)
+			}
+		}
+	})
+	return out
+}
+
+// Edge returns (src, pred, dst) at rev, false when absent or retracted.
+func (r *RidxReader) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
+	var out Edge
+	var ok bool
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		srcOrd, ok1 := r.lookupOrd(string(src))
+		if !ok1 {
+			return
+		}
+		dstOrd, ok2 := r.lookupOrd(string(dst))
+		if !ok2 {
+			return
+		}
+		predIdx, ok3 := r.predIndex(pred)
+		if !ok3 {
+			return
+		}
+		lo := binary.LittleEndian.Uint32(r.outHead[srcOrd*4:])
+		hi := binary.LittleEndian.Uint32(r.outHead[srcOrd*4+4:])
+		pos := sort.Search(int(hi-lo), func(i int) bool {
+			eOrd := lo + uint32(i)
+			p := r.edgePred[eOrd]
+			if p != predIdx {
+				return p >= predIdx
+			}
+			return binary.LittleEndian.Uint32(r.edgeDst[eOrd*4:]) >= dstOrd
+		})
+		eOrd := lo + uint32(pos)
+		if eOrd >= hi || r.edgePred[eOrd] != predIdx || binary.LittleEndian.Uint32(r.edgeDst[eOrd*4:]) != dstOrd {
+			return
+		}
+		if e := r.unpackEdge(eOrd); e.Status != Retracted {
+			out, ok = e, true
+		}
+	})
+	return out, ok
+}
+
+// ForEachNode calls fn with every node asserted at rev, ordered by ID.
+func (r *RidxReader) ForEachNode(at Rev, fn func(Node)) {
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		for ord := uint32(0); ord < r.hdrBin.NodeCount; ord++ {
+			if n, exists := r.unpackNode(ord, true); exists && n.Status != Retracted {
+				fn(n)
+			}
+		}
+	})
+}
+
+// Nodes returns every node asserted at rev, ordered by ID.
+func (r *RidxReader) Nodes(at Rev) []Node {
+	var out []Node
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		out = make([]Node, 0, r.hdrBin.NodeCount)
+		for ord := uint32(0); ord < r.hdrBin.NodeCount; ord++ {
+			if n, exists := r.unpackNode(ord, true); exists && n.Status != Retracted {
+				out = append(out, n)
+			}
+		}
+	})
+	return out
+}
+
+// Edges returns every edge asserted at rev, ordered by edgeLess.
+func (r *RidxReader) Edges(at Rev) []Edge {
+	return r.EdgesByPred(at)
+}
+
+// EdgesByPred returns edges matching preds (all when empty) at rev, ordered by edgeLess.
+func (r *RidxReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
+	var out []Edge
+	r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		keep, any := r.predMask(preds)
+		if !any {
+			return
+		}
+		for eOrd := uint32(0); eOrd < r.hdrBin.EdgeCount; eOrd++ {
+			if keep != nil && !keep[r.edgePred[eOrd]] {
+				continue
+			}
+			if e := r.unpackEdge(eOrd); e.Status != Retracted {
+				out = append(out, e)
+			}
+		}
+	})
+	return out
+}
+
+// NodeIDs returns every sorted ID with a version keep reports (asked without Attrs).
+func (r *RidxReader) NodeIDs(keep func(Node) bool) []ID {
+	var out []ID
+	r.guardRead(func() {
+		for ord := uint32(0); ord < r.hdrBin.NodeCount; ord++ {
+			if n, exists := r.unpackNode(ord, false); exists && keep(n) {
+				out = append(out, n.ID)
+			}
+		}
+	})
+	return out
+}

@@ -101,7 +101,7 @@ type Facts struct {
 }
 
 // FactsOf reads the symbols and the contracts of each unit of g at rev.
-func FactsOf(g *graph.Store, rev graph.Rev, d Deps) Facts {
+func FactsOf(g graph.View, rev graph.Rev, d Deps) Facts {
 	f := Facts{deps: d, symbols: map[string][]Symbol{}, contracts: map[string][]Contract{}}
 	if g == nil {
 		return f
@@ -170,7 +170,7 @@ func byCallers(ss []Symbol) {
 // fileHolder maps a record source to its declared unit (preferring unit:/sym:
 // nodes over bare file directories so single-unit repos keep file-level
 // contracts and calls on ".").
-func fileHolder(g *graph.Store, rev graph.Rev, d Deps) func(graph.ID) (string, bool) {
+func fileHolder(g graph.View, rev graph.Rev, d Deps) func(graph.ID) (string, bool) {
 	declared := map[string]bool{}
 	for _, n := range g.Nodes(rev) {
 		id := string(n.ID)

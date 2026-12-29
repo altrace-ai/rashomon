@@ -89,7 +89,7 @@ func wrap80(s string) string {
 // order): first each id one of whose applies_to targets, as the index held
 // them before the hold (targets), is a brief line's key, one of its members
 // or its key's unit, by the first such line; then the rest, by id.
-func heldOrder(ids []graph.ID, targets map[graph.ID][]graph.ID, lines []engine.Line, s *graph.Store, rev graph.Rev) []string {
+func heldOrder(ids []graph.ID, targets map[graph.ID][]graph.ID, lines []engine.Line, s graph.View, rev graph.Rev) []string {
 	rank := map[graph.ID]int{}
 	for i, l := range lines {
 		on := map[graph.ID]bool{}

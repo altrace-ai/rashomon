@@ -165,10 +165,24 @@ func (r *doctorReport) readIndex(headErr error, ecos doctorEcos) {
 		r.GraphBytes = info.Size()
 		r.GraphPct = doctorPct(r.GraphBytes, r.MaxGraphBytes)
 	}
-	s, h, err := graph.LoadFile(r.Root)
+	s, h, err := graph.LoadView(r.Root)
 	if err != nil {
 		r.IndexStatus, r.IndexError = indexUnreadable, err.Error()
 		return
+	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
+	if rx, ok := s.(*graph.RidxReader); ok {
+		if derr := rx.VerifyContentDigest(); derr != nil {
+			r.IndexStatus, r.IndexError = indexUnreadable, derr.Error()
+			return
+		}
+		if h.Schema == graph.SchemaRidx {
+			if rinfo, serr := os.Stat(filepath.Join(r.Root, filepath.FromSlash(graph.RidxFile))); serr == nil {
+				r.GraphBytes = rinfo.Size()
+				r.MaxGraphBytes = graph.MaxRidxFileBytes
+				r.GraphPct = doctorPct(r.GraphBytes, r.MaxGraphBytes)
+			}
+		}
 	}
 	r.IndexCommit, r.Producers = h.Rev.Commit, h.Producers
 	r.CommitMatch = r.HeadCommit != "" && r.HeadCommit == r.IndexCommit
@@ -187,7 +201,7 @@ func (r *doctorReport) readIndex(headErr error, ecos doctorEcos) {
 }
 
 // readRecords counts the index's units, files and imports.
-func (r *doctorReport) readRecords(s *graph.Store, rev graph.Rev, ecos doctorEcos) {
+func (r *doctorReport) readRecords(s graph.View, rev graph.Rev, ecos doctorEcos) {
 	nodes, edges := s.Nodes(rev), s.Edges(rev)
 	r.TotalNodes, r.TotalEdges = len(nodes), len(edges)
 	units := map[string]int{}
@@ -244,7 +258,7 @@ type importEnd struct {
 
 // importEndOf is the end of the imports of dst. It walks every edge into
 // dst, so it is asked once for each dst and not once for each import.
-func importEndOf(s *graph.Store, rev graph.Rev, dst graph.ID) importEnd {
+func importEndOf(s graph.View, rev graph.Rev, dst graph.ID) importEnd {
 	if n, ok := s.Node(dst, rev); ok && n.Kind != "pkg" {
 		return importEnd{only: dst}
 	}

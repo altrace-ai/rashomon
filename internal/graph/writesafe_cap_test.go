@@ -12,19 +12,10 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
-// capPadBytes is the length of the pad string every full node of a cap
-// fixture shares. The index reaches its size by many records over that
-// shared string, so the two stores hold three pads between them, the
-// shared pad and each last node's, and the encoder holds a record at a
-// time. The test's peak is LoadFile's decode of the index written at the
-// cap, which holds each node's pad apart, near the cap itself; a single
-// attribute of 64 MiB would hold several times that under -race.
 const capPadBytes = 1 << 20
 
-// capHeader is the header every cap fixture saves under.
 var capHeader = Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}
 
-// capCounter counts the bytes written to it.
 type capCounter int64
 
 func (c *capCounter) Write(p []byte) (int, error) {
@@ -32,11 +23,8 @@ func (c *capCounter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// capSavedStores are two stores whose Save under capHeader is exactly
-// MaxGraphFileBytes and exactly one byte more: full nodes sharing one pad,
-// and a last node whose pad takes the rest. The rest is measured by Save
-// itself, with the last pad empty, so the fixture follows the encoding
-// wherever it goes and copies none of it.
+// capSavedStores returns two stores whose JSONL Save (with a 64-hex Ridx digest
+// in the header) is exactly MaxGraphFileBytes and one byte over.
 func capSavedStores(t *testing.T) (atCap, over *Store) {
 	t.Helper()
 	pad := strings.Repeat("x", capPadBytes)
@@ -50,7 +38,9 @@ func capSavedStores(t *testing.T) (atCap, over *Store) {
 		return s
 	}
 	var c capCounter
-	if err := Save(&c, build(0), capHeader); err != nil {
+	probe := capHeader
+	probe.Ridx = strings.Repeat("0", 64)
+	if err := Save(&c, build(0), probe); err != nil {
 		t.Fatal(err)
 	}
 	rest := MaxGraphFileBytes - int64(c)
@@ -60,15 +50,19 @@ func capSavedStores(t *testing.T) (atCap, over *Store) {
 	return build(int(rest)), build(int(rest) + 1)
 }
 
-// TestWS1_WC1_SaveFileRefusesAnIndexOverMaxGraphFileBytes: the writer holds
-// the reader's cap by its name (card WRITE-SAFE1), so what SaveFile writes
-// LoadFile reads. An index one byte over MaxGraphFileBytes is refused with
-// one line naming the index, an error matching regfile.ErrOverCap whose
-// *regfile.OverCapError holds the cap and a size past it; the index saved
-// before is byte-equal after, and no temporary file is left beside it. An
-// index of exactly the cap is written, and LoadFile reads every record its
-// header counts. Break: save without the cap, and the over-cap index is
-// written whole, where every prompt's read then refuses it.
+func withRidxWriteCap(t *testing.T, capBytes int64) {
+	t.Helper()
+	prev := ridxWriteCap
+	ridxWriteCap = capBytes
+	t.Cleanup(func() { ridxWriteCap = prev })
+}
+
+// TestWS1_WC1_SaveFileRefusesAnIndexOverMaxGraphFileBytes verifies that:
+//  1. Over MaxRidxFileBytes (ridxWriteCap) is refused with regfile.ErrOverCap
+//     and leaves the prior index and .gitignore intact.
+//  2. At MaxGraphFileBytes JSONL writes schema-1 graph.jsonl + graph.ridx.
+//  3. Over MaxGraphFileBytes JSONL writes schema-2 header-only graph.jsonl + graph.ridx.
+//  4. A refused first save keeps the .gitignore file it created.
 func TestWS1_WC1_SaveFileRefusesAnIndexOverMaxGraphFileBytes(t *testing.T) {
 	atCap, over := capSavedStores(t)
 	t.Run("over the cap is refused", func(t *testing.T) {
@@ -78,18 +72,18 @@ func TestWS1_WC1_SaveFileRefusesAnIndexOverMaxGraphFileBytes(t *testing.T) {
 		if err := SaveFile(root, small, capHeader); err != nil {
 			t.Fatal(err)
 		}
-		p := filepath.Join(root, filepath.FromSlash(GraphFile))
+		p := filepath.Join(root, filepath.FromSlash(RidxFile))
 		old, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = SaveFile(root, over, capHeader)
+		bigCap := int64(len(old))
+		withRidxWriteCap(t, bigCap)
+		bigger := NewStore()
+		bigger.AssertNode(Node{ID: "unit:go:a", Kind: "unit", Tier: Proven, Conf: 1, Rev: RevCommit("C1"), Attrs: map[string]string{"pad": strings.Repeat("y", 4096)}})
+		err = SaveFile(root, bigger, capHeader)
 		if err == nil {
-			size := int64(-1)
-			if fi, err := os.Stat(p); err == nil {
-				size = fi.Size()
-			}
-			t.Fatalf("SaveFile wrote an index over the %d byte cap with no error (the file is now %d bytes); want it refused", MaxGraphFileBytes, size)
+			t.Fatalf("SaveFile wrote an ridx over %d bytes with no error; want it refused", bigCap)
 		}
 		if msg := err.Error(); !strings.Contains(msg, p) || strings.Contains(msg, "\n") {
 			t.Errorf("SaveFile = %q; want one line naming %s", msg, p)
@@ -100,25 +94,22 @@ func TestWS1_WC1_SaveFileRefusesAnIndexOverMaxGraphFileBytes(t *testing.T) {
 			t.Errorf("SaveFile = %v; want an error matching regfile.ErrOverCap", err)
 		case !errors.As(err, &oc):
 			t.Errorf("SaveFile = %v; want a *regfile.OverCapError in its chain", err)
-		case oc.Max != MaxGraphFileBytes || oc.Size <= oc.Max:
-			t.Errorf("the refusal holds size %d and cap %d; want the cap %d and a size past it", oc.Size, oc.Max, MaxGraphFileBytes)
+		case oc.Max != bigCap || oc.Size <= oc.Max:
+			t.Errorf("the refusal holds size %d and cap %d; want the cap %d and a size past it", oc.Size, oc.Max, bigCap)
 		}
 		if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, old) {
-			t.Errorf("the index saved before now reads %d bytes (err %v); want its %d bytes unchanged", len(got), err, len(old))
+			t.Errorf("the ridx saved before now reads %d bytes (err %v); want its %d bytes unchanged", len(got), err, len(old))
 		}
-		// Moved 2026-12-05 (screen 20, ruling 217 item 6): the first save
-		// also made .rashomon/.gitignore, so the folder holds it beside the
-		// index; still no temporary.
 		ents, err := os.ReadDir(filepath.Dir(p))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ents) != 2 || ents[0].Name() != ".gitignore" || ents[1].Name() != filepath.Base(p) {
+		if len(ents) != 3 || ents[0].Name() != ".gitignore" || ents[1].Name() != "graph.jsonl" || ents[2].Name() != "graph.ridx" {
 			var names []string
 			for _, e := range ents {
 				names = append(names, e.Name())
 			}
-			t.Errorf("%s holds %v after the refusal; want only .gitignore and %s", filepath.Dir(p), names, filepath.Base(p))
+			t.Errorf("%s holds %v after the refusal; want only .gitignore, graph.jsonl, graph.ridx", filepath.Dir(p), names)
 		}
 	})
 	t.Run("at the cap is written and read", func(t *testing.T) {
@@ -134,16 +125,38 @@ func TestWS1_WC1_SaveFileRefusesAnIndexOverMaxGraphFileBytes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadFile of the index SaveFile wrote at the cap: %v", err)
 		}
-		if n := len(s.Nodes(RevCommit("C1"))); h.Records == 0 || n != h.Records {
-			t.Errorf("LoadFile read %d nodes of the %d records its header counts", n, h.Records)
+		if n := len(s.Nodes(RevCommit("C1"))); h.Schema != Schema || h.Records == 0 || n != h.Records {
+			t.Errorf("LoadFile schema=%d read %d nodes of %d records", h.Schema, n, h.Records)
 		}
 	})
-	// Screen 20 (ruling 217 item 6): the ignore file a refused first save
-	// made stays ("which stays if that write is then refused or fails"),
-	// and no index is written. Break: remove it on a refusal.
+	t.Run("over 64 MiB JSONL writes schema-2 header-only pointer", func(t *testing.T) {
+		root := t.TempDir()
+		if err := SaveFile(root, over, capHeader); err != nil {
+			t.Fatalf("SaveFile over 64 MiB JSONL: %v", err)
+		}
+		p := filepath.Join(root, filepath.FromSlash(GraphFile))
+		fi, err := os.Stat(p)
+		if err != nil || fi.Size() >= 4096 {
+			t.Fatalf("schema-2 pointer size = %v (err %v); want small header-only file", fi, err)
+		}
+		v, h, err := LoadView(root)
+		if err != nil {
+			t.Fatalf("LoadView of schema-2 index: %v", err)
+		}
+		defer CloseView(v)
+		if h.Schema != SchemaRidx || h.Ridx == "" {
+			t.Fatalf("header = %+v; want schema 2 with ridx digest", h)
+		}
+		if n := len(v.Nodes(RevCommit("C1"))); n != h.Records {
+			t.Errorf("LoadView read %d nodes of %d records", n, h.Records)
+		}
+	})
 	t.Run("a refused first save keeps the ignore file it made", func(t *testing.T) {
 		root := t.TempDir()
-		if err := SaveFile(root, over, capHeader); !errors.Is(err, regfile.ErrOverCap) {
+		withRidxWriteCap(t, 64)
+		small := NewStore()
+		small.AssertNode(Node{ID: "unit:go:a", Kind: "unit", Tier: Proven, Conf: 1, Rev: RevCommit("C1")})
+		if err := SaveFile(root, small, capHeader); !errors.Is(err, regfile.ErrOverCap) {
 			t.Fatalf("SaveFile over the cap into an empty root = %v; want an error matching regfile.ErrOverCap", err)
 		}
 		dir := filepath.Join(root, ".rashomon")

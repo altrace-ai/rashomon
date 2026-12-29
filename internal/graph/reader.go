@@ -107,6 +107,34 @@ func (s *Store) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
 	return s.edgeAtRev(slot, at, nil)
 }
 
+// edgeStatusAtRev returns the latest admitted version of slot at rev, reporting
+// whether it was retracted (found=true, retracted=true) or absent (found=false).
+func (s *Store) edgeStatusAtRev(slot int32, at Rev) (e Edge, retracted, found bool) {
+	var best *storedEdge
+	first, more := s.edgeAt(slot), s.edgeMore[slot]
+	for i := -1; i < len(more); i++ {
+		v := first
+		if i >= 0 {
+			v = &more[i]
+		}
+		if v.meta < 0 {
+			continue
+		}
+		rev := s.edgeMetas[v.meta].Rev
+		if !at.Admits(rev) || best != nil && later(s.edgeMetas[best.meta].Rev, rev) {
+			continue
+		}
+		best = v
+	}
+	if best == nil {
+		return Edge{}, false, false
+	}
+	if s.edgeMetas[best.meta].Status == Retracted {
+		return Edge{}, true, true
+	}
+	return s.unpackEdge(best), false, true
+}
+
 // edgeAtRev is the version of the edge at slot a reader at rev admits and
 // sees last, false when none or a retraction. A version drop reports is
 // not seen; nil drops none.
@@ -323,7 +351,7 @@ func (s *Store) CountRecords(at Rev) int {
 // as hook.HoldKnowledge's are, so a code node's own version under a held id
 // stands. The zero filter (no Held id, no function) is the store itself.
 type FilteredReader struct {
-	Store    *Store
+	Store    View
 	Held     map[ID]bool
 	DropNode func(Node) bool
 	DropEdge func(Edge) bool
@@ -350,18 +378,39 @@ func (r FilteredReader) dropEdge(v Edge) bool {
 	return v.Pred == AppliesTo && r.Held[v.Src]
 }
 
+func (r FilteredReader) filterEdges(edges []Edge) []Edge {
+	if len(edges) == 0 {
+		return edges
+	}
+	var out []Edge
+	for _, e := range edges {
+		if !r.dropEdge(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // Node is Store.Node over the versions that are not hidden.
 func (r FilteredReader) Node(id ID, at Rev) (Node, bool) {
 	if r.plain() {
 		return r.Store.Node(id, at)
 	}
-	slot, ok := r.Store.nodes[id]
+	s, isStore := r.Store.(*Store)
+	if !isStore {
+		n, ok := r.Store.Node(id, at)
+		if !ok || r.dropNode(n) {
+			return Node{}, false
+		}
+		return n, true
+	}
+	slot, ok := s.nodes[id]
 	if !ok {
 		return Node{}, false
 	}
 	var best Node
 	found := false
-	first, more := r.Store.nodeAt(slot), r.Store.nodeMore[slot]
+	first, more := s.nodeAt(slot), s.nodeMore[slot]
 	for i := -1; i < len(more); i++ {
 		v := first
 		if i >= 0 {
@@ -370,11 +419,11 @@ func (r FilteredReader) Node(id ID, at Rev) (Node, bool) {
 		if v.meta < 0 {
 			continue
 		}
-		rev := r.Store.nodeMetas[v.meta].Rev
+		rev := s.nodeMetas[v.meta].Rev
 		if !at.Admits(rev) || found && later(best.Rev, rev) {
 			continue
 		}
-		if n := r.Store.unpackNode(*v); !r.dropNode(n) {
+		if n := s.unpackNode(*v); !r.dropNode(n) {
 			best, found = n, true
 		}
 	}
@@ -391,7 +440,10 @@ func (r FilteredReader) Out(id ID, at Rev, preds ...Pred) []Edge {
 	if r.plain() {
 		return r.Store.Out(id, at, preds...)
 	}
-	return r.Store.pickChain(r.Store.linksOf(id).headOut, true, at, preds, r.dropEdge)
+	if s, ok := r.Store.(*Store); ok {
+		return s.pickChain(s.linksOf(id).headOut, true, at, preds, r.dropEdge)
+	}
+	return r.filterEdges(r.Store.Out(id, at, preds...))
 }
 
 // In is Store.In over the versions that are not hidden.
@@ -399,7 +451,10 @@ func (r FilteredReader) In(id ID, at Rev, preds ...Pred) []Edge {
 	if r.plain() {
 		return r.Store.In(id, at, preds...)
 	}
-	return r.Store.pickChain(r.Store.linksOf(id).headIn, false, at, preds, r.dropEdge)
+	if s, ok := r.Store.(*Store); ok {
+		return s.pickChain(s.linksOf(id).headIn, false, at, preds, r.dropEdge)
+	}
+	return r.filterEdges(r.Store.In(id, at, preds...))
 }
 
 // Edge is Store.Edge over the versions that are not hidden.
@@ -407,11 +462,18 @@ func (r FilteredReader) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
 	if r.plain() {
 		return r.Store.Edge(src, pred, dst, at)
 	}
-	slot, ok := r.Store.edgeSlot(src, pred, dst)
-	if !ok {
+	if s, ok := r.Store.(*Store); ok {
+		slot, ok := s.edgeSlot(src, pred, dst)
+		if !ok {
+			return Edge{}, false
+		}
+		return s.edgeAtRev(slot, at, r.dropEdge)
+	}
+	e, ok := r.Store.Edge(src, pred, dst, at)
+	if !ok || r.dropEdge(e) {
 		return Edge{}, false
 	}
-	return r.Store.edgeAtRev(slot, at, r.dropEdge)
+	return e, true
 }
 
 // Nodes is Store.Nodes over the versions that are not hidden.
@@ -419,7 +481,7 @@ func (r FilteredReader) Nodes(at Rev) []Node {
 	if r.plain() {
 		return r.Store.Nodes(at)
 	}
-	out := make([]Node, 0, len(r.Store.nodes))
+	out := []Node{}
 	r.ForEachNode(at, func(n Node) { out = append(out, n) })
 	return out
 }
@@ -431,8 +493,17 @@ func (r FilteredReader) ForEachNode(at Rev, fn func(Node)) {
 		r.Store.ForEachNode(at, fn)
 		return
 	}
-	ids := make([]ID, 0, len(r.Store.nodes))
-	for id := range r.Store.nodes {
+	s, ok := r.Store.(*Store)
+	if !ok {
+		r.Store.ForEachNode(at, func(n Node) {
+			if !r.dropNode(n) {
+				fn(n)
+			}
+		})
+		return
+	}
+	ids := make([]ID, 0, len(s.nodes))
+	for id := range s.nodes {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
@@ -448,7 +519,32 @@ func (r FilteredReader) Edges(at Rev) []Edge {
 	if r.plain() {
 		return r.Store.Edges(at)
 	}
-	return r.Store.pick(r.Store.edgeSlots(), at, nil, r.dropEdge)
+	if s, ok := r.Store.(*Store); ok {
+		return s.pick(s.edgeSlots(), at, nil, r.dropEdge)
+	}
+	return r.filterEdges(r.Store.Edges(at))
+}
+
+// EdgesByPred is Store.EdgesByPred over the versions that are not hidden.
+func (r FilteredReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
+	if r.plain() {
+		return r.Store.EdgesByPred(at, preds...)
+	}
+	return r.filterEdges(r.Store.EdgesByPred(at, preds...))
+}
+
+// HasNode reports whether the store holds a visible version of id.
+func (r FilteredReader) HasNode(id ID) bool {
+	if r.plain() {
+		return r.Store.HasNode(id)
+	}
+	if !r.Store.HasNode(id) {
+		return false
+	}
+	if r.DropNode == nil {
+		return !r.Held[id]
+	}
+	return slices.Contains(r.Store.NodeIDs(func(v Node) bool { return v.ID == id && !r.dropNode(v) }), id)
 }
 
 // NodeIDs is Store.NodeIDs over the versions that are not hidden. Like the

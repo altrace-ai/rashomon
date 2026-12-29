@@ -167,7 +167,7 @@ type langSet struct {
 
 // langsOf is the units and the files of g by language. A file's own directory
 // is a unit of its language, as DepsOf has it.
-func langsOf(g *graph.Store, rev graph.Rev) map[string]langSet {
+func langsOf(g graph.View, rev graph.Rev) map[string]langSet {
 	out := map[string]langSet{}
 	of := func(l string) langSet {
 		if out[l].units == nil {

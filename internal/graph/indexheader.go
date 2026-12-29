@@ -28,7 +28,7 @@ func ReadIndexHeader(path string) (Header, error) {
 	if err := json.NewDecoder(io.LimitReader(f, maxHeaderBytes)).Decode(&h); err != nil {
 		return Header{}, err
 	}
-	if h.Schema != Schema {
+	if h.Schema != Schema && h.Schema != SchemaRidx {
 		return Header{}, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
 	}
 	return h, nil

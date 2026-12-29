@@ -62,7 +62,7 @@ func UnitOfID(id graph.ID) (string, bool) {
 }
 
 // DepsOf reads g at rev. A nil graph knows no unit.
-func DepsOf(g *graph.Store, rev graph.Rev) Deps {
+func DepsOf(g graph.View, rev graph.Rev) Deps {
 	d := Deps{Callers: map[string]map[string]bool{}, Callees: map[string]map[string]bool{}, Units: map[string]bool{}, Files: map[string]bool{},
 		langs: map[string]string{}, linked: map[string]bool{}}
 	if g == nil {
