@@ -1,6 +1,9 @@
 package lang
 
-import "path"
+import (
+	"path"
+	"strings"
+)
 
 // nonSourceKinds is the kinds table (LANG-REG1): the file kinds known to
 // hold no program a language reader parses, so an edit of one that no
@@ -26,10 +29,18 @@ var nonSourceKinds = [...]string{".md", ".rst", ".txt", ".json", ".yaml", ".yml"
 // like the table, so a read allocates nothing and costs no init.
 var namedPrograms = [...]string{"CMakeLists.txt"}
 
+// gradleKind is what the name of a Gradle build's own script ends in. The
+// reader of the language it is written in reads other files of its extension
+// and not these, so they are a kind of their own.
+const gradleKind = ".gradle.kts"
+
 // KindKey is the key the kinds table files rel under, rel a slash path:
-// its base name when that is a named program, else its extension with the
-// dot, else its base name.
+// gradleKind for a Gradle script, its base name when that is a named
+// program, else its extension with the dot, else its base name.
 func KindKey(rel string) string {
+	if strings.HasSuffix(rel, gradleKind) {
+		return gradleKind
+	}
 	base := path.Base(rel)
 	for _, n := range namedPrograms {
 		if base == n {

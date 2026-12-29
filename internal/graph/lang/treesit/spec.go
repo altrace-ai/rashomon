@@ -76,7 +76,7 @@ var specs = [...]spec{
 		suffixes: []string{".rs"}, counted: true,
 		line: []string{"//"}, block: true, nested: true, quotes: `"`, multi: true,
 		open: openRust, prefixed: prefixedRust, read: readRust, targets: targetsRust, calls: callsRust, callee: calleeRust},
-	{lang: "java", name: "Java", manifests: []string{"pom.xml", "build.gradle", "build.gradle.kts"},
+	{lang: "java", name: "Java", manifests: []string{"pom.xml", "build.gradle", "build.gradle.kts", "build.sbt"},
 		suffixes: []string{".java"}, counted: true,
 		line: []string{"//"}, block: true, quotes: `"'`, triple: true,
 		read: readJava, targets: targetsJava, calls: callsJava, callee: calleeJava},

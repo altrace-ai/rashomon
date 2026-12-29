@@ -64,6 +64,7 @@ func TestKinds_KeyIsTheExtensionElseTheBaseName(t *testing.T) {
 		"a/b/c.tar.gz": ".gz", "go.mod": ".mod", "notes.md": ".md", ".gitignore": ".gitignore",
 		"x/Makefile": "Makefile", "dir.v2/LICENSE": "LICENSE", "LICENSE": "LICENSE", "docs/md": "md",
 		"build/CMakeLists.txt": "CMakeLists.txt",
+		"build.gradle.kts":     ".gradle.kts", "app/settings.gradle.kts": ".gradle.kts", "a.main.kts": ".kts",
 	} {
 		if got := KindKey(rel); got != want {
 			t.Errorf("KindKey(%q) = %q, want %q", rel, got, want)

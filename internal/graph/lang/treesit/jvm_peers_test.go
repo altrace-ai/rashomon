@@ -2,8 +2,10 @@ package treesit
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -209,6 +211,23 @@ func TestJVM_NestingAndWhatNeverCloses(t *testing.T) {
 	}
 }
 
+// TestJVM_OneLongLineIsReadOnce: a line as long as a file may be, of marks
+// that open no name or of keywords that open no declaration, is read in the
+// time its length takes. Break: look for the line's end from each mark, or
+// pass a keyword that opens another declaration in a signature.
+func TestJVM_OneLongLineIsReadOnce(t *testing.T) {
+	for _, c := range []struct{ rel, unit string }{
+		{"a.scala", "def "}, {"a.scala", "`"}, {"a.scala", "` "}, {"a.scala", "def + "}, {"a.scala", "def a: "},
+		{"a.kt", "fun "}, {"a.kt", "`"}, {"a.kt", "fun a "},
+	} {
+		inTime(t, c.rel+" "+c.unit, func() {
+			if _, err := scanFile(c.rel, []byte(strings.Repeat(c.unit, maxSourceBytes/len(c.unit))), true); err != nil {
+				t.Errorf("%s of %q: %v", c.rel, c.unit, err)
+			}
+		})
+	}
+}
+
 func fuzzJVM(f *testing.F, rel string, seeds ...string) {
 	for _, s := range seeds {
 		f.Add(s)
@@ -264,6 +283,42 @@ import com.y._
 	})
 }
 
+// TestCalls_ScalaWithNoBraces: a value in a body written with no braces hides
+// a type of its name to that body's end, and nowhere past it; a parameter
+// hides nothing called on this, and a function of a type with no name does.
+func TestCalls_ScalaWithNoBraces(t *testing.T) {
+	src := `package com.x
+import com.x.db.Pool
+object A:
+  def f(): Int =
+    val Pool = 1
+    Pool.open("b")
+  def g: Int =
+    var Pool = 1
+    Pool.open("c")
+  def h(): Int =
+    Pool.open("d")
+  val k = 2
+  def i(two: Int): Int = this.two(two)
+  def two(n: Int): Int = n
+  def j() = new Base { def two(n: Int) = n; this.two(1) }
+`
+	recs := extract(t, "scala", []string{"."}, map[string]string{"com/x/A.scala": src,
+		"com/x/db/Pool.scala": "package com.x.db\nobject Pool { def open(s: String) = 1 }\n"})
+	eq(t, "calls", calledIn("scala", recs), []string{
+		"method:com/x/A.A.h > method:com/x/db/Pool.Pool.open 1 @11",
+		"method:com/x/A.A.i > method:com/x/A.A.two 1 @13"})
+}
+
+// TestCalls_AScalaStarLeavesANameOut: a name an import of every other leaves
+// out is not taken from it.
+func TestCalls_AScalaStarLeavesANameOut(t *testing.T) {
+	recs := extract(t, "scala", []string{"."}, map[string]string{
+		"com/x/A.scala": "package com.x\nimport com.u.{Hid => _, _}\nobject A {\n  def f() = { Hid.go(1); Seen.go(2) }\n}\n",
+		"com/u/U.scala": "package com.u\nobject Hid { def go(n: Int) = n }\nobject Seen { def go(n: Int) = n }\n"})
+	eq(t, "calls", calledIn("scala", recs), []string{"method:com/x/A.A.f > method:com/u/U.Seen.go 1 @4"})
+}
+
 // TestCalls_Kotlin: TestCalls_Scala, of Kotlin: a class is made by its name,
 // and a companion's function is called by its class's name or its own.
 func TestCalls_Kotlin(t *testing.T) {
@@ -305,6 +360,26 @@ var peerFiles = map[string]string{
 	"src/main/kotlin/com/k/Tools.kt": "package com.k\nobject Obj { fun run() {} }\nfun help(n: Int) = n\n",
 }
 
+// extractPeers is extract with the units of other languages the resolver is
+// told of, nil for each of them at the root.
+func extractPeers(t *testing.T, l string, units []string, peers, files map[string]string) []graph.Record {
+	t.Helper()
+	root, names := tree(t, files)
+	r := Resolver{Of: l, Units: units, PeerUnits: map[string][]string{}}
+	for _, o := range Peers(l) {
+		if peers == nil {
+			r.PeerUnits[o] = []string{"."}
+		} else if u, ok := peers[o]; ok {
+			r.PeerUnits[o] = strings.Fields(u)
+		}
+	}
+	recs, err := r.Extract(root, claimedBy(r, names), graph.RevCommit("C1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recs
+}
+
 // TestPeers_AnImportAndACallEndInAnotherLanguage: in each direction between
 // two of the three languages, the import of a type and the calls by its name
 // end at the other language's file, under the other language's ids.
@@ -334,7 +409,7 @@ func TestPeers_AnImportAndACallEndInAnotherLanguage(t *testing.T) {
 		for rel, src := range peerFiles {
 			files[rel] = src
 		}
-		recs := extract(t, c.lang, []string{"."}, files)
+		recs := extractPeers(t, c.lang, []string{"."}, nil, files)
 		stem := strings.TrimSuffix(c.rel, filepath.Ext(c.rel))
 		eq(t, c.src, edges(recs, graph.Imports), []string{"file:" + c.rel + " imports " + c.to[0]})
 		from := "method:" + stem + ".A.f > "
@@ -345,7 +420,8 @@ func TestPeers_AnImportAndACallEndInAnotherLanguage(t *testing.T) {
 // TestPeers_OnePackageNeedsNoImport: a type of the caller's own package is
 // found in another language with no import, beside it or in the source
 // directory beside its own, and what Java knows a Kotlin file's functions
-// and object by is found too; the language's own of a name comes first.
+// and object by is found too; the language's own of a name comes first, and
+// hides the other's where it is not seen to have the method called.
 func TestPeers_OnePackageNeedsNoImport(t *testing.T) {
 	for _, c := range []struct {
 		name, lang string
@@ -364,19 +440,115 @@ func TestPeers_OnePackageNeedsNoImport(t *testing.T) {
 			[]string{"method:p/A.A.f > sym:kotlin:.:func:p/Tools.help 1 @2", "method:p/A.A.f > sym:kotlin:.:method:p/Tools.Obj.run 0 @2"}},
 		{"its own first", "java", map[string]string{"p/A.java": "package p;\nclass A { void f() { B.go(1); } }\n", "p/B.java": "package p;\nclass B { static void go(int n) {} }\n", "p/B.kt": "package p\nobject B { fun go(n: Int) {} }\n"},
 			[]string{"method:p/A.A.f > method:p/B.B.go 1 @2"}},
+		{"a kotlin file in small letters", "java", map[string]string{"p/A.java": "package p;\nclass A { void f() { UtilsKt.help(1); utilsKt.help(2); } }\n", "p/utils.kt": "package p\nfun help(n: Int) = n\n"},
+			[]string{"method:p/A.A.f > sym:kotlin:.:func:p/utils.help 1 @2"}},
+		{"its own, whose method is inherited", "java", map[string]string{"p/A.java": "package p;\nclass A { void f() { B.go(1); } }\n", "p/B.java": "package p;\nclass B extends C {}\n", "p/B.kt": "package p\nobject B { fun go(n: Int) {} }\n"}, nil},
+		{"a build's script", "java", map[string]string{"p/A.java": "package p;\nclass A { void f() { B.go(1); } }\n", "p/b.gradle.kts": "package p\nobject B { fun go(n: Int) {} }\n"}, nil},
 		{"another package", "java", map[string]string{"p/A.java": "package p;\nclass A { void f() { B.go(1); } }\n", "q/B.kt": "package q\nobject B { fun go(n: Int) {} }\n"}, nil},
 	} {
-		eq(t, c.name, calledIn(c.lang, extract(t, c.lang, []string{"."}, c.files)), c.want)
+		eq(t, c.name, calledIn(c.lang, extractPeers(t, c.lang, []string{"."}, nil, c.files)), c.want)
 	}
 }
 
-// TestPeers_AnotherModule: a peer in another module is in that module's unit,
-// whether or not the resolver was told of it.
+// TestPeers_OnlyWhereItsLanguageHasAUnit: a file of another language is read
+// only in a unit of that language: with none, or with units elsewhere, no
+// edge ends at an id no index holds. What one language's own files declare is
+// found by their names with no peer.
+func TestPeers_OnlyWhereItsLanguageHasAUnit(t *testing.T) {
+	files := map[string]string{"src/main/java/com/a/A.java": "package com.a;\nimport com.s.S;\nimport com.k.K;\nclass A { void f() { S.go(1); new K(2); B.go(3); } }\n",
+		"src/main/java/com/a/B.scala": "package com.a\nobject B { def go(n: Int) = n }\n"}
+	for rel, src := range peerFiles {
+		files[rel] = src
+	}
+	dangling := func(recs []graph.Record) []string {
+		return slices.DeleteFunc(edges(recs, graph.Imports, graph.Calls), func(e string) bool {
+			return !strings.Contains(e, " sym:scala:") && !strings.Contains(e, " sym:kotlin:")
+		})
+	}
+	eq(t, "no peer is configured", dangling(extract(t, "java", []string{"."}, files)), nil)
+	eq(t, "none here", dangling(extractPeers(t, "java", []string{"."}, map[string]string{"scala": "other", "kotlin": "src/test lib"}, files)), nil)
+	eq(t, "one of two", dangling(extractPeers(t, "java", []string{"."}, map[string]string{"kotlin": "."}, files)), []string{
+		"file:src/main/java/com/a/A.java imports sym:kotlin:.:mod:src/main/kotlin/com/k/K",
+		"sym:java:.:method:src/main/java/com/a/A.A.f calls sym:kotlin:.:class:src/main/kotlin/com/k/K.K"})
+	own := extract(t, "scala", []string{"."}, map[string]string{"com/a/A.scala": "package com.a\nimport com.s.S\nclass A\n", "com/s/Other.scala": "package com.s\nclass S\n"})
+	eq(t, "its own by name", edges(own, graph.Imports), []string{"file:com/a/A.scala imports sym:scala:.:mod:com/s/Other"})
+}
+
+// TestPeers_WhatIsCloseByIsReadFirst: in a repository of more directories
+// than are listed, a peer beside the file and one in a declared unit are
+// still found. Break: look for modules before either.
+func TestPeers_WhatIsCloseByIsReadFirst(t *testing.T) {
+	files := map[string]string{
+		"zz/p/A.java":                     "package p;\nimport b.C;\nclass A { void f() { B.go(1); C.go(2); } }\n",
+		"zz/p/B.scala":                    "package p\nobject B { def go(n: Int) = n }\n",
+		"z/lib/src/main/scala/b/C.scala":  "package b\nobject C { def go(n: Int) = n }\n",
+		"z/lib/src/main/scala/b/D.scala":  "package b\nobject D\n",
+		"z/lib/src/main/java/b/None.java": "package b;\n",
+	}
+	for i := range 1200 {
+		files[fmt.Sprintf("a/d%04d/x.txt", i)] = ""
+	}
+	recs := extractPeers(t, "java", []string{"."}, map[string]string{"scala": ". z/lib"}, files)
+	eq(t, "calls", calledIn("java", recs), []string{
+		"method:zz/p/A.A.f > sym:scala:.:method:zz/p/B.B.go 1 @3",
+		"method:zz/p/A.A.f > sym:scala:z/lib:method:src/main/scala/b/C.C.go 1 @3"})
+}
+
+// TestPeers_AnEditKeepsTheImportsOfTheIndex: an edit that changes nothing
+// retracts no import the index ends at another language's file, or at what a
+// file of another name declares. Break: let an overlay of one of these
+// languages carry imports.
+func TestPeers_AnEditKeepsTheImportsOfTheIndex(t *testing.T) {
+	for _, c := range []struct{ lang, rel, src string }{
+		{"java", "src/main/java/com/a/A.java", "package com.a;\nimport com.s.S;\nimport com.j.J;\nclass A {}\n"},
+		{"scala", "src/main/scala/com/a/A.scala", "package com.a\nimport com.j.J\nimport com.s.Second\nclass A\n"},
+		{"kotlin", "src/main/kotlin/com/a/A.kt", "package com.a\nimport com.j.J\nimport com.k.Obj\nclass A\n"},
+	} {
+		files := map[string]string{c.rel: c.src, "src/main/scala/com/s/Two.scala": "package com.s\nclass Second\n"}
+		for rel, src := range peerFiles {
+			files[rel] = src
+		}
+		root, names := tree(t, files)
+		r := Resolver{Of: c.lang, Units: []string{"."}, PeerUnits: map[string][]string{}}
+		for _, o := range Peers(c.lang) {
+			r.PeerUnits[o] = []string{"."}
+		}
+		recs, err := r.Extract(root, claimedBy(r, names), graph.RevCommit("C1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := graph.NewStore()
+		for _, rec := range recs {
+			if rec.Node != nil {
+				s.AssertNode(*rec.Node)
+			} else {
+				s.AssertEdge(*rec.Edge)
+			}
+		}
+		if n := len(s.Out(graph.FileID(c.rel), graph.RevCommit("C1"), graph.Imports)); n != 2 {
+			t.Fatalf("premise: the index holds %d imports of %s, want 2", n, c.rel)
+		}
+		r.Modules, r.Names = r.ModulesUnder(root), r.NamesUnder(root)
+		over, err := r.Overlay(c.rel, []byte(c.src), graph.RevCommit("C1"), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := edges(over, graph.Imports); len(got) != 0 || r.OverlayCarried().String() != "declares" {
+			t.Errorf("%s: the overlay writes %q and carries %q; want no import", c.lang, got, r.OverlayCarried())
+		}
+		s.ApplyOverlay(graph.FileID(c.rel), []byte(c.src), over, graph.RevOverlay("C1", 1), r.OverlayCarried())
+		if n := len(s.Out(graph.FileID(c.rel), graph.RevOverlay("C1", 1), graph.Imports)); n != 2 {
+			t.Errorf("%s: %d imports stand after the edit, want 2", c.lang, n)
+		}
+	}
+}
+
+// TestPeers_AnotherModule: a peer in another module is in that module's unit.
 func TestPeers_AnotherModule(t *testing.T) {
 	files := map[string]string{
 		"app/pom.xml": "", "app/src/main/java/a/A.java": "package a;\nimport b.B;\nclass A { void f() { B.go(1); } }\n",
 		"lib/pom.xml": "", "lib/src/main/scala/b/B.scala": "package b\nobject B { def go(n: Int) = n }\n"}
-	recs := extract(t, "java", []string{"app"}, files)
+	recs := extractPeers(t, "java", []string{"app"}, map[string]string{"scala": "lib"}, files)
 	eq(t, "imports", edges(recs, graph.Imports), []string{"file:app/src/main/java/a/A.java imports sym:scala:lib:mod:src/main/scala/b/B"})
 	eq(t, "calls", calledIn("java", recs), []string{"sym:java:app:method:src/main/java/a/A.A.f > sym:scala:lib:method:src/main/scala/b/B.B.go 1 @3"})
 }
@@ -391,7 +563,7 @@ func TestPeers_NoLinkIsFollowed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	recs, err := (Resolver{Of: "java", Units: []string{"."}}).Extract(root, []string{"p/A.java"}, graph.RevCommit("C1"))
+	recs, err := (Resolver{Of: "java", Units: []string{"."}, PeerUnits: map[string][]string{"scala": {"."}}}).Extract(root, []string{"p/A.java"}, graph.RevCommit("C1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,12 +572,18 @@ func TestPeers_NoLinkIsFollowed(t *testing.T) {
 
 // TestJVM_Contracts: the routes of JAX-RS, whatever the order of their
 // annotations, those of Spring and of Play's router, and the tables of SQL
-// and of a data frame.
+// and of a data frame. A client's request (Retrofit) is no route, and nor is
+// a method with no path at it or its class, or with one that is no literal.
 func TestJVM_Contracts(t *testing.T) {
 	const jaxrs = "exposes http GET /api/v1/apps; exposes http POST /api/v1/jobs"
 	for _, c := range []struct{ rel, src, want string }{
 		{"a.scala", "@Path(\"/api/v1\")\nclass R {\n  @GET @Path(\"/apps\") def apps(): X = y\n  @Path(\"/jobs\")\n  @Produces(Array(\"a/b\")) @POST\n  def add(a: Int): X = y\n}\n", jaxrs},
 		{"a.kt", "@Path(\"/api/v1\")\nclass R {\n  @GET @Path(\"/apps\") fun apps(): X = y\n  @Path(\"/jobs\")\n  @Produces(\"a/b\") @POST\n  suspend fun add(a: Int): X = y\n}\n", jaxrs},
+		{"a.kt", "interface Api {\n  @GET(\"users/{id}\") fun user(@Path(\"id\") id: String): User\n  @POST(\"/users\") suspend fun add(@Body u: User): User\n}\n", ""},
+		{"a.kt", "class Sub {\n  @GET fun all(): X = y\n  @DELETE() @Path(\"/{id}\") fun drop(): X = y\n}\n", "exposes http DELETE /{id}"},
+		{"a.scala", "class Sub {\n  @GET def all(): X = y\n}\n", ""},
+		{"a.scala", "@Path(\"/api\")\nclass R {\n  @GET def all(): X = y\n}\n", "exposes http GET /api"},
+		{"a.kt", "@Path(Paths.V1)\nclass R {\n  @GET @Path(\"/x\") fun x(): X = y\n}\n", ""},
 		{"a.scala", "@RequestMapping(Array(\"/api\"))\nclass R {\n  @GetMapping(Array(\"/x\")) def x() = 1\n}\n", "exposes http GET /api/x"},
 		{"a.kt", "@RequestMapping(\"/api\")\nclass R {\n  @GetMapping(\"/x\") fun x() = 1\n  @PostMapping(\"/y\") fun y() = 1\n}\n", "exposes http GET /api/x; exposes http POST /api/y"},
 		{"a.scala", "val r = {\n  case GET(\"/x\") => a\n}\nval q = client(GET(\"/z\"))\n", "exposes http GET /x"},
@@ -431,6 +609,7 @@ func TestInfer_OneManifestOfTwoLanguages(t *testing.T) {
 		{[]string{"pom.xml", "src/main/java/A.java", "src/main/scala/B.scala"}, "java:. scala:."},
 		{[]string{"build.gradle.kts", "settings.gradle.kts", "src/main/java/A.java", "src/main/kotlin/B.kt"}, "java:. kotlin:."},
 		{[]string{"build.sbt", "core/src/main/scala/B.scala"}, "scala:."},
+		{[]string{"build.sbt", "src/main/java/A.java", "src/main/scala/B.scala"}, "java:. scala:."},
 		{[]string{"pom.xml", "src/main/java/A.java"}, "java:."},
 		{[]string{"build.gradle.kts", "app/build.gradle.kts", "app/src/main/java/A.java"}, "java:app"},
 	} {

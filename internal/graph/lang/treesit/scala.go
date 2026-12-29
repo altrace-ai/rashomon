@@ -7,9 +7,9 @@ import (
 
 // Scala and Kotlin end a statement at a line's end and write a declaration
 // alike: annotations, modifiers, a keyword, a name. What the two share is
-// here, in jvm.go and in scala_calls.go, each function named for the JVM;
-// what only Kotlin has, and what joins the two and Java, is in kotlin.go
-// and kotlin_calls.go.
+// here, in jvm.go, in scala_calls.go and in kotlin_calls.go, each function
+// named for the JVM; what only Kotlin has is in kotlin.go, and what joins the
+// two and Java in jvm_peers.go.
 
 // prefixedScala reads a string an interpolator's name opens: s, f, raw, or
 // one a library defines. Each of them reads fields, raw among them, which
@@ -35,15 +35,17 @@ func openJVM(l *lexer) bool {
 	return false
 }
 
-// ticked reads a name in backticks, false where none closes on the line. The
-// marks stay on a name that is a word of the language, so that it is read as
-// none, and on one that is no plain name.
+// ticked reads a name in backticks, false where none closes on the line, or
+// within the bytes a name may have: a line of marks is looked through no
+// further from each of them. The marks stay on a name that is a word of the
+// language, so that it is read as none, and on one that is no plain name.
 func (l *lexer) ticked() bool {
-	k := strings.IndexByte(l.src[l.i+1:lineEnd(l.src, l.i)], '`')
-	if k <= 0 {
+	rest := l.src[l.i+1 : min(len(l.src), l.i+2+maxQualBytes)]
+	k := strings.IndexAny(rest, "`\n")
+	if k <= 0 || rest[k] != '`' {
 		return false
 	}
-	name := l.src[l.i+1 : l.i+1+k]
+	name := rest[:k]
 	if _, rest := cutWord(name); rest != "" || keywordScala(name) || keywordKotlin(name) {
 		name = l.src[l.i : l.i+k+2]
 	}
@@ -365,120 +367,4 @@ func (r *reader) typeJVM(from, k, end int, scope string) int {
 	}
 	r.scopeJVM(lo, hi, scope)
 	return next
-}
-
-// signatureJVM is where the function whose keyword is at k is named, -1 for
-// one with no name, where its first parameters open, -1 for one with none,
-// and the token after all of them.
-func (r *reader) signatureJVM(k, end int) (name, open, next int) {
-	name, open, next = -1, -1, k+1
-	if r.scala() {
-		if r.isWord(next) {
-			name = next
-			next++
-		}
-		if name >= 0 && strings.HasSuffix(r.text(name), "_") && r.is(next, "=") && r.is(next+1, "(") {
-			name = -1 // what sets a value, called by no name
-		}
-		for next < end && !r.in(next, "(", "[", ":", "=", "{", ";") && !r.t[next].first {
-			name, next = -1, next+1 // an operator, whose name no id holds
-		}
-	} else {
-		for next < end && !r.is(next, "(") {
-			if j := r.angle(next); j > next {
-				next = j
-				continue
-			}
-			if r.isWord(next) && r.opensJVM(next) == "" {
-				name = next
-			} else if !r.in(next, ".", "?.", "?") {
-				return -1, -1, next
-			}
-			next++
-		}
-		if name < 0 && r.is(next, "(") && r.is(r.past(next), ".") { // a receiver in parentheses
-			if name = r.past(next) + 1; r.isWord(name) && r.is(name+1, "(") {
-				return name, name + 1, r.past(name + 1)
-			}
-			return -1, -1, next
-		}
-	}
-	for next < end && r.is(next, "[") {
-		next = r.past(next)
-	}
-	for next < end && r.is(next, "(") {
-		if open < 0 {
-			open = next
-		}
-		if next = r.past(next); !r.scala() {
-			break
-		}
-	}
-	return name, open, next
-}
-
-// bodyJVM is the token after the function whose parameters end before i, and
-// whether it has a body: a block, or what follows an equals sign.
-func (r *reader) bodyJVM(i, end, col int) (next int, body bool) {
-	for ; i < end; i = r.past(i) {
-		switch {
-		case r.is(i, "{"):
-			return r.past(i), true
-		case r.is(i, "="):
-			return r.endJVM(i+1, end, col), true
-		case r.is(i, ";"), r.opensJVM(i) != "", r.t[i].first && r.t[i].col <= col && !r.goesOnJVM(i):
-			return i, false
-		}
-	}
-	return end, false
-}
-
-// funcJVM reads the function whose keyword is at k. The arguments a call may
-// pass are those of its first list, the one a call is counted by.
-func (r *reader) funcJVM(from, k, end int, scope string) int {
-	name, open, next := r.signatureJVM(k, end)
-	if name < 0 {
-		return next
-	}
-	var p params
-	if open >= 0 {
-		p = r.params(open, !r.scala(), r.paramJVM)
-		if r.in(open+1, "implicit", "using") {
-			p.min = 0
-		}
-		for o := r.past(open); o < next && r.is(o, "("); o = r.past(o) {
-			p.sig += r.params(o, false, r.paramJVM).sig
-		}
-	}
-	next, body := r.bodyJVM(next, end, r.t[from].col)
-	kind := "method"
-	if scope == "" {
-		kind = "func"
-	}
-	if text := r.text(name); plain(text) && !strings.HasPrefix(text, "`") && !r.keywordJVM(text) {
-		r.add(kind, scope, text, extent{r.t[from].at, name, max(name, next-1)}, p, body)
-	}
-	return next
-}
-
-// paramJVM reads one parameter: the name before its type.
-func (r *reader) paramJVM(lo, hi int) param {
-	i := r.headJVM(lo, hi)
-	i = r.after(i, "val", "var")
-	p := param{name: "_"}
-	if i < hi && r.isWord(i) {
-		p.name = untick(r.text(i))
-	}
-	last := hi
-	if k := r.find(i, hi, "="); k >= 0 {
-		p.opt, last = true, k
-	}
-	p.rest = r.scala() && r.is(last-1, "*")
-	for k := lo; k < i && !r.scala(); k = r.past(k) {
-		p.rest = p.rest || r.is(k, "vararg")
-	}
-	if p.rest {
-		p.name = "..." + p.name
-	}
-	return p
 }

@@ -94,14 +94,35 @@ func sourceDirJVM(name string) bool {
 // ends at, and the path it states for its routes.
 type routed struct {
 	end  int
-	base string
+	base statedPath
+}
+
+// statedPath is the path a type or a function states for its routes: whether
+// it states one, and whether that one is no literal, and so not known.
+type statedPath struct {
+	text           string
+	stated, unread bool
 }
 
 // annotatedRoute is what the annotations before the keyword at at say of a
 // route: its method, "" for none, its path, and the token to place it at.
 type annotatedRoute struct {
 	at, verbAt int
-	verb, path string
+	verb       string
+	path       statedPath
+}
+
+// exposeJVM writes the route of a function whose annotations say p, in a
+// type of the path base. Where neither states a path, or one states what is
+// no literal, it writes none: a sub-resource is served under a path that
+// another class gives it, and / is not it.
+func (r *reader) exposeJVM(p annotatedRoute, base statedPath) {
+	if p.verb == "" || !base.stated && !p.path.stated || base.unread || p.path.unread {
+		return
+	}
+	if len(base.text) <= maxContractBytes && len(p.path.text) <= maxContractBytes {
+		r.expose(p.verb, joined(base.text, p.path.text), p.verbAt)
+	}
 }
 
 // contractsJVM reads what Scala and Kotlin write a contract by and no other
@@ -141,14 +162,12 @@ func contractsJVM(r *reader) {
 				in = append(in, t)
 			}
 		case "func":
-			if own && p.verb != "" {
-				base := ""
+			if own {
+				var base statedPath
 				if n := len(in); n > 0 {
 					base = in[n-1].base
 				}
-				if len(base) <= maxContractBytes && len(p.path) <= maxContractBytes {
-					r.expose(p.verb, joined(base, p.path), p.verbAt)
-				}
+				r.exposeJVM(p, base)
 			}
 		case "":
 			r.playJVM(i)
@@ -167,7 +186,9 @@ func verbJVM(name string) bool {
 }
 
 // routeJVM is what the annotations from i to before k say of a route, in
-// whatever order they stand.
+// whatever order they stand. A method JAX-RS names takes no argument: one
+// that is given a path is that of a request a client sends (Retrofit), which
+// serves nothing.
 func (r *reader) routeJVM(i, k int) annotatedRoute {
 	p := annotatedRoute{at: k}
 	for ; i < k; i++ {
@@ -177,9 +198,12 @@ func (r *reader) routeJVM(i, k int) annotatedRoute {
 		next := r.pathEndJVM(i + 1)
 		switch name := r.text(next - 1); {
 		case verbJVM(name):
-			p.verb, p.verbAt = name, i
+			if !r.is(next, "(") || r.is(next+1, ")") {
+				p.verb, p.verbAt = name, i
+			}
 		case name == "Path":
-			p.path = r.annotationText(next)
+			text := r.annotationText(next)
+			p.path = statedPath{text: text, stated: true, unread: text == "" && !r.isStr(next+1)}
 		}
 		i = next - 1
 	}

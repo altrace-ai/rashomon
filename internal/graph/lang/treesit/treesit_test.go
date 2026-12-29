@@ -276,7 +276,7 @@ func TestLanguages(t *testing.T) {
 		t.Fatalf("langs %v, want %v", Langs(), want)
 	}
 	for rel, l := range map[string]string{"a.ts": "ts", "a.tsx": "ts", "a.mjs": "ts", "a.py": "py", "a.rs": "rust", "A.java": "java", "a.php": "php", "a.rb": "ruby", "a.hpp": "cpp", "a.c": "cpp",
-		"A.scala": "scala", "A.kt": "kotlin", "a.kts": "kotlin", "a.go": "", "a.min.js": "", "a.md": ""} {
+		"A.scala": "scala", "A.kt": "kotlin", "a.kts": "kotlin", "app/build.gradle.kts": "", "a.go": "", "a.min.js": "", "a.md": ""} {
 		for _, k := range Langs() {
 			r := Resolver{Of: k}
 			if r.Claims("", rel) != (k == l) {

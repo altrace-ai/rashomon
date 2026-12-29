@@ -89,6 +89,43 @@ func TestWire_AStructuralReaderIsTheOneBuildWires(t *testing.T) {
 	}
 }
 
+// TestWire_AReaderIsToldTheUnitsOfItsPeers: a reader whose files name types
+// of other languages is told the units those have, by Build and by Wire
+// alike; where none has a unit, and for any other language, it is told of
+// none. Break: give a reader every other language's units.
+func TestWire_AReaderIsToldTheUnitsOfItsPeers(t *testing.T) {
+	for _, c := range []struct {
+		units, file string
+		want        map[string][]string
+	}{
+		{`{"path":"a","lang":"java"},{"path":"b","lang":"scala"},{"path":"c","lang":"kotlin"},{"path":"d","lang":"scala"},{"path":"w","lang":"ts"}`, "a/A.java",
+			map[string][]string{"scala": {"b", "d"}, "kotlin": {"c"}}},
+		{`{"path":"a","lang":"java"},{"path":"w","lang":"ts"}`, "a/A.java", nil},
+		{`{"path":"a","lang":"java"},{"path":"w","lang":"ts"}`, "w/a.ts", nil},
+	} {
+		root := wireRoot(t, map[string]string{ConfigFile: `{"units":[` + c.units + `]}`})
+		cfg, err := ReadConfig(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := Wire().Claim(root, c.file)
+		if !ok || err != nil {
+			t.Fatalf("Claim(%s) = %v, %v, %v; want the reader", c.file, got, ok, err)
+		}
+		g, ok := got.(scip.Resolver)
+		if !ok || !reflect.DeepEqual(g.PeerUnits, c.want) {
+			t.Errorf("%s: the hook's reader is told %v, want %v", c.file, g.PeerUnits, c.want)
+		}
+		want, err := resolverFor(g.Lang(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Modules, g.Names = nil, nil; !reflect.DeepEqual(g, want) {
+			t.Errorf("%s: the hook's reader = %+v, Build's = %+v", c.file, g, want)
+		}
+	}
+}
+
 // TestWire_ARefusedConfigurationRefusesAStructuralReader: with the
 // configuration refused the reader reads nothing and the error names it.
 // Break: read a refused configuration as none.
