@@ -439,7 +439,9 @@ func (v *Boto3Verifier) call(svc string, toks []surfTok, i int) {
 	for _, need := range shape.Required {
 		// botocore fills in an idempotency token, and glacier's account. A
 		// keyword of Python's is given by an alias, or not by name at all.
-		if !passed[need] && !pyKeyword(need) && !shape.Members[need].IdempotencyToken && !(svc == "glacier" && need == "accountId") {
+		// s3control's account is filled in from an Outposts ARN in Name or Bucket.
+		if !passed[need] && !pyKeyword(need) && !shape.Members[need].IdempotencyToken && !(svc == "glacier" && need == "accountId") &&
+			!(svc == "s3control" && need == "AccountId" && (passed["Name"] || passed["Bucket"])) {
 			add(SurfaceMissingRequired, need, toks[i].line, nil)
 		}
 	}

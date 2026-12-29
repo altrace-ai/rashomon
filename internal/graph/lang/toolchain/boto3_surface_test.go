@@ -355,6 +355,8 @@ func TestBoto3AddedParameters(t *testing.T) {
 "shapes": {"R": {"required": ["from", "to"], "members": {"from": {}, "to": {}}}}}`,
 			testData + "cloudsearchdomain/2013-01-01/service-2.json": `{"operations": {"Search": {"input": {"shape": "R"}}}, "shapes": {"R": {"required": ["query"], "members": {"query": {}, "return": {}}}}}`,
 			testData + "rds/2014-10-31/service-2.json":               rds,
+			testData + "s3control/2018-08-20/service-2.json": `{"operations": {"GetAccessPoint": {"input": {"shape": "P"}}, "GetBucket": {"input": {"shape": "B"}}, "ListAccessPoints": {"input": {"shape": "L"}}},
+"shapes": {"P": {"required": ["AccountId", "Name"], "members": {"AccountId": {}, "Name": {}}}, "B": {"required": ["AccountId", "Bucket"], "members": {"AccountId": {}, "Bucket": {}}}, "L": {"required": ["AccountId"], "members": {"AccountId": {}, "Bucket": {}}}}}`,
 		}
 		for i := 0; i < len(more); i += 2 {
 			out[testData+"rds/2014-10-31/"+more[i]] = more[i+1]
@@ -377,6 +379,9 @@ func TestBoto3AddedParameters(t *testing.T) {
 		{"logs fromTime of another operation", "boto3.client('logs').get_log_events(fromTime=1, to=2)", "unknown-kwarg logs.get_log_events fromTime ~from @2", tree()},
 		{"a required keyword of Python's", "boto3.client('logs').create_export_task(to=2)", "", tree()},
 		{"cloudsearchdomain returnFields", "boto3.client('cloudsearchdomain').search(query='q', returnFields='x')", "", tree()},
+		{"s3control account from an ARN in Name", `boto3.client('s3control').get_access_point(Name="arn:aws:s3-outposts:us-east-1:123456789012:outpost/op-1/accesspoint/my-ap")`, "", tree()},
+		{"s3control account from an ARN in Bucket", `boto3.client('s3control').get_bucket(Bucket="arn:aws:s3-outposts:us-east-1:123456789012:outpost/op-1/bucket/my-bucket")`, "", tree()},
+		{"s3control account from neither", "boto3.client('s3control').list_access_points()", "missing-required s3control.list_access_points AccountId ~ @2", tree()},
 		{"no extras", copied, unknown, tree()},
 		{"extras", copied, "", tree("service-2.sdk-extras.json", extras)},
 		{"extras, compressed", copied, "", tree("service-2.sdk-extras.json.gz", gzipped(t, extras))},
