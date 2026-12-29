@@ -145,6 +145,9 @@ func SyncIncremental(l *Log, progs []*Program, commit string, opt SyncOptions) (
 		if p.cfg.String() != cfg {
 			return SyncReport{}, fmt.Errorf("pgraph: programs loaded under %s and %s", cfg, p.cfg.String())
 		}
+		if err := p.Partial(); err != nil {
+			return SyncReport{}, fmt.Errorf("pgraph: partial load: %w", err)
+		}
 	}
 	if err := onePackagePerPath(progs); err != nil {
 		return SyncReport{}, err

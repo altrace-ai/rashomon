@@ -46,12 +46,51 @@ var negWords = sync.OnceValue(func() map[string]bool {
 
 func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-func isClauseBreak(sep string, atStart, atEnd bool) bool {
-	if strings.ContainsAny(sep, ",;!?\n\r") {
+func isClauseBreak(sep, prev string, negSet map[string]bool, atEnd bool) bool {
+	if strings.ContainsAny(sep, ",;!?") || hasLineBreak(sep) {
 		return true
 	}
-	if strings.ContainsAny(sep, ".:") && (atStart || atEnd || len(sep) > 1) {
+	if hasSentencePunct(sep, '.', atEnd) {
 		return true
+	}
+	return !negSet[prev] && hasSentencePunct(sep, ':', atEnd)
+}
+
+func hasLineBreak(sep string) bool {
+	if !strings.ContainsAny(sep, "\n\r") {
+		return false
+	}
+	norm := strings.ReplaceAll(strings.ReplaceAll(sep, "\r\n", "\n"), "\r", "\n")
+	if strings.Count(norm, "\n") >= 2 {
+		return true
+	}
+	after := strings.TrimLeft(norm[strings.IndexByte(norm, '\n')+1:], " \t")
+	for _, p := range []string{"- ", "-\t", "* ", "*\t", "+ ", "+\t", "• ", "•\t", "> ", ">\t", "# ", "#\t", "##"} {
+		if strings.HasPrefix(after, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSentencePunct(sep string, ch byte, atEnd bool) bool {
+	for i := 0; i < len(sep); i++ {
+		if sep[i] != ch {
+			continue
+		}
+		j := i + 1
+		for j < len(sep) && strings.IndexByte(`"')]}*_`+"`", sep[j]) >= 0 {
+			j++
+		}
+		if j == len(sep) {
+			if atEnd {
+				return true
+			}
+			continue
+		}
+		if sep[j] == ' ' || sep[j] == '\t' || sep[j] == '\n' || sep[j] == '\r' {
+			return true
+		}
 	}
 	return false
 }
@@ -80,7 +119,7 @@ func terms(s string) map[string]bool {
 			i += sz
 		}
 		sep := s[sepStart:i]
-		if isClauseBreak(sep, sepStart == 0, i == len(s)) {
+		if isClauseBreak(sep, prev, negSet, i == len(s)) {
 			neg, prev = false, ""
 		}
 		if i >= len(s) {

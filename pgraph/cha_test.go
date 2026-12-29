@@ -498,12 +498,12 @@ func TestPL3_FactsAreAlgorithmicNeverProven(t *testing.T) {
 		switch f.Tier() {
 		case Proven:
 			proven++
-			if f.Extractor() != "gotypes@v3" {
+			if f.Extractor() != "gotypes@v4" {
 				t.Errorf("PROVEN fact from %s", f.Extractor())
 			}
 		case Algorithmic:
 			algo++
-			if f.Triple().Predicate != MayCall || f.Extractor() != "cha@v3" || f.Commit() != "c1" || f.Config() != prog.Config().String() {
+			if f.Triple().Predicate != MayCall || f.Extractor() != "cha@v4" || f.Commit() != "c1" || f.Config() != prog.Config().String() {
 				t.Errorf("ALGORITHMIC fact %v from %s", f.Triple(), f.Extractor())
 			}
 		default:

@@ -98,3 +98,59 @@ func TestHeadCommit_DoesNotLeakGitdirPathInPathError(t *testing.T) {
 		t.Errorf("commondir over-cap error leaked path: %v", err)
 	}
 }
+
+func TestHeadCommit_CorruptLooseRefDoesNotFallbackToPackedRefs(t *testing.T) {
+	oldHash := strings.Repeat("a", 40)
+	t.Run("oversized loose ref does not return older packed ref", func(t *testing.T) {
+		dir := t.TempDir()
+		putFiles(t, dir, map[string]string{
+			".git/HEAD":            "ref: refs/heads/main\n",
+			".git/packed-refs":     oldHash + " refs/heads/main\n",
+			".git/refs/heads/main": strings.Repeat("b", maxRefBytes+10) + "\n",
+		})
+		got, err := headCommit(dir)
+		if got != "" || err == nil || !strings.HasPrefix(err.Error(), "corrupt .git/HEAD: ") {
+			t.Fatalf("headCommit = %q, %v; want error, never fallback to packed-refs %q", got, err, oldHash[:12])
+		}
+	})
+
+	t.Run("non-regular loose ref directory does not return older packed ref", func(t *testing.T) {
+		dir := t.TempDir()
+		putFiles(t, dir, map[string]string{
+			".git/HEAD":        "ref: refs/heads/main\n",
+			".git/packed-refs": oldHash + " refs/heads/main\n",
+		})
+		if err := os.MkdirAll(filepath.Join(dir, ".git", "refs", "heads", "main"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := headCommit(dir)
+		if got != "" || err == nil || !strings.HasPrefix(err.Error(), "corrupt .git/HEAD: ") {
+			t.Fatalf("headCommit = %q, %v; want error, never fallback to packed-refs", got, err)
+		}
+	})
+}
+
+func TestHeadCommit_RedactsPathContainingColonOver(t *testing.T) {
+	parent := t.TempDir()
+	trickyGitDir := filepath.Join(parent, "dir: over secret-remainder", "worktrees", "wt")
+	if err := os.MkdirAll(trickyGitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(trickyGitDir, "commondir"), []byte(strings.Repeat("x", baseline.MaxGitFileBytes+1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+trickyGitDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := headCommit(wt)
+	if err == nil {
+		t.Fatal("expected error for over-cap commondir")
+	}
+	if strings.Contains(err.Error(), "secret-remainder") || strings.Contains(err.Error(), "worktrees") {
+		t.Errorf("redaction leaked path remainder after first ': over ': %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "corrupt .git: over ") {
+		t.Errorf("unexpected error format: %v", err)
+	}
+}

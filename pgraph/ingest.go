@@ -140,7 +140,9 @@ type Program struct {
 	cfg     Config
 	files   []File
 	pkgs    []*packages.Package // sorted by PkgPath
-	skipped []string            // sorted PkgPaths of broken leaf packages skipped during load
+	skipped []string            // sorted PkgPaths of broken packages skipped during load
+	partial error               // non-nil *refusedLoad when any package was skipped
+	modDirs []string            // symlink-resolved module directories covered by this load
 	fset    *token.FileSet
 	// deps says the dependencies of pkgs were type-checked from source and
 	// carry syntax, so SSA can be built for their bodies (Dispatch needs it).
@@ -160,10 +162,20 @@ func (p *Program) PackagePaths() []string {
 	return out
 }
 
-// SkippedPackages returns the sorted import paths of broken leaf packages
+// SkippedPackages returns the sorted import paths of broken packages
 // that were skipped while loading healthy packages.
 func (p *Program) SkippedPackages() []string {
 	return append([]string(nil), p.skipped...)
+}
+
+// Partial returns the load error (wrapping *LoadError and holding the full
+// loaded package set for Tree.CoversRefusal) when any package was skipped, or
+// nil when every package in the scan root loaded cleanly.
+func (p *Program) Partial() error { return p.partial }
+
+// ModuleDirs returns the symlink-resolved module directories loaded into p.
+func (p *Program) ModuleDirs() []string {
+	return append([]string(nil), p.modDirs...)
 }
 
 // Digest identifies the snapshot's inputs: the config and every file's path
@@ -203,10 +215,20 @@ type refusedLoad struct {
 
 func (e *refusedLoad) Unwrap() error { return e.LoadError }
 
-// Load resolves ./... under root, a directory holding a go.mod, with the build
-// configuration cfg, type-checks every package from source and hashes the
-// files. The go tool runs in LoaderEnv. Test files are not part of a
-// Program. Time is dominated by go list and type checking.
+// ErrWorkspaceOutsideRoot marks a go.work whose use directive references a
+// directory outside the scan root, so callers that manage per-module discovery
+// can fall back to loading modules individually with GOWORK=off.
+var ErrWorkspaceOutsideRoot = errors.New("pgraph: workspace use path is outside the scan root")
+
+type workspaceOutsideError struct{ *LoadError }
+
+func (e *workspaceOutsideError) Unwrap() error        { return e.LoadError }
+func (e *workspaceOutsideError) Is(target error) bool { return target == ErrWorkspaceOutsideRoot }
+
+// Load resolves ./... under root, a directory holding a go.mod (or go.work),
+// with the build configuration cfg, type-checks every package from source and
+// hashes the files. The go tool runs in LoaderEnv. Test files are not part of
+// a Program. Time is dominated by go list and type checking.
 //
 // Dependencies are type-checked from source as well, not read from export
 // data, so that Dispatch sees the interface calls their bodies make (PF-PL3).
@@ -217,7 +239,7 @@ func (e *refusedLoad) Unwrap() error { return e.LoadError }
 // missing body would read as a dependency that calls nothing. LoadScanRoot is
 // the cheaper load for callers that need only the scan root's own facts.
 func Load(ctx context.Context, root string, cfg Config) (*Program, error) {
-	return load(ctx, root, cfg, true)
+	return load(ctx, root, cfg, true, true)
 }
 
 // LoadScanRoot is Load without dependency bodies: dependencies are read from
@@ -225,10 +247,22 @@ func Load(ctx context.Context, root string, cfg Config) (*Program, error) {
 // refuses it, because on it every call made inside a dependency would be
 // silently absent.
 func LoadScanRoot(ctx context.Context, root string, cfg Config) (*Program, error) {
-	return load(ctx, root, cfg, false)
+	return load(ctx, root, cfg, false, true)
 }
 
-func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, error) {
+// LoadModule is Load for a single module directory with GOWORK=off, ignoring
+// any go.work at root.
+func LoadModule(ctx context.Context, root string, cfg Config) (*Program, error) {
+	return load(ctx, root, cfg, true, false)
+}
+
+// LoadModuleScanRoot is LoadScanRoot for a single module directory with
+// GOWORK=off, ignoring any go.work at root.
+func LoadModuleScanRoot(ctx context.Context, root string, cfg Config) (*Program, error) {
+	return load(ctx, root, cfg, false, false)
+}
+
+func load(ctx context.Context, root string, cfg Config, deps, useWork bool) (*Program, error) {
 	cfg = cfg.canon()
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -242,7 +276,7 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	}
 	_, modErr := os.Stat(filepath.Join(abs, "go.mod"))
 	hasMod := modErr == nil
-	patterns, modDirs, goWorkPath, err := workspaceSpec(abs, hasMod, modErr)
+	patterns, modDirs, goWorkPath, err := loadSpec(abs, hasMod, modErr, useWork)
 	if err != nil {
 		return nil, err
 	}
@@ -270,12 +304,12 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	if len(loaded) > MaxPackages {
 		return nil, fmt.Errorf("pgraph: %d packages, cap %d", len(loaded), MaxPackages)
 	}
-	pkgs, skipped, refused := partitionLoaded(loaded, deps)
+	pkgs, skipped, partial, refused := partitionLoaded(loaded, deps)
 	if refused != nil {
 		return nil, refused
 	}
 	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].PkgPath < pkgs[j].PkgPath })
-	prog := &Program{cfg: cfg, pkgs: pkgs, skipped: skipped, fset: token.NewFileSet(), deps: deps, root: abs}
+	prog := &Program{cfg: cfg, pkgs: pkgs, skipped: skipped, partial: partial, modDirs: modDirs, fset: token.NewFileSet(), deps: deps, root: abs}
 	if len(pkgs) > 0 {
 		prog.fset = pkgs[0].Fset
 	}
@@ -283,6 +317,16 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 		return nil, err
 	}
 	return prog, nil
+}
+
+func loadSpec(abs string, hasMod bool, modErr error, useWork bool) (patterns, modDirs []string, goWorkPath string, err error) {
+	if !useWork {
+		if !hasMod {
+			return nil, nil, "", fmt.Errorf("pgraph: scan root is not a Go module: %w", modErr)
+		}
+		return []string{"./..."}, []string{abs}, "", nil
+	}
+	return workspaceSpec(abs, hasMod, modErr)
 }
 
 func workspaceSpec(abs string, hasMod bool, modErr error) (patterns, modDirs []string, goWorkPath string, err error) {
@@ -303,37 +347,50 @@ func workspaceSpec(abs string, hasMod bool, modErr error) (patterns, modDirs []s
 	}
 	uses := parseGoWorkUse(b)
 	seen := map[string]bool{}
-	addUse := func(rel, dir string) {
+	for _, u := range uses {
+		rel, realDir, err := resolveWorkUse(abs, u)
+		if err != nil {
+			return nil, nil, "", err
+		}
 		if seen[rel] {
-			return
+			continue
 		}
 		seen[rel] = true
-		modDirs = append(modDirs, dir)
+		modDirs = append(modDirs, realDir)
 		if rel == "." {
 			patterns = append(patterns, "./...")
 		} else {
 			patterns = append(patterns, "./"+rel+"/...")
 		}
 	}
-	if hasMod {
-		addUse(".", abs)
-	}
-	for _, u := range uses {
-		cand := filepath.Join(abs, filepath.FromSlash(u))
-		realDir, err := filepath.EvalSymlinks(cand)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(abs, realDir)
-		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return nil, nil, "", &LoadError{[]string{cand + " is outside the scan root"}}
-		}
-		addUse(filepath.ToSlash(rel), realDir)
-	}
 	if len(patterns) == 0 {
 		return nil, nil, "", fmt.Errorf("pgraph: go.work at %s uses no modules", abs)
 	}
 	return patterns, modDirs, gw, nil
+}
+
+func resolveWorkUse(abs, u string) (string, string, error) {
+	cand := filepath.FromSlash(u)
+	if !filepath.IsAbs(cand) {
+		cand = filepath.Join(abs, cand)
+	}
+	cand = filepath.Clean(cand)
+	if lexRel, rerr := filepath.Rel(abs, cand); rerr != nil || lexRel == ".." || strings.HasPrefix(lexRel, ".."+string(filepath.Separator)) {
+		return "", "", &workspaceOutsideError{&LoadError{[]string{cand + " is outside the scan root"}}}
+	}
+	realDir, err := filepath.EvalSymlinks(cand)
+	if err != nil {
+		return "", "", &LoadError{[]string{fmt.Sprintf("go.work use %q: %v", u, err)}}
+	}
+	fi, err := os.Stat(realDir)
+	if err != nil || !fi.IsDir() {
+		return "", "", &LoadError{[]string{fmt.Sprintf("go.work use %q is not a directory", u)}}
+	}
+	rel, err := filepath.Rel(abs, realDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", &workspaceOutsideError{&LoadError{[]string{cand + " is outside the scan root"}}}
+	}
+	return filepath.ToSlash(rel), realDir, nil
 }
 
 func readCappedStream(path string) ([]byte, error) {
@@ -413,7 +470,7 @@ func setEnvVar(env []string, key, val string) []string {
 	return append(out, prefix+val)
 }
 
-func partitionLoaded(loaded []*packages.Package, deps bool) (healthy []*packages.Package, skipped []string, refused error) {
+func partitionLoaded(loaded []*packages.Package, deps bool) (healthy []*packages.Package, skipped []string, partial, refused error) {
 	isRoot := make(map[*packages.Package]bool, len(loaded))
 	for _, pk := range loaded {
 		isRoot[pk] = true
@@ -452,25 +509,39 @@ func partitionLoaded(loaded []*packages.Package, deps bool) (healthy []*packages
 			msgs = append(msgs, pk.PkgPath+": "+e.Error())
 		}
 	}
-	if len(healthy) > 0 {
-		sort.Strings(skipped)
-		return healthy, skipped, nil
+	if len(skipped) == 0 && len(msgs) == 0 && len(healthy) == len(loaded) {
+		return healthy, nil, nil, nil
 	}
 	if deps {
-		packages.Visit(loaded, nil, func(pk *packages.Package) {
-			if isRoot[pk] {
-				return
-			}
-			for _, e := range pk.Errors {
-				msgs = append(msgs, "dependency "+pk.PkgPath+": "+e.Error())
-			}
-		})
+		msgs = appendDepErrors(loaded, isRoot, msgs)
+	}
+	sort.Strings(skipped)
+	if len(msgs) == 0 {
+		for _, sk := range skipped {
+			msgs = append(msgs, sk+": skipped due to load error")
+		}
 	}
 	if len(msgs) > 0 {
 		sort.Strings(msgs)
-		return nil, nil, &refusedLoad{&LoadError{msgs}, loaded}
+		ref := &refusedLoad{&LoadError{msgs}, loaded}
+		if len(healthy) > 0 {
+			return healthy, skipped, ref, nil
+		}
+		return nil, nil, nil, ref
 	}
-	return healthy, nil, nil
+	return healthy, nil, nil, nil
+}
+
+func appendDepErrors(loaded []*packages.Package, isRoot map[*packages.Package]bool, msgs []string) []string {
+	packages.Visit(loaded, nil, func(pk *packages.Package) {
+		if isRoot[pk] {
+			return
+		}
+		for _, e := range pk.Errors {
+			msgs = append(msgs, "dependency "+pk.PkgPath+": "+e.Error())
+		}
+	})
+	return msgs
 }
 
 func hashProgramFiles(ctx context.Context, prog *Program, abs string, hasWork bool, modDirs []string) error {
