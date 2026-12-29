@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -45,10 +47,16 @@ func headCommit(root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("corrupt .git/HEAD: %w", redactGitPathErr(err))
 	}
+	if cerr := confinedInDir(gitDir, "HEAD"); cerr != nil {
+		return "", errors.New("corrupt .git/HEAD: it resolves outside the git directory")
+	}
 	h := strings.TrimSpace(string(head))
 	if ref, ok := strings.CutPrefix(h, "ref: "); ok {
 		if !fs.ValidPath(ref) || !filepath.IsLocal(filepath.FromSlash(ref)) {
 			return "", errors.New("corrupt .git/HEAD: its ref is no path inside the git directory")
+		}
+		if cerr := confinedInDir(commonDir, filepath.FromSlash(ref)); cerr != nil {
+			return "", errors.New("corrupt .git/HEAD: its ref resolves outside the git directory")
 		}
 		if b, err := regfile.ReadCapped(filepath.Join(commonDir, filepath.FromSlash(ref)), maxRefBytes); err == nil {
 			h = strings.TrimSpace(string(b))
@@ -74,6 +82,33 @@ func headCommit(root string) (string, error) {
 	return h[:12], nil
 }
 
+func confinedInDir(dir, rel string) error {
+	target := filepath.Join(dir, rel)
+	fi, err := os.Lstat(target)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode()&fs.ModeSymlink == 0 {
+		return nil
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	realTarget, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		return err
+	}
+	r, err := filepath.Rel(realDir, realTarget)
+	if err != nil || !filepath.IsLocal(r) {
+		return errors.New("symlink resolves outside git directory")
+	}
+	return nil
+}
+
 // redactGitPathErr strips any *fs.PathError (and any path-prefixed message from
 // baseline.GitDirsErr) so a .git gitdir: pointer target path never leaks into
 // errors returned to MCP callers.
@@ -81,14 +116,15 @@ func redactGitPathErr(err error) error {
 	if errors.Is(err, baseline.ErrGitPointer) {
 		return fmt.Errorf("corrupt .git: %w", baseline.ErrGitPointer)
 	}
+	var oc *regfile.OverCapError
+	if errors.As(err, &oc) {
+		return fmt.Errorf("corrupt .git: %w", oc)
+	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
 	}
-	if _, suffix, ok := strings.Cut(err.Error(), ": over "); ok {
-		return errors.New("corrupt .git: over " + suffix)
-	}
-	return err
+	return errors.New("corrupt .git")
 }
 
 // The most read of HEAD or a loose ref, one line each, and of packed-refs, a
@@ -100,13 +136,32 @@ const (
 
 // packedRef is ref's hash in packed-refs, or "".
 func packedRef(path, ref string) string {
-	b, err := regfile.ReadCapped(path, maxPackedBytes)
+	if err := confinedInDir(filepath.Dir(path), filepath.Base(path)); err != nil {
+		return ""
+	}
+	rc, err := regfile.OpenCapped(path, maxPackedBytes)
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if hash, name, ok := strings.Cut(line, " "); ok && name == ref {
-			return hash
+	defer rc.Close() //nolint:errcheck // read only
+	br := bufio.NewReaderSize(rc, 64<<10)
+	for {
+		line, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = br.ReadSlice('\n')
+			}
+			if err != nil {
+				break
+			}
+			continue
+		}
+		trimmed := bytes.TrimRight(line, "\r\n")
+		if sp := bytes.IndexByte(trimmed, ' '); sp > 0 && string(trimmed[sp+1:]) == ref {
+			return string(trimmed[:sp])
+		}
+		if err != nil {
+			break
 		}
 	}
 	return ""

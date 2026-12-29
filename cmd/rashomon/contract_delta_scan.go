@@ -64,7 +64,7 @@ func lookupDeltaSites(root string, hdr graph.Header, editedRel string, deltas []
 	whole := hdr.Refused == 0 && len(hdr.Unclaimed) == 0
 	if hdr.Ridx != "" {
 		ridxPath := filepath.Join(root, filepath.FromSlash(graph.RidxFile))
-		if rv, err := graph.OpenRidx(ridxPath, 0); err == nil {
+		if rv, err := graph.OpenRidx(ridxPath, graph.MaxRidxFileBytes); err == nil {
 			defer rv.Close() //nolint:errcheck // read only
 			if rv.HeaderDigest() == hdr.Ridx && rv.Header().Rev.Commit == hdr.Rev.Commit {
 				return populateSitesFromView(root, rv, graph.RevCommit(hdr.Rev.Commit), editedRel, deltas, editedFiles, whole)

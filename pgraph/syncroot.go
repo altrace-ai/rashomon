@@ -123,6 +123,7 @@ type SyncOptions struct {
 type SyncReport struct {
 	Proven, Algorithmic      Delta
 	Stats                    ExtractStats
+	SkippedPackages          []string
 	ProvenTime, DispatchTime time.Duration
 }
 
@@ -150,6 +151,16 @@ func SyncIncremental(l *Log, progs []*Program, commit string, opt SyncOptions) (
 		return SyncReport{}, err
 	}
 	var r SyncReport
+	skippedSet := map[string]bool{}
+	for _, p := range progs {
+		for _, sp := range p.SkippedPackages() {
+			skippedSet[sp] = true
+		}
+	}
+	for sp := range skippedSet {
+		r.SkippedPackages = append(r.SkippedPackages, sp)
+	}
+	sort.Strings(r.SkippedPackages)
 	var pt, at []Triple
 	start := time.Now()
 	if !opt.KeepDispatch {

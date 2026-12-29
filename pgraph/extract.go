@@ -16,7 +16,7 @@ import (
 // asserts the v2 ones; v3 fingerprints what v2 read alike (xs[1:] and xs[:1],
 // f(xs) and f(xs...), a local type and an alias, a for clause's place) and no
 // comment, so the ids that end in a fingerprint change once.
-const ExtractorVersion = "v3"
+const ExtractorVersion = "v4"
 
 func gotypesProducer() Producer {
 	p, err := newProducer("gotypes", ExtractorVersion, Proven)

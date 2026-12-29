@@ -544,6 +544,10 @@ func (r FilteredReader) HasNode(id ID) bool {
 	if r.DropNode == nil {
 		return !r.Held[id]
 	}
+	if s, ok := r.Store.(*Store); ok {
+		slot, exists := s.nodes[id]
+		return exists && s.anyNode(slot, func(v Node) bool { return !r.dropNode(v) })
+	}
 	return slices.Contains(r.Store.NodeIDs(func(v Node) bool { return v.ID == id && !r.dropNode(v) }), id)
 }
 

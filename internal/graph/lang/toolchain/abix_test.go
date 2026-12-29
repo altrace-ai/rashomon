@@ -450,3 +450,121 @@ func TestABIX_RES2NoStdlibZipElfGzipImports(t *testing.T) {
 		}
 	}
 }
+
+func TestABIX_JVMTruncatedCPTag7AndAllTags(t *testing.T) {
+	// P0-2 exact reproducer: CA FE BA BE 00 00 00 34 00 02 07
+	repro := []byte{0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x34, 0x00, 0x02, 0x07}
+	if _, err := ParseJVMClass(repro); err == nil {
+		t.Fatal("expected error for truncated CP tag 7 classfile")
+	}
+
+	// Truncated payloads for every constant-pool tag must fail cleanly without panic.
+	tags := []byte{1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20}
+	for _, tag := range tags {
+		for pad := range 9 {
+			b := make([]byte, 11+pad)
+			copy(b, []byte{0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x34, 0x00, 0x03, tag})
+			_, _ = ParseJVMClass(b)
+		}
+	}
+
+	// Fat Mach-O with nfat_arch >= 45 must fail ParseJVMClass (not succeed as classfile).
+	fatMachO := make([]byte, 32)
+	binary.BigEndian.PutUint32(fatMachO[0:4], 0xCAFEBABE)
+	binary.BigEndian.PutUint32(fatMachO[4:8], 45)
+	if _, err := ParseJVMClass(fatMachO); err == nil {
+		t.Fatal("expected error for fat Mach-O with nfat_arch >= 45")
+	}
+}
+
+func TestABIX_ELF64OffsetWrapNoPanic(t *testing.T) {
+	// P0-3 exact reproducer: e_shoff = 0xFFFFFFFFFFFFFFC0, e_shentsize = 64, e_shnum = 1
+	elfSh := make([]byte, 64)
+	copy(elfSh[0:4], []byte{0x7f, 'E', 'L', 'F'})
+	elfSh[4], elfSh[5], elfSh[6] = elfClass64, elfDataLSB, 1
+	binary.LittleEndian.PutUint64(elfSh[40:48], 0xFFFFFFFFFFFFFFC0)
+	binary.LittleEndian.PutUint16(elfSh[58:60], 64)
+	binary.LittleEndian.PutUint16(elfSh[60:62], 1)
+	if _, err := ParseELF64(elfSh); !errors.Is(err, ErrELFTruncated) {
+		t.Fatalf("wrapped e_shoff got %v, want ErrELFTruncated", err)
+	}
+
+	// P0-3 reproducer for e_phoff = 0xFFFFFFFFFFFFFFC8, e_phentsize = 56, e_phnum = 1
+	elfPh := make([]byte, 64)
+	copy(elfPh[0:4], []byte{0x7f, 'E', 'L', 'F'})
+	elfPh[4], elfPh[5], elfPh[6] = elfClass64, elfDataLSB, 1
+	binary.LittleEndian.PutUint64(elfPh[32:40], 0xFFFFFFFFFFFFFFC8)
+	binary.LittleEndian.PutUint16(elfPh[54:56], 56)
+	binary.LittleEndian.PutUint16(elfPh[56:58], 1)
+	if _, err := ParseELF64(elfPh); !errors.Is(err, ErrELFTruncated) {
+		t.Fatalf("wrapped e_phoff got %v, want ErrELFTruncated", err)
+	}
+}
+
+func TestABIX_ZipOverlappingEntriesAndCompBudget(t *testing.T) {
+	jar := buildZipBytes(t, map[string][]byte{
+		"A.class": buildClassBytes(52, 0, "A", "java/lang/Object", nil),
+		"B.class": buildClassBytes(52, 0, "B", "java/lang/Object", nil),
+	}, zip.Store)
+	// Point second CD entry's local offset at 0 (same as first entry).
+	firstCD := bytes.Index(jar, []byte{0x50, 0x4b, 0x01, 0x02})
+	if firstCD < 0 {
+		t.Fatal("missing CD")
+	}
+	secondCD := bytes.Index(jar[firstCD+4:], []byte{0x50, 0x4b, 0x01, 0x02})
+	if secondCD < 0 {
+		t.Fatal("missing second CD")
+	}
+	secondCD += firstCD + 4
+	overlap := slices.Clone(jar)
+	binary.LittleEndian.PutUint32(overlap[secondCD+42:secondCD+46], 0)
+	if _, err := VerifyJVMArchiveBytes(overlap, Pins{}); !errors.Is(err, ErrZipLimitExceeded) {
+		t.Fatalf("overlapping local offsets got %v, want ErrZipLimitExceeded", err)
+	}
+}
+
+func TestABIX_WhlNonELF64PerEntryUnverified(t *testing.T) {
+	so234 := buildELF64WithVerneed(elfMachineX86_64, "libc.so.6", []string{"GLIBC_2.34"}, true)
+	machO := []byte{0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0}
+	elf32 := []byte{0x7f, 'E', 'L', 'F', 1, 1, 1, 0}
+	linkerScript := []byte("GROUP ( /lib/x86_64-linux-gnu/libc.so.6 )")
+
+	whl := buildZipBytes(t, map[string][]byte{
+		"pkg-1.0.dist-info/WHEEL":    []byte("Wheel-Version: 1.0\nTag: cp311-cp311-manylinux2014_x86_64\n"),
+		"pkg-1.0.dist-info/METADATA": []byte("Name: pkg\nVersion: 1.0\n"),
+		"pkg/libmach.so":             machO,
+		"pkg/lib32.so":               elf32,
+		"pkg/libscript.so":           linkerScript,
+		"pkg/_native.so":             so234,
+	}, zip.Deflate)
+	rep, err := VerifyWhlBytes(whl, "pkg-1.0-cp311-cp311-manylinux2014_x86_64.whl", WhlTarget{
+		GLIBC: V(2, 17), Arch: "x86_64", Libc: "glibc", Source: "manylinux2014",
+	})
+	if err != nil {
+		t.Fatalf("VerifyWhlBytes aborted on non-ELF64 .so: %v", err)
+	}
+	if len(rep.Unverified) != 3 {
+		t.Errorf("Unverified = %+v, want 3 entries", rep.Unverified)
+	}
+	if rep.SharedLibs != 1 || len(rep.Mismatches) != 1 || rep.Mismatches[0].Kind != "so-verneed" {
+		t.Errorf("expected 1 verified ELF64 + so-verneed mismatch, got libs=%d mismatches=%+v", rep.SharedLibs, rep.Mismatches)
+	}
+}
+
+func TestABIX_ImageLibcRegistryPortAndTopDistInfo(t *testing.T) {
+	if libc, v, ok := imageLibc("host:5000/ubuntu:22.04"); !ok || libc != "glibc" || v.Compare(V(2, 35)) != 0 {
+		t.Errorf("host:5000/ubuntu:22.04 = (%q, %v, %v), want glibc 2.35", libc, v, ok)
+	}
+	whl := buildZipBytes(t, map[string][]byte{
+		"pkg-1.0.dist-info/WHEEL":                []byte("Wheel-Version: 1.0\nTag: cp311-cp311-manylinux2014_x86_64\n"),
+		"pkg/_vendor/sub-1.0.dist-info/WHEEL":    []byte("Wheel-Version: 1.0\nTag: cp311-cp311-manylinux_2_39_x86_64\n"),
+		"pkg/_vendor/sub-1.0.dist-info/METADATA": []byte("Name: sub\nVersion: 9.9\n"),
+	}, zip.Deflate)
+	rep, err := VerifyWhlBytes(whl, "pkg-1.0-cp311-cp311-manylinux2014_x86_64.whl", WhlTarget{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.WheelTags) != 1 || rep.TagGLIBC.Compare(V(2, 17)) != 0 {
+		t.Errorf("nested dist-info overrode tags: WheelTags=%v TagGLIBC=%v", rep.WheelTags, rep.TagGLIBC)
+	}
+}

@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"io"
 	"time"
+	"unicode/utf8"
+
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // HeadTailBuffer is a bounded two-region capture buffer: the first headCap
@@ -107,6 +110,8 @@ func (b *HeadTailBuffer) Bytes() []byte {
 	if len(h) > 0 && h[len(h)-1] != '\n' {
 		if i := bytes.LastIndexByte(h, '\n'); i >= 0 {
 			h = h[:i+1]
+		} else {
+			h = trimPartialEndRune(h)
 		}
 	}
 	t := make([]byte, 0, len(b.tail))
@@ -116,6 +121,8 @@ func (b *HeadTailBuffer) Bytes() []byte {
 	}
 	if i := bytes.IndexByte(t, '\n'); i >= 0 && i+1 < len(t) {
 		t = t[i+1:]
+	} else {
+		t = trimPartialStartRune(t)
 	}
 	needSep := len(h) > 0 && h[len(h)-1] != '\n' && len(t) > 0
 	sepLen := 0
@@ -128,6 +135,8 @@ func (b *HeadTailBuffer) Bytes() []byte {
 			t = t[excess:]
 			if i := bytes.IndexByte(t, '\n'); i >= 0 && i+1 < len(t) {
 				t = t[i+1:]
+			} else {
+				t = trimPartialStartRune(t)
 			}
 		} else {
 			t = nil
@@ -140,6 +149,25 @@ func (b *HeadTailBuffer) Bytes() []byte {
 	}
 	out = append(out, t...)
 	return out
+}
+
+func trimPartialEndRune(b []byte) []byte {
+	for i := len(b) - 1; i >= 0 && i >= len(b)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(b[i]) {
+			if !utf8.FullRune(b[i:]) {
+				return b[:i]
+			}
+			return b
+		}
+	}
+	return b
+}
+
+func trimPartialStartRune(b []byte) []byte {
+	for len(b) > 0 && !utf8.RuneStart(b[0]) {
+		b = b[1:]
+	}
+	return b
 }
 
 // Clear zeroes and resets the buffer so no captured output survives.
@@ -168,17 +196,27 @@ func ClassifyStreamWithin(kind, program string, r io.Reader, deadline time.Time,
 	if out := Classify(kind, program, nil); out.Kind == "unattributable" || kind != "test" && !ReadsCheck(kind, program) {
 		return out, nil
 	}
+	if !deadline.IsZero() && now == nil {
+		now = time.Now
+	}
 	buf := NewHeadTailBuffer(MaxScanBytes)
 	defer buf.Clear()
 	chunk := make([]byte, 32<<10)
 	defer clear(chunk)
+	zeroReads := 0
 	for {
 		if now != nil && now().After(deadline) {
 			return Output{GateOutput: unreadBudget()}, nil
 		}
 		n, err := r.Read(chunk)
 		if n > 0 {
+			zeroReads = 0
 			_, _ = buf.Write(chunk[:n])
+		} else if err == nil {
+			zeroReads++
+			if zeroReads >= 100 {
+				return Output{}, io.ErrNoProgress
+			}
 		}
 		if err == io.EOF {
 			break
@@ -189,5 +227,10 @@ func ClassifyStreamWithin(kind, program string, r io.Reader, deadline time.Time,
 	}
 	text := buf.Bytes()
 	defer clear(text)
-	return ClassifyWithin(kind, program, text, deadline, now), nil
+	out := ClassifyWithin(kind, program, text, deadline, now)
+	if buf.Truncated() && (out.Kind == "summary_pass" || out.Kind == KindPrintedPass) {
+		reason := ReasonTooLarge
+		return Output{GateOutput: store.GateOutput{Kind: "unread", Reason: &reason, Parser: out.Parser}}, nil
+	}
+	return out, nil
 }

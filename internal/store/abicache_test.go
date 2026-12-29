@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -139,5 +140,31 @@ func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 		if _, _, err := ABIFileIdentity(fifo, 1024); err == nil {
 			t.Fatal("expected named pipe refusal")
 		}
+	}
+}
+
+func TestABICache_SingleOversizedItemNoInfiniteLoop(t *testing.T) {
+	items := []ABIResult{{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("r", 512)}}
+	raw, err := encodeBoundedABICache(items, 32)
+	if err != nil {
+		t.Fatalf("encodeBoundedABICache error: %v", err)
+	}
+	if string(raw) != "[]" {
+		t.Errorf("got %s, want []", raw)
+	}
+
+	// Oversized fields are rejected by Put and do not hang SaveConfig.
+	c := NewABICache(4)
+	c.Put(ABIResult{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("x", maxABIFieldBytes+1)})
+	if c.Len() != 0 {
+		t.Errorf("oversized Reason stored in cache, Len()=%d", c.Len())
+	}
+
+	// VerifierVersion separates cache entries for the same artifact.
+	k1 := ABICacheKey{SHA256: "abc", MtimeUnixNano: 1, Target: "t1", VerifierVersion: "v1"}
+	k2 := ABICacheKey{SHA256: "abc", MtimeUnixNano: 1, Target: "t1", VerifierVersion: "v2"}
+	c.Put(ABIResult{Key: k1, Compatible: true})
+	if _, ok := c.Get(k2); ok {
+		t.Error("expected cache miss on different VerifierVersion")
 	}
 }

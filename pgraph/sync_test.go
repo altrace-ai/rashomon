@@ -94,7 +94,7 @@ func TestPL5_SyncRecordsProvenance(t *testing.T) {
 		t.Fatalf("%+v %v", d, err)
 	}
 	for _, f := range l.Live() {
-		if f.Tier() != Proven || f.Commit() != "abc123" || f.Extractor() != "gotypes@v3" || f.Config() != prog.Config().String() {
+		if f.Tier() != Proven || f.Commit() != "abc123" || f.Extractor() != "gotypes@v4" || f.Config() != prog.Config().String() {
 			t.Fatalf("provenance: %+v", f)
 		}
 	}
@@ -281,7 +281,7 @@ func TestPL5_OldDispatchFactsAreTombstonedOnSyncCHA(t *testing.T) {
 	for _, f := range l.Live() {
 		switch f.Tier() {
 		case Algorithmic:
-			if f.Extractor() != "cha@v3" {
+			if f.Extractor() != "cha@v4" {
 				t.Errorf("live ALGORITHMIC fact from %s", f.Extractor())
 			}
 		case Proven:
