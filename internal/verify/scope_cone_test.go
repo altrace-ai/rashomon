@@ -26,7 +26,7 @@ func useLangTools(t *testing.T) {
 		Edges: lang.ScopeEdges, EdgesWithOverlay: lang.ScopeEdgesWithOverlay, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
 		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags, RequiredRunFlags: lang.RequiredRunFlags,
 		IsRepoWide: lang.IsRepoWide, IsKnownNarrowed: lang.IsKnownNarrowed, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
-		IsExtraGateConfig: lang.IsExtraGateConfig, GateConfigRunners: lang.GateConfigRunners,
+		IsExtraGateConfig: lang.IsExtraGateConfig, IsDeclValidator: lang.IsDeclValidatorProgram, GateConfigRunners: lang.GateConfigRunners,
 		DeclKind: lang.DeclKind, IsHarnessFile: lang.IsHarnessFile,
 		MatchesDeclCheck: lang.MatchesDeclarativeCheck, MatchesDeclFileCheck: lang.MatchesDeclarativeFileCheck,
 		MatchesProdBuild: lang.MatchesProdBuild, CoveringTests: lang.CoveringTests,

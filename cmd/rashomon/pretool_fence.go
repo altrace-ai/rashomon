@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"path/filepath"
 	"strings"
 
@@ -93,7 +94,7 @@ func matchPretoolFence(root string, trustRoot hook.TrustedRoot, sp *spec.Compile
 		return "", "", false
 	}
 	for _, fr := range readFenceRows(root, ch.Rel) {
-		if !fenceRowTrusted(kb, repo, fr.id) {
+		if !fenceRowTrusted(kb, repo, fr) {
 			continue
 		}
 		if fr.line > 0 && stillThere(was, now, fr.line) {
@@ -108,21 +109,24 @@ func matchPretoolFence(root string, trustRoot hook.TrustedRoot, sp *spec.Compile
 	return "", "", false
 }
 
-func fenceRowTrusted(kb *hook.KnowBindings, repo, id string) bool {
-	if kb == nil || repo == "" || id == "" {
+func fenceRowTrusted(kb *hook.KnowBindings, repo string, fr fenceRow) bool {
+	if kb == nil || repo == "" || fr.id == "" || fr.digest == "" {
 		return false
 	}
-	if _, ok := kb.Of(repo, id); ok {
-		return true
+	check := func(b hook.KnowBinding) bool {
+		return b.Decl != "" && subtle.ConstantTimeCompare([]byte(b.Decl), []byte(fr.digest)) == 1
 	}
-	if _, ok := kb.Of(repo, "les:"+id); ok {
-		return true
+	if b, ok := kb.Of(repo, fr.id); ok {
+		return check(b)
 	}
-	if _, ok := kb.Of(repo, "fence:"+id); ok {
-		return true
+	if b, ok := kb.Of(repo, "les:"+fr.id); ok {
+		return check(b)
+	}
+	if b, ok := kb.Of(repo, "fence:"+fr.id); ok {
+		return check(b)
 	}
 	for _, b := range kb.Bindings {
-		if b.Repo == repo && strings.HasSuffix(b.ID, ":"+id) {
+		if b.Repo == repo && strings.HasSuffix(b.ID, ":"+fr.id) && check(b) {
 			return true
 		}
 	}

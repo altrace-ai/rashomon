@@ -42,4 +42,17 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 			t.Errorf("Derive(%q) produced RunnerDigest=%q, want nil (refused env narrower)", cmd, *d.RunnerDigest)
 		}
 	}
+
+	// REG-R3-E1: bare unset/export=empty/non-go env -u MUST NOT clear GateEnvNarrow; only go env -u.
+	for _, cmd := range []string{"unset GOFLAGS", "export GOFLAGS=", "declare GOFLAGS=", "env -u GOFLAGS", "python env -u GOFLAGS"} {
+		if got := ClearedEnvGate("Bash", weakenedInput(t, cmd)); got != "" {
+			t.Errorf("REG-R3-E1: ClearedEnvGate(%q) = %q, want empty", cmd, got)
+		}
+	}
+	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != GateEnvNarrow {
+		t.Errorf("REG-R3-E1: ClearedEnvGate(go env -u GOFLAGS) = %q, want %q", got, GateEnvNarrow)
+	}
+	if got := WeakenedGate("Bash", weakenedInput(t, "other env -w GOFLAGS=-v")); got != "" {
+		t.Errorf("WeakenedGate(other env -w ...) = %q, want empty", got)
+	}
 }

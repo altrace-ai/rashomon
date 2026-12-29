@@ -132,7 +132,7 @@ func (s *goLex) scanLineComment() bool {
 	}
 	line := s.src[start:end]
 	s.i = end
-	if !s.seenPkg || s.hasCgo || isGoSemanticLineComment(line) || (s.isTest && isGoWantComment(line)) {
+	if !s.seenPkg || s.hasCgo || isGoSemanticLineComment(line) || isGoWantComment(line) {
 		s.h.Put(lang.TokDirective, line)
 		s.inOutput = false
 		return true

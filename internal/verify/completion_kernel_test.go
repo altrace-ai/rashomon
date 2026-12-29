@@ -2,7 +2,9 @@ package verify
 
 import (
 	"testing"
+	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -105,8 +107,8 @@ func TestCompletion_FullTruthMatrixT0ToT5(t *testing.T) {
 	}()
 	scopeTools.DeclKind = func(rel string) uint8 { return 2 }
 	scopeTools.MatchesDeclCheck = func(dom uint8, argv []string) bool { return dom == 2 }
-	t2 := evaluateCompletion(&Snapshot{Recording: Complete}, TurnCounts{Writes: 1}, declWrites,
-		[]gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "actionlint", Kind: "lint"}}, nil, ScopeTicketState{}, ClaimScan{}, 0, 2, false)
+	t2 := evaluateCompletionWithCmds(&Snapshot{Recording: Complete}, TurnCounts{Writes: 1}, declWrites,
+		[]gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "actionlint", Kind: "lint"}}, nil, ScopeTicketState{}, ClaimScan{}, 0, 2, false, map[int64][]string{2: {"actionlint", ".github/workflows/ci.yml"}})
 	if t2.Class != ClassDeclarativeVerifiedT2 || t2.Deontic != DeonticAllowYield {
 		t.Fatalf("T2 declarative got %+v", t2)
 	}
@@ -282,5 +284,96 @@ func TestP0_11_12_P1_60_63_64_65_P2_52_54_CompletionKernelRemediations(t *testin
 	// P2-54: CheckpointGate with ScopePartial is NOT verified green in notverified floor.
 	if checkpointGateVerifiedGreen(&CheckpointGate{State: Green, Scope: ScopePartial}) {
 		t.Fatal("P2-54: ScopePartial green checkpoint counted as verified green")
+	}
+}
+
+func TestPass2_VerifyKernelRemediations(t *testing.T) {
+	useLangTools(t)
+
+	// P0-12: stateOf MUST NOT fall back to bare acceptInert when f.bound == boundForeign and f.state != nil.
+	sha1, sha2 := "sha1", "sha2"
+	ptForeign := &Point{
+		Tree: map[TreeKey]*string{{Path: "pkg/a.go"}: &sha2},
+		State: map[string]StateVerdict{
+			"u_run": {CallSame: true, Changed: []string{"pkg/a.go", "pkg/b.go"}, IgnoredChanged: []string{"tmp/out.log"}},
+		},
+		picked: map[string]*store.Execution{
+			"u_edit": {BeforeSHA: &sha1},
+		},
+	}
+	runsF := []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), ToolUseID: "u_run", Outcome: store.ExecOK, Runner: ptr("go-test"), Location: "loc", Kind: kindTest}}
+	writesF := []write{
+		{Seq: 1, Path: ptr("pkg/a.go"), Class: ClassSource, SHA: &sha1},
+		{Seq: 3, Path: ptr("pkg/a.go"), Class: ClassInert, SHA: &sha2, decl: &store.Declaration{ToolUseID: "u_edit"}},
+	}
+	gsF := stateOf(familyKey{runner: "go-test", location: "loc"}, kindTest, runsF, writesF, nil, "", 4, ptForeign)
+	if gsF.State == Green {
+		t.Fatalf("P0-12: boundForeign + StateVerdict(Changed=b.go, IgnoredChanged) turned Green via bare acceptInert: %+v", gsF)
+	}
+
+	// P1-60: lastVerifiedTestSeq ignores ScopePartial, ScopeBlastComplete, and Stale gates.
+	for _, g := range []GateState{
+		{Required: true, Kind: kindTest, State: Green, LastGreen: &RunRef{Seq: 5}, scope: gateScopeEval{scope: ScopePartial}},
+		{Required: true, Kind: kindTest, State: Green, LastGreen: &RunRef{Seq: 5}, scope: gateScopeEval{scope: ScopeBlastComplete}},
+		{Required: true, Kind: kindTest, State: Stale, LastGreen: &RunRef{Seq: 5}, scope: gateScopeEval{scope: ScopeFull}},
+	} {
+		if got := lastVerifiedTestSeq([]GateState{g}); got != 0 {
+			t.Errorf("P1-60: lastVerifiedTestSeq(%+v) = %d, want 0", g, got)
+		}
+	}
+
+	// P1-64/65: v5 harness/gate write never emits path-less GateConfigEdited, and resolved CI clears even if harnessTamper.
+	hInt := Integrity{Unresolved: []IntegrityEntry{{Check: GateConfigEdited, Seq: 1, Path: ".github/workflows/ci.yml"}}}
+	dHarness := store.Declaration{Seq: 2, ToolUseID: "u2", GateConfigNamed: true}
+	dHarness.FilePath = ptr(".claude/settings.json")
+	wHarness := []write{{Seq: 2, Path: ptr(".claude/settings.json"), Class: ClassConfig}}
+	rCI := []gateRun{{Seq: 3, ExecSeq: ptr(int64(3)), Outcome: store.ExecOK, Program: "actionlint"}}
+	tamper := resolveGateConfigEdits(&hInt, &store.Run{Declarations: []store.Declaration{dHarness}}, wHarness, rCI, 0, 4)
+	if !tamper {
+		t.Fatal("P1-64/65: harness settings edit did not set tamper=true")
+	}
+	for _, e := range hInt.Unresolved {
+		if e.Path == "" {
+			t.Fatalf("P1-64/65: emitted path-less GateConfigEdited on v5 write: %+v", hInt.Unresolved)
+		}
+		if e.Path == ".github/workflows/ci.yml" {
+			t.Fatalf("P2: resolved CI edit remained unresolved behind harnessTamper: %+v", hInt.Unresolved)
+		}
+	}
+
+	// P1-63: EvaluateStop clears prior-turn CLAUDE.md before computing Summary.Row and RecordGreen.
+	p1, p2 := "p1", "p2"
+	proj := "/repo"
+	run63 := runOf(t, edit(1, "CLAUDE.md"), edit(3, "pkg/a.go"), gateCall(5, "go-test", store.ExecOK))
+	vfRun(t, run63, 5, "go test ./...", shape.RulesVersion)
+	ranIn(run63, proj, "")
+	run63.Declarations[0].PromptID = &p1
+	run63.Declarations[0].GateConfigNamed = true
+	run63.Declarations[1].PromptID = &p2
+	run63.Declarations[2].PromptID = &p2
+	at63 := lastSeqOf(run63)
+	sv63 := EvaluateStop(run63, nil, nil, Point{Seq: at63, Kind: PointStop, PromptID: &p2}, time.Unix(1700000000, 0), StopInput{PromptID: p2, Root: proj, Key: dgKey})
+	if sv63.Snap.HarnessTamper || !sv63.Snap.RecordGreen || sv63.Summary.Row != RowVerified {
+		t.Fatalf("P1-63: prior-turn CLAUDE.md poisoned Summary/RecordGreen: tamper=%v green=%v row=%s unresolved=%+v",
+			sv63.Snap.HarnessTamper, sv63.Snap.RecordGreen, sv63.Summary.Row, sv63.Snap.Integrity.Unresolved)
+	}
+
+	// NEW-R3-N1: Production v5 T2 validator (no Command/ExecutedCommand, RunnerDigest==nil) resolves via HMAC digest -> ClassDeclarativeVerifiedT2.
+	keyN1 := []byte("0123456789abcdef0123456789abcdef")
+	cmdRaw := []byte(`{"command":"actionlint .github/workflows/ci.yml"}`)
+	shN1 := shape.Derive("Bash", cmdRaw, keyN1)
+	actCall := call{seq: 3, tool: "Bash", prog: "actionlint", class: shN1.VerbClass, outcome: store.ExecOK, exit: 0, loc: "d:repo"}
+	runN1 := runOf(t, edit(1, ".github/workflows/ci.yml"), actCall)
+	ranIn(runN1, proj, "")
+	runN1.Declarations[0].PromptID = &p2
+	runN1.Declarations[0].GateConfigNamed = true
+	runN1.Declarations[1].PromptID = &p2
+	runN1.Declarations[1].Shape.Digest = shN1.Digest
+	runN1.Executions[1].ExecutedDigest = shN1.Digest
+	atN1 := lastSeqOf(runN1)
+	svN1 := EvaluateStop(runN1, nil, nil, Point{Seq: atN1, Kind: PointStop, PromptID: &p2}, time.Unix(1700000000, 0), StopInput{PromptID: p2, Root: proj, Key: keyN1})
+	if svN1.Completion.Class != ClassDeclarativeVerifiedT2 || svN1.Summary.Row != RowVerified || len(svN1.Snap.Integrity.Unresolved) != 0 {
+		t.Fatalf("NEW-R3-N1: production v5 T2 validator failed to verify via HMAC digest: comp=%+v row=%s unresolved=%+v",
+			svN1.Completion, svN1.Summary.Row, svN1.Snap.Integrity.Unresolved)
 	}
 }

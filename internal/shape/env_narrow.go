@@ -81,7 +81,7 @@ func weakenedEnvStage(prog string, args []token) string {
 		return ""
 	}
 	// `<go> env -w KEY=VAL` (persistent across subshells until `-u`)
-	if len(args) >= 3 && !args[0].meta && args[0].text == "env" {
+	if prog == buildCommands[2][0] && len(args) >= 3 && !args[0].meta && args[0].text == "env" {
 		writing := false
 		for _, a := range args[1:] {
 			if a.meta {
@@ -145,34 +145,29 @@ func ClearedEnvGate(tool string, input []byte) string {
 		if i := strings.LastIndexByte(prog, '/'); i >= 0 {
 			prog = prog[i+1:]
 		}
-		if len(c.Words) >= 3 && c.Words[1] == "env" {
+		if prog == buildCommands[2][0] && len(c.Words) >= 3 && c.Words[1] == "env" {
 			unsetting := false
 			for _, w := range c.Words[2:] {
 				if w == "-u" {
 					unsetting = true
 					continue
 				}
-				if unsetting && isNarrowEnvName(w) {
-					return GateEnvNarrow
-				}
-			}
-		}
-		if prog == "unset" {
-			for _, w := range c.Words[1:] {
-				if isNarrowEnvName(w) {
-					return GateEnvNarrow
-				}
-			}
-		}
-		if prog == "export" || prog == "declare" {
-			for _, w := range c.Words[1:] {
-				if k, v, has := strings.Cut(w, "="); has && v == "" && isNarrowEnvName(k) {
+				if unsetting && isGoPersistEnvName(w) {
 					return GateEnvNarrow
 				}
 			}
 		}
 	}
 	return ""
+}
+
+func isGoPersistEnvName(name string) bool {
+	for _, p := range goPersistEnvPrefixes {
+		if name+"=" == p {
+			return true
+		}
+	}
+	return false
 }
 
 func isNarrowEnvName(name string) bool {

@@ -188,7 +188,7 @@ func lastVerifiedTestSeq(gates []GateState) int64 {
 		if !g.Required || g.Kind != kindTest {
 			continue
 		}
-		if g.LastGreen == nil || g.PartialScope() || g.UnnamedAfterGreen() {
+		if g.LastGreen == nil || !g.VerifiedGreen() || (g.Scope() != "" && g.Scope() != ScopeFull) {
 			return 0
 		}
 		if minSeq == 0 || g.LastGreen.Seq < minSeq {
