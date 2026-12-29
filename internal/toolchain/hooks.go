@@ -1,10 +1,9 @@
 package toolchain
 
 import (
+	"path"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
@@ -17,6 +16,9 @@ const (
 	// maxFact is the longest name, version or source a note repeats. They are
 	// a file's own words, so a longer one is no version and is not repeated.
 	maxFact = 128
+	// manifestPin is the PinKind of the floor a project declares it supports,
+	// which the bridge gives no name.
+	manifestPin = 2
 )
 
 // ResolvedDep is one package as the project has it: the name it is published
@@ -55,6 +57,10 @@ func (t *Tree) SetHooks(h Hooks) { t.hooks = h }
 // ReadCapped is Read with a cap of limit bytes, or of maxFile where that is
 // less. A file over it is not known, never read in part. What it reads is not
 // kept, and a refusal here is none for Read, whose cap is higher.
+//
+// Like Read, it holds rel to the root by its spelling alone (filepath.IsLocal):
+// a link in the project is followed wherever it goes. Keeping links inside the
+// project is the caller's to do, by resolving the path before it asks.
 func (t *Tree) ReadCapped(rel string, limit int64) ([]byte, bool) {
 	limit = min(limit, maxFile)
 	if limit <= 0 {
@@ -77,26 +83,43 @@ func (t *Tree) ReadCapped(rel string, limit int64) ([]byte, bool) {
 // InspectChange is Mismatch's note of a landed change and then each hooked
 // verifier's, one of a kind. None is "none found", never "the change is right".
 func InspectChange(t *Tree, ch lang.LandedChange) []lang.ToolchainNote {
-	if t == nil || !Concerns(ch.Rel) || len(ch.Src) == 0 || len(ch.Src) > lang.MaxToolchainSource {
+	if !inspects(t, ch) {
 		return nil
 	}
 	var out []lang.ToolchainNote
-	add := func(n lang.ToolchainNote) {
-		if !slices.ContainsFunc(out, func(o lang.ToolchainNote) bool {
-			return o.Class == n.Class && o.Runtime == n.Runtime && o.Construct == n.Construct && o.Source == n.Source
-		}) {
-			out = append(out, n)
-		}
-	}
 	if n, ok := Mismatch(t, ch); ok {
-		add(n)
+		out = append(out, n)
 	}
+	return surfaceNotes(t, ch, out)
+}
+
+// InspectSurface is InspectChange without Mismatch: the hooked verifiers' notes
+// alone. It is for a plan, where no line is added yet, so that the scans of
+// added lines have nothing to find and would only lex the file.
+func InspectSurface(t *Tree, ch lang.LandedChange) []lang.ToolchainNote {
+	if !inspects(t, ch) {
+		return nil
+	}
+	return surfaceNotes(t, ch, nil)
+}
+
+// inspects reports whether ch is of a file, and of a size, that is looked at.
+func inspects(t *Tree, ch lang.LandedChange) bool {
+	return t != nil && Concerns(ch.Rel) && len(ch.Src) > 0 && len(ch.Src) <= lang.MaxToolchainSource
+}
+
+// surfaceNotes is out and after it the verifiers' notes that repeat none.
+func surfaceNotes(t *Tree, ch lang.LandedChange, out []lang.ToolchainNote) []lang.ToolchainNote {
 	for _, verify := range t.hooks.SurfaceVerifiers {
 		if verify == nil {
 			continue
 		}
 		for _, n := range verify(t, ch) {
-			add(n)
+			if !slices.ContainsFunc(out, func(o lang.ToolchainNote) bool {
+				return o.Class == n.Class && o.Runtime == n.Runtime && o.Construct == n.Construct && o.Source == n.Source
+			}) {
+				out = append(out, n)
+			}
 		}
 	}
 	return out
@@ -144,17 +167,181 @@ func dependencyNote(d ResolvedDep) (string, bool) {
 	return d.Package + " " + d.Version + " (" + d.Source + ")", true
 }
 
-// fact reports a short printable word.
+// fact reports a short word of the letters a package, a version or a path is
+// written in. A quote, a backtick, a bracket, a space and a URL are in none.
 func fact(s string) bool {
-	return s != "" && len(s) <= maxFact && utf8.ValidString(s) &&
-		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) })
+	return s != "" && len(s) <= maxFact && !strings.Contains(s, "://") &&
+		!strings.ContainsFunc(s, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._:/+@=-", r)
+		})
 }
 
-// PreflightConstraint is the runtime constraint worth saying before any edit,
-// "" for a project whose pins agree and are current.
-func PreflightConstraint(t *Tree) string {
+// PreflightConstraint is what is worth saying before any edit of the runtimes
+// and libraries the directory dir of t is bound to, "" where its pins are
+// current and none is below what the project declares. The nearest directory
+// that pins a runtime speaks for dir, and one whose pins are current has
+// nothing to say of an older one above it.
+func PreflightConstraint(t *Tree, dir string) string {
 	if t == nil {
 		return ""
 	}
-	return lang.ToolchainPreflightNote(t)
+	dir = path.Clean(dir)
+	near := "."
+	var out []string
+	for eco := lang.Ecosystem(1); eco.Name() != ""; eco++ {
+		home, clause := constraintOf(t, eco, dir)
+		if home == "" {
+			continue
+		}
+		if home != "." && (near == "." || len(home) > len(near)) {
+			near, out = home, nil
+		}
+		if home == near && clause != "" && !slices.Contains(out, clause) {
+			out = append(out, clause)
+		}
+	}
+	libs := dialects(t, dir)
+	if len(libs) == 0 && near != dir {
+		libs = dialects(t, near)
+	}
+	return strings.Join(append(out, libs...), "; ")
+}
+
+// ConstraintFor is the constraint on the runtime the source file rel runs on,
+// by the pins of the nearest directory above it that states any: "" for a
+// current one and for a file of no runtime. It reads no lockfile.
+func ConstraintFor(t *Tree, rel string) string {
+	eco := lang.EcosystemOf(rel)
+	if t == nil || eco == 0 {
+		return ""
+	}
+	_, clause := constraintOf(t, eco, path.Dir(rel))
+	return clause
+}
+
+// constraintOf is the directory whose pins of eco bind dir, "" for none, and
+// what they say: a pin below what the project declares, or a floor that is
+// old. A CI or a local version above the floor is neither, since a project
+// may test on more than the least it supports.
+func constraintOf(t *Tree, eco lang.Ecosystem, dir string) (home, clause string) {
+	pins := lang.ReadRuntimePins(t, eco, path.Join(dir, "x"))
+	floor, ok := pins.EffectiveFloor()
+	if !ok {
+		return "", ""
+	}
+	for home = dir; home != "." && home != "/" && !strings.HasPrefix(floor.Source, home+"/"); {
+		home = path.Dir(home)
+	}
+	if above, below, ok := conflict(pins, floor); ok {
+		return home, eco.Name() + " pins disagree (" + above.Source + " " + above.Version.String() + " vs " +
+			below.Source + " " + below.Version.String() + ")"
+	}
+	if legacy(t, eco, home, pins, floor) {
+		return home, floorClause(eco, floor, floor.Source)
+	}
+	return home, ""
+}
+
+// conflict is two pins that cannot both be right: what the project declares
+// and a version it is deployed or tested on that is older, or the floor and a
+// tool's or a local version that is older.
+func conflict(pins lang.RuntimePins, floor lang.RuntimePin) (above, below lang.RuntimePin, ok bool) {
+	low := floor.Version.Short()
+	if m, ok := pins.Of(manifestPin); ok && m.Version.Short().Compare(low) > 0 {
+		return m, floor, true
+	}
+	for _, d := range pins.Disagreements() {
+		if d.Version.Short().Compare(low) < 0 {
+			return floor, d, true
+		}
+	}
+	return above, below, false
+}
+
+func floorClause(eco lang.Ecosystem, floor lang.RuntimePin, source string) string {
+	return eco.Name() + " floor " + floor.Version.String() + " (" + source + ")"
+}
+
+// legacy reports whether the language package calls floor an old one. It says
+// so only of a project whose pins agree, so it is shown the floor's file alone,
+// a later version in that file written as the floor. Whatever else that rewrites,
+// only the very clause of this floor counts as a yes.
+func legacy(t *Tree, eco lang.Ecosystem, home string, pins lang.RuntimePins, floor lang.RuntimePin) bool {
+	body, ok := t.Read(floor.Source)
+	if !ok {
+		return false
+	}
+	text := string(body)
+	for _, d := range pins.Disagreements() {
+		if d.Source == floor.Source {
+			text = strings.ReplaceAll(text, d.Version.String(), floor.Version.String())
+		}
+	}
+	rel := strings.TrimPrefix(floor.Source, home+"/")
+	note := lang.ToolchainPreflightNote(loneFile{rel: rel, body: []byte(text)})
+	return strings.Contains("; "+note+"; ", "; "+floorClause(eco, floor, rel)+"; ")
+}
+
+// loneFile is a project of one file, in which every runtime is looked for.
+type loneFile struct {
+	rel  string
+	body []byte
+}
+
+func (f loneFile) Read(rel string) ([]byte, bool) { return f.body, rel == f.rel }
+func (f loneFile) Has(rel string) bool            { return rel == f.rel }
+
+func (f loneFile) List(dir string) []string {
+	var names []string
+	if dir == "." {
+		names = append(names, "Dockerfile") // any runtime may be pinned here
+	}
+	if path.Dir(f.rel) == dir {
+		names = append(names, path.Base(f.rel))
+	}
+	slices.Sort(names)
+	return names
+}
+
+// dialects is the libraries the lockfiles of dir hold at an old major version,
+// whose files are named from t's root.
+func dialects(t *Tree, dir string) []string {
+	var out []string
+	for _, c := range strings.Split(lang.ToolchainPreflightNote(folder{t, dir}), "; ") {
+		if c == "" || runtimeClause(c) {
+			continue
+		}
+		if dir != "." {
+			c = strings.Replace(c, " (", " ("+dir+"/", 1)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// runtimeClause reports a clause on a runtime and not on a library.
+func runtimeClause(c string) bool {
+	for eco := lang.Ecosystem(1); eco.Name() != ""; eco++ {
+		if strings.HasPrefix(c, eco.Name()+" floor ") || strings.HasPrefix(c, eco.Name()+" pins disagree (") {
+			return true
+		}
+	}
+	return false
+}
+
+// folder is the directory dir of t as a project, with no folder in it listed:
+// a library's version is in a file at the top.
+type folder struct {
+	t   *Tree
+	dir string
+}
+
+func (f folder) Read(rel string) ([]byte, bool) { return f.t.Read(path.Join(f.dir, rel)) }
+func (f folder) Has(rel string) bool            { return f.t.Has(path.Join(f.dir, rel)) }
+
+func (f folder) List(dir string) []string {
+	if dir != "." {
+		return nil
+	}
+	return f.t.List(f.dir)
 }

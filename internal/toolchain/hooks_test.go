@@ -88,6 +88,13 @@ func TestDependencyNotes_RepeatsNoSentence(t *testing.T) {
 		{ResolvedDep{Version: "1.0", Source: "x\nlock"}, nil},
 		{ResolvedDep{Version: strings.Repeat("1", maxFact+1), Source: "x.lock"}, nil},
 		{ResolvedDep{Source: "x.lock"}, nil},
+		{ResolvedDep{Package: "@scope/p_q", Version: "v1.0.0-rc.1+b2", Source: "a/x.lock"}, []string{"@scope/p_q v1.0.0-rc.1+b2 (a/x.lock)"}},
+		{ResolvedDep{Version: "https://example.com/1.0", Source: "x.lock"}, nil},
+		{ResolvedDep{Version: "`id`", Source: "x.lock"}, nil},
+		{ResolvedDep{Version: `"1.0"`, Source: "x.lock"}, nil},
+		{ResolvedDep{Version: "'1.0'", Source: "x.lock"}, nil},
+		{ResolvedDep{Version: "<b>1.0", Source: "x.lock"}, nil},
+		{ResolvedDep{Package: "p\x1b[2J", Version: "1.0", Source: "x.lock"}, nil},
 	} {
 		tr := Open(t.TempDir())
 		tr.SetHooks(Hooks{DepResolver: oneResolver(c.dep), ImportExtractor: importing("p")})
@@ -185,15 +192,108 @@ func TestHooks_WriteNothing(t *testing.T) {
 	before := files()
 	tr := Open(root)
 	tr.SetHooks(Hooks{DepResolver: &askedResolver{}, ImportExtractor: importing("p")})
-	if got := PreflightConstraint(tr); !strings.Contains(got, "1.20") {
+	if got := PreflightConstraint(tr, "."); !strings.Contains(got, "1.20") {
 		t.Errorf("a legacy floor: %q", got)
 	}
+	ConstraintFor(tr, "a.go")
 	DependencyNotesForFile(tr, "a.go", []byte("package a\n"), 8)
 	InspectChange(tr, lang.LandedChange{Rel: "a.go", Src: []byte("package a\n"), Whole: true})
 	if after := files(); !slices.Equal(before, after) {
 		t.Errorf("before %q, after %q", before, after)
 	}
-	if got := PreflightConstraint(nil) + PreflightConstraint(Open(t.TempDir())); got != "" {
+	if got := PreflightConstraint(nil, ".") + PreflightConstraint(Open(t.TempDir()), ".") + ConstraintFor(nil, "a.go"); got != "" {
 		t.Errorf("nothing pinned: %q", got)
+	}
+}
+
+// TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt: what a project tests on above
+// the floor it declares is no disagreement, and an old floor is still said
+// beside it; a version it is deployed, tested or developed on below that floor
+// is one. The last three rows also hold manifestPin to the kind it stands for.
+// Break: say each pin that differs from the floor.
+func TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt(t *testing.T) {
+	const ci = ".github/workflows/ci.yaml"
+	goMod := func(v string) string { return "module example.com/app\n\ngo " + v + "\n" }
+	goCI := func(v string) string {
+		return "jobs:\n  t:\n    steps:\n      - uses: actions/setup-go@v5\n        with:\n          go-version: \"" + v + "\"\n"
+	}
+	for name, c := range map[string]struct {
+		files map[string]string
+		rel   string
+		want  string
+	}{
+		"CI above a current floor":    {map[string]string{"go.mod": goMod("1.25.0"), ci: goCI("1.27.5")}, "a.go", ""},
+		"CI above an old floor":       {map[string]string{"go.mod": goMod("1.20"), ci: goCI("1.27.5")}, "a.go", "Go floor 1.20 (go.mod)"},
+		"toolchain above a floor":     {map[string]string{"go.mod": goMod("1.25") + "toolchain go1.27.1\n"}, "a.go", ""},
+		"toolchain above an old one":  {map[string]string{"go.mod": goMod("1.20") + "toolchain go1.24.1\n"}, "a.go", "Go floor 1.20 (go.mod)"},
+		"image above a current floor": {map[string]string{"go.mod": goMod("1.25"), "Dockerfile": "FROM golang:1.27\n"}, "a.go", ""},
+		"local above a current floor": {map[string]string{"pyproject.toml": "[project]\nrequires-python = \">=3.11\"\n", ".python-version": "3.13\n"}, "a.py", ""},
+		"image below the floor": {map[string]string{"go.mod": goMod("1.25"), "Dockerfile": "FROM golang:1.23\n"}, "a.go",
+			"Go pins disagree (go.mod 1.25 vs Dockerfile 1.23)"},
+		"CI below the floor": {map[string]string{"go.mod": goMod("1.25"), ci: goCI("1.23")}, "a.go",
+			"Go pins disagree (go.mod 1.25 vs " + ci + " 1.23)"},
+		"local below the floor": {map[string]string{"pyproject.toml": "[project]\nrequires-python = \">=3.11\"\n", ".python-version": "3.10\n"}, "a.py",
+			"Python pins disagree (pyproject.toml 3.11 vs .python-version 3.10)"},
+	} {
+		root := t.TempDir()
+		for rel, text := range c.files {
+			writeFile(t, root, rel, text)
+		}
+		tr := Open(root)
+		if got := PreflightConstraint(tr, "."); got != c.want {
+			t.Errorf("%s: the project: %q, want %q", name, got, c.want)
+		}
+		if got := ConstraintFor(tr, c.rel); got != c.want {
+			t.Errorf("%s: %s: %q, want %q", name, c.rel, got, c.want)
+		}
+	}
+}
+
+// TestConstraint_IsTheNearestPins: a directory answers to the nearest pins, a
+// current one hides the old one above it, and a file is told of no runtime but
+// its own. A library's old version is the directory's and is no file's.
+func TestConstraint_IsTheNearestPins(t *testing.T) {
+	root := t.TempDir()
+	mod := func(v string) string { return "module example.com/app\n\ngo " + v + "\n" }
+	for rel, text := range map[string]string{
+		"go.mod": mod("1.20"), "new/go.mod": mod("1.24"), "old/go.mod": mod("1.19"), "new/pkg/deep/a.txt": "x\n",
+		"lib/requirements.txt": "pydantic==1.10.2\n",
+	} {
+		writeFile(t, root, rel, text)
+	}
+	tr := Open(root)
+	const top, old = "Go floor 1.20 (go.mod)", "Go floor 1.19 (old/go.mod)"
+	for dir, want := range map[string]string{".": top, "bare": top, "new": "", "new/pkg/deep": "", "old": old,
+		"lib": top + "; Pydantic 1.10.2 (lib/requirements.txt)"} {
+		if got := PreflightConstraint(tr, dir); got != want {
+			t.Errorf("directory %s: %q, want %q", dir, got, want)
+		}
+	}
+	for rel, want := range map[string]string{"a.go": top, "bare/a.go": top, "new/a.go": "", "new/pkg/deep/a.go": "", "old/a.go": old,
+		"a.py": "", "lib/a.py": "", "a.sh": "", "notes.txt": ""} {
+		if got := ConstraintFor(tr, rel); got != want {
+			t.Errorf("file %s: %q, want %q", rel, got, want)
+		}
+	}
+}
+
+// TestInspectSurface_AsksTheVerifiersAlone: what InspectChange says of the
+// language itself is not said, and each verifier's note is.
+func TestInspectSurface_AsksTheVerifiersAlone(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "go.mod", "module example.com/app\n\ngo 1.20\n")
+	tr := Open(root)
+	ch := lang.LandedChange{Rel: "a.go", Src: []byte("package a\nimport \"slices\"\nvar _ = slices.Max[[]int]\n"), To: []string{"import \"slices\""}}
+	if got := InspectSurface(tr, ch); got != nil {
+		t.Errorf("no verifier: %+v", got)
+	}
+	tr.SetHooks(Hooks{SurfaceVerifiers: []SurfaceVerifier{nil, func(*Tree, lang.LandedChange) []lang.ToolchainNote {
+		return []lang.ToolchainNote{{Class: lang.NoteDialect, Construct: "Gone"}, {Class: lang.NoteDialect, Construct: "Gone"}}
+	}}})
+	if got := InspectSurface(tr, ch); len(got) != 1 || got[0].Construct != "Gone" {
+		t.Errorf("a verifier: %+v", got)
+	}
+	if got := InspectSurface(tr, lang.LandedChange{Rel: "notes.txt", Src: ch.Src}); got != nil {
+		t.Errorf("no runtime's file: %+v", got)
 	}
 }

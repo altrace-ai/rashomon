@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
@@ -99,6 +100,114 @@ func TestMCPToolchain_ConflictsSaysThePinOfAFileItBinds(t *testing.T) {
 	}
 }
 
+// TestMCPToolchain_CIAboveTheFloorIsNoDisagreement: a project that tests on
+// more than the least it supports gets the brief and the plan check it gets
+// with no pin. Break: say every pin that differs from the floor.
+func TestMCPToolchain_CIAboveTheFloorIsNoDisagreement(t *testing.T) {
+	mcpStore(t)
+	root := mcpFx(t)
+	putFiles(t, root, map[string]string{
+		"go.mod": "module example.com/app\n\ngo 1.25\n",
+		".github/workflows/ci.yaml": "jobs:\n  t:\n    steps:\n      - uses: actions/setup-go@v5\n" +
+			"        with:\n          go-version: \"1.27.5\"\n",
+	})
+	var verb bytes.Buffer
+	if err := cmdBrief([]string{root}, &verb); err != nil {
+		t.Fatal(err)
+	}
+	if got, isErr := mcpText(t, root, "rashomon_brief", map[string]any{}); isErr || got != strings.TrimSuffix(verb.String(), "\n") {
+		t.Errorf("the brief: %v\n%s\nwant\n%s", isErr, got, verb.String())
+	}
+	got := hookedConflicts(t, root, toolchain.Hooks{}, "internal/graph/g.go")
+	for _, f := range []string{"go.mod", ".github"} {
+		if err := os.RemoveAll(filepath.Join(root, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bare := hookedConflicts(t, root, toolchain.Hooks{}, "internal/graph/g.go"); got != bare {
+		t.Errorf("the plan check:\n%s\nwant\n%s", got, bare)
+	}
+}
+
+// TestMCPToolchain_ANestedCurrentModuleAnswersForItself: an old floor above a
+// module that pins a current one is not that module's, also where the project
+// is reached through a link. A plan of both says the old one once.
+func TestMCPToolchain_ANestedCurrentModuleAnswersForItself(t *testing.T) {
+	mcpStore(t)
+	root := mcpFx(t)
+	putFiles(t, root, map[string]string{"go.mod": oldPin, "sub/go.mod": newPin, "sub/a.go": "package sub\n"})
+	const line = "\ntoolchain: Go floor 1.20 (go.mod)"
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skipf("no link can be made: %v", err)
+	}
+	for _, at := range []string{root, link} {
+		if got := briefToolchain(filepath.Join(at, "sub"), root); got != "" {
+			t.Errorf("the brief of %s/sub: %q", at, got)
+		}
+		if got := briefToolchain(filepath.Join(at, "internal"), root); got != line {
+			t.Errorf("the brief of %s/internal: %q, want %q", at, got, line)
+		}
+	}
+	if got, isErr := mcpText(t, root, "rashomon_brief", map[string]any{"dir": "sub"}); isErr || strings.Contains(got, "toolchain:") {
+		t.Errorf("the brief: %v\n%s", isErr, got)
+	}
+	if got := hookedConflicts(t, root, toolchain.Hooks{}, "sub/a.go"); strings.Contains(got, "toolchain:") {
+		t.Errorf("the nested module's file:\n%s", got)
+	}
+	if got := hookedConflicts(t, root, toolchain.Hooks{}, "sub/a.go", "internal/graph/g.go", "internal/hookio/h.go"); strings.Count(got, line) != 1 {
+		t.Errorf("a file of each:\n%s", got)
+	}
+}
+
+// TestMCPToolchain_APlanIsToldOfItsOwnRuntimes: a plan of files of another
+// runtime, or of none, is not told of the one the project pins.
+func TestMCPToolchain_APlanIsToldOfItsOwnRuntimes(t *testing.T) {
+	mcpStore(t)
+	root := mcpFx(t)
+	putFiles(t, root, map[string]string{"go.mod": oldPin, "script.sh": "true\n", "notes.txt": "x\n", "app.py": "x = 1\n"})
+	for _, rel := range []string{"script.sh", "notes.txt", "app.py", "new.py"} {
+		if got := hookedConflicts(t, root, toolchain.Hooks{}, rel); strings.Contains(got, "toolchain:") {
+			t.Errorf("%s:\n%s", rel, got)
+		}
+	}
+}
+
+// TestMCPToolchain_APushWithNoHookSaysNothing: an agent's own hook asks after
+// every edit, and with nothing hooked the old floor is left to the brief.
+func TestMCPToolchain_APushWithNoHookSaysNothing(t *testing.T) {
+	root := resolvedOr(t.TempDir())
+	putFiles(t, root, map[string]string{"go.mod": oldPin})
+	m := newMCPServer(root)
+	n := planNames{Root: root, Planned: []string{"a.go"}}
+	if got := m.planToolchain(n); got == "" {
+		t.Error("asked for: nothing said of an old floor")
+	}
+	m.pushed = true
+	if got := m.planToolchain(n); got != "" {
+		t.Errorf("pushed: %q", got)
+	}
+	m.hooks.DepResolver = &mcpDeps{}
+	if got := m.planToolchain(n); got == "" {
+		t.Error("pushed with a hook: nothing said")
+	}
+}
+
+// TestToolchainLine_IsCut: a long note keeps its first bytes, whole runes of
+// them, and says it was cut.
+func TestToolchainLine_IsCut(t *testing.T) {
+	const head = "\ntoolchain: "
+	if got, want := toolchainLine(strings.Repeat("a", maxToolchainLine)), head+strings.Repeat("a", maxToolchainLine); got != want {
+		t.Errorf("at the cap: %q", got)
+	}
+	for _, note := range []string{strings.Repeat("a", maxToolchainLine+1), strings.Repeat("é", maxToolchainLine), "a" + strings.Repeat("é", maxToolchainLine)} {
+		got := strings.TrimPrefix(toolchainLine(note), head)
+		if len(got) > maxToolchainLine || len(got) < maxToolchainLine-1 || !utf8.ValidString(got) || !strings.HasSuffix(got, "...") {
+			t.Errorf("%d bytes: %q", len(got), got)
+		}
+	}
+}
+
 // mcpDeps knows the package lib alone, and keeps what it was asked.
 type mcpDeps struct{ asked []string }
 
@@ -153,9 +262,12 @@ func TestMCPToolchain_ConflictsReadsAFewFilesOfTheProject(t *testing.T) {
 	}
 	files["big/big.go"] = "package big\n" + strings.Repeat("\n", lang.MaxToolchainSource)
 	putFiles(t, root, files)
-	hookedConflicts(t, root, h, paths...)
-	if len(read) != mcpToolchainFiles {
-		t.Errorf("%d files read, want %d", len(read), mcpToolchainFiles)
+	const unread = "\ntoolchain: not checked: 4 more files"
+	if got := hookedConflicts(t, root, h, paths...); len(read) != mcpToolchainFiles || !strings.HasSuffix(got, unread) {
+		t.Errorf("%d files read, want %d\n%s", len(read), mcpToolchainFiles, got)
+	}
+	if got := hookedConflicts(t, root, h, paths[:mcpToolchainFiles]...) + hookedConflicts(t, root, toolchain.Hooks{}, paths...); strings.Contains(got, "toolchain:") {
+		t.Errorf("no file left out, or no hook:\n%s", got)
 	}
 	clear(read)
 	putFiles(t, outside, map[string]string{"o.go": "package o\n"})
