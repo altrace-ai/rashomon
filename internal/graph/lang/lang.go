@@ -38,6 +38,21 @@ type Resolver interface {
 	OverlayCarried() graph.Carried
 }
 
+// ContractOverlayer is optionally implemented by a Resolver whose persisted
+// Overlay omits parameter types, defaults, or return annotations.
+type ContractOverlayer interface {
+	ContractOverlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error)
+}
+
+// ContractOverlay returns rich in-memory contract records when r implements
+// ContractOverlayer, otherwise falling back to r.Overlay.
+func ContractOverlay(r Resolver, rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
+	if co, ok := r.(ContractOverlayer); ok {
+		return co.ContractOverlay(rel, content, base, seq)
+	}
+	return r.Overlay(rel, content, base, seq)
+}
+
 // InProcess is a Resolver whose Extract reads what a tool of the language
 // wrote beforehand, and that can also read the source itself, with no tool
 // run: ExtractInProcess is Extract where the tool wrote something, and where

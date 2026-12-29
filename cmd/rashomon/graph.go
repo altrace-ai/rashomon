@@ -457,7 +457,8 @@ func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID s
 	if auto && !autoBriefKeep(b, s, rev, storeRoot != "" && sessionID != "") {
 		return indexBrief{}, false
 	}
-	ib := indexBrief{Brief: b, Repo: h.Repo, KnowRepo: repoKey}
+	whole := h.Refused == 0 && len(h.Unclaimed) == 0
+	ib := indexBrief{Brief: b, Repo: h.Repo, KnowRepo: repoKey, WholeIndex: whole}
 	switch {
 	case unbound && storeRoot != "":
 		ib.Unbound = true
@@ -513,6 +514,7 @@ type indexBrief struct {
 	Changed    []string
 	KnowRepo   string
 	Unbound    bool
+	WholeIndex bool
 }
 
 // unitOf is the unit that contains id, found by walking up the containing
@@ -620,5 +622,5 @@ func writeGraphEvidence(storeRoot, sessionID, promptID string, b engine.Brief, v
 // count. The variable exists for the comparison runs.
 func hookScorer() engine.Options {
 	scorer := os.Getenv("RASHOMON_GRAPH_SCORER")
-	return engine.Options{IDF: scorer != "tf", Lessons: scorer == "lessons"}
+	return engine.Options{IDF: scorer != "tf", Lessons: scorer == "lessons", Turn1Routing: true}
 }

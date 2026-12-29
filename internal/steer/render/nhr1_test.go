@@ -101,13 +101,8 @@ func nhrGatesLine(t *testing.T, id, text string) (string, bool) {
 }
 
 // TestNHR1_TheGatesLineEndsWithTheClause: every task-preflight row that lists
-// a gate ends that line with the clause saying a pipe without pipefail, a
-// later command in the same call, or another way of running the same tests
-// can hide a test's result, after the gate and the count of learned
-// families, once however many gates it lists. The clause is the model's and
-// never the aside's. Break: leave the clause out of the shared gates line, or
-// put it in one row's format alone, and a row's note no longer says what can
-// hide a result.
+// a gate carries the gate and learned count without repeating the static
+// gatesCaveat (stripped from task-preflight-*/v3; gatesCaveat stays on the done note).
 func TestNHR1_TheGatesLineEndsWithTheClause(t *testing.T) {
 	for _, row := range nhrPreflightRows() {
 		t.Run(row.id, func(t *testing.T) {
@@ -118,26 +113,22 @@ func TestNHR1_TheGatesLineEndsWithTheClause(t *testing.T) {
 			if m.Template() != row.id {
 				t.Errorf("Template() = %q, want %q", m.Template(), row.id)
 			}
-			want := nhrGatesPrefix + "'go test' (builtin); 2 learned from earlier sessions" + nhrClause
+			want := nhrGatesPrefix + "'go test' (builtin); 2 learned from earlier sessions"
 			if line, ok := nhrGatesLine(t, row.id, m.Text()); !ok || line != want {
 				t.Errorf("gates line = %q (found %v), want %q", line, ok, want)
 			}
-			if n := strings.Count(m.Text(), "pipefail"); n != 1 {
-				t.Errorf("the model's text holds the clause %d times, want once: %q", n, m.Text())
-			}
-			if strings.Contains(m.Aside(), "pipefail") {
-				t.Errorf("the aside holds the clause, want the model's lines alone: %q", m.Aside())
+			if strings.Contains(m.Text()+m.Aside(), "pipefail") {
+				t.Errorf("preflight unexpectedly carries static gatesCaveat: %q", m.Text())
 			}
 
-			// More than one gate shown: still one clause, at the end of the line.
+			// More than one gate shown: still no static caveat on preflight.
 			m, err = New(row.pat, row.build(slot.NewGateRefs([]slot.GateRef{nhrGate()}, 1, -1)))
 			if err != nil {
 				t.Fatalf("New, with a gate beyond the list: %v", err)
 			}
 			line, ok := nhrGatesLine(t, row.id, m.Text())
-			if !ok || !strings.HasPrefix(line, nhrGatesPrefix+"'go test' (builtin)") || !strings.HasSuffix(line, nhrClause) ||
-				strings.Count(m.Text(), "pipefail") != 1 {
-				t.Errorf("gates line with a gate beyond the list = %q (found %v), want one clause at its end", line, ok)
+			if !ok || !strings.HasPrefix(line, nhrGatesPrefix+"'go test' (builtin)") || strings.Contains(line, "pipefail") {
+				t.Errorf("gates line with a gate beyond the list = %q (found %v), want no static caveat", line, ok)
 			}
 		})
 	}

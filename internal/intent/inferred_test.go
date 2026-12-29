@@ -39,7 +39,7 @@ func TestInferred_NoSpecNoteListsTheInferredGateAndReachesTheAgent(t *testing.T)
 	}
 	want := "rashomon record: preflight for this request from the repository; the request text is not kept.\n" +
 		"paths named: 'internal/verify/stop.go'\n" +
-		"gates before done: 'go test' (inferred)" + gatesCaveat
+		"gates before done: 'go test' (inferred)"
 	if got := f.Message.Text(); got != want {
 		t.Errorf("note =\n%s\nwant\n%s", got, want)
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -62,8 +63,16 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return nil
 		}
 		env := steerEnv(id, time.Now(), st.Root())
-		// A conflict outranks the unit brief by priority (card m2-seam1 D6).
-		env.Join = append(conflictJoin(st, p, env), unitBriefJoin(st, p, env)...)
+		cdFound, cdSuppress := contractDeltaJoin(st, p, env)
+		var ubFound []steer.Finding
+		if !cdSuppress {
+			ubFound = unitBriefJoin(st, p, env)
+		}
+		if len(ubFound) > 0 {
+			cdFound = nil
+		}
+		// Contract delta and conflict outrank unit brief by priority (card m2-seam1 D6).
+		env.Join = append(append(cdFound, conflictJoin(st, p, env)...), ubFound...)
 		// An approved lesson at its trigger ranks below both (learned-fact's
 		// priority), as at the prompt (learn_deliver.go).
 		transcript, _ := payloadTranscript(payload)

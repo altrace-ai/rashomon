@@ -499,7 +499,7 @@ func templates() map[templateKey]template {
 		for _, rows := range [...]func() map[templateKey]template{
 			templatesLater, templatesRide, templatesWrapped, templatesInterrupted, templatesSymbols, templatesInterference,
 			templatesGraph, templatesUnitBrief, templatesPlanCheck, templatesConflict, templatesContinuity,
-			templatesBlastCallers, templatesContinue, templatesChecks, templatesTrail, templatesGuardrails, templatesStrike,
+			templatesBlastCallers, templatesContractDelta, templatesContinue, templatesChecks, templatesTrail, templatesGuardrails, templatesStrike,
 		} {
 			maps.Copy(templatesOnce.v, rows())
 		}
@@ -605,7 +605,7 @@ func templatesLater() map[templateKey]template {
 // out when it lists nothing (TOKEN-BUDGET1).
 const preflightKnown = "paths named: {paths}\n" +
 	"spec rules that apply: {rules}\n" +
-	"gates before done: {gates}" + gatesCaveat
+	"gates before done: {gates}"
 
 // gatesCaveat ends every line that lists the gates before done: the
 // preflight's gates line and the done note's gates sentence. It states three

@@ -91,10 +91,12 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
 		return b
 	}
-	if !shieldConcerns(p) {
-		return nil
+	if shieldConcerns(p) {
+		if b := shieldNote(st, &at); len(b) > 0 {
+			return b
+		}
 	}
-	return shieldNote(st, &at)
+	return pretoolFenceNote(st, &at)
 }
 
 // pretoolContext is the steer context of the call under sp and env.

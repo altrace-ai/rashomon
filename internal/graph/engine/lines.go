@@ -1,8 +1,15 @@
 package engine
 
 import (
+	"strings"
+
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
+
+// Turn1RoutingMaxLines is the Turn-1 UserPromptSubmit cap when no contract,
+// table, or foreign-repo boundary is present in the brief: 1 routing target
+// (plus unit when present) and up to 2 obligations/reuses.
+const Turn1RoutingMaxLines = 3
 
 // roleLines is the lines the roles become, in the order the brief
 // delivers them: the unit, the target file, the first reuse, consumer and
@@ -53,19 +60,17 @@ func roleLines(g Reader, rev graph.Rev, r Roles, byID map[graph.ID]Candidate) []
 }
 
 // merge puts the role lines first and the related lines Select kept after
-// them, a related line a role line already stands for dropped, and cuts
-// at MaxLines; then it bands the lines and takes out the withheld ones
-// (withhold, bands.go). Select's decisions are renumbered to the merged
-// order; a related line the role lines displaced is cut with a decision
-// saying so, and each role line gets one naming its role.
-func merge(g Reader, rev graph.Rev, r Roles, related []Line, decisions []Decision, byID map[graph.ID]Candidate, band bandFunc) ([]Line, []Decision) {
+// them, drops duplicate related lines, runs withhold before cutting to the
+// line ceiling so withheld cells backfill from related lines, and trims to
+// Turn1RoutingMaxLines (when turn1Routing without contracts/foreign edges) or MaxLines.
+func merge(g Reader, rev graph.Rev, r Roles, related []Line, decisions []Decision, byID map[graph.ID]Candidate, band bandFunc, turn1Routing bool) ([]Line, []Decision) {
 	lines := roleLines(g, rev, r, byID)
 	at := map[graph.ID]int{}
 	var out []Decision
 	for i, l := range lines {
 		at[l.Key] = i + 1
 		d := Decision{ID: l.Key, Line: i + 1, Why: "role: " + l.Role}
-		if i >= MaxLines {
+		if !turn1Routing && i >= MaxLines {
 			d = Decision{ID: l.Key, Why: "cut: budget (role " + l.Role + ")"}
 		}
 		out = append(out, d)
@@ -79,7 +84,8 @@ func merge(g Reader, rev graph.Rev, r Roles, related []Line, decisions []Decisio
 	}
 	for _, d := range decisions {
 		if d.Line > 0 {
-			if n := at[related[d.Line-1].Key]; n <= MaxLines {
+			n := at[related[d.Line-1].Key]
+			if turn1Routing || n <= MaxLines {
 				d.Line = n
 			} else {
 				d = Decision{ID: d.ID, Why: "cut: budget (role lines)"}
@@ -87,8 +93,146 @@ func merge(g Reader, rev graph.Rev, r Roles, related []Line, decisions []Decisio
 		}
 		out = append(out, d)
 	}
-	if len(lines) > MaxLines {
-		lines = lines[:MaxLines]
+	if !turn1Routing {
+		if len(lines) > MaxLines {
+			lines = lines[:MaxLines]
+		}
+		return withhold(lines, out, r, band)
 	}
-	return withhold(lines, out, r, band)
+	kept, out := withhold(lines, out, r, band)
+	limit := MaxLines
+	if len(kept) > Turn1RoutingMaxLines && !hasContractOrForeign(kept) {
+		kept, out = trimTurn1Speculative(kept, out, Turn1RoutingMaxLines, MaxLines)
+	}
+	if len(kept) > limit {
+		kept, out = trimKeptToLimit(kept, out, limit)
+	}
+	return kept, out
+}
+
+// trimTurn1Speculative caps depth-2 speculative CodeFact (Role == "") neighbor
+// lines at speculativeLimit (Turn1RoutingMaxLines = 3) while preserving all
+// verified role lines (unit, target, consumer, reuse, knowledge) up to maxCap.
+func trimTurn1Speculative(kept []Line, out []Decision, speculativeLimit, maxCap int) ([]Line, []Decision) {
+	chosen := make([]bool, len(kept))
+	roleCount := 0
+	for i, l := range kept {
+		if l.Role != "" || isContractOrForeignID(l.Key) {
+			if roleCount < maxCap {
+				chosen[i] = true
+				roleCount++
+			}
+		}
+	}
+	used := roleCount
+	for i, l := range kept {
+		if used >= speculativeLimit {
+			break
+		}
+		if !chosen[i] && l.Role == "" {
+			chosen[i] = true
+			used++
+		}
+	}
+	trimmed := make([]Line, 0, used)
+	remap := make([]int, len(kept)+1)
+	for i, l := range kept {
+		if chosen[i] {
+			trimmed = append(trimmed, l)
+			remap[i+1] = len(trimmed)
+		}
+	}
+	for i, d := range out {
+		if d.Line <= 0 || d.Line >= len(remap) {
+			continue
+		}
+		if n := remap[d.Line]; n > 0 {
+			out[i].Line = n
+		} else {
+			out[i] = Decision{ID: d.ID, Why: "cut: budget (role lines)"}
+		}
+	}
+	return trimmed, out
+}
+
+func hasContractOrForeign(lines []Line) bool {
+	for _, l := range lines {
+		if isContractOrForeignID(l.Key) {
+			return true
+		}
+		for _, m := range l.Members {
+			if isContractOrForeignID(m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isContractOrForeignID(id graph.ID) bool {
+	if isContract(id) || strings.HasPrefix(string(id), "tbl:") {
+		return true
+	}
+	_, _, ok := graph.SplitGlobal(id)
+	return ok
+}
+
+func turn1Bucket(l Line) int {
+	switch l.Role {
+	case RoleUnit, RoleNotKnown, RoleTarget:
+		return 0
+	case RoleKnowledge, RoleReuse:
+		return 1
+	case RoleConsumer:
+		return 2
+	}
+	if isContractOrForeignID(l.Key) {
+		return 1
+	}
+	return 3
+}
+
+func trimKeptToLimit(kept []Line, out []Decision, limit int) ([]Line, []Decision) {
+	chosen := make([]bool, len(kept))
+	count := 0
+	if limit >= MaxLines {
+		for i := 0; i < limit && i < len(kept); i++ {
+			chosen[i] = true
+		}
+	} else {
+		for b := 0; b <= 3 && count < limit; b++ {
+			for i, l := range kept {
+				if count >= limit {
+					break
+				}
+				if !chosen[i] && turn1Bucket(l) == b {
+					chosen[i] = true
+					count++
+				}
+			}
+		}
+	}
+	trimmed := make([]Line, 0, limit)
+	remap := make([]int, len(kept)+1)
+	for i, l := range kept {
+		if chosen[i] {
+			trimmed = append(trimmed, l)
+			remap[i+1] = len(trimmed)
+		}
+	}
+	for i, d := range out {
+		if d.Line <= 0 || d.Line >= len(remap) {
+			continue
+		}
+		if n := remap[d.Line]; n > 0 {
+			out[i].Line = n
+			continue
+		}
+		if kept[d.Line-1].Role != "" {
+			out[i] = Decision{ID: d.ID, Why: "cut: budget (role " + kept[d.Line-1].Role + ")"}
+		} else {
+			out[i] = Decision{ID: d.ID, Why: "cut: budget (role lines)"}
+		}
+	}
+	return trimmed, out
 }

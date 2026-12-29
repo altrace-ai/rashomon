@@ -93,6 +93,9 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"Ident":       slot.Ident("public.sessions"),
 		"KnowledgeID": slot.KnowledgeID("les:INC-212"),
 		"Revision":    slot.Revision("C1+ov16"),
+		"Site":        slot.NewSite("api/login.go", 88),
+		"SiteList":    slot.NewSiteList([]slot.Site{slot.NewSite("api/login.go", 88)}, 1),
+		"SigDelta":    slot.SigDelta("(ctx, string)"),
 		// By name: by its path it is refused (TestSelf_ALineHoldsNoPath).
 		"Self": slot.SelfName,
 		"GraphLine": slot.NewTableLine(slot.TableFact{Table: "public.sessions", Writers: []slot.Ident{"purge.run"},
@@ -114,6 +117,9 @@ func TestSlotsOf_EverySlotTypeHasARow(t *testing.T) {
 		"Ident":       `"public.sessions"`,
 		"KnowledgeID": `"les:INC-212"`,
 		"Revision":    `"C1+ov16"`,
+		"Site":        `"api/login.go:88"`,
+		"SiteList":    `["api/login.go:88"]`,
+		"SigDelta":    `"(ctx, string)"`,
 		"Self":        `"rashomon"`,
 		"GraphLine": `{"calls":[],"clause":"","consumers":[],"counts":{"calls":0,"consts":0,"consumers":0,"imports":0,"lessons":0,"names":0,"readers":0,"reads":0,"records":0,"writers":0,"writes":0},` +
 			`"digest":"","id":"","imports":[],"kind":"table","lessons":["les:INC-212"],"names":[],"path":"","readers":[],"reads":[],"records":[],"role":"","source":"","source_digest":"","table":"public.sessions","writers":["purge.run"],"writes":[]}`,

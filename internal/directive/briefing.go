@@ -34,7 +34,7 @@ func Briefing(ds []Directive, b Boundary, digest func(string) string, afterSeq i
 	if digest == nil || b.UUID == "" {
 		return steer.Finding{}, false
 	}
-	qs, withheld := quotesBefore(ds, b.Line)
+	qs, withheld := triageQuotesBefore(ds, b.Line, MaxLines)
 	for n := min(MaxLines, len(qs)); n >= 1; n-- {
 		m, err := render.New(pattern.ContinuityBriefing, binding(qs[:n], len(qs)-n, withheld, nil))
 		if err != nil {

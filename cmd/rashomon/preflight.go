@@ -206,7 +206,16 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 		}
 		resolved := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Root: root, Cwd: cwd, Spec: sp, Index: idx, NowMS: env.Now.UnixMilli(),
 			Inferred: inferred, Opening: standing})
+		capPromptRules(sp, &resolved)
 		in = &resolved
+	}
+	var silenceAll bool
+	graphNote, silenceAll = applySilenceGate(p, in, sp, proj.lessons.Any(), gb, briefed, done, graphNote)
+	if !graphNote {
+		graphed = false
+	}
+	if silenceAll {
+		return steer.Output{}, steer.Client{}
 	}
 	found := promptFindings(in, proj.lessons, lines, run.LastSeq(), digest)
 	if graphNote {
@@ -223,8 +232,10 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	if len(found) == 0 && !done {
 		return steer.Output{}, steer.Client{}
 	}
-	// The line's project follows the record scope as a post's does: the
-	// project's key where the scope keeps it (v5), "" at v4.
+	return routePreflightFindings(st, run, p, proj, sp, scope, env, done, found)
+}
+
+func routePreflightFindings(st *store.Store, run *store.Run, p *pendingPayload, proj promptProject, sp *spec.Compiled, scope string, env hook.SteerEnv, done bool, found []steer.Finding) (steer.Output, steer.Client) {
 	project := ""
 	if scope == store.RecordScopeV5 {
 		project = proj.key
@@ -234,8 +245,6 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	}
 	ctx := hook.PromptContextAt(st, sp, p.SessionID, p.PromptID, p.CWD, project, p.PermissionMode, env)
 	if done && !withheld(&ctx) {
-		// The done note names the project's gates before done, as a request's
-		// note lists them, the inferred test command among them.
 		gates := intent.DoneGates(intent.Project{Spec: sp, Inferred: inferredName(proj.key, sp, st.Key(), &p.manifests)})
 		if f, ok := doneNaming(run.LastSeq(), gates); ok {
 			found = append(found, f)
@@ -261,9 +270,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 // session or no cwd is turned away first, as noteTurnSpec turns it away: it has
 // no project to read and files nothing.
 func standsFirst(st *store.Store, run *store.Run, p *pendingPayload, proj promptProject, specOf func() *spec.Compiled) bool {
-	// The scan of the run's records is the one guard that costs more than a
-	// compare, so it is the last.
-	if p.framed || run == nil || st == nil || p.SessionID == "" || p.CWD == "" || run.LastSeq() != 0 {
+	if p.framed || run == nil || st == nil || p.SessionID == "" || p.CWD == "" || !canStandFirstAt(st, run, p.SessionID, p.Prompt, p.PromptCut) {
 		return false
 	}
 	sp := specOf()
