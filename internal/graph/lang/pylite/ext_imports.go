@@ -8,32 +8,50 @@ import (
 )
 
 // isPyStdlib reports whether top is a Python standard-library top-level module.
+// Generic stdlib hubs (os, sys, json, typing, re, pathlib, etc.) are excluded
+// from pkg: nodes so depth-2 Traverse neighborhoods stay bounded.
 func isPyStdlib(top string) bool {
+	if isCriticalPyStdlib(top) {
+		return true
+	}
 	switch top {
-	case "abc", "argparse", "array", "ast", "asyncio", "atexit",
+	case "abc", "argparse", "array", "atexit",
 		"base64", "bdb", "bisect", "builtins",
-		"calendar", "cgi", "codecs", "collections", "concurrent", "configparser", "contextlib", "copy", "cProfile", "csv", "ctypes",
+		"calendar", "cgi", "codecs", "collections", "concurrent", "configparser", "contextlib", "copy", "cProfile", "csv",
 		"dataclasses", "datetime", "decimal", "difflib", "dis", "doctest",
-		"email", "ensurepip", "enum", "errno",
-		"fcntl", "fnmatch", "fractions", "ftplib", "functools",
+		"ensurepip", "enum", "errno",
+		"fnmatch", "fractions", "functools",
 		"gc", "getpass", "glob", "graphlib", "gzip",
-		"hashlib", "heapq", "hmac", "html", "http",
-		"imaplib", "importlib", "inspect", "io", "ipaddress", "itertools",
+		"heapq", "inspect", "io", "ipaddress", "itertools",
 		"json",
 		"locale", "logging",
-		"math", "mimetypes", "mmap", "multiprocessing",
+		"math", "mimetypes",
 		"netrc", "numbers",
 		"operator", "os",
-		"pathlib", "pdb", "pickle", "pkgutil", "platform", "poplib", "pprint", "profile",
+		"pathlib", "pdb", "pkgutil", "platform", "pprint", "profile",
 		"queue",
 		"random", "re", "reprlib",
-		"secrets", "select", "selectors", "shlex", "shutil", "signal", "smtplib", "socket", "sqlite3", "ssl", "stat", "statistics", "string", "struct", "subprocess", "sys",
-		"tarfile", "tempfile", "textwrap", "threading", "time", "timeit", "token", "tokenize", "tomllib", "trace", "traceback", "types", "typing",
-		"unittest", "urllib", "uuid",
+		"selectors", "shlex", "stat", "statistics", "string", "struct", "sys",
+		"textwrap", "time", "timeit", "token", "tokenize", "tomllib", "trace", "traceback", "types", "typing",
+		"unittest", "uuid",
 		"venv",
 		"warnings", "weakref", "wsgiref",
-		"xml", "xmlrpc",
-		"zipfile", "zlib", "zoneinfo":
+		"zlib", "zoneinfo":
+		return true
+	}
+	return false
+}
+
+// isCriticalPyStdlib reports security, network, DB, crypto, exec,
+// serialization, and concurrency stdlib modules that warrant pkg:py: nodes.
+func isCriticalPyStdlib(top string) bool {
+	switch top {
+	case "ast", "asyncio", "ctypes", "email", "fcntl", "ftplib",
+		"hashlib", "hmac", "html", "http", "imaplib", "importlib",
+		"mmap", "multiprocessing", "pickle", "poplib", "secrets",
+		"shutil", "signal", "smtplib", "socket", "sqlite3", "ssl",
+		"subprocess", "tarfile", "tempfile", "threading", "urllib",
+		"xml", "xmlrpc", "zipfile":
 		return true
 	}
 	return false
@@ -51,9 +69,9 @@ func isValidPyPkgName(top string) bool {
 	return true
 }
 
-// pyExtImports emits external PyPI and stdlib top-level package nodes plus
-// graph.Imports edges for every import in f that does not resolve to an
-// internal repository module under r.
+// pyExtImports emits external PyPI and critical stdlib top-level package nodes
+// plus graph.Imports edges for every import in f that does not resolve to an
+// internal repository module under r. Non-critical stdlib hubs are skipped.
 func pyExtImports(r Resolver, u Unit, f fileScan, file graph.ID, rev graph.Rev, conf float64, prov graph.Prov) []graph.Record {
 	seen := map[string]bool{}
 	var tops []string
@@ -65,11 +83,13 @@ func pyExtImports(r Resolver, u Unit, f fileScan, file graph.ID, rev graph.Rev, 
 			continue
 		}
 		top, _, _ := strings.Cut(m, ".")
-		// Never treat an ambiguous internal module owner as an external PyPI package.
 		if _, hasMod := r.Modules[top]; hasMod || len(r.Owners[top]) > 0 {
 			continue
 		}
 		if !isValidPyPkgName(top) || seen[top] {
+			continue
+		}
+		if isPyStdlib(top) && !isCriticalPyStdlib(top) {
 			continue
 		}
 		seen[top] = true
@@ -79,7 +99,7 @@ func pyExtImports(r Resolver, u Unit, f fileScan, file graph.ID, rev graph.Rev, 
 	var out []graph.Record
 	for _, top := range tops {
 		attrs := map[string]string{"name": top, "lang": Lang, "external": "true"}
-		if isPyStdlib(top) {
+		if isCriticalPyStdlib(top) {
 			attrs["stdlib"] = "true"
 		}
 		dst := graph.ID("pkg:" + Lang + ":" + top)

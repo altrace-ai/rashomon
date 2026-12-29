@@ -116,7 +116,7 @@ const Name = "Python"
 // version wrote lacks those edges.
 const (
 	provExtractor = "pylite"
-	provVersion   = "15"
+	provVersion   = "16"
 )
 
 // ErrParse is the refusal for content the reduced extractor cannot read:

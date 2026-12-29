@@ -26,23 +26,23 @@ func TestExtImports_AllLanguages(t *testing.T) {
 			wantPkgs: map[string]bool{
 				"pkg:ts:@stripe/stripe-js": false,
 				"pkg:ts:crypto":            true,
-				"pkg:ts:fs":                true,
 				"pkg:ts:zod":               false,
 			},
-			skipPkgs: []string{"pkg:ts:./local", "pkg:ts:$lib", "pkg:ts:~"},
+			skipPkgs: []string{"pkg:ts:fs", "pkg:ts:./local", "pkg:ts:$lib", "pkg:ts:~"},
 		},
 		{
 			name:  "java-maven-and-jdk",
 			lang:  "java",
 			units: []string{"."},
 			files: map[string]string{
-				"src/main/java/com/acme/App.java": "package com.acme;\nimport com.stripe.model.Charge;\nimport java.util.List;\nimport org.slf4j.Logger;\nclass App {}\n",
+				"src/main/java/com/acme/App.java": "package com.acme;\nimport com.stripe.model.Charge;\nimport java.util.List;\nimport java.sql.Connection;\nimport org.slf4j.Logger;\nclass App {}\n",
 			},
 			wantPkgs: map[string]bool{
 				"pkg:java:com.stripe.model": false,
-				"pkg:java:java.util":        true,
+				"pkg:java:java.sql":         true,
 				"pkg:java:org.slf4j":        false,
 			},
+			skipPkgs: []string{"pkg:java:java.util"},
 		},
 		{
 			name:  "rust-cargo-and-std",
@@ -54,23 +54,22 @@ func TestExtImports_AllLanguages(t *testing.T) {
 			},
 			wantPkgs: map[string]bool{
 				"pkg:rust:serde": false,
-				"pkg:rust:std":   true,
 			},
-			skipPkgs: []string{"pkg:rust:crate", "pkg:rust:self", "pkg:rust:super"},
+			skipPkgs: []string{"pkg:rust:std", "pkg:rust:crate", "pkg:rust:self", "pkg:rust:super"},
 		},
 		{
 			name:  "ruby-gem-and-stdlib",
 			lang:  "ruby",
 			units: []string{"."},
 			files: map[string]string{
-				"lib/pay.rb":    "require 'stripe/api_client'\nrequire 'json'\nrequire_relative 'helper'\n",
+				"lib/pay.rb":    "require 'stripe/api_client'\nrequire 'openssl'\nrequire 'json'\nrequire_relative 'helper'\n",
 				"lib/helper.rb": "def h; end\n",
 			},
 			wantPkgs: map[string]bool{
-				"pkg:ruby:stripe": false,
-				"pkg:ruby:json":   true,
+				"pkg:ruby:stripe":  false,
+				"pkg:ruby:openssl": true,
 			},
-			skipPkgs: []string{"pkg:ruby:helper"},
+			skipPkgs: []string{"pkg:ruby:json", "pkg:ruby:helper"},
 		},
 		{
 			name:  "php-namespace-prefix",
@@ -92,11 +91,10 @@ func TestExtImports_AllLanguages(t *testing.T) {
 				"src/main.cpp": "#include <vector>\n#include <unistd.h>\n#include <openssl/ssl.h>\n#include \"missing_local.h\"\nint main() { return 0; }\n",
 			},
 			wantPkgs: map[string]bool{
-				"pkg:cpp:vector":        true,
 				"pkg:cpp:unistd.h":      true,
 				"pkg:cpp:openssl/ssl.h": false,
 			},
-			skipPkgs: []string{"pkg:cpp:missing_local.h"},
+			skipPkgs: []string{"pkg:cpp:vector", "pkg:cpp:missing_local.h"},
 		},
 	}
 	for _, tc := range cases {

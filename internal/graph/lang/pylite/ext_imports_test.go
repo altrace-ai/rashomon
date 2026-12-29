@@ -17,6 +17,8 @@ func TestPyExtImports(t *testing.T) {
 		"app/main.py": `from __future__ import annotations
 import os
 import json
+import subprocess
+import sqlite3
 import stripe
 import boto3
 from urllib.parse import urlparse
@@ -58,8 +60,8 @@ def run():
 		}
 	}
 	want := map[string]bool{
-		"pkg:py:os":         true,
-		"pkg:py:json":       true,
+		"pkg:py:subprocess": true,
+		"pkg:py:sqlite3":    true,
 		"pkg:py:urllib":     true,
 		"pkg:py:stripe":     false,
 		"pkg:py:boto3":      false,
@@ -78,10 +80,9 @@ def run():
 			t.Errorf("missing Imports edge %s", ek)
 		}
 	}
-	if _, bad := nodes["pkg:py:__future__"]; bad {
-		t.Error("__future__ must not produce an external pkg node")
-	}
-	if _, bad := nodes["pkg:py:app"]; bad {
-		t.Error("internal module app must not produce an external pkg node")
+	for _, skip := range []string{"pkg:py:__future__", "pkg:py:app", "pkg:py:os", "pkg:py:json"} {
+		if _, bad := nodes[graph.ID(skip)]; bad {
+			t.Errorf("unexpected external pkg node %s", skip)
+		}
 	}
 }

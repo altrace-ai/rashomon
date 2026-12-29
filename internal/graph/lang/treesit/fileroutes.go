@@ -206,13 +206,22 @@ func pagesAPIRoutes(routePath string, content []byte) []Contract {
 	src := string(content)
 	seen := map[string]bool{}
 	var out []Contract
-	inMethodSwitch := false
+	switchDepth := 0
 	for lineNum, line := range strings.Split(src, "\n") {
 		trim := strings.TrimSpace(line)
-		if strings.Contains(trim, "switch") && strings.Contains(trim, ".method") {
+		inMethodSwitch := switchDepth > 0
+		if switchDepth == 0 && strings.Contains(trim, "switch") && strings.Contains(trim, ".method") {
 			inMethodSwitch = true
-		} else if inMethodSwitch && trim == "}" {
-			inMethodSwitch = false
+			if delta := strings.Count(trim, "{") - strings.Count(trim, "}"); delta > 0 {
+				switchDepth = delta
+			} else {
+				switchDepth = 1
+			}
+		} else if switchDepth > 0 {
+			switchDepth += strings.Count(trim, "{") - strings.Count(trim, "}")
+			if switchDepth < 0 {
+				switchDepth = 0
+			}
 		}
 		isReqMethodCheck := strings.Contains(trim, ".method") && (strings.Contains(trim, "==") || strings.Contains(trim, "!="))
 		isMethodCase := inMethodSwitch && strings.HasPrefix(trim, "case ")

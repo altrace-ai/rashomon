@@ -32,6 +32,21 @@ export async function PATCH() { return new Response(); }
 `,
 		"src/routes/api/report-[order-id]/+server.ts": `export function GET() { return new Response(); }
 `,
+		"pages/api/switch.ts": `export default function handler(req, res) {
+  switch (req.method) {
+    case 'GET': {
+      res.end('get');
+      break;
+    }
+    case 'POST': {
+      if (true) {
+        res.end('post');
+      }
+      break;
+    }
+  }
+}
+`,
 	}
 	recs := extract(t, "ts", []string{"."}, files)
 	got := map[string]bool{}
@@ -52,6 +67,8 @@ export async function PATCH() { return new Response(); }
 		"contract:http:comp:.:GET:/api/{}/items/{}",
 		"contract:http:comp:.:PATCH:/api/{}/items/{}",
 		"contract:http:comp:.:GET:/api/report-{}",
+		"contract:http:comp:.:GET:/api/switch",
+		"contract:http:comp:.:POST:/api/switch",
 	}
 	for _, w := range want {
 		if !got[w] {

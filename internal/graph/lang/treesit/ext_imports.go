@@ -12,10 +12,11 @@ type extPkg struct {
 	stdlib bool
 }
 
-// externalImports returns distinct external package/SDK/stdlib dependencies
-// imported by f that resolve neither to a workspace unit nor to an internal
-// repository file. Returns nil when r.Modules is nil so Overlay stays scoped
-// to Declares when no module resolver is supplied.
+// externalImports returns distinct external package/SDK and critical stdlib
+// dependencies imported by f that resolve neither to a workspace unit nor to
+// an internal repository file. Generic stdlib hubs (fs, path, java.util,
+// Rust std, C++ vector, Ruby json, Python os) are skipped so depth-2 Traverse
+// neighborhoods stay bounded.
 func (r Resolver) externalImports(sp *spec, at place, f File) []extPkg {
 	if r.Modules == nil {
 		return nil
@@ -49,9 +50,6 @@ func (r Resolver) externalImports(sp *spec, at place, f File) []extPkg {
 	return out
 }
 
-// looksInternalExternal filters unresolved imports that are likely local to
-// the repository rather than external packages (local Rust mod files, same
-// Java package prefix, etc.).
 func (r Resolver) looksInternalExternal(sp *spec, at place, spec string) bool {
 	switch sp.lang {
 	case "rust":
@@ -102,6 +100,9 @@ func extTSPkg(spec string) (extPkg, bool) {
 	}
 	if rest, ok := strings.CutPrefix(spec, "node:"); ok && rest != "" {
 		top, _, _ := strings.Cut(rest, "/")
+		if !isCriticalNodeStdlib(top) {
+			return extPkg{}, false
+		}
 		return extPkg{name: top, stdlib: true}, true
 	}
 	if strings.HasPrefix(spec, "@") {
@@ -115,17 +116,34 @@ func extTSPkg(spec string) (extPkg, bool) {
 	if top == "" || strings.ContainsAny(top, ":?#") {
 		return extPkg{}, false
 	}
-	return extPkg{name: top, stdlib: isNodeStdlib(top)}, true
+	if isNodeStdlib(top) {
+		if !isCriticalNodeStdlib(top) {
+			return extPkg{}, false
+		}
+		return extPkg{name: top, stdlib: true}, true
+	}
+	return extPkg{name: top}, true
+}
+
+func isCriticalNodeStdlib(pkg string) bool {
+	switch pkg {
+	case "child_process", "crypto", "dgram", "dns", "http", "http2", "https",
+		"net", "tls", "vm", "worker_threads":
+		return true
+	}
+	return false
 }
 
 func isNodeStdlib(pkg string) bool {
+	if isCriticalNodeStdlib(pkg) {
+		return true
+	}
 	switch pkg {
-	case "assert", "async_hooks", "buffer", "child_process", "cluster", "console",
-		"constants", "crypto", "dgram", "diagnostics_channel", "dns", "domain",
-		"events", "fs", "http", "http2", "https", "inspector", "module", "net",
+	case "assert", "async_hooks", "buffer", "cluster", "console", "constants",
+		"diagnostics_channel", "domain", "events", "fs", "inspector", "module",
 		"os", "path", "perf_hooks", "process", "punycode", "querystring",
-		"readline", "repl", "stream", "string_decoder", "timers", "tls",
-		"trace_events", "tty", "url", "util", "v8", "vm", "wasi", "worker_threads", "zlib":
+		"readline", "repl", "stream", "string_decoder", "timers", "trace_events",
+		"tty", "url", "util", "v8", "wasi", "zlib":
 		return true
 	}
 	return false
@@ -151,17 +169,29 @@ func extJavaPkg(spec string) (extPkg, bool) {
 	if n > len(parts) {
 		n = len(parts)
 	}
-	return extPkg{name: strings.Join(parts[:n], "."), stdlib: stdlib}, true
+	name := strings.Join(parts[:n], ".")
+	if stdlib && !isCriticalJavaStdlib(name) {
+		return extPkg{}, false
+	}
+	return extPkg{name: name, stdlib: stdlib}, true
+}
+
+func isCriticalJavaStdlib(pkg string) bool {
+	switch pkg {
+	case "java.net", "java.security", "java.sql",
+		"javax.crypto", "javax.net", "javax.security", "javax.sql":
+		return true
+	}
+	return false
 }
 
 func extRustPkg(spec string) (extPkg, bool) {
 	crate, _, _ := strings.Cut(spec, "::")
 	switch crate {
-	case "", "crate", "self", "super":
+	case "", "crate", "self", "super", "std", "core", "alloc", "proc_macro", "test":
 		return extPkg{}, false
 	}
-	stdlib := crate == "std" || crate == "core" || crate == "alloc" || crate == "proc_macro" || crate == "test"
-	return extPkg{name: crate, stdlib: stdlib}, true
+	return extPkg{name: crate}, true
 }
 
 func extRubyPkg(spec string) (extPkg, bool) {
@@ -173,15 +203,32 @@ func extRubyPkg(spec string) (extPkg, bool) {
 	if top == "" {
 		return extPkg{}, false
 	}
-	return extPkg{name: top, stdlib: isRubyStdlib(top)}, true
+	if isRubyStdlib(top) {
+		if !isCriticalRubyStdlib(top) {
+			return extPkg{}, false
+		}
+		return extPkg{name: top, stdlib: true}, true
+	}
+	return extPkg{name: top}, true
+}
+
+func isCriticalRubyStdlib(pkg string) bool {
+	switch pkg {
+	case "digest", "net", "open3", "openssl", "securerandom", "socket", "webrick":
+		return true
+	}
+	return false
 }
 
 func isRubyStdlib(pkg string) bool {
+	if isCriticalRubyStdlib(pkg) {
+		return true
+	}
 	switch pkg {
-	case "base64", "benchmark", "cgi", "csv", "date", "digest", "erb", "fileutils",
-		"forwardable", "io", "json", "logger", "monitor", "net", "open3", "openssl",
-		"optparse", "pathname", "rexml", "securerandom", "set", "singleton", "socket",
-		"stringio", "tempfile", "thread", "time", "timeout", "uri", "webrick", "yaml", "zlib":
+	case "base64", "benchmark", "cgi", "csv", "date", "erb", "fileutils",
+		"forwardable", "io", "json", "logger", "monitor", "optparse",
+		"pathname", "rexml", "set", "singleton", "stringio", "tempfile",
+		"thread", "time", "timeout", "uri", "yaml", "zlib":
 		return true
 	}
 	return false
@@ -210,18 +257,36 @@ func extCppPkg(spec string) (extPkg, bool) {
 	if hdr == "" || strings.ContainsAny(hdr, " \t\r\n:") {
 		return extPkg{}, false
 	}
-	stdlib := path.Ext(hdr) == "" || isCStdlibHeader(hdr)
-	return extPkg{name: hdr, stdlib: stdlib}, true
+	if path.Ext(hdr) == "" {
+		return extPkg{}, false // generic C++ stdlib header (vector, string, etc.)
+	}
+	if isCStdlibHeader(hdr) {
+		if !isCriticalCHeader(hdr) {
+			return extPkg{}, false
+		}
+		return extPkg{name: hdr, stdlib: true}, true
+	}
+	return extPkg{name: hdr}, true
+}
+
+func isCriticalCHeader(hdr string) bool {
+	switch hdr {
+	case "arpa/inet.h", "dlfcn.h", "fcntl.h", "netdb.h", "netinet/in.h",
+		"pthread.h", "sys/mman.h", "sys/socket.h", "unistd.h":
+		return true
+	}
+	return false
 }
 
 func isCStdlibHeader(hdr string) bool {
+	if isCriticalCHeader(hdr) {
+		return true
+	}
 	switch hdr {
-	case "assert.h", "ctype.h", "dlfcn.h", "errno.h", "fcntl.h", "float.h",
-		"inttypes.h", "limits.h", "locale.h", "math.h", "netdb.h", "poll.h",
-		"pthread.h", "signal.h", "stdarg.h", "stdbool.h", "stddef.h", "stdint.h",
-		"stdio.h", "stdlib.h", "string.h", "strings.h", "time.h", "unistd.h",
-		"arpa/inet.h", "netinet/in.h", "sys/mman.h", "sys/socket.h",
-		"sys/stat.h", "sys/time.h", "sys/types.h", "sys/wait.h":
+	case "assert.h", "ctype.h", "errno.h", "float.h", "inttypes.h", "limits.h",
+		"locale.h", "math.h", "poll.h", "signal.h", "stdarg.h", "stdbool.h",
+		"stddef.h", "stdint.h", "stdio.h", "stdlib.h", "string.h", "strings.h",
+		"time.h", "sys/stat.h", "sys/time.h", "sys/types.h", "sys/wait.h":
 		return true
 	}
 	return false
@@ -235,17 +300,18 @@ func extPyPkg(spec string) (extPkg, bool) {
 	if top == "" || top == "__future__" {
 		return extPkg{}, false
 	}
-	stdlib := false
 	switch top {
-	case "abc", "argparse", "asyncio", "base64", "collections", "contextlib", "copy",
-		"csv", "dataclasses", "datetime", "decimal", "enum", "functools", "glob",
-		"hashlib", "hmac", "html", "http", "io", "itertools", "json", "logging",
-		"math", "os", "pathlib", "pickle", "re", "secrets", "shutil", "signal",
-		"socket", "sqlite3", "ssl", "subprocess", "sys", "tempfile", "threading",
-		"time", "typing", "unittest", "urllib", "uuid", "xml", "zipfile":
-		stdlib = true
+	case "abc", "argparse", "base64", "collections", "contextlib", "copy", "csv",
+		"dataclasses", "datetime", "decimal", "enum", "functools", "glob", "io",
+		"itertools", "json", "logging", "math", "os", "pathlib", "re", "time",
+		"typing", "unittest", "uuid":
+		return extPkg{}, false
+	case "asyncio", "hashlib", "hmac", "html", "http", "pickle", "secrets",
+		"shutil", "signal", "socket", "sqlite3", "ssl", "subprocess", "tempfile",
+		"threading", "urllib", "xml", "zipfile":
+		return extPkg{name: top, stdlib: true}, true
 	}
-	return extPkg{name: top, stdlib: stdlib}, true
+	return extPkg{name: top}, true
 }
 
 func (w *writer) writeExtImports(fileID graph.ID, s scanned) {
