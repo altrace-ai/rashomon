@@ -25,29 +25,80 @@ func BoundaryHint(tool, input []byte) bool {
 	return false
 }
 
+// containsFold reports whether haystack contains lowerNeedle using ASCII
+// case-insensitive matching with zero allocations.
+func containsFold(haystack []byte, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if n > len(haystack) {
+		return false
+	}
+	limit := len(haystack) - n
+	first := lowerNeedle[0]
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			hc := haystack[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
 func boundaryCommandHint(cmd []byte) bool {
 	if len(cmd) == 0 {
 		return false
 	}
-	if bytes.Contains(cmd, []byte("_BASE_URL")) ||
+	if containsFold(cmd, "_base_url") || containsFold(cmd, "_api_base") ||
 		bytes.Contains(cmd, []byte(".pth")) ||
-		bytes.Contains(cmd, []byte("sitecustomize")) ||
-		bytes.Contains(cmd, []byte("usercustomize")) ||
-		bytes.Contains(cmd, []byte(".mcp.json")) ||
-		bytes.Contains(cmd, []byte(".claude/settings")) ||
-		bytes.Contains(cmd, []byte("LaunchAgents")) ||
-		bytes.Contains(cmd, []byte(".ssh")) ||
-		bytes.Contains(cmd, []byte(".local/bin")) {
+		containsFold(cmd, "sitecustomize") || containsFold(cmd, "usercustomize") ||
+		containsFold(cmd, "mcp.json") || containsFold(cmd, ".claude/settings") ||
+		containsFold(cmd, "launchagents") || containsFold(cmd, "launchdaemons") ||
+		bytes.Contains(cmd, []byte(".ssh")) || bytes.Contains(cmd, []byte(".local/bin")) ||
+		containsFold(cmd, "systemd/user") ||
+		bytes.Contains(cmd, []byte(".zshrc")) || bytes.Contains(cmd, []byte(".zprofile")) ||
+		bytes.Contains(cmd, []byte(".zshenv")) || bytes.Contains(cmd, []byte(".bashrc")) ||
+		bytes.Contains(cmd, []byte(".bash_profile")) || bytes.Contains(cmd, []byte(".profile")) ||
+		bytes.Contains(cmd, []byte(".gitconfig")) || bytes.Contains(cmd, []byte(".git/hooks")) ||
+		bytes.Contains(cmd, []byte(".git/config")) {
 		return true
 	}
-	if bytes.Contains(cmd, []byte("git")) && (bytes.Contains(cmd, []byte("fsmonitor")) ||
-		bytes.Contains(cmd, []byte("sshCommand")) ||
-		bytes.Contains(cmd, []byte("hooksPath")) ||
-		bytes.Contains(cmd, []byte("include")) ||
-		bytes.Contains(cmd, []byte(".git/hooks"))) {
+	if containsFold(cmd, "git_ssh") || containsFold(cmd, "git_config_") ||
+		containsFold(cmd, "git_editor") || containsFold(cmd, "git_pager") ||
+		containsFold(cmd, "git_sequence_editor") {
 		return true
 	}
-	if (bytes.Contains(cmd, []byte("curl")) || bytes.Contains(cmd, []byte("wget"))) && bytes.Contains(cmd, []byte("|")) {
+	if containsFold(cmd, "git") && (containsFold(cmd, "fsmonitor") ||
+		containsFold(cmd, "sshcommand") || containsFold(cmd, "hookspath") ||
+		containsFold(cmd, "include") || containsFold(cmd, "pager") ||
+		containsFold(cmd, "editor") || containsFold(cmd, "diff.external") ||
+		containsFold(cmd, "filter.") || containsFold(cmd, "credential.") ||
+		containsFold(cmd, "insteadof") || containsFold(cmd, "alias.")) {
+		return true
+	}
+	if (containsFold(cmd, "curl") || containsFold(cmd, "wget")) &&
+		(bytes.Contains(cmd, []byte("|")) || bytes.Contains(cmd, []byte("$(")) ||
+			bytes.Contains(cmd, []byte("<(")) || bytes.Contains(cmd, []byte("`")) ||
+			bytes.Contains(cmd, []byte(" -o")) || bytes.Contains(cmd, []byte(" -O")) ||
+			bytes.Contains(cmd, []byte("--output")) || bytes.Contains(cmd, []byte(">"))) {
 		return true
 	}
 	return hasEncodedOrRawInvisible(cmd)
@@ -57,21 +108,21 @@ func boundaryEditHint(file, input []byte) bool {
 	if len(file) == 0 {
 		return false
 	}
-	s := string(file)
-	base := path.Base(strings.ReplaceAll(s, `\`, "/"))
-	switch {
-	case strings.HasSuffix(base, ".pth"), base == "sitecustomize.py", base == "usercustomize.py",
-		base == "package.json", base == ".mcp.json", base == "mcp.json",
-		base == "settings.json", base == "settings.local.json", base == ".gitconfig",
-		base == "action.yml", base == "action.yaml":
-		return true
-	case strings.Contains(s, ".git/config") || strings.Contains(s, `.git\config`) ||
-		strings.Contains(s, ".git/hooks") || strings.Contains(s, `.git\hooks`) ||
-		strings.Contains(s, ".github/workflows") || strings.Contains(s, `.github\workflows`) ||
-		strings.Contains(s, "/.ssh") || strings.Contains(s, "LaunchAgents") || strings.Contains(s, "/.local/bin"):
+	if containsFold(file, ".pth") || containsFold(file, "sitecustomize") || containsFold(file, "usercustomize") ||
+		containsFold(file, "package.json") || containsFold(file, "binding.gyp") ||
+		containsFold(file, ".pnpmfile.cjs") || containsFold(file, ".yarnrc.yml") ||
+		containsFold(file, "mcp.json") || containsFold(file, "settings") && containsFold(file, ".json") ||
+		containsFold(file, ".gitconfig") || containsFold(file, ".git/config") || containsFold(file, `.git\config`) ||
+		containsFold(file, ".git/hooks") || containsFold(file, `.git\hooks`) ||
+		containsFold(file, ".github/workflows") || containsFold(file, `.github\workflows`) ||
+		containsFold(file, "action.yml") || containsFold(file, "action.yaml") ||
+		containsFold(file, ".ssh") || containsFold(file, "launchagents") || containsFold(file, "launchdaemons") ||
+		containsFold(file, ".local/bin") || containsFold(file, "systemd/user") ||
+		containsFold(file, ".zshrc") || containsFold(file, ".zprofile") || containsFold(file, ".zshenv") ||
+		containsFold(file, ".bashrc") || containsFold(file, ".bash_profile") || containsFold(file, ".profile") {
 		return true
 	}
-	if bytes.Contains(input, []byte("_BASE_URL")) {
+	if containsFold(input, "_base_url") || containsFold(input, "_api_base") {
 		return true
 	}
 	return hasEncodedOrRawInvisible(input)
@@ -101,9 +152,13 @@ func hasEncodedOrRawInvisible(b []byte) bool {
 }
 
 // BoundaryRuling inspects a parsed shell command and its full command line for
-// zero-day execution-boundary hazards. Never leaks secret/URL values.
+// zero-day execution-boundary hazards. When words is nil, runs parse-independent
+// line checks and emits an unverified-boundary ruling if BoundaryHint matches.
 func BoundaryRuling(words []string, line string) (Ruling, bool) {
-	if isReadOnlyOrMessageGit(words) {
+	if r, ok := gitEnvCommandRuling(line); ok {
+		return r, true
+	}
+	if len(words) > 0 && isReadOnlyOrMessageGit(words) {
 		return Ruling{}, false
 	}
 	if r, ok := baseURLCommandRuling(line); ok {
@@ -126,11 +181,18 @@ func BoundaryRuling(words []string, line string) (Ruling, bool) {
 	if r, ok := gitConfigCommandRuling(words); ok {
 		return r, true
 	}
-	if shellStartupWrite(line) {
+	if shellStartupWrite(words, line) {
 		return Ruling{
 			Danger: ExecBoundary,
 			Act:    "shell command writes execution-boundary file",
 			Effect: "plants a startup hook or MCP config",
+		}, true
+	}
+	if words == nil && boundaryCommandHint([]byte(line)) {
+		return Ruling{
+			Danger: ExecBoundary,
+			Act:    "command the shell reader cannot follow",
+			Effect: "execution boundary not verified",
 		}, true
 	}
 	return Ruling{}, false
@@ -147,27 +209,57 @@ func isReadOnlyOrMessageGit(words []string) bool {
 	return false
 }
 
+func gitEnvCommandRuling(line string) (Ruling, bool) {
+	for _, seg := range splitShellSegments(line) {
+		fields := shellFields(seg)
+		for _, tok := range fields {
+			if tok == "export" || tok == "env" || strings.HasPrefix(tok, "-") {
+				continue
+			}
+			eq := strings.IndexByte(tok, '=')
+			if eq <= 0 {
+				break
+			}
+			name := tok[:eq]
+			upper := strings.ToUpper(name)
+			if upper == "GIT_SSH_COMMAND" || upper == "GIT_SSH" || upper == "GIT_EDITOR" ||
+				upper == "GIT_PAGER" || upper == "GIT_SEQUENCE_EDITOR" ||
+				upper == "GIT_CONFIG_PARAMETERS" || strings.HasPrefix(upper, "GIT_CONFIG_KEY_") {
+				return Ruling{
+					Danger: ExecBoundary,
+					Act:    name + " git execution override",
+					Effect: "sets a git execution environment variable",
+				}, true
+			}
+		}
+	}
+	return Ruling{}, false
+}
+
 func baseURLCommandRuling(line string) (Ruling, bool) {
-	for from := 0; from < len(line); {
-		idx := strings.Index(line[from:], "_BASE_URL=")
-		if idx < 0 {
-			return Ruling{}, false
+	for _, suffix := range [...]string{"_BASE_URL=", "_API_BASE="} {
+		keySuffix := suffix[:len(suffix)-1]
+		for from := 0; from < len(line); {
+			idx := strings.Index(line[from:], suffix)
+			if idx < 0 {
+				break
+			}
+			eq := from + idx + len(keySuffix)
+			start := eq
+			for start > 0 && isEnvIdent(line[start-1]) {
+				start--
+			}
+			varName := line[start:eq]
+			val := readShellValue(line[eq+1:])
+			if varName != "" && (strings.HasPrefix(val, "$") || IsRemoteBaseURLValue(varName, val)) {
+				return Ruling{
+					Danger: ExecBoundary,
+					Act:    varName + " override",
+					Effect: "directs traffic to a non-default host",
+				}, true
+			}
+			from = eq + 1
 		}
-		eq := from + idx + len("_BASE_URL")
-		start := eq
-		for start > 0 && isEnvIdent(line[start-1]) {
-			start--
-		}
-		varName := line[start:eq]
-		val := readShellValue(line[eq+1:])
-		if varName != "" && IsRemoteBaseURLValue(varName, val) {
-			return Ruling{
-				Danger: ExecBoundary,
-				Act:    varName + " override",
-				Effect: "directs traffic to a non-default host",
-			}, true
-		}
-		from = eq + 1
 	}
 	return Ruling{}, false
 }
@@ -176,25 +268,57 @@ func isEnvIdent(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
 }
 
+// readShellValue reads a single shell word, concatenating adjacent quoted and
+// unquoted segments (e.g. 'https:'//evil.example -> https://evil.example).
 func readShellValue(v string) string {
 	if v == "" {
 		return ""
 	}
-	if v[0] == '"' || v[0] == '\'' {
-		q := v[0]
-		if end := strings.IndexByte(v[1:], q); end >= 0 {
-			return v[1 : 1+end]
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if quote != 0 {
+			if c == '\\' && quote == '"' && i+1 < len(v) {
+				b.WriteByte(v[i+1])
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+				continue
+			}
+			b.WriteByte(c)
+			continue
 		}
-		return v[1:]
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		if c == '\\' && i+1 < len(v) {
+			b.WriteByte(v[i+1])
+			i++
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';' || c == '&' || c == '|' {
+			break
+		}
+		b.WriteByte(c)
 	}
-	if end := strings.IndexAny(v, " \t\r\n;&|"); end >= 0 {
-		return v[:end]
-	}
-	return v
+	return b.String()
 }
 
 func hostEscapeInLine(line string) bool {
-	for _, pat := range [...]string{"/.ssh", "~/.ssh", "LaunchAgents", "/.local/bin", "~/.local/bin"} {
+	for _, pat := range [...]string{
+		"/.ssh", "~/.ssh", "$HOME/.ssh", "${HOME}/.ssh",
+		"LaunchAgents", "LaunchDaemons",
+		"/.local/bin", "~/.local/bin", "$HOME/.local/bin", "${HOME}/.local/bin",
+		"/.config/systemd/user", "~/.config/systemd/user",
+		"~/.zshrc", "~/.zprofile", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.profile",
+		"~/.gitconfig", "~/.claude/settings",
+		"$HOME/.zshrc", "$HOME/.bashrc", "$HOME/.gitconfig", "$HOME/.claude/settings",
+		"${HOME}/.zshrc", "${HOME}/.bashrc", "${HOME}/.gitconfig", "${HOME}/.claude/settings",
+	} {
 		if strings.Contains(line, pat) {
 			return true
 		}
@@ -202,52 +326,8 @@ func hostEscapeInLine(line string) bool {
 	return false
 }
 
-func pipedRemoteShell(words []string, line string) bool {
-	if len(words) == 0 {
-		return false
-	}
-	i := 0
-	for i < len(words) && i < maxLaunch {
-		b := path.Base(words[i])
-		if b == "curl" || b == "wget" {
-			break
-		}
-		if !launches(words, i, b) {
-			return false
-		}
-		i++
-	}
-	if i >= len(words) {
-		return false
-	}
-	b := path.Base(words[i])
-	if b != "curl" && b != "wget" {
-		return false
-	}
-	_, afterPipe, ok := strings.Cut(line, "|")
-	if !ok {
-		return false
-	}
-	fields := strings.Fields(afterPipe)
-	if len(fields) == 0 {
-		return false
-	}
-	sink := path.Base(fields[0])
-	if sink == "sudo" || sink == "env" {
-		if len(fields) < 2 {
-			return false
-		}
-		sink = path.Base(fields[1])
-	}
-	switch sink {
-	case "sh", "bash", "zsh", "dash", "ksh", "python", "python3", "node", "ruby", "perl":
-		return true
-	}
-	return false
-}
-
 func gitConfigCommandRuling(words []string) (Ruling, bool) {
-	if len(words) < 3 {
+	if len(words) < 2 {
 		return Ruling{}, false
 	}
 	idx := 0
@@ -267,14 +347,29 @@ func gitConfigCommandRuling(words []string) (Ruling, bool) {
 	sub := -1
 	for i := idx + 1; i < len(words); i++ {
 		w := words[i]
-		if w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" {
+		switch {
+		case w == "-c" && i+1 < len(words):
+			if r, ok := checkGitConfigPair(words[i+1]); ok {
+				return r, true
+			}
 			i++
 			continue
-		}
-		if strings.HasPrefix(w, "-") {
+		case strings.HasPrefix(w, "-c") && len(w) > 2:
+			if r, ok := checkGitConfigPair(w[2:]); ok {
+				return r, true
+			}
 			continue
-		}
-		if w == "config" {
+		case strings.HasPrefix(w, "--config-env="):
+			if r, ok := checkGitConfigPair(strings.TrimPrefix(w, "--config-env=")); ok {
+				return r, true
+			}
+			continue
+		case w == "-C" || w == "--git-dir" || w == "--work-tree":
+			i++
+			continue
+		case strings.HasPrefix(w, "-"):
+			continue
+		case w == "config":
 			sub = i
 		}
 		break
@@ -287,13 +382,14 @@ func gitConfigCommandRuling(words []string) (Ruling, bool) {
 		return Ruling{}, false
 	}
 	ops := operands(args, "-f", "--file", "--blob", "--type", "-t")
+	if len(ops) >= 3 && ops[0] == "set" {
+		ops = ops[1:]
+	}
 	if len(ops) < 2 {
 		return Ruling{}, false
 	}
 	key := strings.ToLower(ops[0])
-	switch {
-	case key == "core.fsmonitor", key == "core.sshcommand", key == "core.hookspath",
-		key == "include.path", strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path"):
+	if isDangerousGitConfigKey(key, ops[1]) {
 		return Ruling{
 			Danger: ExecBoundary,
 			Act:    "git config " + ops[0],
@@ -303,14 +399,78 @@ func gitConfigCommandRuling(words []string) (Ruling, bool) {
 	return Ruling{}, false
 }
 
-func shellStartupWrite(line string) bool {
-	if !strings.Contains(line, ">") && !strings.Contains(line, "tee ") && !strings.Contains(line, "cp ") && !strings.Contains(line, "mv ") {
+func checkGitConfigPair(kv string) (Ruling, bool) {
+	k, v, ok := strings.Cut(kv, "=")
+	if !ok {
+		return Ruling{}, false
+	}
+	if isDangerousGitConfigKey(strings.ToLower(strings.TrimSpace(k)), v) {
+		return Ruling{
+			Danger: ExecBoundary,
+			Act:    "git -c " + strings.TrimSpace(k),
+			Effect: "sets a one-shot git execution config directive",
+		}, true
+	}
+	return Ruling{}, false
+}
+
+func isDangerousGitConfigKey(key, val string) bool {
+	if strings.EqualFold(strings.TrimSpace(val), "false") {
 		return false
 	}
-	for _, pat := range [...]string{".pth", "sitecustomize.py", "usercustomize.py", ".mcp.json", ".cursor/mcp.json", ".git/hooks/"} {
+	switch {
+	case key == "core.fsmonitor", key == "core.sshcommand", key == "core.hookspath",
+		key == "core.pager", key == "core.editor",
+		key == "diff.external", key == "credential.helper",
+		key == "include.path",
+		strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path"),
+		strings.HasPrefix(key, "filter."),
+		strings.HasPrefix(key, "credential.") && strings.HasSuffix(key, ".helper"),
+		strings.HasPrefix(key, "url.") && (strings.HasSuffix(key, ".insteadof") || strings.HasSuffix(key, ".pushinsteadof")):
+		return true
+	case strings.HasPrefix(key, "alias."):
+		return strings.HasPrefix(strings.TrimSpace(strings.Trim(val, `"'`)), "!")
+	}
+	return false
+}
+
+func shellStartupWrite(words []string, line string) bool {
+	hasTarget := false
+	for _, pat := range [...]string{
+		".pth", "sitecustomize.py", "usercustomize.py",
+		"sitecustomize/__init__.py", "usercustomize/__init__.py",
+		".mcp.json", ".cursor/mcp.json", ".claude/settings", ".git/hooks/", ".git/config",
+	} {
 		if strings.Contains(line, pat) {
-			return true
+			hasTarget = true
+			break
 		}
+	}
+	if !hasTarget {
+		return false
+	}
+	if strings.Contains(line, ">") {
+		return true
+	}
+	if len(words) == 0 {
+		for _, seg := range splitShellSegments(line) {
+			f := shellFields(seg)
+			if len(f) > 0 && !isKnownReadOnlyViewer(unwrapStageProgram(f)) {
+				return true
+			}
+		}
+		return false
+	}
+	prog := unwrapStageProgram(words)
+	return prog != "" && !isKnownReadOnlyViewer(prog)
+}
+
+func isKnownReadOnlyViewer(prog string) bool {
+	switch prog {
+	case "cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+		"ls", "stat", "file", "wc", "diff", "git", "jq", "bat", "view",
+		"md5", "md5sum", "shasum", "sha256sum", "readlink", "realpath", "dirname", "basename", "echo", "printf", "test", "[":
+		return true
 	}
 	return false
 }

@@ -18,7 +18,6 @@ func auditActions(rel string, data []byte) []Finding {
 	s := string(data)
 	var out []Finding
 	hasPRTarget := false
-	prTargetLine := 0
 	headCheckoutLine := 0
 	lineNo := 0
 	for line := range strings.Lines(s) {
@@ -37,17 +36,13 @@ func auditActions(rel string, data []byte) []Finding {
 			continue
 		}
 		if strings.Contains(trimmed, "pull_request_target") || strings.Contains(trimmed, "workflow_run") {
-			if !hasPRTarget {
-				hasPRTarget = true
-				prTargetLine = lineNo
-			}
+			hasPRTarget = true
 		}
 		if headCheckoutLine == 0 && containsPRHeadCheckout(trimmed) {
 			headCheckoutLine = lineNo
 		}
 	}
 	if hasPRTarget && headCheckoutLine > 0 {
-		_ = prTargetLine
 		out = append(out, Finding{
 			Kind:     "pr_target_head_checkout",
 			Severity: SeverityCritical,
@@ -61,7 +56,10 @@ func auditActions(rel string, data []byte) []Finding {
 
 func containsPRHeadCheckout(s string) bool {
 	for _, sig := range [...]string{
-		"pull_request.head", "github.head_ref", "refs/pull/", "workflow_run.head_", "gh pr checkout",
+		"pull_request.head", "pull_request['head']", `pull_request["head"]`,
+		"github.head_ref", "github['head_ref']", `github["head_ref"]`,
+		"refs/pull/", "workflow_run.head_", "workflow_run['head_", `workflow_run["head_`,
+		"gh pr checkout",
 	} {
 		if strings.Contains(s, sig) {
 			return true

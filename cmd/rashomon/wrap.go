@@ -16,6 +16,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/events"
 	"github.com/altrace-ai/rashomon/v2/internal/gad"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
@@ -76,7 +77,7 @@ func cmdWrap(args []string, stdout io.Writer) error {
 		if len(rest) > 0 {
 			return fmt.Errorf("unknown argument %q", rest[0])
 		}
-		exe, err := install.Executable()
+		exe, err := install.DurableExecutable()
 		if err != nil {
 			return err
 		}
@@ -101,7 +102,7 @@ func cmdWrap(args []string, stdout io.Writer) error {
 		return wrapVerify(rest, os.Stdin, stdout)
 	case "pre-commit":
 		if len(rest) > 0 {
-			return commitHook(rest, install.Executable, stdout)
+			return commitHook(rest, install.DurableExecutable, stdout)
 		}
 		return wrapCommit(os.Stdin, stdout, os.Stderr)
 	}
@@ -151,6 +152,12 @@ func wrapOptions(session string) (o wrap.Options, withheld string, err error) {
 		left = append(left, counted(len(sp.Errors), "spec file")+" that does not read")
 	}
 	if n, _, ok := planIndex(root, mcpBindings); ok {
+		defer func() {
+			_ = graph.CloseView(n.Store)
+			if n.raw != nil && n.raw != n.Store {
+				_ = graph.CloseView(n.raw)
+			}
+		}()
 		o.Repo, o.Rows = n.Repo, n.Rows
 		if n.Held > 0 {
 			left = append(left, counted(n.Held, "row")+" of the .rashomon folder you have not trusted")

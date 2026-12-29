@@ -37,6 +37,9 @@ node -e '
   const root = process.argv[1];
   const meta = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   if (meta.name !== "@altrace/rashomon") throw new Error("unexpected meta name");
+  if (!meta.publishConfig || meta.publishConfig.access !== "public") {
+    throw new Error("missing publishConfig.access=public in meta package.json");
+  }
   if (!meta.optionalDependencies || Object.keys(meta.optionalDependencies).length !== 4) {
     throw new Error("expected 4 optionalDependencies");
   }
@@ -49,6 +52,7 @@ node -e '
   for (const [dir, [osName, cpuName]] of Object.entries(want)) {
     const p = JSON.parse(fs.readFileSync(path.join(root, "packages", dir, "package.json"), "utf8"));
     if (p.name !== `@altrace/rashomon-${dir}`) throw new Error(`bad name in ${dir}`);
+    if (!p.publishConfig || p.publishConfig.access !== "public") throw new Error(`missing publishConfig.access=public in ${dir}`);
     if (JSON.stringify(p.os) !== JSON.stringify([osName])) throw new Error(`bad os in ${dir}`);
     if (JSON.stringify(p.cpu) !== JSON.stringify([cpuName])) throw new Error(`bad cpu in ${dir}`);
     if (p.version !== meta.version) throw new Error(`version mismatch in ${dir}`);
@@ -107,13 +111,24 @@ if [ "$flag_rc" -ne 1 ] || ! echo "$flag_out" | grep -q "ephemeral npx cache pat
   exit 1
 fi
 node -e '
-  const { isWatchInvocation } = require(process.argv[1]);
+  const { isWatchInvocation, isPersistentPathInvocation } = require(process.argv[1]);
   if (!isWatchInvocation(["watch"])) throw new Error("watch missed");
   if (!isWatchInvocation(["-C", "/repo", "watch"])) throw new Error("-C /repo watch missed");
   if (isWatchInvocation(["help", "watch"])) throw new Error("help watch falsely matched");
   if (isWatchInvocation(["spec", "lock", "--why", "watch"])) throw new Error("spec lock arg falsely matched");
+  if (!isPersistentPathInvocation(["wrap", "--print-shell"])) throw new Error("wrap --print-shell missed");
+  if (!isPersistentPathInvocation(["wrap", "pre-commit", "--hook", ".git/hooks/pre-commit", "--enforce"])) throw new Error("wrap pre-commit --hook missed");
+  if (isPersistentPathInvocation(["wrap", "begin"])) throw new Error("wrap begin falsely matched");
 ' "$ROOT_DIR/bin/rashomon.js"
-echo "PASS: leading-flag watch guard + help watch exemption"
+set +e
+wrap_npx_out=$(npm_lifecycle_event=npx RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" wrap --print-shell 2>&1)
+wrap_npx_rc=$?
+set -e
+if [ "$wrap_npx_rc" -ne 1 ] || ! echo "$wrap_npx_out" | grep -q "ephemeral npx cache path"; then
+  echo "FAIL: ephemeral npx guard did not refuse wrap --print-shell (rc=$wrap_npx_rc, out=$wrap_npx_out)" >&2
+  exit 1
+fi
+echo "PASS: leading-flag watch + wrap persistent-path guards + help watch exemption"
 
 # 7. Native win32 WSL2 refusal guard
 set +e
@@ -130,15 +145,67 @@ if [ "$win_rc" -ne 1 ] || ! echo "$win_out" | grep -q "WSL2"; then
 fi
 echo "PASS: win32 WSL2 refusal guard"
 
-# 8. Exit code passthrough on unknown command
+# 8. Exact non-zero exit code passthrough (using deterministic fake binary exiting 42)
+mkdir -p "$TMP/fakebin"
+cat > "$TMP/fakebin/rashomon" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  exit42) exit 42 ;;
+  killself) kill -9 $$ ;;
+  trap-term)
+    marker="$2"
+    trap 'echo got-term > "$marker"; exit 0' TERM
+    echo ready > "${marker}.ready"
+    while :; do sleep 0.1; done
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$TMP/fakebin/rashomon"
+
 set +e
-RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" __no_such_command__ >/dev/null 2>&1
-bad_rc=$?
+RASHOMON_NPM_BIN_DIR="$TMP/fakebin" node "$ROOT_DIR/bin/rashomon.js" exit42 >/dev/null 2>&1
+exact_rc=$?
 set -e
-if [ "$bad_rc" -eq 0 ]; then
-  echo "FAIL: expected non-zero exit code for unknown command" >&2
+if [ "$exact_rc" -ne 42 ]; then
+  echo "FAIL: expected exact exit code 42, got $exact_rc" >&2
   exit 1
 fi
-echo "PASS: non-zero exit-code passthrough (rc=$bad_rc)"
+echo "PASS: exact exit-code passthrough (rc=$exact_rc)"
+
+# 9. Child killed by SIGKILL preserves signal termination (128+9=137) without false launch error
+set +e
+kill_err=$(RASHOMON_NPM_BIN_DIR="$TMP/fakebin" node "$ROOT_DIR/bin/rashomon.js" killself 2>&1)
+kill_rc=$?
+set -e
+if [ "$kill_rc" -ne 137 ] || echo "$kill_err" | grep -q "failed to launch"; then
+  echo "FAIL: expected SIGKILL exit 137 without launch error (rc=$kill_rc, err=$kill_err)" >&2
+  exit 1
+fi
+echo "PASS: child SIGKILL propagation (rc=$kill_rc)"
+
+# 10. SIGTERM sent to shim is forwarded to child process cleanly
+term_marker="$TMP/term.marker"
+RASHOMON_NPM_BIN_DIR="$TMP/fakebin" node "$ROOT_DIR/bin/rashomon.js" trap-term "$term_marker" &
+shim_pid=$!
+for _ in $(seq 1 50); do
+  [ -f "${term_marker}.ready" ] && break
+  sleep 0.05
+done
+if [ ! -f "${term_marker}.ready" ]; then
+  kill -9 "$shim_pid" 2>/dev/null || true
+  echo "FAIL: trap-term child never became ready" >&2
+  exit 1
+fi
+kill -TERM "$shim_pid"
+set +e
+wait "$shim_pid"
+term_rc=$?
+set -e
+if [ ! -f "$term_marker" ] || ! grep -q "got-term" "$term_marker"; then
+  echo "FAIL: SIGTERM was not forwarded to child (rc=$term_rc)" >&2
+  exit 1
+fi
+echo "PASS: SIGTERM forwarded to child cleanly (rc=$term_rc)"
 
 echo "ALL @altrace/rashomon shim tests passed (no binaries copied into package tree)."

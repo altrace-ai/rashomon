@@ -8,12 +8,19 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
-func auditNPMFile(rel, base string, data []byte) []Finding {
+func auditNPMFile(rel, base string, data []byte, addUnread func(string)) []Finding {
 	if lang.IsNPMLockFile(base) {
 		return auditNPMLockfile(rel, data)
 	}
 	if !json.Valid(data) {
-		return nil
+		addUnread("malformed JSON in " + rel)
+		return []Finding{{
+			Kind:     "malformed_package_json",
+			Severity: SeverityMedium,
+			Path:     rel,
+			Line:     1,
+			Detail:   "malformed JSON in package manifest; install scripts could not be audited",
+		}}
 	}
 	root := jsonscan.ValueSpan(data)
 	scripts, err := jsonscan.Lookup(data, root, "scripts")
@@ -21,7 +28,7 @@ func auditNPMFile(rel, base string, data []byte) []Finding {
 		return nil
 	}
 	var out []Finding
-	for _, hook := range [...]string{"preinstall", "install", "postinstall", "prepare"} {
+	for _, hook := range [...]string{"preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "dependencies"} {
 		v, err := jsonscan.Lookup(data, scripts, hook)
 		if err != nil || v.Kind != jsonscan.String {
 			continue
@@ -66,19 +73,8 @@ func auditNPMLockfile(rel string, data []byte) []Finding {
 }
 
 func pipesRemoteToShell(cmd string) bool {
-	low := strings.ToLower(cmd)
-	if !strings.Contains(low, "curl") && !strings.Contains(low, "wget") {
-		return false
-	}
-	if !strings.Contains(low, "|") {
-		return false
-	}
-	for _, sh := range [...]string{"| sh", "| bash", "| zsh", "|sh", "|bash", "|zsh"} {
-		if strings.Contains(low, sh) {
-			return true
-		}
-	}
-	return false
+	r, ok := lang.BoundaryRuling(nil, cmd)
+	return ok && r.Danger == lang.ExecBoundary
 }
 
 func lineOfOffset(data []byte, off int) int {

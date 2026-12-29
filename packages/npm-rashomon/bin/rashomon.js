@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-const { execFileSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -52,37 +52,77 @@ function runBinary(binName) {
   const isEphemeralNpx =
     process.env.npm_lifecycle_event === "npx" ||
     __dirname.includes(`${path.sep}_npx${path.sep}`);
-  if (binName === "rashomon" && isWatchInvocation(args) && isEphemeralNpx) {
+  if (binName === "rashomon" && isPersistentPathInvocation(args) && isEphemeralNpx) {
     console.error(
-      "rashomon: refusing to register an ephemeral npx cache path with `watch` (npm cache cleanup would break your hooks).\n" +
-        "Install durably and start watching in one command:\n" +
+      "rashomon: refusing to register an ephemeral npx cache path with `watch` or `wrap` (npm cache cleanup would break your saved hooks/scripts).\n" +
+        "Install durably first:\n" +
         "  npm i -g @altrace/rashomon && rashomon watch --agent all --index\n" +
         "  # or: brew install altrace-ai/rashomon/rashomon && rashomon watch --agent all --index"
     );
     process.exit(1);
   }
 
-  try {
-    execFileSync(binPath, args, { stdio: "inherit" });
-  } catch (err) {
-    if (typeof err.status === "number") {
-      process.exit(err.status);
+  const child = spawn(binPath, args, { stdio: "inherit" });
+  const forward = (sig) => {
+    try {
+      child.kill(sig);
+    } catch {
+      /* child already exited */
     }
+  };
+  for (const sig of ["SIGTERM", "SIGHUP"]) {
+    process.on(sig, () => forward(sig));
+  }
+  // Terminal sends SIGINT directly to the foreground process group; keep the
+  // shim alive until the child exits so the child can clean up and report status.
+  process.on("SIGINT", () => {});
+
+  child.on("error", (err) => {
     console.error(`${binName}: failed to launch ${binPath}: ${err.message}`);
     process.exit(1);
-  }
+  });
+  child.on("exit", (code, sig) => {
+    if (!sig) {
+      process.exit(typeof code === "number" ? code : 1);
+    }
+    process.removeAllListeners(sig);
+    process.kill(process.pid, sig);
+  });
 }
 
-function isWatchInvocation(args) {
+function leadingSubcommandIndex(args) {
   for (let i = 0; i < args.length; i += 1) {
     const a = args[i];
-    if (a === "--") return args[i + 1] === "watch";
+    if (a === "--") return i + 1 < args.length ? i + 1 : -1;
     if (a === "-C" || a === "--store" || a === "--config") {
       i += 1;
       continue;
     }
     if (a.startsWith("-")) continue;
-    return a === "watch";
+    return i;
+  }
+  return -1;
+}
+
+function isWatchInvocation(args) {
+  const idx = leadingSubcommandIndex(args);
+  return idx >= 0 && args[idx] === "watch";
+}
+
+function isPersistentPathInvocation(args) {
+  const idx = leadingSubcommandIndex(args);
+  if (idx < 0) return false;
+  const cmd = args[idx];
+  if (cmd === "watch") return true;
+  if (cmd !== "wrap") return false;
+  const sub = args[idx + 1];
+  if (sub === "--print-shell") return true;
+  if (sub === "pre-commit") {
+    for (let i = idx + 2; i < args.length; i += 1) {
+      if (args[i] === "--hook" || args[i].startsWith("--hook=")) {
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -91,4 +131,4 @@ if (require.main === module) {
   runBinary("rashomon");
 }
 
-module.exports = { PLATFORMS, isWatchInvocation, runBinary };
+module.exports = { PLATFORMS, isWatchInvocation, isPersistentPathInvocation, runBinary };

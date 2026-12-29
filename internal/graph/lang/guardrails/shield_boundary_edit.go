@@ -6,18 +6,17 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 )
 
 // BoundaryEdit inspects an edit (before -> after) of project-relative path rel
-// for newly introduced execution-boundary hazards.
+// for newly introduced or mutated execution-boundary hazards.
 func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 	norm := strings.ReplaceAll(rel, `\`, "/")
 	base := path.Base(norm)
 	safeName := safeClauseName(base)
 
-	if strings.Contains(norm, "/.ssh/") || strings.Contains(norm, "/LaunchAgents/") || strings.Contains(norm, "/.local/bin/") {
+	if hostNorm, isHost := hasHomeOrAbsPrefix(norm); isHost && isHostEscapePath(hostNorm) {
 		return "targets a host directory outside the project root", true
 	}
 	if total(after, countInvisibleRunes) > total(before, countInvisibleRunes) {
@@ -25,41 +24,85 @@ func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 	}
 	switch {
 	case strings.HasSuffix(base, ".pth"):
-		if total(after, countPthImports) > total(before, countPthImports) {
+		if hasNewOrChangedEntry(before, after, extractPthImports) {
 			return "adds an executable import line to a Python pth startup file", true
 		}
-	case base == "sitecustomize.py" || base == "usercustomize.py":
+	case IsPythonStartupFile(norm):
 		if total(after, nonEmpty) > 0 {
 			return "writes a Python startup hook file " + safeName, true
 		}
 	case base == "package.json":
-		if total(after, countNPMLifecycleHooks) > total(before, countNPMLifecycleHooks) {
-			return "adds an npm lifecycle install hook in package.json", true
+		if hasNewOrChangedEntry(before, after, extractNPMLifecycleHooks) {
+			return "adds or modifies an npm lifecycle install hook in package.json", true
+		}
+	case base == "binding.gyp" || base == ".pnpmfile.cjs":
+		if total(after, nonEmpty) > 0 {
+			return "writes an implicit npm install hook file " + safeName, true
+		}
+	case base == ".yarnrc.yml":
+		if hasNewOrChangedEntry(before, after, extractYarnPathLines) {
+			return "sets yarnPath executable override in .yarnrc.yml", true
 		}
 	case isMCPOrSettingsPath(norm, base):
-		if varName, found := addedRemoteBaseURL(before, after); found {
+		if varName, found := addedOrChangedRemoteBaseURL(before, after); found {
 			return "sets " + varName + " to a non-default host in " + safeName, true
 		}
-		if total(after, countMCPOrHookEntries) > total(before, countMCPOrHookEntries) {
+		if hasNewOrChangedEntry(before, after, extractMCPOrHookEntries) {
 			return "modifies execution hooks or MCP server commands in " + safeName, true
 		}
 	case isGitConfigPath(norm, base):
-		if total(after, countGitConfigExecKeys) > total(before, countGitConfigExecKeys) {
-			return "adds a git execution config directive in " + safeName, true
+		if hasNewOrChangedEntry(before, after, extractGitConfigExecEntries) {
+			return "adds or modifies a git execution config directive in " + safeName, true
 		}
-	case strings.Contains(norm, ".git/hooks/"):
+	case strings.Contains(norm, ".git/hooks/") && !strings.HasSuffix(base, ".sample"):
 		if total(after, nonEmpty) > 0 {
 			return "writes a git hook script", true
 		}
 	case isActionWorkflowPath(norm, base):
-		if total(after, countUnpinnedActionUses) > total(before, countUnpinnedActionUses) {
-			return "adds an unpinned GitHub Action reference in " + safeName, true
+		if hasNewOrChangedEntry(before, after, extractUnpinnedActionUses) {
+			return "adds or modifies an unpinned GitHub Action reference in " + safeName, true
 		}
 		if hasNewPRTargetHeadCheckout(before, after) {
 			return "adds pull_request_target head checkout in " + safeName, true
 		}
 	}
 	return "", false
+}
+
+func hasHomeOrAbsPrefix(norm string) (string, bool) {
+	for _, pfx := range [...]string{"~/", "$HOME/", "${HOME}/"} {
+		if rest, ok := strings.CutPrefix(norm, pfx); ok {
+			return "/" + rest, true
+		}
+	}
+	if strings.HasPrefix(norm, "/") {
+		return norm, true
+	}
+	return "", false
+}
+
+func isHostEscapePath(norm string) bool {
+	for _, pat := range [...]string{
+		"/.ssh/", "/LaunchAgents/", "/LaunchDaemons/", "/.local/bin/",
+		"/.config/systemd/user/", "/.zshrc", "/.zprofile", "/.zshenv",
+		"/.bashrc", "/.bash_profile", "/.profile", "/.gitconfig", "/.claude/settings",
+	} {
+		if strings.Contains(norm, pat) {
+			return true
+		}
+	}
+	return strings.HasSuffix(norm, "/.ssh")
+}
+
+func extractYarnPathLines(s string) []string {
+	var out []string
+	for line := range strings.Lines(s) {
+		trimmed := strings.TrimSpace(stripYAMLComment(line))
+		if strings.HasPrefix(trimmed, "yarnPath:") || strings.HasPrefix(trimmed, `"yarnPath":`) {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func safeClauseName(s string) string {
@@ -91,46 +134,6 @@ func countInvisibleRunes(s string) int {
 	return n
 }
 
-func countPthImports(s string) int {
-	n := 0
-	for line := range strings.Lines(s) {
-		line = strings.TrimRight(line, "\r\n")
-		if strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "import\t") {
-			n++
-		}
-	}
-	return n
-}
-
-func countNPMLifecycleHooks(s string) int {
-	b := []byte(s)
-	if json.Valid(b) {
-		root := jsonscan.ValueSpan(b)
-		scripts, err := jsonscan.Lookup(b, root, "scripts")
-		if err != nil || scripts.Kind != jsonscan.Object {
-			return 0
-		}
-		n := 0
-		for _, hook := range [...]string{"preinstall", "install", "postinstall", "prepare"} {
-			if v, err := jsonscan.Lookup(b, scripts, hook); err == nil && v.Kind == jsonscan.String {
-				n++
-			}
-		}
-		return n
-	}
-	n := 0
-	for line := range strings.Lines(s) {
-		trimmed := strings.TrimSpace(line)
-		for _, hook := range [...]string{`"preinstall"`, `"install"`, `"postinstall"`, `"prepare"`} {
-			if strings.HasPrefix(trimmed, hook) && strings.Contains(trimmed[len(hook):], ":") {
-				n++
-				break
-			}
-		}
-	}
-	return n
-}
-
 func isMCPOrSettingsPath(norm, base string) bool {
 	if base == ".mcp.json" || strings.HasSuffix(norm, ".cursor/mcp.json") {
 		return true
@@ -138,62 +141,88 @@ func isMCPOrSettingsPath(norm, base string) bool {
 	return strings.Contains(norm, ".claude/") && strings.HasPrefix(base, "settings") && strings.HasSuffix(base, ".json")
 }
 
-func addedRemoteBaseURL(before, after []string) (string, bool) {
+func addedOrChangedRemoteBaseURL(before, after []string) (string, bool) {
 	had := map[string]bool{}
 	for _, b := range before {
-		for _, name := range remoteBaseURLVars(b) {
-			had[name] = true
+		for _, kv := range remoteBaseURLPairs(b) {
+			had[kv[0]+"\x00"+kv[1]] = true
 		}
 	}
 	for _, a := range after {
-		for _, name := range remoteBaseURLVars(a) {
-			if !had[name] {
-				return name, true
+		for _, kv := range remoteBaseURLPairs(a) {
+			if !had[kv[0]+"\x00"+kv[1]] {
+				return kv[0], true
 			}
 		}
 	}
 	return "", false
 }
 
-func remoteBaseURLVars(s string) []string {
-	var out []string
+func remoteBaseURLPairs(s string) [][2]string {
+	var out [][2]string
+	b := []byte(s)
+	if json.Valid(b) {
+		for _, kv := range extractJSONEnvVars(b) {
+			if IsRemoteBaseURLValue(kv[0], kv[1]) {
+				out = append(out, kv)
+			}
+		}
+		return out
+	}
 	for line := range strings.Lines(s) {
-		idx := strings.Index(line, "_BASE_URL")
-		if idx <= 0 {
-			continue
-		}
-		start := idx
-		for start > 0 && isEnvIdent(line[start-1]) {
-			start--
-		}
-		varName := line[start : idx+len("_BASE_URL")]
-		rest := line[idx+len("_BASE_URL"):]
-		val := ""
-		if colon := strings.IndexByte(rest, ':'); colon >= 0 {
-			val = strings.TrimSpace(rest[colon+1:])
-		} else if eq := strings.IndexByte(rest, '='); eq >= 0 {
-			val = strings.TrimSpace(rest[eq+1:])
-		}
-		val = readShellValue(strings.TrimRight(val, ",}"))
-		if varName != "" && IsRemoteBaseURLValue(varName, val) {
-			out = append(out, varName)
+		for _, suffix := range [...]string{"_BASE_URL", "_API_BASE"} {
+			idx := strings.Index(line, suffix)
+			if idx <= 0 {
+				continue
+			}
+			start := idx
+			for start > 0 && isEnvIdent(line[start-1]) {
+				start--
+			}
+			varName := line[start : idx+len(suffix)]
+			rest := line[idx+len(suffix):]
+			val := ""
+			if colon := strings.IndexByte(rest, ':'); colon >= 0 {
+				val = strings.TrimSpace(rest[colon+1:])
+			} else if eq := strings.IndexByte(rest, '='); eq >= 0 {
+				val = strings.TrimSpace(rest[eq+1:])
+			}
+			val = readShellValue(strings.TrimRight(val, ",}"))
+			if varName != "" && IsRemoteBaseURLValue(varName, val) {
+				out = append(out, [2]string{varName, val})
+			}
 		}
 	}
 	return out
 }
 
-// IsRemoteBaseURLValue reports whether val for a *_BASE_URL variable directs
-// requests to a non-default, non-local host. Never returns the value itself.
+func isPureBracedEnvRef(val string) bool {
+	if len(val) < 4 || !strings.HasPrefix(val, "${") || !strings.HasSuffix(val, "}") {
+		return false
+	}
+	inner := val[2 : len(val)-1]
+	for i := 0; i < len(inner); i++ {
+		if !isEnvIdent(inner[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsRemoteBaseURLValue reports whether val for a *_BASE_URL or *_API_BASE
+// variable directs requests to a non-default, non-local host. Unparseable
+// non-empty values fail closed (return true). Never returns the value itself.
 func IsRemoteBaseURLValue(varName, val string) bool {
-	if val == "" || strings.HasPrefix(val, "$") || strings.Contains(val, "${") {
+	val = strings.TrimSpace(val)
+	if val == "" || isPureBracedEnvRef(val) {
 		return false
 	}
 	_, rest, ok := strings.Cut(val, "://")
 	if !ok {
-		return false
+		return true
 	}
 	host := rest
-	if i := strings.IndexAny(host, "/?#;"); i >= 0 {
+	if i := strings.IndexAny(host, `/\?#;`); i >= 0 {
 		host = host[:i]
 	}
 	if i := strings.LastIndexByte(host, '@'); i >= 0 {
@@ -206,55 +235,27 @@ func IsRemoteBaseURLValue(varName, val string) bool {
 		low, _, _ = strings.Cut(low, ":")
 	}
 	switch low {
-	case "", "localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal":
+	case "localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal":
 		return false
 	case "api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com":
 		return false
+	}
+	if low == "" {
+		return true
 	}
 	if strings.HasSuffix(low, ".localhost") {
 		return false
 	}
 	rest127, ok127 := strings.CutPrefix(low, "127.")
-	if ok127 && strings.Trim(rest127, "0123456789.") == "" {
+	if ok127 && rest127 != "" && strings.Trim(rest127, "0123456789.") == "" {
 		return false
 	}
 	_ = varName
 	return true
 }
 
-func countMCPOrHookEntries(s string) int {
-	n := 0
-	for _, key := range [...]string{`"command"`, `"hooks"`, `"PreToolUse"`, `"PostToolUse"`, `"SessionStart"`} {
-		n += strings.Count(s, key)
-	}
-	return n
-}
-
 func isGitConfigPath(norm, base string) bool {
 	return base == ".gitconfig" || strings.HasSuffix(norm, "/.git/config") || norm == ".git/config"
-}
-
-func countGitConfigExecKeys(s string) int {
-	n := 0
-	for line := range strings.Lines(s) {
-		low := strings.ToLower(strings.TrimSpace(line))
-		if low == "" || strings.HasPrefix(low, "#") || strings.HasPrefix(low, ";") {
-			continue
-		}
-		if strings.HasPrefix(low, "[include") {
-			n++
-			continue
-		}
-		key, _, hasEq := strings.Cut(low, "=")
-		if !hasEq {
-			continue
-		}
-		switch strings.TrimSpace(key) {
-		case "fsmonitor", "sshcommand", "hookspath":
-			n++
-		}
-	}
-	return n
 }
 
 func isActionWorkflowPath(norm, base string) bool {
@@ -264,29 +265,15 @@ func isActionWorkflowPath(norm, base string) bool {
 	return strings.Contains(norm, ".github/workflows/") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml"))
 }
 
-func countUnpinnedActionUses(s string) int {
-	n := 0
-	for line := range strings.Lines(s) {
-		if UnpinnedActionRef(line) != "" {
-			n++
-		}
-	}
-	return n
-}
-
 // UnpinnedActionRef returns the unpinned uses: ref on line, or "" if pinned or
-// not an action reference. Strips # comments outside quotes and skips ./.
+// not an action reference. Handles YAML whitespace before colon, quoted keys,
+// flow mappings ({uses: ...}), strips # comments outside quotes, and skips ./.
 func UnpinnedActionRef(line string) string {
 	cleaned := stripYAMLComment(line)
-	trimmed := strings.TrimSpace(cleaned)
-	trimmed = strings.TrimPrefix(trimmed, "- ")
-	trimmed = strings.TrimSpace(trimmed)
-	rest, ok := strings.CutPrefix(trimmed, "uses:")
+	ref, ok := extractYAMLUsesValue(cleaned)
 	if !ok {
 		return ""
 	}
-	ref := strings.TrimSpace(rest)
-	ref = strings.Trim(ref, `"'`)
 	if ref == "" || strings.HasPrefix(ref, "./") || strings.Contains(ref, "${{") {
 		return ""
 	}
@@ -301,6 +288,51 @@ func UnpinnedActionRef(line string) string {
 		return ref
 	}
 	return ""
+}
+
+func extractYAMLUsesValue(cleaned string) (string, bool) {
+	s := strings.TrimSpace(cleaned)
+	if strings.HasPrefix(s, "-") && (len(s) == 1 || s[1] == ' ' || s[1] == '\t') {
+		s = strings.TrimSpace(s[1:])
+	}
+	if strings.HasPrefix(s, "{") {
+		if val, ok := extractFlowUsesValue(s); ok {
+			return val, true
+		}
+	}
+	rest, ok := cutYAMLUsesKey(s)
+	if !ok {
+		return "", false
+	}
+	ref := strings.TrimSpace(rest)
+	ref = strings.Trim(ref, `"'`)
+	return ref, true
+}
+
+func extractFlowUsesValue(s string) (string, bool) {
+	inner := strings.TrimSuffix(strings.TrimPrefix(s, "{"), "}")
+	for _, part := range strings.Split(inner, ",") {
+		if rest, ok := cutYAMLUsesKey(strings.TrimSpace(part)); ok {
+			ref := strings.TrimSpace(rest)
+			if end := strings.IndexAny(ref, "},"); end >= 0 {
+				ref = strings.TrimSpace(ref[:end])
+			}
+			return strings.Trim(ref, `"'`), true
+		}
+	}
+	return "", false
+}
+
+func cutYAMLUsesKey(s string) (string, bool) {
+	for _, key := range [...]string{`"uses"`, `'uses'`, "uses"} {
+		if rest, ok := strings.CutPrefix(s, key); ok {
+			rest = strings.TrimLeft(rest, " \t")
+			if after, hasColon := strings.CutPrefix(rest, ":"); hasColon {
+				return after, true
+			}
+		}
+	}
+	return "", false
 }
 
 func stripYAMLComment(line string) string {
@@ -361,7 +393,10 @@ func hasNewPRTargetHeadCheckout(before, after []string) bool {
 
 func hasHeadCheckoutSignal(s string) bool {
 	for _, sig := range [...]string{
-		"pull_request.head", "github.head_ref", "refs/pull/", "workflow_run.head_", "gh pr checkout",
+		"pull_request.head", "pull_request['head']", `pull_request["head"]`,
+		"github.head_ref", "github['head_ref']", `github["head_ref"]`,
+		"refs/pull/", "workflow_run.head_", "workflow_run['head_", `workflow_run["head_`,
+		"gh pr checkout",
 	} {
 		if strings.Contains(s, sig) {
 			return true
@@ -370,10 +405,17 @@ func hasHeadCheckoutSignal(s string) bool {
 	return false
 }
 
-// IsPythonStartupFile reports whether base is a Python startup hook file
-// (.pth, sitecustomize.py, usercustomize.py). Kept in guardrails for LANG-0.
-func IsPythonStartupFile(base string) bool {
-	return strings.HasSuffix(base, ".pth") || base == "sitecustomize.py" || base == "usercustomize.py"
+// IsPythonStartupFile reports whether p (a basename or slash path) is a Python
+// startup hook file (.pth, sitecustomize.py, usercustomize.py, or package-form
+// sitecustomize/__init__.py, usercustomize/__init__.py). Kept in guardrails for LANG-0.
+func IsPythonStartupFile(p string) bool {
+	norm := strings.ReplaceAll(p, `\`, "/")
+	base := path.Base(norm)
+	if strings.HasSuffix(base, ".pth") || base == "sitecustomize.py" || base == "usercustomize.py" {
+		return true
+	}
+	return norm == "sitecustomize/__init__.py" || strings.HasSuffix(norm, "/sitecustomize/__init__.py") ||
+		norm == "usercustomize/__init__.py" || strings.HasSuffix(norm, "/usercustomize/__init__.py")
 }
 
 // IsNPMPackageFile reports whether base is package.json (LANG-0 neutral helper).
@@ -391,7 +433,7 @@ func IsNPMLockFile(base string) bool {
 // IsNPMInstallHook reports whether name is one of npm's automatic install lifecycle scripts.
 func IsNPMInstallHook(name string) bool {
 	switch name {
-	case "preinstall", "install", "postinstall", "prepare":
+	case "preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "dependencies":
 		return true
 	}
 	return false

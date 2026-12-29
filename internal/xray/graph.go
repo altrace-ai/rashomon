@@ -68,9 +68,13 @@ func loadSampleGraph(root string) (Graph, error) {
 	if rows, err := knowledge.ReadDir(root); err == nil {
 		g.Rows = rows
 	}
-	if st, h, err := graph.LoadView(root); err == nil {
+	st, h, err := graph.LoadView(root)
+	switch {
+	case err == nil:
 		g.Header = h
 		g.Store, g.Rev, g.From = st, graph.RevCommit(h.Rev.Commit), "saved index at "+pagetext.Clean(h.Rev.Commit, 12)
+	case !errors.Is(err, graph.ErrNoGraph):
+		g.From = "sample mode (saved index unreadable: " + pagetext.Clean(err.Error(), 120) + "; directory walk skipped)"
 	}
 	return g, nil
 }

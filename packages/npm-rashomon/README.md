@@ -30,8 +30,8 @@ Native Windows hook registration is refused cleanly with WSL2 guidance because P
 ## Safety Guards
 
 - **No `postinstall` downloads:** binaries ship inside the npm registry tarball and run completely offline.
-- **Ephemeral `_npx` guard:** `rashomon watch` refuses to register an ephemeral `_npx` cache path in `~/.claude/settings.json`.
-- **Exact exit-code & stdio passthrough:** preserves interactive TTY prompts (`rashomon spec trust`) and exit status codes.
+- **Ephemeral `_npx` guard:** `rashomon watch`, `rashomon wrap --print-shell`, and `rashomon wrap pre-commit --hook` refuse to persist an ephemeral `_npx` cache path into hooks or wrapper scripts.
+- **Exact exit-code, signal & stdio passthrough:** forwards `SIGTERM`/`SIGHUP` to the child binary, preserves interactive TTY prompts (`rashomon spec trust`), and propagates exact exit codes and signal termination statuses.
 
 ## Staging & Testing
 

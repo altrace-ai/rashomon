@@ -292,36 +292,50 @@ function day0() {
     grid.append(panel("Symbols most called from other units", false, facts((d.symbols || []).slice(0, 5).map(t => fact(t.name, plural(t.outside || t.callers, "caller"), t.kind + " in " + (t.unit === "." ? "(root)" : t.unit))), "The index holds no calls.")));
     if ((d.routes || []).length) grid.append(panel("HTTP routes served", false, facts(d.routes.map(n => fact(n)))));
     if ((d.tables || []).length) grid.append(panel("SQL tables used", false, facts(d.tables.map(n => fact(n)))));
+  } else if (d.skipped) {
+    grid.append(panel("Repository files", true, el("p", { class: "meta" }, "Not read in sample mode.")));
   } else {
     grid.append(panel("Where the source is", true, facts((d.folders || []).map(f => fact(f.path === "." ? "repository root" : f.path, plural(f.files, "source file"))), "No source file of a language read here was found."),
       el("p", { class: "meta", style: "margin:12px 0 0" }, "Counted from file names: there is " + M.graphFrom + ".")));
   }
-  grid.append(panel("How the project is checked", true, facts((d.gates || []).map(g => fact(g.command, "", (g.declared ? "Declared in " : "Inferred from ") + g.from)), "No test command was found in the project's files.")));
-  const sec = d.security;
-  let secStrip = null;
-  if (sec) {
-    const sevCounts = [
-      sec.critical ? plural(sec.critical, "critical") : null,
-      sec.high ? plural(sec.high, "high") : null,
-      sec.medium ? plural(sec.medium, "medium") : null,
-      sec.info ? plural(sec.info, "info") : null
-    ].filter(Boolean);
-    const secLine = sec.totalFindings > 0
-      ? plural(sec.totalFindings, "execution-boundary finding") + " (" + sevCounts.join(", ") + ") across " + plural(sec.filesScanned, "file")
-      : sec.unreadCount > 0
-        ? "0 findings in " + plural(sec.filesScanned, "scanned file") + " (" + plural(sec.unreadCount, "unscanned or skipped entry", "unscanned or skipped entries") + ")"
-        : "0 execution-boundary findings across " + plural(sec.filesScanned, "scanned file");
-    const secRows = (sec.sample || []).map(f => el("li", {},
-      el("code", {}, f.path + (f.line ? ":" + f.line : "")),
-      el("span", { class: "sev " + String(f.severity || "info") }, String(f.severity || "info").toUpperCase()),
-      el("small", {}, (f.kind ? f.kind + ": " : "") + (f.detail || ""))));
-    secStrip = el("div", { class: "security-strip", id: "security-posture" },
-      panel("Security posture", true,
-        el("p", { class: "meta" }, secLine + (sec.truncated ? " (scan bounded)." : ".")),
-        secRows.length ? el("ul", { class: "facts" }, secRows) : null));
+  if (!d.skipped) {
+    grid.append(panel("How the project is checked", true, facts((d.gates || []).map(g => fact(g.command, "", (g.declared ? "Declared in " : "Inferred from ") + g.from)), "No test command was found in the project's files.")));
   }
-  app.append(el("section", { id: "day0", "data-gad": "G" }, el("h2", {}, "Day 0: what the code holds"), grid, secStrip,
+  app.append(el("section", { id: "day0", "data-gad": "G" }, el("h2", {}, "Day 0: what the code holds"), grid,
     d.completeness ? completeness(d.completeness, !!s, { panel, facts, fact, figure }) : null));
+}
+
+function security() {
+  const sec = M.security || (M.day0 && M.day0.security);
+  if (!sec) return;
+  const panel = (title, wide, ...kids) => el("div", { class: "panel" + (wide ? " wide" : "") }, el("h3", {}, title), kids);
+  if (sec.failed) {
+    app.append(el("section", { class: "security-strip", id: "security-posture", "data-gad": "G" },
+      panel("Security posture", true,
+        el("p", { class: "meta" }, "Security scan did not complete; posture unknown."))));
+    return;
+  }
+  const sevCounts = [
+    sec.critical ? plural(sec.critical, "critical") : null,
+    sec.high ? plural(sec.high, "high") : null,
+    sec.medium ? plural(sec.medium, "medium") : null,
+    sec.info ? plural(sec.info, "info") : null
+  ].filter(Boolean);
+  const unreadSuffix = sec.unreadCount > 0
+    ? " (" + plural(sec.unreadCount, "unscanned or skipped entry", "unscanned or skipped entries") + ")"
+    : "";
+  const secLine = sec.totalFindings > 0
+    ? plural(sec.totalFindings, "execution-boundary finding") + " (" + sevCounts.join(", ") + ") across " + plural(sec.filesScanned, "file") + unreadSuffix
+    : "0 execution-boundary findings across " + plural(sec.filesScanned, "scanned file") + unreadSuffix;
+  const secRows = (sec.sample || []).map(f => el("li", {},
+    el("code", {}, f.path + (f.line ? ":" + f.line : "")),
+    el("span", { class: "sev " + String(f.severity || "info") }, String(f.severity || "info").toUpperCase()),
+    el("small", {}, (f.kind ? f.kind + ": " : "") + (f.detail || ""))));
+  app.append(el("section", { class: "security-strip", id: "security-posture", "data-gad": "G" },
+    panel("Security posture", true,
+      el("p", { class: "meta" }, secLine + (sec.truncated ? " (scan bounded)." : ".")),
+      sec.mcpBaselineChecked ? null : el("p", { class: "meta" }, "MCP server drift was not checked: no approved baseline. Run `rashomon graph doctor --security --approve-mcp` to record one."),
+      secRows.length ? el("ul", { class: "facts" }, secRows) : null)));
 }
 
 // What the index covers and what it does not, so that a name missing from it
@@ -385,7 +399,8 @@ function layers() {
 function jump() {
   const pill = (to, text) => el("a", { class: "pill", href: "#" + to }, text);
   const cut = M.amnesia.tapes && M.amnesia.tapes.length;
-  app.append(el("nav", { class: "jump", "aria-label": "Sections" }, M.day0 ? pill("day0", "Day 0") : null, cut ? pill("compactions", "Compactions") : null,
+  const hasSec = !!(M.security || (M.day0 && M.day0.security));
+  app.append(el("nav", { class: "jump", "aria-label": "Sections" }, M.day0 ? pill("day0", "Day 0") : null, hasSec ? pill("security-posture", "Security") : null, cut ? pill("compactions", "Compactions") : null,
     pill("mistakes", "Mistakes"), pill("units", "Units"), pill("share", "Share"), el("div", { class: "find" })));
 }
 
@@ -635,7 +650,7 @@ function method() {
     el("p", {}, "Read from transcripts on this machine. The page makes no network request." + (M.unread ? " " + M.unread + " lines or files could not be read and are not counted." : ""))));
 }
 
-masthead(); sampleNote(); hero(); day0(); layers(); jump(); tapes(); mistakes(); hotspots(); share(); shortcutBar(); method(); finder();
+masthead(); sampleNote(); hero(); day0(); security(); layers(); jump(); tapes(); mistakes(); hotspots(); share(); shortcutBar(); method(); finder();
 </script>
 </body>
 </html>
