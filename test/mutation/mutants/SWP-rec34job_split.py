@@ -16,5 +16,5 @@ m("the REC-34 mutants run on a manual dispatch only", ".github/workflows/ci.yaml
   "  rec34-darwin:\n    name: REC-34 group commit mutants (darwin)\n    if: github.event_name == 'workflow_dispatch'\n    runs-on: macos-latest\n",
   "TestSweepJobRunsTheREC34RowsBesidePerfGates")
 m("the REC-34 mutants job keeps perf-macos's 25 minutes", ".github/workflows/ci.yaml",
-  "    # The bound is DEL-17's.\n    timeout-minutes: 60\n", "    # The bound is DEL-17's.\n    timeout-minutes: 25\n",
+  "    # The bound is DEL-17's.\n    timeout-minutes: 90\n", "    # The bound is DEL-17's.\n    timeout-minutes: 25\n",
   "TestSweepJobRunsTheREC34RowsBesidePerfGates")

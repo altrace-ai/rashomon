@@ -35,7 +35,7 @@ m("SWEEP-TIMEOUT1 the TIMEOUT line counts no failed test", "test/mutation/sweep.
   "_fails = sum(1 for ln in judged.splitlines() if ln.lstrip().startswith(\"--- FAIL\"))", "_fails = 0",
   "TestSWT1_ATimedOutMutantIsNotJudged")
 m("SWEEP-TIMEOUT1 the REC-34 job keeps a bound a TIMEOUT cannot print under", ".github/workflows/ci.yaml",
-  "    # The bound is DEL-17's.\n    timeout-minutes: 60\n", "    # The bound is DEL-17's.\n    timeout-minutes: 40\n",
+  "    # The bound is DEL-17's.\n    timeout-minutes: 90\n", "    # The bound is DEL-17's.\n    timeout-minutes: 40\n",
   "TestSweepJobRunsTheREC34RowsBesidePerfGates")
 m("SWEEP-TIMEOUT1 the race step runs under go test's default timeout", ".github/workflows/ci.yaml",
   "        run: go test ./... -count=1 -race -timeout 15m\n", "        run: go test ./... -count=1 -race\n",
