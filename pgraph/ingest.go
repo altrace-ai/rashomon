@@ -137,10 +137,11 @@ type File struct{ Path, SHA256 string }
 // Program is a loaded scan root: the packages go list ./... resolves under one
 // Config, and the files that went into them. Read-only after Load.
 type Program struct {
-	cfg   Config
-	files []File
-	pkgs  []*packages.Package // sorted by PkgPath
-	fset  *token.FileSet
+	cfg     Config
+	files   []File
+	pkgs    []*packages.Package // sorted by PkgPath
+	skipped []string            // sorted PkgPaths of broken leaf packages skipped during load
+	fset    *token.FileSet
 	// deps says the dependencies of pkgs were type-checked from source and
 	// carry syntax, so SSA can be built for their bodies (Dispatch needs it).
 	deps bool
@@ -157,6 +158,12 @@ func (p *Program) PackagePaths() []string {
 		out[i] = pk.PkgPath
 	}
 	return out
+}
+
+// SkippedPackages returns the sorted import paths of broken leaf packages
+// that were skipped while loading healthy packages.
+func (p *Program) SkippedPackages() []string {
+	return append([]string(nil), p.skipped...)
 }
 
 // Digest identifies the snapshot's inputs: the config and every file's path
@@ -233,15 +240,22 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	if err != nil {
 		return nil, fmt.Errorf("pgraph: scan root: %w", err)
 	}
-	if _, err := os.Stat(filepath.Join(abs, "go.mod")); err != nil {
-		return nil, fmt.Errorf("pgraph: scan root is not a Go module: %w", err)
+	_, modErr := os.Stat(filepath.Join(abs, "go.mod"))
+	hasMod := modErr == nil
+	patterns, modDirs, goWorkPath, err := workspaceSpec(abs, hasMod, modErr)
+	if err != nil {
+		return nil, err
+	}
+	env := LoaderEnv(os.Environ(), cfg)
+	if goWorkPath != "" {
+		env = setEnvVar(env, "GOWORK", goWorkPath)
 	}
 	pc := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports |
 			packages.NeedTypes | packages.NeedSyntax | packages.NeedTypesInfo | packages.NeedModule,
 		Context: ctx,
 		Dir:     abs,
-		Env:     LoaderEnv(os.Environ(), cfg),
+		Env:     env,
 	}
 	if deps {
 		pc.Mode |= packages.NeedDeps
@@ -249,29 +263,200 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	if len(cfg.Tags) > 0 {
 		pc.BuildFlags = []string{"-tags=" + strings.Join(cfg.Tags, ",")}
 	}
-	loaded, err := packages.Load(pc, "./...")
+	loaded, err := packages.Load(pc, patterns...)
 	if err != nil {
 		return nil, fmt.Errorf("pgraph: %w", err)
 	}
 	if len(loaded) > MaxPackages {
 		return nil, fmt.Errorf("pgraph: %d packages, cap %d", len(loaded), MaxPackages)
 	}
-	var msgs []string
-	var pkgs []*packages.Package
-	for _, pk := range loaded {
-		if len(pk.Errors) == 0 {
-			pkgs = append(pkgs, pk)
+	pkgs, skipped, refused := partitionLoaded(loaded, deps)
+	if refused != nil {
+		return nil, refused
+	}
+	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].PkgPath < pkgs[j].PkgPath })
+	prog := &Program{cfg: cfg, pkgs: pkgs, skipped: skipped, fset: token.NewFileSet(), deps: deps, root: abs}
+	if len(pkgs) > 0 {
+		prog.fset = pkgs[0].Fset
+	}
+	if err := hashProgramFiles(ctx, prog, abs, goWorkPath != "", modDirs); err != nil {
+		return nil, err
+	}
+	return prog, nil
+}
+
+func workspaceSpec(abs string, hasMod bool, modErr error) (patterns, modDirs []string, goWorkPath string, err error) {
+	gw := filepath.Join(abs, "go.work")
+	fi, werr := os.Lstat(gw)
+	if werr != nil {
+		if !hasMod {
+			return nil, nil, "", fmt.Errorf("pgraph: scan root is not a Go module: %w", modErr)
+		}
+		return []string{"./..."}, []string{abs}, "", nil
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, nil, "", &LoadError{[]string{gw + " is not a regular file, so its workspace cannot be synced"}}
+	}
+	b, err := readCappedStream(gw)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	uses := parseGoWorkUse(b)
+	seen := map[string]bool{}
+	addUse := func(rel, dir string) {
+		if seen[rel] {
+			return
+		}
+		seen[rel] = true
+		modDirs = append(modDirs, dir)
+		if rel == "." {
+			patterns = append(patterns, "./...")
+		} else {
+			patterns = append(patterns, "./"+rel+"/...")
+		}
+	}
+	if hasMod {
+		addUse(".", abs)
+	}
+	for _, u := range uses {
+		cand := filepath.Join(abs, filepath.FromSlash(u))
+		realDir, err := filepath.EvalSymlinks(cand)
+		if err != nil {
 			continue
+		}
+		rel, err := filepath.Rel(abs, realDir)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, nil, "", &LoadError{[]string{cand + " is outside the scan root"}}
+		}
+		addUse(filepath.ToSlash(rel), realDir)
+	}
+	if len(patterns) == 0 {
+		return nil, nil, "", fmt.Errorf("pgraph: go.work at %s uses no modules", abs)
+	}
+	return patterns, modDirs, gw, nil
+}
+
+func readCappedStream(path string) ([]byte, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxSourceFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxSourceFileBytes {
+		return nil, fmt.Errorf("pgraph: %s is over the %d byte source cap", path, MaxSourceFileBytes)
+	}
+	return b, nil
+}
+
+func parseGoWorkUse(b []byte) []string {
+	var uses []string
+	inBlock := false
+	for _, line := range strings.Split(string(b), "\n") {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inBlock {
+			if line == ")" {
+				inBlock = false
+				continue
+			}
+			uses = append(uses, unquoteWorkPath(line))
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "use")
+		if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '(') {
+			continue
+		}
+		rest = strings.TrimSpace(rest)
+		if rest == "(" {
+			inBlock = true
+			continue
+		}
+		if strings.HasPrefix(rest, "(") && strings.HasSuffix(rest, ")") {
+			inner := strings.TrimSpace(rest[1 : len(rest)-1])
+			if inner != "" {
+				uses = append(uses, unquoteWorkPath(inner))
+			}
+			continue
+		}
+		if rest != "" {
+			uses = append(uses, unquoteWorkPath(rest))
+		}
+	}
+	return uses
+}
+
+func unquoteWorkPath(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && (s[0] == '"' && s[len(s)-1] == '"' || s[0] == '`' && s[len(s)-1] == '`') {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+func setEnvVar(env []string, key, val string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, prefix) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, prefix+val)
+}
+
+func partitionLoaded(loaded []*packages.Package, deps bool) (healthy []*packages.Package, skipped []string, refused error) {
+	isRoot := make(map[*packages.Package]bool, len(loaded))
+	for _, pk := range loaded {
+		isRoot[pk] = true
+	}
+	memo := make(map[*packages.Package]bool, len(loaded))
+	visiting := map[*packages.Package]bool{}
+	var broken func(pk *packages.Package) bool
+	broken = func(pk *packages.Package) bool {
+		if b, ok := memo[pk]; ok {
+			return b
+		}
+		if visiting[pk] {
+			return false
+		}
+		visiting[pk] = true
+		bad := len(pk.Errors) > 0
+		for _, imp := range pk.Imports {
+			if (deps || isRoot[imp]) && broken(imp) {
+				bad = true
+			}
+		}
+		visiting[pk] = false
+		memo[pk] = bad
+		return bad
+	}
+	var msgs []string
+	for _, pk := range loaded {
+		if !broken(pk) {
+			healthy = append(healthy, pk)
+			continue
+		}
+		if pk.PkgPath != "" {
+			skipped = append(skipped, pk.PkgPath)
 		}
 		for _, e := range pk.Errors {
 			msgs = append(msgs, pk.PkgPath+": "+e.Error())
 		}
 	}
+	if len(healthy) > 0 {
+		sort.Strings(skipped)
+		return healthy, skipped, nil
+	}
 	if deps {
-		isRoot := map[*packages.Package]bool{}
-		for _, pk := range loaded {
-			isRoot[pk] = true
-		}
 		packages.Visit(loaded, nil, func(pk *packages.Package) {
 			if isRoot[pk] {
 				return
@@ -283,18 +468,17 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 	}
 	if len(msgs) > 0 {
 		sort.Strings(msgs)
-		return nil, &refusedLoad{&LoadError{msgs}, loaded}
+		return nil, nil, &refusedLoad{&LoadError{msgs}, loaded}
 	}
-	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].PkgPath < pkgs[j].PkgPath })
-	prog := &Program{cfg: cfg, pkgs: pkgs, fset: token.NewFileSet(), deps: deps, root: abs}
-	if len(pkgs) > 0 {
-		prog.fset = pkgs[0].Fset
-	}
+	return healthy, nil, nil
+}
+
+func hashProgramFiles(ctx context.Context, prog *Program, abs string, hasWork bool, modDirs []string) error {
 	seen := map[string]bool{}
-	// compiled is a Go file the load above read whole, hashed whole; go.mod
-	// and go.sum keep the source cap (hashFile).
+	// compiled is a Go file the load above read whole, hashed whole; go.mod,
+	// go.sum, go.work, and go.work.sum keep the source cap (hashFile).
 	add := func(abspath string, optional, compiled bool) error {
-		rel, err := normaliseUnder(abs, abspath)
+		rel, err := normaliseUnderOrDot(abs, abspath)
 		if err != nil {
 			if optional && errors.Is(err, os.ErrNotExist) {
 				return nil
@@ -317,20 +501,41 @@ func load(ctx context.Context, root string, cfg Config, deps bool) (*Program, er
 		prog.files = append(prog.files, File{rel, sum})
 		return nil
 	}
-	for _, name := range []string{"go.mod", "go.sum"} {
-		if err := add(filepath.Join(abs, name), name == "go.sum", false); err != nil {
-			return nil, err
+	if hasWork {
+		for _, name := range []string{"go.work", "go.work.sum"} {
+			if err := add(filepath.Join(abs, name), name == "go.work.sum", false); err != nil {
+				return err
+			}
 		}
 	}
-	for _, pk := range pkgs {
+	for _, dir := range modDirs {
+		for _, name := range []string{"go.mod", "go.sum"} {
+			if err := add(filepath.Join(dir, name), name == "go.sum", false); err != nil {
+				return err
+			}
+		}
+	}
+	for _, pk := range prog.pkgs {
 		for _, f := range pk.CompiledGoFiles {
 			if err := add(f, false, true); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
 	sort.Slice(prog.files, func(i, j int) bool { return prog.files[i].Path < prog.files[j].Path })
-	return prog, nil
+	return nil
+}
+
+func normaliseUnderOrDot(realRoot, abs string) (string, error) {
+	a, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRoot, a)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", &LoadError{[]string{abs + " is outside the scan root"}}
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // normalisePath returns abs as a clean slash path relative to root, refusing

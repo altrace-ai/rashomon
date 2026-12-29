@@ -3,6 +3,7 @@ package pgraph
 import (
 	"errors"
 	"fmt"
+	"go/token"
 	"go/types"
 	"slices"
 	"sort"
@@ -57,21 +58,15 @@ func SyncCHA(l *Log, p *Program, commit string) (Delta, error) {
 // dispatch-v1, 14 labelled edges, precision is 0.368 (14 of 38 CHA edges are
 // true) and recall 1.000 (14 of 14).
 //
-// Generic bodies are read once, as written, and not per instantiation
-// (AllPackages is given no ssa.InstantiateGenerics), so three kinds of true
-// target can be missing, and no CallBoundary marks the place:
+// Generic bodies are instantiated per concrete type argument
+// (ssa.InstantiateGenerics), so calls inside instantiated generic functions
+// and methods emit dispatch edges under their origin symbol id, while
+// uninstantiated type-parameter invokes still make no fact so partial-program
+// monotonicity holds.
 //
-//   - A call on a type-parameter receiver (x.M() in func F[T I](x T)) makes no
-//     fact. It is left out on purpose: go/ssa without instantiation indexes an
-//     unexported concrete method for it only where an unrelated static call
-//     reaches that method, which would break partial-program monotonicity.
-//   - A call on a parameterised interface (h.Handle(v), where h is a Handler[T]
-//     in the body of func Run[T any]) has no edge to a type that satisfies only
-//     an instance of it, Handler[int] say.
-//   - A value converted to an interface inside a generic body (return x, in
-//     func wrap[T I](x T) I) is a conversion of T, not of the type argument, so
-//     an unexported method the interface gets by that conversion alone can have
-//     no edge, whoever makes the call.
+// In addition to interface-method invokes, Dispatch emits may-call edges for
+// concrete Go functions and bound/thunked methods passed or stored as func
+// values (callbacks) when the target resides in the scanned packages.
 //
 // The algorithm is go/callgraph/cha over the SSA of the whole loaded program,
 // dependencies included: Load type-checks them from source, so an interface
@@ -129,7 +124,7 @@ func Dispatch(p *Program) ([]Triple, error) {
 	if !p.deps {
 		return nil, errors.New("pgraph: Dispatch needs a Program loaded with dependency bodies (Load, not LoadScanRoot)")
 	}
-	prog, built := ssautil.AllPackages(p.pkgs, 0)
+	prog, built := ssautil.AllPackages(p.pkgs, ssa.InstantiateGenerics)
 	for i, b := range built {
 		if b == nil {
 			return nil, fmt.Errorf("pgraph: no SSA for %s", p.pkgs[i].PkgPath)
@@ -143,6 +138,7 @@ func Dispatch(p *Program) ([]Triple, error) {
 		roots[pkg.PkgPath] = true
 	}
 	c := &callAttributor{nm: nm, roots: roots, cg: cg, memo: map[*callgraph.Node][]string{}}
+	typeParamCallPos := collectTypeParamCalls(cg)
 	// A set from the start: many call sites of one function make one fact.
 	facts := map[Triple]struct{}{}
 	for fn, node := range cg.Nodes {
@@ -150,7 +146,17 @@ func Dispatch(p *Program) ([]Triple, error) {
 			continue
 		}
 		for _, e := range node.Out {
-			if e.Site == nil || !e.Site.Common().IsInvoke() {
+			if e.Site == nil {
+				continue
+			}
+			if !e.Site.Common().IsInvoke() {
+				if strings.HasPrefix(fn.Synthetic, "instance of ") && typeParamCallPos[e.Site.Pos()] {
+					if obj := concreteRootTarget(e.Callee.Func, roots); obj != nil {
+						for _, from := range c.callers(node) {
+							facts[Triple{from, MayCall, nm.id(obj)}] = struct{}{}
+						}
+					}
+				}
 				continue
 			}
 			if _, tp := types.Unalias(e.Site.Common().Value.Type()).(*types.TypeParam); tp {
@@ -164,6 +170,7 @@ func Dispatch(p *Program) ([]Triple, error) {
 				facts[Triple{from, MayCall, nm.id(obj)}] = struct{}{}
 			}
 		}
+		addFuncValueCallbacks(fn, node, c, nm, roots, facts)
 	}
 	out := make([]Triple, 0, len(facts))
 	for t := range facts {
@@ -171,6 +178,120 @@ func Dispatch(p *Program) ([]Triple, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return tripleLess(out[a], out[b]) })
 	return out, nil
+}
+
+func collectTypeParamCalls(cg *callgraph.Graph) map[token.Pos]bool {
+	pos := map[token.Pos]bool{}
+	for fn := range cg.Nodes {
+		if fn == nil || (fn.Origin() != nil && fn.Origin() != fn) {
+			continue
+		}
+		for _, b := range fn.Blocks {
+			for _, in := range b.Instrs {
+				ci, ok := in.(ssa.CallInstruction)
+				if !ok || !ci.Common().IsInvoke() || !ci.Pos().IsValid() {
+					continue
+				}
+				if _, tp := types.Unalias(ci.Common().Value.Type()).(*types.TypeParam); tp {
+					pos[ci.Pos()] = true
+				}
+			}
+		}
+	}
+	return pos
+}
+
+func funcObject(fn *ssa.Function) *types.Func {
+	if fn == nil {
+		return nil
+	}
+	if obj, ok := fn.Object().(*types.Func); ok {
+		return obj
+	}
+	if orig := fn.Origin(); orig != nil && orig != fn {
+		if obj, ok := orig.Object().(*types.Func); ok {
+			return obj
+		}
+	}
+	return nil
+}
+
+func concreteRootTarget(fn *ssa.Function, roots map[string]bool) *types.Func {
+	obj := funcObject(fn)
+	if obj == nil || obj.Pkg() == nil || !roots[obj.Pkg().Path()] {
+		return nil
+	}
+	if recv := obj.Type().(*types.Signature).Recv(); recv != nil && types.IsInterface(recv.Type()) {
+		return nil
+	}
+	return obj
+}
+
+func addFuncValueCallbacks(fn *ssa.Function, node *callgraph.Node, c *callAttributor, nm *namer, roots map[string]bool, facts map[Triple]struct{}) {
+	if valueWrapper(fn) || strings.HasPrefix(fn.Synthetic, "instantiation wrapper ") {
+		return
+	}
+	outer := outermost(fn)
+	var ops []*ssa.Value
+	emit := func(target *types.Func) {
+		for _, from := range c.callers(node) {
+			facts[Triple{from, MayCall, nm.id(target)}] = struct{}{}
+		}
+	}
+	for _, b := range fn.Blocks {
+		for _, in := range b.Instrs {
+			if _, dbg := in.(*ssa.DebugRef); dbg {
+				continue
+			}
+			var vals []*ssa.Value
+			if ci, ok := in.(ssa.CallInstruction); ok {
+				for i := range ci.Common().Args {
+					vals = append(vals, &ci.Common().Args[i])
+				}
+			} else {
+				ops = in.Operands(ops[:0])
+				vals = ops
+			}
+			for _, op := range vals {
+				cb, ok := (*op).(*ssa.Function)
+				if !ok {
+					continue
+				}
+				if cb.Parent() != nil && outermost(cb) == outer {
+					continue
+				}
+				if valueWrapper(cb) {
+					for _, target := range wrappedConcreteTargets(cb, roots) {
+						emit(target)
+					}
+					continue
+				}
+				if cb.Synthetic == "" || strings.HasPrefix(cb.Synthetic, "instance of ") {
+					if obj := concreteRootTarget(cb, roots); obj != nil {
+						emit(obj)
+					}
+				}
+			}
+		}
+	}
+}
+
+func wrappedConcreteTargets(w *ssa.Function, roots map[string]bool) []*types.Func {
+	var out []*types.Func
+	for _, b := range w.Blocks {
+		for _, in := range b.Instrs {
+			ci, ok := in.(ssa.CallInstruction)
+			if !ok || ci.Common().IsInvoke() {
+				continue
+			}
+			if callee := ci.Common().StaticCallee(); callee != nil {
+				if obj := concreteRootTarget(callee, roots); obj != nil {
+					out = append(out, obj)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // callAttributor names the declared function a call graph node's calls belong
@@ -230,6 +351,10 @@ func (c *callAttributor) callers(n *callgraph.Node) []string {
 		if obj, ok := fn.Object().(*types.Func); ok && obj.Pkg() != nil {
 			r = []string{"pkg:" + obj.Pkg().Path()}
 		}
+	} else if fn := outermost(n.Func); len(r) == 0 && strings.HasPrefix(fn.Synthetic, "instance of ") {
+		if obj := funcObject(fn); obj != nil && obj.Pkg() != nil {
+			r = []string{"pkg:" + obj.Pkg().Path()}
+		}
 	}
 	slices.Sort(r)
 	r = slices.Compact(r)
@@ -286,9 +411,9 @@ func (c *callAttributor) callersOf(n *callgraph.Node, seen map[*callgraph.Node]b
 	switch {
 	case fn.Synthetic == "package initializer" && fn.Pkg != nil:
 		return []string{"pkg:" + fn.Pkg.Pkg.Path()}
-	case fn.Synthetic == "":
-		obj, ok := fn.Object().(*types.Func)
-		if !ok {
+	case fn.Synthetic == "", strings.HasPrefix(fn.Synthetic, "instance of "):
+		obj := funcObject(fn)
+		if obj == nil {
 			return nil
 		}
 		if obj.Pkg() == nil || c.roots[obj.Pkg().Path()] || exportedFunc(obj) {
@@ -330,6 +455,10 @@ func (c *callAttributor) callersOf(n *callgraph.Node, seen map[*callgraph.Node]b
 	}
 	if callers == 0 && fn.Synthetic == "" {
 		out = append(out, "pkg:"+fn.Object().Pkg().Path())
+	} else if callers == 0 && strings.HasPrefix(fn.Synthetic, "instance of ") {
+		if obj := funcObject(fn); obj != nil && obj.Pkg() != nil {
+			out = append(out, "pkg:"+obj.Pkg().Path())
+		}
 	}
 	return out
 }

@@ -195,13 +195,13 @@ func Main() { Run[int](IntH{}, 1); Go(task{}) }
 			t.Errorf("the control %v is missing, so the rest proves nothing: %v", want, got)
 		}
 	}
-	for what, lost := range map[string]Triple{
+	for what, found := range map[string]Triple{
 		"a parameterised interface":      {"func:" + gp + ".Run", MayCall, "method:" + gp + ".IntH.Handle"},
 		"a conversion in a generic body": {"func:" + gp + ".Wrapped", MayCall, "method:" + gp + ".job.run"},
 		"a type parameter as a receiver": {"func:" + gp + ".Go", MayCall, "method:" + gp + ".task.run"},
 	} {
-		if got[lost] {
-			t.Errorf("%s makes %v, which Dispatch's comment says it can lose: correct the comment", what, lost)
+		if !got[found] {
+			t.Errorf("%s: missing expected instantiated generic edge %v", what, found)
 		}
 	}
 	if b := CallBoundaries(p); len(b) != 0 {

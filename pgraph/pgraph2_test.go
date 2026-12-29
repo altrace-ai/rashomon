@@ -1,0 +1,202 @@
+package pgraph
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestPgraph2_GoWorkWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.work", "go 1.25.0\n\nuse (\n\t./modA\n\t./modB\n)\n")
+	write("modA/go.mod", "module example.test/moda\n\ngo 1.25.0\n\nrequire example.test/modb v0.0.0\n")
+	write("modA/a.go", "package moda\n\nimport \"example.test/modb\"\n\ntype LocalImpl struct{}\n\nfunc (LocalImpl) Check() error { return nil }\n\nfunc Run() error { return modb.Verify(LocalImpl{}) }\n")
+	write("modB/go.mod", "module example.test/modb\n\ngo 1.25.0\n")
+	write("modB/b.go", "package modb\n\ntype Checker interface{ Check() error }\n\nfunc Verify(c Checker) error { return c.Check() }\n")
+
+	prog, err := Load(bounded(t), dir, Config{})
+	if err != nil {
+		t.Fatalf("Load(go.work) failed: %v", err)
+	}
+	gotPkgs := prog.PackagePaths()
+	wantPkgs := []string{"example.test/moda", "example.test/modb"}
+	if !slices.Equal(gotPkgs, wantPkgs) {
+		t.Fatalf("PackagePaths = %v, want %v", gotPkgs, wantPkgs)
+	}
+
+	facts := set(Extract(prog))
+	if !facts[Triple{"func:example.test/moda.Run", Calls, "func:example.test/modb.Verify"}] {
+		t.Errorf("missing cross-module go.work Calls edge")
+	}
+	if !facts[Triple{"type:example.test/moda.LocalImpl", Implements, "type:example.test/modb.Checker"}] {
+		t.Errorf("missing cross-module go.work Implements edge")
+	}
+
+	disp := set(dispatchOf(t, prog))
+	if !disp[Triple{"func:example.test/modb.Verify", MayCall, "method:example.test/moda.LocalImpl.Check"}] {
+		t.Errorf("missing cross-module go.work MayCall edge: %v", disp)
+	}
+
+	// WalkDigest includes go.work changes.
+	d1, err := WalkDigest(bounded(t), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("go.work", "go 1.25.0\n\nuse (\n\t./modA\n\t./modB\n)\n// changed\n")
+	d2, err := WalkDigest(bounded(t), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1 == d2 {
+		t.Errorf("WalkDigest did not change when go.work changed")
+	}
+}
+
+func TestPgraph2_PartialBrokenLeafTolerance(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.test/k8s\n\ngo 1.25.0\n")
+	write("pkg/util/util.go", "package util\n\nfunc Helper() int { return 1 }\n")
+	write("pkg/api/api.go", "package api\n\nimport \"example.test/k8s/pkg/util\"\n\nfunc Serve() int { return util.Helper() }\n")
+	write("cmd/broken_leaf/main.go", "package main\n\nfunc main() { _ = undefinedGeneratedSymbol }\n")
+
+	prog, err := Load(bounded(t), dir, Config{})
+	if err != nil {
+		t.Fatalf("Load with broken leaf failed: %v", err)
+	}
+	if want := []string{"example.test/k8s/pkg/api", "example.test/k8s/pkg/util"}; !slices.Equal(prog.PackagePaths(), want) {
+		t.Fatalf("PackagePaths = %v, want %v", prog.PackagePaths(), want)
+	}
+	if skipped := prog.SkippedPackages(); !slices.Equal(skipped, []string{"example.test/k8s/cmd/broken_leaf"}) {
+		t.Fatalf("SkippedPackages = %v, want [example.test/k8s/cmd/broken_leaf]", skipped)
+	}
+	facts := set(Extract(prog))
+	if !facts[Triple{"func:example.test/k8s/pkg/api.Serve", Calls, "func:example.test/k8s/pkg/util.Helper"}] {
+		t.Errorf("missing healthy package Calls edge")
+	}
+	if _, err := Dispatch(prog); err != nil {
+		t.Errorf("Dispatch on healthy subset failed: %v", err)
+	}
+}
+
+func TestPgraph2_GenericInstantiationsFuncCallbacksAndTypeRefs(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const gp = "example.test/p2"
+	write("go.mod", "module "+gp+"\n\ngo 1.25.0\n")
+	write("p.go", `package p
+
+type Checker interface{ Check() bool }
+
+type Healthy struct{}
+
+func (Healthy) Check() bool { return true }
+
+type Runner struct {
+	chk Checker
+}
+
+func Validate(c Checker) bool { return c != nil }
+
+func AssertChecker(x any) bool {
+	_, ok := x.(Checker)
+	return ok
+}
+
+type Scheduler struct{}
+
+func (s *Scheduler) ScheduleOne() {}
+
+func onTick() {}
+
+func Register(cb func()) {
+	if cb != nil {
+		cb()
+	}
+}
+
+func (s *Scheduler) Start() {
+	Register(s.ScheduleOne)
+	Register(onTick)
+}
+
+type Box[T any] struct{}
+
+func (Box[T]) RunCheck(c T, fn func(T) bool) bool {
+	return fn(c)
+}
+
+func CheckGeneric[T Checker](x T) bool {
+	return x.Check()
+}
+
+func Entry() bool {
+	b := Box[Healthy]{}
+	_ = b.RunCheck(Healthy{}, func(h Healthy) bool { return h.Check() })
+	return CheckGeneric(Healthy{})
+}
+`)
+
+	prog := loadDepsT(t, dir)
+	facts := set(Extract(prog))
+	disp := set(dispatchOf(t, prog))
+
+	// Type reference edges (Checker-style interface/type refs).
+	for _, want := range []Triple{
+		{"type:" + gp + ".Runner", Embeds, "type:" + gp + ".Checker"},
+		{"func:" + gp + ".Validate", Embeds, "type:" + gp + ".Checker"},
+		{"func:" + gp + ".AssertChecker", Embeds, "type:" + gp + ".Checker"},
+	} {
+		if !facts[want] {
+			t.Errorf("missing type reference edge %v", want)
+		}
+	}
+
+	// Go func-value callback edges (ScheduleOne-style bound method + plain func).
+	for _, want := range []Triple{
+		{"method:" + gp + ".Scheduler.Start", MayCall, "method:" + gp + ".Scheduler.ScheduleOne"},
+		{"method:" + gp + ".Scheduler.Start", MayCall, "func:" + gp + ".onTick"},
+	} {
+		if !disp[want] {
+			t.Errorf("missing func-value callback edge %v", want)
+		}
+	}
+
+	// ssa.InstantiateGenerics edges.
+	for _, want := range []Triple{
+		{"func:" + gp + ".CheckGeneric", MayCall, "method:" + gp + ".Healthy.Check"},
+	} {
+		if !disp[want] {
+			t.Errorf("missing generic instantiation edge %v", want)
+		}
+	}
+}
