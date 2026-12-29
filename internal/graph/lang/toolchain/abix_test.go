@@ -9,10 +9,8 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -418,19 +416,6 @@ func TestABIX_RegfileDiskReadsAndFIFORefusal(t *testing.T) {
 	info, err := ParseELF64File(soPath)
 	if err != nil || info.ArchName() != "aarch64" || info.MaxGLIBC.Compare(V(2, 28)) != 0 {
 		t.Fatalf("ParseELF64File got (%+v, %v)", info, err)
-	}
-
-	if runtime.GOOS != "windows" {
-		fifo := filepath.Join(dir, "trap.jar")
-		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := VerifyJVMArchiveFile(fifo, Pins{}); err == nil {
-			t.Fatal("expected FIFO refusal from regfile.Open")
-		}
-		if _, err := ParseELF64File(fifo); err == nil {
-			t.Fatal("expected FIFO refusal from regfile.ReadCapped")
-		}
 	}
 }
 

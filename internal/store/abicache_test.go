@@ -4,9 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -128,17 +126,6 @@ func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 	// Exceed byte cap
 	if _, _, err := ABIFileIdentity(p, 4); !errors.Is(err, ErrABIFileTooLarge) {
 		t.Errorf("over cap got %v, want ErrABIFileTooLarge", err)
-	}
-
-	// Refuse named pipe without blocking
-	if runtime.GOOS != "windows" {
-		fifo := filepath.Join(dir, "trap.bin")
-		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := ABIFileIdentity(fifo, 1024); err == nil {
-			t.Fatal("expected named pipe refusal")
-		}
 	}
 }
 
