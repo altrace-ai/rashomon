@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
@@ -118,6 +119,123 @@ func TestP06_CppUmbrellaHeaderUnification(t *testing.T) {
 	}
 	if !slices.Contains(edges(ovRecs, graph.Declares), "file:src/networking.c declares sym:cpp:.:func:src/networking.addReply") {
 		t.Errorf("Overlay declaration ID mismatch: %v", edges(ovRecs, graph.Declares))
+	}
+}
+
+// TestP06_CppHeaderEditKeepsOneSymbol: an edit of a header leaves a function
+// another file defines the one symbol the index has, callers and all, and
+// writes no second one under the header. What the header defines is written,
+// and a prototype with no body anywhere, which the index holds under the
+// header, stands until the header drops it. Break: write every prototype, and
+// addReply is two symbols; or write none, and the edit takes PyArg_Parse away.
+func TestP06_CppHeaderEditKeepsOneSymbol(t *testing.T) {
+	const server, python = "src/server.h", "Include/Python.h"
+	files := map[string]string{
+		server:             "void addReply(void *c, void *obj);\nclass Client { public: void reset(int hard); };\n",
+		"src/networking.c": "#include \"server.h\"\nvoid addReply(void *c, void *obj) {}\n",
+		"src/client.cpp":   "#include \"server.h\"\nvoid Client::reset(int hard) {}\n",
+		"src/t_list.c":     "#include \"server.h\"\nvoid pushCommand(void *c) { addReply(c, 0); }\n",
+		python:             "int PyArg_Parse(void *args);\nint PyArg_Gone(void *args);\n",
+		"src/mod.c":        "#include \"Python.h\"\nint os_open(int fd) { return PyArg_Parse(0) + PyArg_Gone(0); }\n",
+	}
+	root, names := tree(t, files)
+	r := Resolver{Of: "cpp", Units: []string{"."}}
+	recs, err := r.Extract(root, claimedBy(r, names), graph.RevCommit("C1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := graph.NewStore()
+	for _, rec := range recs {
+		if rec.Node != nil {
+			s.AssertNode(*rec.Node)
+		} else {
+			s.AssertEdge(*rec.Edge)
+		}
+	}
+	const (
+		addReply = graph.ID("sym:cpp:.:func:src/networking.addReply")
+		reset    = graph.ID("sym:cpp:.:method:src/client.Client.reset")
+		parse    = graph.ID("sym:cpp:.:func:Include/Python.PyArg_Parse")
+		dropped  = graph.ID("sym:cpp:.:func:Include/Python.PyArg_Gone")
+	)
+	for _, id := range []graph.ID{addReply, reset, parse, dropped} {
+		if _, ok := s.Node(id, graph.RevCommit("C1")); !ok {
+			t.Fatalf("premise: the index lacks %s:\n%s", id, strings.Join(edges(recs, graph.Declares), "\n"))
+		}
+	}
+	apply := func(rel, body string, seq int64) graph.Rev {
+		t.Helper()
+		over, err := r.Overlay(rel, []byte(body), graph.RevCommit("C1"), seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev := graph.RevOverlay("C1", seq)
+		s.ApplyOverlay(graph.FileID(rel), []byte(body), over, rev, r.OverlayCarried())
+		return rev
+	}
+	rev := apply(server, files[server]+"struct Reply { int n; };\nstatic int twice(int n) { return 2 * n; }\nint later(int n);\n", 1)
+	for id, want := range map[graph.ID]bool{
+		addReply: true, reset: true, "sym:cpp:.:class:src/server.Client": true, "sym:cpp:.:type:src/server.Reply": true,
+		"sym:cpp:.:func:src/server.twice": true, "sym:cpp:.:func:src/server.addReply": false,
+		"sym:cpp:.:method:src/server.Client.reset": false, "sym:cpp:.:func:src/server.later": false,
+	} {
+		if _, ok := s.Node(id, rev); ok != want {
+			t.Errorf("after an edit of %s, %s is there: %v, want %v", server, id, ok, want)
+		}
+	}
+	if _, ok := s.Edge("sym:cpp:.:func:src/t_list.pushCommand", graph.Calls, addReply, rev); !ok {
+		t.Error("the edit took away the call of addReply")
+	}
+
+	rev = apply(python, "int PyArg_Parse(void *args);\nint PyArg_New(void *args);\n", 2)
+	if _, ok := s.Node(parse, rev); !ok {
+		t.Error("an edit that leaves a prototype as it was took its symbol away")
+	}
+	if _, ok := s.Node(dropped, rev); ok {
+		t.Error("a prototype the edit removed still stands")
+	}
+}
+
+// TestP06_CppCondSolverIsBounded: a file of thousands of conditionals that
+// each leave a brace open is given up on, one just within the bound is solved,
+// and so is one conditional of thousands of branches, each in a time that does
+// not grow with the square of them. Break: copy a choice's spans at each step,
+// or drop the bound.
+func TestP06_CppCondSolverIsBounded(t *testing.T) {
+	// A file given up on costs its parse alone. One solved is held to a time
+	// that a copy at each step passes many times over, and a slow or a race
+	// build's linear one does not.
+	const refused, linear = 100 * time.Millisecond, 2 * time.Second
+	pad := "/*" + strings.Repeat("padding ", 28<<10) + "*/\n"
+	open := "#if X\n{\n#endif\n"
+	pair := "#if X\n{\n#else\n{ {\n#endif\n}\n"
+	for _, c := range []struct {
+		name, src string
+		solved    bool
+	}{
+		{"nested past the bound", pad + "#if A\n{\n" + strings.Repeat(open, 5000) + "#endif\n", false},
+		{"in a row past the bound", pad + strings.Repeat(open, 5000), false},
+		{"at the bound", pad + strings.Repeat(pair, maxCppAsymConds), true},
+		{"one past it", pad + strings.Repeat(pair, maxCppAsymConds+1), false},
+		{"thousands of branches", "#if A\n{\n" + strings.Repeat("#elif B\n{\n", 20000) + "#endif\n}\n", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			began := time.Now()
+			out, ok := normalizeCppConds([]byte(c.src))
+			limit := linear
+			if !c.solved {
+				limit = refused
+			}
+			if took := time.Since(began); took > limit {
+				t.Errorf("%d bytes took %s, want under %s", len(c.src), took, limit)
+			}
+			if ok != c.solved {
+				t.Fatalf("solved %v, want %v", ok, c.solved)
+			}
+			if ok && (len(out) != len(c.src) || strings.Count(string(out), "{") != strings.Count(string(out), "}") || strings.Contains(string(out), "#")) {
+				t.Errorf("the branches chosen do not pair, or a directive stands")
+			}
+		})
 	}
 }
 

@@ -65,8 +65,8 @@ func TestSP29_AnEditPastTheRunInTheSameCallIsNotVerified(t *testing.T) {
 			if !strings.Contains(line, "go test (inferred)") {
 				t.Errorf("Stop line %q, want it to name the go test gate", line)
 			}
-			if strings.Contains(line, "verified - ") {
-				t.Errorf("Stop line %q, want no verified: the edit followed the run", line)
+			if strings.Contains(line, "verified - ") || strings.Contains(line, "scoped pass") {
+				t.Errorf("Stop line %q, want no pass, verified or scoped: the edit followed the run", line)
 			}
 			if p.name == "bare" {
 				bare = line
@@ -93,8 +93,8 @@ func TestSP29_ALimitedShellWithNoLengthIsNotAPass(t *testing.T) {
 		stdout:  wr1GoPass,
 		during:  sp29Edit(t, dir),
 	})
-	if strings.Contains(line, "verified - ") {
-		t.Errorf("Stop line %q, want no verified: the limit may have fired", line)
+	if strings.Contains(line, "verified - ") || strings.Contains(line, "scoped pass") {
+		t.Errorf("Stop line %q, want no pass, verified or scoped: the limit may have fired", line)
 	}
 	if !strings.Contains(line, "its result is not in the record") {
 		t.Errorf("Stop line %q, want it to say the wrapper's result is not in the record", line)

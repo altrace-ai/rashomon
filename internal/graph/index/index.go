@@ -577,9 +577,10 @@ func under(rel string, paths []string) bool {
 }
 
 // producerOf is the producer the header names for res where recs, what it
-// wrote, holds a record with provenance: the string res states
+// wrote, holds a record with provenance: the source reader's where the first
+// such record is by it (lang.InProcess), else the string res states
 // (lang.Versioned), the one a hook compares, or for a reader that states
-// none, extractor/version from the first such record.
+// none, extractor/version from that record.
 func producerOf(res lang.Resolver, recs []graph.Record) (string, bool) {
 	for _, r := range recs {
 		var p graph.Prov
@@ -590,6 +591,9 @@ func producerOf(res lang.Resolver, recs []graph.Record) (string, bool) {
 			p = r.Edge.Prov
 		}
 		if p.Extractor != "" {
+			if ip, ok := res.(lang.InProcess); ok && p.Extractor+"/"+p.Version == ip.SourceProducer() {
+				return ip.SourceProducer(), true
+			}
 			if v, ok := res.(lang.Versioned); ok {
 				return v.Producer(), true
 			}

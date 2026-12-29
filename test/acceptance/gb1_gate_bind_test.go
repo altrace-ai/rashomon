@@ -39,6 +39,12 @@ func gb1Spec(gates ...[4]string) string {
 	return b.String()
 }
 
+func gb1End(e *env, dir string) string {
+	e.t.Helper()
+	line, _ := e.recapLine(stopEvent("Stop", "Updated.", dir), stAgent, "CI=")
+	return line
+}
+
 // gb1Stop is the Stop line of a session in a project whose trusted spec is
 // doc: one edit, then a green Bash call of each command.
 func gb1Stop(t *testing.T, doc string, commands ...string) string {
@@ -50,7 +56,7 @@ func gb1Stop(t *testing.T, doc string, commands ...string) string {
 	for i, c := range commands {
 		e.dghCall(dir, "toolu_g"+string(rune('0'+i)), "Bash", map[string]any{"command": c})
 	}
-	got := e.dghStop(dir)
+	got := gb1End(e, dir)
 	t.Logf("Stop line: %q", got)
 	return got
 }
@@ -177,11 +183,20 @@ func TestGB1c_TheLineFitsWithALongIDAndBesideAPlainGate(t *testing.T) {
 	})
 }
 
+// gb1Commit is a commit's whole hash; an index names it by its first twelve.
+const gb1Commit = "0123456789abcdef0123456789abcdef01234567"
+
 // gb1Index writes in dir an index of two packages, internal/b importing
-// internal/a.
-func gb1Index(t *testing.T, dir string) {
+// internal/a, built at gb1Commit by the Go reader producer names, and puts
+// dir's work tree on head, "" for no HEAD at all.
+func gb1Index(t *testing.T, dir, producer, head string) {
 	t.Helper()
-	rev, s := graph.RevCommit("c1"), graph.NewStore()
+	if head != "" {
+		if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte(head+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rev, s := graph.RevCommit(gb1Commit[:12]), graph.NewStore()
 	edge := func(src graph.ID, p graph.Pred, dst graph.ID) {
 		s.AssertEdge(graph.Edge{Src: src, Pred: p, Dst: dst, Tier: graph.Algorithmic, Conf: 1, Status: graph.Asserted, Rev: rev})
 	}
@@ -192,7 +207,8 @@ func gb1Index(t *testing.T, dir string) {
 		edge(unit, graph.Contains, file)
 	}
 	edge(graph.FileID("internal/b/x.go"), graph.Imports, graph.UnitID("go", "internal/a"))
-	if err := graph.SaveFile(dir, s, graph.Header{Repo: "r", Rev: graph.HeaderRev{Commit: "c1"}}); err != nil {
+	h := graph.Header{Repo: "r", Rev: graph.HeaderRev{Commit: gb1Commit[:12]}, Producers: map[string]string{"go": producer}}
+	if err := graph.SaveFile(dir, s, h); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -207,7 +223,8 @@ func gb1Index(t *testing.T, dir string) {
 // alone for its dependents' too, or write a run's flags, paths or selector.
 func TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint(t *testing.T) {
 	const race = `["go", "test", "./...", "-race"]`
-	run := func(t *testing.T, scope, argv, edit, command string, index bool) (line string, cp, gate map[string]any, raw string) {
+	const current, otherHead = "gosource/v2", "fedcba9876543210fedcba9876543210fedcba98"
+	run := func(t *testing.T, scope, argv, edit, command, producer, head string) (line string, cp, gate map[string]any, raw string) {
 		t.Helper()
 		e := newSteerEnv(t)
 		if scope != "" {
@@ -215,12 +232,12 @@ func TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint(t *tes
 		}
 		dir, path := dghProject(t, gb1Spec([4]string{"unit", "test", argv, ""}))
 		e.trust(path)
-		if index {
-			gb1Index(t, dir)
+		if producer != "" {
+			gb1Index(t, dir, producer, head)
 		}
 		e.dghCall(dir, "toolu_e", "Edit", map[string]any{"file_path": filepath.Join(dir, filepath.FromSlash(edit)), "old_string": "a", "new_string": "b"})
 		e.dghCall(dir, "toolu_g", "Bash", map[string]any{"command": command})
-		line = e.dghStop(dir)
+		line = gb1End(e, dir)
 		t.Logf("Stop line: %q", line)
 		all := recordsOfType(e.records(testSession), "verify")
 		if len(all) == 0 {
@@ -244,18 +261,21 @@ func TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint(t *tes
 	}
 	for _, c := range []struct {
 		name, argv, edit, run string
-		index                 bool
+		producer, head        string // the index's Go reader, "" for no index, and the work tree's commit
 		scope                 string
 		flags                 any    // required_flags_ok; nil for not known
 		rider                 string // "" for the verified line
 	}{
-		{"one folder", `["go", "test", "./..."]`, "internal/one/x.go", "go test ./internal/one", false, "partial", true, "awaits human"},
-		{"-race left out", race, "internal/one/x.go", "go test ./...", false, "partial", false, "required gate flags omitted; awaits human or full suite."},
-		{"the edited package, a dependent untested", race, "internal/a/x.go", "go test -race ./internal/a", true, "partial", true, "untested impacted units (1/2): 'internal/b'."},
-		{"a leaf package", race, "internal/b/x.go", "go test -race ./internal/b", true, "blast_complete", true, ""},
+		{"one folder", `["go", "test", "./..."]`, "internal/one/x.go", "go test ./internal/one", "", "", "partial", true, "awaits human"},
+		{"-race left out", race, "internal/one/x.go", "go test ./...", "", "", "partial", false, "required gate flags omitted; awaits human or full suite."},
+		{"the edited package, a dependent untested", race, "internal/a/x.go", "go test -race ./internal/a", current, gb1Commit, "partial", true, "untested impacted units (1/2): 'internal/b'."},
+		{"a leaf package", race, "internal/b/x.go", "go test -race ./internal/b", current, gb1Commit, "blast_complete", true, ""},
+		{"a leaf package, the index of another commit", race, "internal/b/x.go", "go test -race ./internal/b", current, otherHead, "partial", true, "awaits human"},
+		{"a leaf package, no HEAD to hold the index to", race, "internal/b/x.go", "go test -race ./internal/b", current, "", "partial", true, "awaits human"},
+		{"a leaf package, an older reader's index", race, "internal/b/x.go", "go test -race ./internal/b", "gosource/v1", gb1Commit, "partial", true, "awaits human"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			line, cp, gate, _ := run(t, "", c.argv, c.edit, c.run, c.index)
+			line, cp, gate, _ := run(t, "", c.argv, c.edit, c.run, c.producer, c.head)
 			if gate["scope"] != c.scope || gate["required_flags_ok"] != c.flags {
 				t.Errorf("checkpoint gate %v, want scope %s and required_flags_ok %v", gate, c.scope, c.flags)
 			}
@@ -277,7 +297,7 @@ func TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint(t *tes
 	}
 	for _, scope := range []string{consent.RecordScopeV4, consent.RecordScopeV5} {
 		t.Run("no argument is recorded at "+scope, func(t *testing.T) {
-			line, cp, _, raw := run(t, scope, race, "internal/a/x.go", "go test -race -run TestCanarySecretFilter991 ./canary_pkg_991", true)
+			line, cp, _, raw := run(t, scope, race, "internal/a/x.go", "go test -race -run TestCanarySecretFilter991 ./canary_pkg_991", current, gb1Commit)
 			// v4 keeps no project path, so no run binds the gate there and the
 			// Stop has no scoped pass to say.
 			if scope == consent.RecordScopeV5 {

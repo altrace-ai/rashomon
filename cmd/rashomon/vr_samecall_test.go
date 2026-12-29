@@ -202,8 +202,8 @@ func TestVR_T02_EditThenPipedPathRunPasses(t *testing.T) {
 		x.bash("s", "python -m pytest tests -q | tail -5", vrPass)
 		v, line := x.stop("s")
 		x.show("s", v, line)
-		if !vrSaysVerified(line) {
-			t.Errorf("history %q: want verified on the line; line:\n%s", h, line)
+		if !strings.Contains(line, "scoped pass -") || vrSaysVerified(line) {
+			t.Errorf("history %q: want scoped pass on the line; line:\n%s", h, line)
 		}
 		for _, want := range []string{"other arguments", "read from its output"} {
 			if !strings.Contains(line, want) {
@@ -229,8 +229,8 @@ func TestVR_T07_SameCallAppendAndPipedPathRunPasses(t *testing.T) {
 		v, line := x.stop("s")
 		x.show("s", v, line)
 		rows := vrFolderLog(t, v)
-		if !vrSaysVerified(line) {
-			t.Errorf("history %q: want verified; line:\n%s", h, line)
+		if !strings.Contains(line, "scoped pass -") || vrSaysVerified(line) {
+			t.Errorf("history %q: want scoped pass; line:\n%s", h, line)
 		}
 		vrNoNotRunLine(t, line, "same-call append and run")
 		for _, o := range rows {

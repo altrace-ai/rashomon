@@ -182,7 +182,7 @@ func fitted(v verify.StopView, lead string) string {
 			s = short
 		}
 	}
-	if v.Summary.Row == verify.RowScopedPass && lead == prefix && s != "" {
+	if v.Summary.Row == verify.RowScopedPass && s != "" {
 		return wrapScopedFit(lead, s) + scopedRider(v)
 	}
 	return s

@@ -169,7 +169,7 @@ func TestS18_AFreshGoRepositoryHasItsCalls(t *testing.T) {
 	if !ok || e.Tier != graph.Algorithmic {
 		t.Errorf("A calls b = %+v, %v; want it, algorithmic", e, ok)
 	}
-	if p := r.Header.Producers[gopg.Lang]; p != "gosource/v1" {
+	if p := r.Header.Producers[gopg.Lang]; p != "gosource/v2" {
 		t.Errorf("the producer is %q; want the source reader's", p)
 	}
 	if _, err := Build(root, "c1", Config{Units: []Unit{{Path: ".", Lang: gopg.Lang}}}); !errors.Is(err, platform.ErrNotSynced) {

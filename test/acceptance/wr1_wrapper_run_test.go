@@ -113,7 +113,8 @@ type wr1Runs struct {
 // TestWR1_AWrappedRunIsFoundByItsOutput: a go.mod project, an edit, then a
 // test run through a wrapper. A run whose output carries go test's own
 // summary binds the inferred gate, and the Stop says it ran in a wrapper and
-// passed, or failed; an output no table reads leaves the gate unknown, never
+// passed, a scoped pass and never verified, since the record does not hold
+// what the wrapper ran, or failed; an output no table reads leaves the gate unknown, never
 // "not run". The capture of 11-01 (se3/wr1-capture.log) printed "go test
 // (inferred) not run after the last edit" for every wrapped case here.
 // Controls: a direct go test, and a direct run after an unread script, stay
@@ -131,6 +132,7 @@ type wr1Runs struct {
 func TestWR1_AWrappedRunIsFoundByItsOutput(t *testing.T) {
 	const (
 		verified        = "verified - "
+		scoped          = "scoped pass -"
 		wrapped         = "go test (inferred) ran in a wrapper (call "
 		passed          = ") and passed."
 		failed          = "go test (inferred) failed in a wrapper (call "
@@ -153,14 +155,14 @@ func TestWR1_AWrappedRunIsFoundByItsOutput(t *testing.T) {
 		{"control: direct go test, green", []wr1Call{{command: "go test ./...", stdout: wr1GoPass}},
 			[]string{"verified - go test (inferred) passed after the last edit."}, []string{notRun}, wr1Runs{1, 1, 0, 0}},
 		{"script, go green", []wr1Call{{command: "bash scripts/test.sh", stdout: wr1GoPass}},
-			[]string{verified, wrapped, passed}, []string{notRun}, wr1Runs{1, 1, 0, 1}},
+			[]string{scoped, wrapped, passed}, []string{verified, notRun}, wr1Runs{1, 1, 0, 1}},
 		{"goslot-shaped, go green (B279)", []wr1Call{{command: "bash /x/slot/goslot.sh rv-qa3 /x/wt bash /tmp/s.sh",
 			stdout: "goslot: rv-qa3 START\n" + wr1GoPass + "goslot: rv-qa3 END exit=0\n"}},
-			[]string{verified, wrapped, passed}, []string{notRun}, wr1Runs{1, 1, 0, 1}},
+			[]string{scoped, wrapped, passed}, []string{verified, notRun}, wr1Runs{1, 1, 0, 1}},
 		{"make test, go green", []wr1Call{{command: "make test", stdout: "go test ./...\n" + wr1GoPass}},
-			[]string{verified, wrapped, passed}, []string{notRun}, wr1Runs{1, 1, 0, 0}},
+			[]string{scoped, wrapped, passed}, []string{verified, notRun}, wr1Runs{1, 1, 0, 0}},
 		{"npm test, go green", []wr1Call{{command: "npm test", stdout: "\n> m@1.0.0 test\n> go test ./...\n\n" + wr1GoPass}},
-			[]string{verified, wrapped, passed}, []string{notRun}, wr1Runs{1, 1, 0, 0}},
+			[]string{scoped, wrapped, passed}, []string{verified, notRun}, wr1Runs{1, 1, 0, 0}},
 		{"script, go red, piped", []wr1Call{{command: "bash scripts/test.sh | tail -20", stdout: wr1GoFail}},
 			[]string{failed}, []string{verified, notRun}, wr1Runs{1, 0, 1, 1}},
 		{"script, go red, failure event", []wr1Call{{command: "bash scripts/test.sh", failErr: "Exit code 1\n" + wr1GoFail}},

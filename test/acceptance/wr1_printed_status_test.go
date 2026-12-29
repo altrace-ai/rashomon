@@ -85,18 +85,18 @@ func TestWR1_APrintedStatusOutranksTheWrapperRead(t *testing.T) {
 		stdout string
 		kind   string
 		parser string
-		line   string // the value line, with %d for the call's seq
+		line   string // the value line, wrapped as it prints, with %d for the call's seq
 	}{
 		{"inferred gate, go passed, then make failed", inferred, goOK + lintRed + "EXIT: 2\n", "printed_fail", "exit_status",
 			"※ rashomon: 1 file edited; make failed after the last edit (call %d)."},
 		{"inferred gate, make passed", inferred, goOK + "EXIT: 0\n", "summary_pass", "go",
-			"※ rashomon: verified - go test (inferred) ran in a wrapper (call %d) and passed."},
+			"※ rashomon: scoped pass -\n            go test (inferred) ran in a wrapper (call %d) and passed."},
 		{"inferred gate, make passed, no runner signed", inferred, lintOK + "EXIT: 0\n", "printed_pass", "exit_status",
 			"※ rashomon: go test (inferred) unknown: only call %d's exit status was read."},
 		{"spec gate, go passed, then make failed", declared, goOK + lintRed + "EXIT: 2\n", "printed_fail", "exit_status",
 			"※ rashomon: 1 file edited; make failed after the last edit (call %d)."},
 		{"spec gate, make passed", declared, goOK + "EXIT: 0\n", "summary_pass", "go",
-			"※ rashomon: verified - 'unit' ran in a wrapper (call %d) and passed."},
+			"※ rashomon: scoped pass - 'unit' ran in a wrapper (call %d) and passed."},
 		{"spec gate, make passed, no runner signed", declared, lintOK + "EXIT: 0\n", "printed_pass", "exit_status",
 			"※ rashomon: 'unit' unknown: only call %d's exit status was read."},
 	} {
@@ -108,10 +108,10 @@ func TestWR1_APrintedStatusOutranksTheWrapperRead(t *testing.T) {
 			}
 			gb1Columns(t, stop)
 			want := strings.Replace(c.line, "%d", strconv.Itoa(seq), 1)
-			if first, _, _ := strings.Cut(stop, "\n"); first != want {
-				t.Errorf("Stop value line %q, want %q", first, want)
+			if !strings.HasPrefix(stop+"\n", want+"\n") {
+				t.Errorf("Stop %q, want it to open with the value line %q", stop, want)
 			}
-			never := []string{"not run", "names no run", "test (inferred) passed", "'unit' passed"}
+			never := []string{"not run", "names no run", "test (inferred) passed", "'unit' passed", "verified - "}
 			if c.parser == "exit_status" {
 				// The record kept make's status and not the runs inside it.
 				never = append(never, "in a wrapper")

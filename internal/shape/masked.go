@@ -272,7 +272,11 @@ const (
 // copy's list incomplete, and reads the value of install's -m, -o and -g as no
 // operand; and names zsh's target of `>! file` beside bash's, incomplete where
 // the stage reads its operands by their place: gateout's table pin and the
-// write-target pin move, and every other digest repeats version 36's --
+// write-target pin move, and every other digest repeats version 36's; version
+// 38 names no runner on a go line with GOFLAGS= ahead of it (refusesRun), as
+// PYTEST_ADDOPTS= does for pytest, since its value may hold a -run or a -short:
+// no table word and no corpus line moves, so it repeats each digest of version
+// 37 --
 // and add the new pins to the tests that hold one (rules_version_test.go here,
 // in report and in hook): a table's pin fails when the table changes without
 // a bump, the matcher pin when a field moves on one of its corpus lines
@@ -285,7 +289,7 @@ const (
 // pins stay as history of what each version decided, and a version that
 // changed no table repeats the digest above it, as versions 3 to 5 do for the
 // runner lists.
-const RulesVersion = 37
+const RulesVersion = 38
 
 // MaskedKinds is the vocabulary of status_masked, for the schema enum test.
 func MaskedKinds() []string {

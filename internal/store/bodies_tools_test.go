@@ -60,6 +60,10 @@ func toolsTranscript(t *testing.T) string {
 		toolsLine(t, "user", toolsResult("b2", true, toolRejected+" the user said:\nPROSE-refusal"), map[string]any{"toolUseResult": "PROSE-refusal"}),
 		toolsLine(t, "assistant", []any{toolsUse("t1", "Task", map[string]any{"prompt": "PROSE-delegated", "subagent_type": "x", "auth": map[string]any{"token": 12345}})}, nil),
 		toolsLine(t, "assistant", []any{toolsUse("side", "Bash", map[string]any{"command": "PROSE-side"})}, map[string]any{"isSidechain": true}),
+		toolsLine(t, "assistant", []any{
+			toolsUse("p1", "ExitPlanMode", map[string]any{"plan": "PROSE-plan"}),
+			toolsUse("p2", "TodoWrite", map[string]any{"todos": []any{map[string]any{"content": "PROSE-todo"}}}),
+			toolsUse("p3", "mcp__slack__post", map[string]any{"text": "PROSE-post", "description": "PROSE-why"})}, nil),
 		"not json PROSE-torn\n",
 	}, "")
 }
@@ -85,13 +89,64 @@ func TestBodiesTools_NoProseAndNoSecretIsKept(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
-	if len(lines) != 9 {
-		t.Errorf("%d lines kept, want the 9 of a call or a result", len(lines))
+	if len(lines) != 10 {
+		t.Errorf("%d lines kept, want the 10 of a call or a result", len(lines))
 	}
 	for _, l := range lines {
 		var k struct{ SessionID, PromptID, PermissionMode string }
 		if err := json.Unmarshal([]byte(l), &k); err != nil || k.SessionID != "s1" || k.PromptID != "p-7" || k.PermissionMode != "acceptEdits" {
 			t.Errorf("a line reads %+v, %v; want the prompt's id and mode carried: %s", k, err, l)
+		}
+	}
+}
+
+// TestBodiesTools_OnlyAToolsOwnKeysAreKept: of each tool's input the copy holds
+// the keys named for that tool, and of any other tool's none, whatever they
+// are called and however deep. Break: leave out the keys known to hold prose
+// and keep the rest.
+func TestBodiesTools_OnlyAToolsOwnKeysAreKept(t *testing.T) {
+	type in = map[string]any
+	prose := in{"description": "PROSE", "prompt": "PROSE", "note": "PROSE"}
+	with := func(kept in) in {
+		all := in{}
+		for _, m := range []in{prose, kept} {
+			for k, v := range m {
+				all[k] = v
+			}
+		}
+		return all
+	}
+	for _, c := range []struct {
+		tool  string
+		input in
+		want  string
+	}{
+		{"Bash", with(in{"command": "go test ./...", "timeout": 60000, "run_in_background": true}), `{"command":"go test ./...","run_in_background":true,"timeout":60000}`},
+		{"Bash", in{"command": in{"text": "PROSE"}}, `{}`},
+		{"Write", with(in{"file_path": "/a", "content": "x"}), `{"content":"x","file_path":"/a"}`},
+		{"Edit", with(in{"file_path": "/a", "old_string": "x", "new_string": "y", "replace_all": true}), `{"file_path":"/a","new_string":"y","old_string":"x","replace_all":true}`},
+		{"MultiEdit", with(in{"file_path": "/a", "edits": []any{with(in{"old_string": "x", "new_string": "y"}), "PROSE"}}),
+			`{"edits":[{"new_string":"y","old_string":"x"},{}],"file_path":"/a"}`},
+		{"NotebookEdit", with(in{"notebook_path": "/n", "new_source": "x", "cell_type": "code", "edit_mode": "insert", "cell_id": "c"}),
+			`{"cell_id":"c","cell_type":"code","edit_mode":"insert","new_source":"x","notebook_path":"/n"}`},
+		{"Read", with(in{"file_path": "/a", "offset": 1, "limit": 2}), `{"file_path":"/a","limit":2,"offset":1}`},
+		{"Glob", with(in{"pattern": "*.go", "path": "/a"}), `{"path":"/a","pattern":"*.go"}`},
+		{"Grep", with(in{"pattern": "x", "path": "/a", "glob": "*.go", "type": "go", "output_mode": "content"}),
+			`{"glob":"*.go","output_mode":"content","path":"/a","pattern":"x","type":"go"}`},
+		{"ExitPlanMode", in{"plan": "PROSE"}, `{}`},
+		{"TodoWrite", in{"todos": []any{in{"content": "PROSE", "status": "pending"}}}, `{}`},
+		{"AskUserQuestion", in{"questions": []any{in{"question": "PROSE"}}}, `{}`},
+		{"SendMessage", in{"message": "PROSE", "content": "PROSE"}, `{}`},
+		{"Skill", in{"skill": "x", "args": "PROSE"}, `{}`},
+		{"Task", in{"prompt": "PROSE", "subagent_type": "x"}, `{}`},
+		{"mcp__slack__post", in{"text": "PROSE", "description": "PROSE", "command": "PROSE", "file_path": "PROSE"}, `{}`},
+	} {
+		var out bytes.Buffer
+		if _, err := FilterToolsOnly(&out, strings.NewReader(toolsLine(t, "assistant", []any{toolsUse("c1", c.tool, c.input)}, nil)), 1<<20); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.String(); !strings.Contains(got, `"name":"`+c.tool+`","input":`+c.want+`}`) || strings.Contains(got, "PROSE") {
+			t.Errorf("%s is kept as %s\nwant the input %s", c.tool, got, c.want)
 		}
 	}
 }

@@ -149,7 +149,10 @@ func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanne
 // its error is the ParseError. Unit membership, contracts, tables and calls
 // are the index's, and stand (OverlayCarried); so do the imports of a
 // language of the JVM, which end at what other files declare, some of them
-// another language's, and this file alone does not say which.
+// another language's, and this file alone does not say which. A C or C++
+// function or method with no body is marked as named only
+// (graph.NamedOnlyAttr): the index holds it under the file with its body
+// (unifyCpp), which this file does not say, or under this one where none has.
 func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
 	sp := specOf(r.Of)
 	if sp == nil || sp.suffix(rel) == "" {
@@ -248,7 +251,11 @@ func (w *writer) file(s scanned) {
 	w.edge(id, graph.Declares, w.r.module(w.sp, s.at.unit, s.at.stem), w.conf, nil)
 	for _, d := range s.f.Decls {
 		sym := w.r.symbol(w.sp, s.at, d)
-		w.node(sym, "sym", w.conf, "", attrs(d))
+		a := attrs(d)
+		if w.r.Of == "cpp" && w.rev.Kind == graph.RevKindOverlay && !d.body && (d.Kind == "func" || d.Kind == "method") {
+			a[graph.NamedOnlyAttr] = "true"
+		}
+		w.node(sym, "sym", w.conf, "", a)
 		w.edge(id, graph.Declares, sym, w.conf, nil)
 	}
 	for _, to := range w.r.imported(w.sp, s.at, s.f) {

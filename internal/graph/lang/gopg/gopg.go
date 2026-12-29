@@ -34,8 +34,15 @@ const Name = "Go"
 // possibility, never a certainty (the store never marks MayCall certain).
 const mayCallConf = 0.5
 
-// prov names pgraph's v0 sidecars as the source of every record.
-var prov = graph.Prov{Extractor: "pgraph", Version: "v0"}
+// prov names pgraph's sidecars, as this version of the package maps them, as
+// the source of every record. The version moves when the records of one sync
+// do, and lang.CurrentProducer with it.
+var prov = graph.Prov{Extractor: "pgraph", Version: "v1"}
+
+// Producer is prov as an index's header names a producer (lang.Versioned):
+// the reader of a sync. An index read from the source for want of one names
+// SourceProducer's.
+func (Resolver) Producer() string { return prov.Extractor + "/" + prov.Version }
 
 // Resolver is the language's lang.Resolver. Extract has no state: the sync
 // under the root is the state. Imports, when set, is what Overlay maps a

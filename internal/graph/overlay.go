@@ -3,6 +3,7 @@ package graph
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,7 +85,42 @@ func ParseCarried(s string) Carried {
 	return c
 }
 
-// ApplyOverlay writes an edit's records for file at rev (an overlay
+// NamedOnlyAttr is on an overlay's symbol whose declaration only names what
+// another file may define, as a C header's prototype does. The extractor sees
+// one file, so it cannot say whether the index holds the symbol under the file
+// that defines it; ApplyOverlay can.
+const NamedOnlyAttr = "named_only"
+
+// withoutNamed is recs less each symbol that file only names (NamedOnlyAttr)
+// and did not declare at prev, with its edges: the index holds it under the
+// file that defines it, or will once it is built again. One that file did
+// declare then is the index's own, and stays.
+func (s *Store) withoutNamed(file ID, prev Rev, recs []Record) []Record {
+	var declared, drop map[ID]bool
+	for _, r := range recs {
+		if r.Node == nil || r.Node.Attrs[NamedOnlyAttr] == "" {
+			continue
+		}
+		if declared == nil {
+			declared, drop = map[ID]bool{}, map[ID]bool{}
+			for _, d := range s.Out(file, prev, Declares) {
+				declared[d.Dst] = true
+			}
+		}
+		if !declared[r.Node.ID] {
+			drop[r.Node.ID] = true
+		}
+	}
+	if len(drop) == 0 {
+		return recs
+	}
+	return slices.DeleteFunc(slices.Clone(recs), func(r Record) bool {
+		return r.Node != nil && drop[r.Node.ID] || r.Edge != nil && (drop[r.Edge.Src] || drop[r.Edge.Dst])
+	})
+}
+
+// ApplyOverlay writes an edit's records for file, less those it only names
+// (withoutNamed), at rev (an overlay
 // revision), retracting at the same revision every symbol the file declared
 // at the revision before this one that the edit no longer declares, with
 // all of that symbol's outgoing edges, and the outgoing edge of a kept
@@ -103,6 +139,7 @@ func (s *Store) ApplyOverlay(file ID, content []byte, recs []Record, rev Rev, ca
 // carries the digest. The two write the same records and the same Overlay.
 func (s *Store) ApplyOverlayDigest(file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
 	prev := Rev{Kind: RevKindOverlay, Commit: rev.Commit, Seq: rev.Seq - 1}
+	recs = s.withoutNamed(file, prev, recs)
 	kept := map[ID]bool{}
 	produced := map[string]bool{}
 	for _, r := range recs {

@@ -102,11 +102,12 @@ type classified struct {
 	// builds the line the gate would print once required (StopView.
 	// PendingView, the PM's rule of 3:22:54 PM 11-28). False otherwise.
 	pendingAsIf bool
-	// stop marks a Stop's view, the one evaluateGateScopes reads the graph
-	// index for, and unitOf is its StopInput.UnitOf: both are set before
-	// evaluate runs.
-	stop   bool
-	unitOf UnitOf
+	// checkScope marks a view that backs a claim or a boundary, a Stop's or
+	// AtBoundary's, which evaluateGateScopes reads the graph index for, and
+	// unitOf is the Stop's StopInput.UnitOf: both are set before evaluate
+	// runs.
+	checkScope bool
+	unitOf     UnitOf
 }
 
 // evaluate is Evaluate, which also fills c, and joins the gates sp declares

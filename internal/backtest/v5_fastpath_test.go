@@ -246,6 +246,10 @@ func TestV5FastPath_CanFastPath(t *testing.T) {
 		"evidence of a kind":     {rule(spec.Rule{Kind: evidence, At: []string{"done"}, Evidence: []string{"kind:test"}}), true},
 		"evidence of no gate":    {rule(spec.Rule{Kind: evidence, At: []string{"done"}, Evidence: []string{"lint"}}), false},
 		"evidence at a commit":   {rule(spec.Rule{Kind: evidence, At: []string{"commit"}, Evidence: []string{"unit"}}), false},
+		"evidence, and a commit": {rule(spec.Rule{Kind: evidence, At: []string{"done", "commit"}, Evidence: []string{"unit"}}), false},
+		"evidence, and a push":   {rule(spec.Rule{Kind: evidence, At: []string{"done", "push"}, Evidence: []string{"unit"}}), false},
+		"evidence, and a pr":     {rule(spec.Rule{Kind: evidence, At: []string{"pr", "done"}, Evidence: []string{"unit"}}), false},
+		"evidence at no point":   {rule(spec.Rule{Kind: evidence, Evidence: []string{"unit"}}), false},
 		"evidence of nothing":    {rule(spec.Rule{Kind: evidence, At: []string{"done"}}), false},
 		"boundary":               {rule(spec.Rule{Kind: "boundary"}), false},
 	} {

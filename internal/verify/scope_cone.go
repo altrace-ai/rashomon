@@ -205,18 +205,24 @@ type scoper struct {
 }
 
 // evaluateGateScopes sets the scope of each green gate whose last run had
-// other arguments. Only the Stop's view reads the index (c.stop): at any other
-// point such a run is partial, so a tool call never waits on the index.
+// other arguments, or was read from a wrapper's output: the record holds the
+// wrapper's words and not the runner's, so what such a run covered is not
+// known, and it is partial. Only the views that back a claim or a boundary
+// read the index (c.checkScope): at any other point a run with other
+// arguments is partial too, so a tool call never waits on the index.
 func evaluateGateScopes(gates []GateState, dgs []declaredGate, cands []lineRun, key []byte, root string, at int64, c *classified) {
 	var graph *scopeGraph
 	for i := range gates {
 		g := &gates[i]
-		if g.State != Green || g.LastRun == nil || !g.LastRun.OtherArgs {
+		if g.State != Green || g.LastRun == nil || !g.LastRun.OtherArgs && g.LastRun.Wrapped == WrapNone {
 			continue
 		}
 		g.scope = gateScopeEval{scope: ScopePartial}
+		if !g.LastRun.OtherArgs {
+			continue
+		}
 		j := slices.IndexFunc(dgs, func(d declaredGate) bool { return d.id == g.Gate })
-		if j < 0 || !c.stop || scopeTools.Compare == nil {
+		if j < 0 || !c.checkScope || scopeTools.Compare == nil {
 			continue
 		}
 		if graph == nil {
@@ -231,7 +237,8 @@ func evaluateGateScopes(gates []GateState, dgs []declaredGate, cands []lineRun, 
 // eval is the scope of the run at seq last. The edits it answers for are those
 // since the gate was last established: its own words, the whole suite or every
 // unit reached. A partial green establishes nothing, so a unit edited in an
-// earlier turn and never tested stays reached. A run that failed since then
+// earlier turn and never tested stays reached, and so does a green read from a
+// wrapper's output, whose words are not known. A run that failed since then
 // holds back all but the whole suite, whose every test runs again.
 func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 	var fr []gateRun
@@ -258,7 +265,7 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 		switch {
 		case failed(r):
 			red = true
-		case !green(r):
+		case !green(r), r.Wrapped:
 		case !s.g.otherWords(r):
 			from, red = r.Seq, false
 		default:
@@ -380,11 +387,12 @@ func relTo(p, dir string) (string, bool) {
 // near, the edited folders; and whether those units are all of them. They are
 // not where the index is not whole or none, where a call may have written a
 // file it does not name, where an edit is of a file the index does not hold
-// (a test file apart, which only its own unit runs), of one that may move any
-// unit, or of one no unit under the gate's folder holds.
+// (one named as a test apart, whose unit is known by its folder; a helper in
+// a test folder is not one, since other units may import it), of one that may
+// move any unit, or of one no unit under the gate's folder holds.
 func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
 	clean := !slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to })
-	var files, ids []string
+	var files []string
 	for i := range s.writes {
 		w := &s.writes[i]
 		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
@@ -413,18 +421,18 @@ func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
 			continue
 		}
 		unit := ""
-		if w.Class == ClassTest && s.unitOf != nil {
-			unit = s.unitOf(rel)
+		if s.unitOf != nil && isTestName(normalise(path.Base(rel))) {
+			unit = localUnit(s.unitOf(rel))
 		}
 		if unit == "" {
 			clean = false
 			continue
 		}
-		ids = append(ids, unit)
+		files = append(files, unit)
 	}
 	reached, held := s.graph.walk(files)
-	whole = clean && held && (s.graph.whole || len(files) == 0 && len(ids) > 0)
-	for _, id := range append(ids, reached...) {
+	whole = clean && held && s.graph.whole
+	for _, id := range reached {
 		if rel, ok := s.unitIn(id); ok {
 			impacted = append(impacted, rel)
 		} else {
@@ -433,6 +441,15 @@ func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
 	}
 	slices.Sort(impacted)
 	return slices.Compact(impacted), near, whole
+}
+
+// localUnit is a unit's id as the index's own edges name it: what UnitOf
+// gives, less the repository it leads with.
+func localUnit(id string) string {
+	if at := strings.Index(id, "#unit:"); at >= 0 {
+		return id[at+1:]
+	}
+	return id
 }
 
 // finishTurn sets what s says beside its row (TurnSummary, moved here for

@@ -41,7 +41,7 @@ func v5Decides(r *spec.Rule, gates []spec.Gate) bool {
 	case spec.ProtectPath, spec.FactRule:
 		return true
 	case spec.RequireEvidence:
-		return (r.Before == nil || v5CommandDecidable(r.Before)) && slices.Contains(r.At, "done") && len(r.Evidence) > 0 &&
+		return (r.Before == nil || v5CommandDecidable(r.Before)) && doneAlone(r.At) && len(r.Evidence) > 0 &&
 			!slices.ContainsFunc(r.Evidence, func(ev string) bool {
 				return !strings.HasPrefix(ev, "kind:") && !slices.ContainsFunc(gates, func(g spec.Gate) bool { return g.ID == ev })
 			})
@@ -49,6 +49,13 @@ func v5Decides(r *spec.Rule, gates []spec.Gate) bool {
 		return len(r.SameRunKey) == 0 && v5CommandDecidable(r.Then) && v5CommandDecidable(r.After)
 	}
 	return false
+}
+
+// doneAlone reports a rule asked at the end of a reply and nowhere else: a
+// commit, a push or a pull request is a command's words, which no record
+// keeps, so a breach at one would replay as clean.
+func doneAlone(at []string) bool {
+	return len(at) > 0 && !slices.ContainsFunc(at, func(p string) bool { return p != "done" })
 }
 
 // plainOutput is a gate whose output is read by its runner's own table: a

@@ -522,8 +522,10 @@ func IsGlobalGateConfig(rel string) bool {
 }
 
 // ScopeEdges is the index at or above root as plain edges (source, predicate,
-// destination), base the folder it stands in ("" for none), and whether it
-// left nothing it met out. A guess or a retracted edge is none.
+// destination), base the folder it stands in ("" for none), and whether it is
+// whole: it left nothing it met out, and it was built by this build's readers
+// at the commit the work tree is on (scope_fresh.go). A guess or a retracted
+// edge is none.
 func ScopeEdges(root string) (base string, edges [][3]string, whole bool) {
 	if base = graph.FindIndex(root); base == "" {
 		return "", nil, false
@@ -537,5 +539,7 @@ func ScopeEdges(root string) (base string, edges [][3]string, whole bool) {
 			edges = append(edges, [3]string{string(e.Src), string(e.Pred), string(e.Dst)})
 		}
 	}
-	return base, edges, h.Refused == 0 && h.LeftOut == 0 && len(h.Unclaimed) == 0
+	whole = h.Refused == 0 && h.LeftOut == 0 && len(h.Unclaimed) == 0 &&
+		ProducersCurrent(h.Producers) && HeadMatchesCommit(base, h.Rev.Commit)
+	return base, edges, whole
 }

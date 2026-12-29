@@ -156,7 +156,7 @@ func (f *toolsFilter) keep(l *toolLine) (keptLine, bool) {
 		switch {
 		case l.Type == "assistant" && b.Type == "tool_use" && b.ID != "":
 			f.names[b.ID] = b.Name
-			out.Message.Content = append(out.Message.Content, keptUse{Type: b.Type, ID: b.ID, Name: b.Name, Input: keptInput(b.Input)})
+			out.Message.Content = append(out.Message.Content, keptUse{Type: b.Type, ID: b.ID, Name: b.Name, Input: keptInput(b.Name, b.Input)})
 		case l.Type == "user" && b.Type == "tool_result" && b.ToolUseID != "":
 			a, ran := answer(b, l.DenialKind, f.names[b.ToolUseID] == shellTool)
 			out.Message.Content = append(out.Message.Content, a)
@@ -271,19 +271,65 @@ func keptText(s string, limit int, end bool) string {
 	return strings.ToValidUTF8(s, "")
 }
 
-// keptInput is a call's input less its prose, the description of a command and
-// the prompt of a subagent or a fetch, and with every secret-shaped string
-// redacted. An input that does not read is empty.
-func keptInput(raw json.RawMessage) any {
+// keptKeys is the keys kept of a tool's input, none for a tool not named here:
+// a plan, a question, a message or a list of things to do is what the agent
+// said, and a tool of another server's may hold anything.
+func keptKeys(toolName string) []string {
+	switch toolName {
+	case shellTool:
+		return []string{"command", "timeout", "run_in_background"}
+	case "Write":
+		return []string{"file_path", "content"}
+	case "Edit":
+		return []string{"file_path", "old_string", "new_string", "replace_all"}
+	case "MultiEdit": // and its edits (keptInput)
+		return []string{"file_path"}
+	case "NotebookEdit":
+		return []string{"notebook_path", "new_source", "cell_type", "edit_mode", "cell_id"}
+	case "Read":
+		return []string{"file_path", "offset", "limit"}
+	case "Glob":
+		return []string{"pattern", "path"}
+	case "Grep":
+		return []string{"pattern", "path", "glob", "type", "output_mode"}
+	}
+	return nil
+}
+
+// keptInput is what is kept of a call's input: the keys of its tool that a
+// replay reads or that say what it looked at (keptKeys), and no other, with
+// every secret-shaped string redacted. An input that does not read is empty.
+func keptInput(toolName string, raw json.RawMessage) any {
+	keys := keptKeys(toolName)
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber() // a number is written back as it was read
 	var in map[string]any
-	if dec.Decode(&in) != nil || in == nil {
+	if len(keys) == 0 || dec.Decode(&in) != nil || in == nil {
 		return struct{}{}
 	}
-	delete(in, "description")
-	delete(in, "prompt")
-	return scrubbed(in, false)
+	out := keptOf(in, keys)
+	if edits, ok := in["edits"].([]any); ok && toolName == "MultiEdit" {
+		kept := make([]any, 0, len(edits))
+		for _, e := range edits {
+			one, _ := e.(map[string]any)
+			kept = append(kept, keptOf(one, []string{"old_string", "new_string", "replace_all"}))
+		}
+		out["edits"] = kept
+	}
+	return scrubbed(out, false)
+}
+
+// keptOf is in's keys, each where it holds a string, a number or a boolean:
+// an object or a list under one would carry keys of its own unseen.
+func keptOf(in map[string]any, keys []string) map[string]any {
+	out := make(map[string]any, len(keys)+1)
+	for _, k := range keys {
+		switch v := in[k].(type) {
+		case string, bool, json.Number:
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // scrubbed is v with each string in it redacted, whole where a key above it

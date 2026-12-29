@@ -1,9 +1,96 @@
 package treesit
 
+// maxCppAsymConds bounds the conditionals of one file whose branches leave its
+// brackets apart. Past it the file is left as it is, and refused where its
+// brackets do not pair.
+const maxCppAsymConds = 512
+
+// cppBlankNode is what a choice of branches blanks: its own spans and those of
+// the two choices it joins. It is never changed once made, so choices share
+// what they have in common and joining two costs the same however much each
+// blanks. nil blanks nothing.
+type cppBlankNode struct {
+	spans       []cppSpan
+	left, right *cppBlankNode
+}
+
+func blankCpp(spans ...cppSpan) *cppBlankNode {
+	if len(spans) == 0 {
+		return nil
+	}
+	return &cppBlankNode{spans: spans}
+}
+
+func joinBlanksCpp(a, b *cppBlankNode) *cppBlankNode {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	}
+	return &cppBlankNode{left: a, right: b}
+}
+
+// collect is every span under n, each read once.
+func (n *cppBlankNode) collect() []cppSpan {
+	var all []cppSpan
+	for todo := []*cppBlankNode{n}; len(todo) > 0; {
+		at := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if at != nil {
+			all = append(all, at.spans...)
+			todo = append(todo, at.right, at.left)
+		}
+	}
+	return all
+}
+
+// othersCpp is, for each branch, what choosing it blanks: every directive line
+// and every other branch. The branches before one and those after it are each
+// one node more than their neighbour's, so the whole costs a node a branch.
+func othersCpp(n cppCondNode) []*cppBlankNode {
+	span := func(b cppCondBranch) *cppBlankNode {
+		if !b.real || b.span.to <= b.span.from {
+			return nil
+		}
+		return blankCpp(b.span)
+	}
+	out := make([]*cppBlankNode, len(n.branches))
+	before := blankCpp(n.dirs...)
+	for i, b := range n.branches {
+		out[i] = before
+		before = joinBlanksCpp(before, span(b))
+	}
+	var after *cppBlankNode
+	for i := len(n.branches) - 1; i >= 0; i-- {
+		out[i] = joinBlanksCpp(out[i], after)
+		after = joinBlanksCpp(span(n.branches[i]), after)
+	}
+	return out
+}
+
 type cppBranchOpt struct {
 	delta  cppDelta
 	score  int
-	blanks []cppSpan
+	blanks *cppBlankNode
+}
+
+// asymCondsCpp counts the conditionals among items, and in their live
+// branches, that are not symmetric.
+func asymCondsCpp(items []cppCondNode) int {
+	n := 0
+	for _, it := range items {
+		if !it.isCond || isSymmetricCond(it) {
+			continue
+		}
+		n++
+		for _, b := range it.branches {
+			if !b.dead {
+				n += asymCondsCpp(b.items)
+			}
+		}
+	}
+	return n
 }
 
 func isSymmetricCond(n cppCondNode) bool {
@@ -30,18 +117,12 @@ func optionsOfCond(n cppCondNode) []cppBranchOpt {
 	type key struct{ b, p, k, mb, mp, mk int }
 	best := map[key]cppBranchOpt{}
 	var order []key
+	others := othersCpp(n)
 	for idx, br := range n.branches {
 		if br.dead {
 			continue
 		}
 		subOpts := optionsOfSeq(br.items)
-		var inactive []cppSpan
-		inactive = append(inactive, n.dirs...)
-		for j, other := range n.branches {
-			if j != idx && other.real && other.span.to > other.span.from {
-				inactive = append(inactive, other.span)
-			}
-		}
 		baseScore := 0
 		if br.real {
 			baseScore = 10
@@ -54,7 +135,7 @@ func optionsOfCond(n cppCondNode) []cppBranchOpt {
 			cand := cppBranchOpt{
 				delta:  so.delta,
 				score:  baseScore + so.score,
-				blanks: append(append([]cppSpan(nil), inactive...), so.blanks...),
+				blanks: joinBlanksCpp(others[idx], so.blanks),
 			}
 			if prev, exists := best[k]; !exists {
 				best[k] = cand
@@ -112,7 +193,7 @@ func optionsOfSeq(items []cppCondNode) []cppBranchOpt {
 				cand := cppBranchOpt{
 					delta:  d,
 					score:  c.score + s.score,
-					blanks: append(append([]cppSpan(nil), c.blanks...), s.blanks...),
+					blanks: joinBlanksCpp(c.blanks, s.blanks),
 				}
 				if prev, ok := nextMap[k]; !ok {
 					nextMap[k] = cand
@@ -140,10 +221,13 @@ type cppDPState struct{ b, p, k int16 }
 
 type cppBack struct {
 	prev   cppDPState
-	blanks []cppSpan
+	blanks *cppBlankNode
 }
 
 func solveCppCondSeq(items []cppCondNode) ([]cppSpan, bool, bool) {
+	if asymCondsCpp(items) > maxCppAsymConds {
+		return nil, false, false
+	}
 	var steps [][]cppBranchOpt
 	hasAsym := false
 	for _, it := range items {
@@ -205,12 +289,13 @@ func solveCppCondSeq(items []cppCondNode) ([]cppSpan, bool, bool) {
 	if _, ok := cur[zero]; !ok {
 		return nil, false, false
 	}
-	var all []cppSpan
+	var chosen *cppBlankNode
 	st := zero
 	for idx := len(steps) - 1; idx >= 0; idx-- {
 		b := trace[idx][st]
-		all = append(all, b.blanks...)
+		chosen = joinBlanksCpp(b.blanks, chosen)
 		st = b.prev
 	}
+	all := chosen.collect()
 	return all, len(all) > 0, true
 }

@@ -58,6 +58,7 @@ func wrapScopedFit(lead, s string) string {
 		}
 		b.WriteString(s[:at] + "\n" + continuation())
 		s = s[at+1:]
+		width = lineColumns - columns(continuation())
 	}
 	return b.String() + s
 }

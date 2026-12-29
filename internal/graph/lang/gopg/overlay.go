@@ -15,7 +15,7 @@ import (
 const overlayConf = 0.8
 
 // overlayProv names go/parser as the source of an overlay record.
-var overlayProv = graph.Prov{Extractor: "go/parser", Version: "v1"}
+var overlayProv = graph.Prov{Extractor: "go/parser", Version: "v2"}
 
 // Overlay is the reduced extractor over one file's post-edit content: one
 // go/parser pass with object resolution skipped, declarations only (a

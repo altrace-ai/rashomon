@@ -31,8 +31,9 @@ const parseByteBatch = 4 << 20
 
 // srcProv names the reader of the source as what a record of it is from:
 // neither pgraph's, whose facts are proven, nor the overlay's, which reads
-// no call.
-var srcProv = graph.Prov{Extractor: "gosource", Version: "v1"}
+// no call. The version moves when the records of one source do, and
+// lang.CurrentProducer with it.
+var srcProv = graph.Prov{Extractor: "gosource", Version: "v2"}
 
 // SourceProducer is srcProv as an index's header names a producer.
 func (Resolver) SourceProducer() string { return srcProv.Extractor + "/" + srcProv.Version }

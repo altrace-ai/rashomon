@@ -163,6 +163,21 @@ func TestScopedPass_TheLineWaitsForAHuman(t *testing.T) {
 					}
 				}
 			}
+			v.Scan = verify.ClaimScan{Claims: []verify.ClaimVerdict{{Class: verify.ClaimDone, Strict: true, Verdict: verify.Verdict(verify.Unknown)}}}
+			flagLine, fired := DoneFlag(v, "sess-1", false)
+			if !fired || !strings.HasPrefix(flagLine, prefix+doneLead+"scoped pass -") || strings.Contains(flagLine, "verified") {
+				t.Errorf("done flag = %v %q, want fired scoped pass without verified", fired, flagLine)
+			}
+			if wantRider := c.want[len(c.want)-1]; strings.Contains(wantRider, "awaits") || strings.Contains(wantRider, "untested") {
+				if !strings.Contains(flagLine, continuation()+wantRider) {
+					t.Errorf("done flag lacks rider %q:\n%s", wantRider, flagLine)
+				}
+			}
+			for _, l := range strings.Split(flagLine, "\n") {
+				if n := columns(l); n > lineColumns {
+					t.Errorf("done flag: %d columns, want at most %d: %q", n, lineColumns, l)
+				}
+			}
 		})
 	}
 }

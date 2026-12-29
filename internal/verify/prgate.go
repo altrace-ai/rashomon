@@ -58,7 +58,7 @@ func AtBoundary(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte
 		return nil
 	}
 	pt.Kind = b.PointKind()
-	snap := evaluate(run, idx, sp, key, nil, root, pt, now, &classified{})
+	snap := evaluate(run, idx, sp, key, nil, root, pt, now, &classified{checkScope: true})
 	claims := claimsPassed(b.Text, key, snap.Gates, WroteRelevant(run, pt.Seq))
 	failed, owed := openGates(snap.Gates, claims)
 	open := slices.Concat(failed, openScripts(bashRuns(run, pt.Seq), b.Script), owed)
@@ -98,8 +98,9 @@ func boundaryKey(kind steer.Kind, c openCheck) string {
 }
 
 // openGates is the gates whose last run failed, edited since or not, and those
-// owed a run: a required one with no pass after the last edit, and, where the
-// pull request claims a pass, any other gate that had one and lost it.
+// owed a run: a required one with no pass after the last edit, or one that is
+// not shown to cover what the edits reach (PartialScope), and, where the pull
+// request claims a pass, any other gate that had one and lost it.
 func openGates(gates []GateState, claims bool) (failed, owed []openCheck) {
 	for i := range gates {
 		g := &gates[i]
@@ -107,7 +108,8 @@ func openGates(gates []GateState, claims bool) (failed, owed []openCheck) {
 		switch {
 		case (g.State == Red || g.State == Stale) && g.LastRun != nil && g.LastRun.Outcome == store.ExecFailed:
 			failed = append(failed, openCheck{seq: g.LastRun.Seq, gate: name})
-		case (g.State == Stale || g.State == Absent) && !owesNothing(g) && (g.Required || claims && g.LastGreen != nil):
+		case (g.State == Stale || g.State == Absent || g.State == Green && g.PartialScope()) && !owesNothing(g) &&
+			(g.Required || claims && g.LastGreen != nil):
 			owed = append(owed, openCheck{gate: name})
 		}
 	}
