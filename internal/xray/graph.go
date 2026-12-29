@@ -18,6 +18,8 @@ type Graph struct {
 	Store *graph.Store
 	Rev   graph.Rev
 	Rows  []knowledge.Row
+	// Header is the index's own: what it refused and left out.
+	Header graph.Header
 	// From says which index this is, in words for the page.
 	From string
 }
@@ -35,6 +37,7 @@ func LoadGraph(root string) (Graph, error) {
 	st, h, err := graph.LoadFile(root)
 	switch {
 	case err == nil:
+		g.Header = h
 		g.Store, g.Rev, g.From = st, graph.RevCommit(h.Rev.Commit), "saved index at "+pagetext.Clean(h.Rev.Commit, 12)
 		return g, nil
 	case !errors.Is(err, graph.ErrNoGraph):
@@ -47,7 +50,7 @@ func LoadGraph(root string) (Graph, error) {
 	case err != nil:
 		g.From = "no index: " + pagetext.Clean(err.Error(), 160)
 	default:
-		g.Store, g.Rev = r.Store, graph.RevCommit(workingRev)
+		g.Store, g.Header, g.Rev = r.Store, r.Header, graph.RevCommit(workingRev)
 		g.From = "read from the source just now, " + standing(r.Store, g.Rev) + leftOut(len(r.Left)+len(r.Refused))
 	}
 	return g, nil

@@ -40,6 +40,13 @@ aside h2:first-child{margin-top:0}
 .intent{font-size:15px;line-height:1.45}
 .stat{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:7px 0;font-variant-numeric:tabular-nums}
 .stat b{font-size:15px}
+/* what the index covers and does not: a word or a count to a row */
+.cover{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:6px 0;font-variant-numeric:tabular-nums}
+.cover span{min-width:0;overflow-wrap:anywhere}
+.cover b{font-weight:550;white-space:nowrap}
+.gap{border-top:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
+.gap .caveat{margin-top:2px}
+.langbar{height:4px;border-radius:2px;background:var(--platform);min-width:1px;margin-bottom:6px}
 .caveat{font-size:11px;color:var(--mute);margin-top:6px}
 .note{border-top:1px solid var(--line);padding:9px 0}
 .note .id{font-family:var(--mono);font-size:11px;color:var(--mute)}
@@ -388,8 +395,9 @@ if (REPLAY) {
     h("span", "", label, row);
     h("b", "", n.toLocaleString("en-US"), row);
   }
-  if ((SUM.hotspots || []).length) h("h2", "", "Change these with care", side);
-  for (const x of SUM.hotspots || []) {
+  const hubs = SUM.hubs || SUM.hotspots || [];
+  if (hubs.length) h("h2", "", "Change these with care", side);
+  for (const x of hubs) {
     const b = h("button", "hotspot-btn", undefined, side);
     b.type = "button";
     b.setAttribute("data-gad", "G");
@@ -432,6 +440,50 @@ for (const n of notes) {
   d.onclick = () => select({ note: n });
   noteRows.set(n.id, d);
 }
+
+// With no session, what the index covers and what it does not. It comes last,
+// so that what is picked is still said near the top of the panel.
+function completeness(c) {
+  const box = h("section", "", undefined, side);
+  box.id = "completeness";
+  box.setAttribute("data-gad", "G");
+  const head = text => h("h2", "", text, box);
+  const row = (name, said) => { const r = h("div", "cover", undefined, box); h("span", "", name, r); h("b", "", said, r); };
+  const gap = (name, why) => { const r = h("div", "gap", undefined, box); h("div", "path", name, r); if (why) h("div", "caveat", why, r); };
+  const over = (n, one) => { if (n > 0) h("div", "caveat", `and ${plural(n, "more " + one)}, not listed`, box); };
+  const root = p => p === "." ? "(root)" : p, least = c.scanTruncated ? "at least " : "";
+  const langs = c.langs || [], exts = c.unclaimedExts || [], refused = c.refusedSample || [], left = c.leftOutSample || [];
+  head("Architecture and completeness").style.marginTop = "22px";
+  row("Files indexed", (c.indexedFiles || 0).toLocaleString("en-US"));
+  if (c.sourceFiles) row("Source files in the project", least + c.sourceFiles.toLocaleString("en-US"));
+  if (langs.length) head("Units by language");
+  const most = Math.max(1, ...langs.map(l => l.units));
+  for (const l of langs) {
+    row(l.lang, plural(l.units, "unit") + (l.files ? ", " + plural(l.files, "file") : ""));
+    h("div", "langbar", undefined, box).style.width = Math.round(100 * l.units / most) + "%";
+  }
+  over(c.moreLangs, "language");
+  if ((c.contracts || []).length) head("Contracts, most shared first");
+  for (const x of c.contracts || []) gap(x.name, `${x.kind} in ${x.in.map(root).join(", ")}${x.units > x.in.length ? ` and ${x.units - x.in.length} more` : ""}`);
+  over(c.moreContracts, "contract");
+  if (exts.length) head(`Source no reader covers: ${least}${plural(c.unclaimedFiles, "file")}`);
+  for (const x of exts) row(x.ext, plural(x.files, "file"));
+  over(c.moreExts, "file ending");
+  if (c.refused) head(plural(c.refused, "file") + " refused");
+  for (const r of refused) gap(r.path + (r.line ? ":" + r.line : ""), r.reason);
+  over((c.refused || 0) - refused.length, "file");
+  if (c.leftOut) head(plural(c.leftOut, "folder") + " left out");
+  for (const l of left) gap(l.path, l.why);
+  over((c.leftOut || 0) - left.length, "folder");
+  if (exts.length || c.refused || c.leftOut) h("div", "caveat", "A name that is only in what is not covered is missing from this page, not from the code.", box);
+  if ((c.runtimes || []).length || c.preflight) head("Runtime and SDK versions");
+  for (const r of c.runtimes || []) {
+    gap(r.name + (r.floor ? " " + r.floor : "") + (r.edition ? ", edition " + r.edition : ""), [r.source || r.editionSource ? "in " + (r.source || r.editionSource) : "",
+      (r.disagree || []).length ? "other pins: " + r.disagree.join(", ") + (r.moreDisagree ? ` and ${r.moreDisagree} more` : "") : ""].filter(Boolean).join("; "));
+  }
+  if (c.preflight) h("div", "caveat", "Take care: " + c.preflight, box).style.overflowWrap = "anywhere";
+}
+if (SUM && SUM.completeness) completeness(SUM.completeness);
 
 /* focus */
 function dimAll(keepUnits, keepNotes) {

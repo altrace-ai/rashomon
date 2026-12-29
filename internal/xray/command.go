@@ -293,7 +293,14 @@ func summary(m Model, out string) string {
 // written beside it, which the graph page links back to, "" when the graph
 // page is written alone. m is told the name the page is written under.
 func explorerPage(o options, ss []Session, g Graph, m *Model, back string) ([]byte, error) {
-	in := graphview.Input{Name: m.Name, Store: g.Store, Rev: g.Rev, Rows: g.Rows, From: g.From, Sample: m.Sample, Back: back, Gates: gatesOf(o.root)}
+	in := graphview.Input{Name: m.Name, Store: g.Store, Rev: g.Rev, Rows: g.Rows, From: g.From, Sample: m.Sample, Back: back, Gates: gatesOf(o.root), Header: g.Header}
+	switch {
+	case len(ss) > 0:
+	case m.Day0 != nil:
+		in.Completeness = m.Day0.seen // the X-Ray page has looked already
+	default:
+		in.Completeness = scanCompleteness(o.root)
+	}
 	best := 0
 	for _, s := range ss {
 		if n := editCount(s); n > 0 && n >= best {
