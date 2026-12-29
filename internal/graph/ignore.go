@@ -107,7 +107,8 @@ func HasIgnoreWithoutRidx(root string) bool {
 		return false
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		if strings.TrimRight(line, " \r") == "graph.ridx" {
+		switch strings.TrimRight(line, " \r") {
+		case "graph.ridx", "*", "*.ridx", "graph.*":
 			return false
 		}
 	}

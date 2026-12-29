@@ -28,6 +28,15 @@ func CloseView(v View) error {
 	return nil
 }
 
+// ViewErr returns any sticky read/fault error recorded on v (such as an mmap
+// fault on *RidxReader, *Layered, or FilteredReader).
+func ViewErr(v View) error {
+	if e, ok := v.(interface{ Err() error }); ok {
+		return e.Err()
+	}
+	return nil
+}
+
 // Layered overlays an in-memory *Store (typically holding session overlays)
 // over a read-only Base View (such as *RidxReader). For any node or edge with
 // an admitted version in Overlay at the requested revision (including
@@ -35,6 +44,14 @@ func CloseView(v View) error {
 type Layered struct {
 	Base    View
 	Overlay *Store
+}
+
+// Err returns any sticky fault/read error from Base.
+func (l *Layered) Err() error {
+	if l == nil {
+		return nil
+	}
+	return ViewErr(l.Base)
 }
 
 // Close closes Base if it implements io.Closer.
@@ -101,6 +118,9 @@ func (l *Layered) Out(id ID, at Rev, preds ...Pred) []Edge {
 	var base []Edge
 	if l.Base != nil {
 		base = l.Base.Out(id, at, preds...)
+		if ViewErr(l.Base) != nil {
+			return nil
+		}
 	}
 	if l.Overlay == nil {
 		return base
@@ -113,6 +133,9 @@ func (l *Layered) In(id ID, at Rev, preds ...Pred) []Edge {
 	var base []Edge
 	if l.Base != nil {
 		base = l.Base.In(id, at, preds...)
+		if ViewErr(l.Base) != nil {
+			return nil
+		}
 	}
 	if l.Overlay == nil {
 		return base
@@ -241,6 +264,9 @@ func (l *Layered) ForEachNode(at Rev, fn func(Node)) {
 			}
 			fn(bn)
 		})
+		if ViewErr(l.Base) != nil {
+			return
+		}
 	}
 	for ; idx < len(ov); idx++ {
 		if !ov[idx].retracted {
@@ -253,6 +279,9 @@ func (l *Layered) ForEachNode(at Rev, fn func(Node)) {
 func (l *Layered) Nodes(at Rev) []Node {
 	var out []Node
 	l.ForEachNode(at, func(n Node) { out = append(out, n) })
+	if ViewErr(l.Base) != nil {
+		return nil
+	}
 	return out
 }
 
@@ -266,6 +295,9 @@ func (l *Layered) EdgesByPred(at Rev, preds ...Pred) []Edge {
 	var base []Edge
 	if l.Base != nil {
 		base = l.Base.EdgesByPred(at, preds...)
+		if ViewErr(l.Base) != nil {
+			return nil
+		}
 	}
 	if l.Overlay == nil {
 		return base
@@ -299,6 +331,9 @@ func (l *Layered) NodeIDs(keep func(Node) bool) []ID {
 	var ids []ID
 	if l.Base != nil {
 		ids = append(ids, l.Base.NodeIDs(keep)...)
+		if ViewErr(l.Base) != nil {
+			return nil
+		}
 	}
 	if l.Overlay != nil {
 		ids = append(ids, l.Overlay.NodeIDs(keep)...)

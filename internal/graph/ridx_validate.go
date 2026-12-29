@@ -25,6 +25,10 @@ type ridxDecodedEdgeMeta struct {
 	evidence []string
 }
 
+type ridxAttrKV struct {
+	k, v string
+}
+
 func (r *RidxReader) validateTables() error {
 	n, e := r.hdrBin.NodeCount, r.hdrBin.EdgeCount
 	if err := validateMonotonic(r.nodeAttr, n+1, r.apCount, false); err != nil {
@@ -266,6 +270,14 @@ func (r *RidxReader) internMetas() {
 	r.decodedIDs = make([]ID, r.hdrBin.NodeCount)
 	for i := uint32(0); i < r.hdrBin.NodeCount; i++ {
 		r.decodedIDs[i] = ID(string(r.idBytesAt(i)))
+	}
+	r.decodedAttrs = make([]ridxAttrKV, r.apCount)
+	for i := uint32(0); i < r.apCount; i++ {
+		off := uint64(i) * 8
+		r.decodedAttrs[i] = ridxAttrKV{
+			k: internStr(binary.LittleEndian.Uint32(r.attrPairs[off:])),
+			v: internStr(binary.LittleEndian.Uint32(r.attrPairs[off+4:])),
+		}
 	}
 	r.decodedEdgeMetas = make([]ridxDecodedEdgeMeta, r.emCount)
 	for i := uint32(0); i < r.emCount; i++ {

@@ -189,6 +189,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			}
 			fmt.Fprint(stderr, skippedWarning(s.SkippedPackages))
 			fmt.Fprint(stderr, sizeWarning(s.sizes))
+			if len(s.SkippedPackages) > 0 {
+				return 1
+			}
 			return 0
 		}
 	}
@@ -258,7 +261,7 @@ func skippedWarning(skipped []string) string {
 		more = fmt.Sprintf(" (and %d more)", len(show)-5)
 		show = show[:5]
 	}
-	return fitted(fmt.Sprintf("warning: skipped %s with errors (any prior facts retracted): %s%s",
+	return fitted(fmt.Sprintf("warning: skipped %s with errors (unverified sync; prior facts preserved): %s%s",
 		count(len(skipped), "broken package"), strings.Join(show, ", "), more))
 }
 
@@ -448,8 +451,10 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 	}
 	s := synced{modules: len(mods), kept: writtenWithin(logPath, debounce) && l.HoldsDispatch(pgraph.Config{})}
 	load := pgraph.Load
+	loadStandalone := pgraph.LoadStandalone
 	if s.kept {
 		load = pgraph.LoadScanRoot
+		loadStandalone = pgraph.LoadScanRootStandalone
 	}
 	start := time.Now()
 	var progs []*pgraph.Program
@@ -467,10 +472,10 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 		}
 		modCount := len(covered)
 		for _, m := range mods {
-			if m == abs || covered[m] {
+			if covered[m] {
 				continue
 			}
-			mp, err := load(ctx, m, pgraph.Config{})
+			mp, err := loadStandalone(ctx, m, pgraph.Config{})
 			if err != nil {
 				rel, _ := filepath.Rel(abs, m)
 				return synced{}, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)

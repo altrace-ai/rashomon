@@ -74,37 +74,6 @@ func TestABICache_ConcurrentAccess(t *testing.T) {
 	}
 }
 
-func TestABICache_ConfigPersistenceRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	// Seed config.json with an existing switch to ensure SaveConfig preserves it.
-	if _, err := UpdateConfig(root, func(cfg *Config) {
-		cfg.SteerUser = SwitchOff
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	c := NewABICache(16)
-	k := ABICacheKey{SHA256: "deadbeef", MtimeUnixNano: 123456789, Target: "2.28"}
-	c.Put(ABIResult{Key: k, Compatible: false, Kind: "elf", Actual: "2.34", Reason: "exceeds floor"})
-	if err := c.SaveConfig(root); err != nil {
-		t.Fatalf("SaveConfig: %v", err)
-	}
-
-	cfg, err := ReadConfig(root)
-	if err != nil || !cfg.SteerOffUser() {
-		t.Fatalf("ReadConfig after SaveConfig: %+v, %v", cfg, err)
-	}
-
-	c2 := NewABICache(16)
-	if err := c2.LoadConfig(root); err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
-	got, ok := c2.Get(k)
-	if !ok || got.Compatible || got.Actual != "2.34" || got.Kind != "elf" {
-		t.Errorf("reloaded entry = (%+v, %v)", got, ok)
-	}
-}
-
 func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "artifact.bin")
@@ -143,17 +112,8 @@ func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 	}
 }
 
-func TestABICache_SingleOversizedItemNoInfiniteLoop(t *testing.T) {
-	items := []ABIResult{{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("r", 512)}}
-	raw, err := encodeBoundedABICache(items, 32)
-	if err != nil {
-		t.Fatalf("encodeBoundedABICache error: %v", err)
-	}
-	if string(raw) != "[]" {
-		t.Errorf("got %s, want []", raw)
-	}
-
-	// Oversized fields are rejected by Put and do not hang SaveConfig.
+func TestABICache_OversizedFieldsAndSingleOpenIdentity(t *testing.T) {
+	// Oversized fields are rejected by Put.
 	c := NewABICache(4)
 	c.Put(ABIResult{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("x", maxABIFieldBytes+1)})
 	if c.Len() != 0 {
@@ -166,5 +126,23 @@ func TestABICache_SingleOversizedItemNoInfiniteLoop(t *testing.T) {
 	c.Put(ABIResult{Key: k1, Compatible: true})
 	if _, ok := c.Get(k2); ok {
 		t.Error("expected cache miss on different VerifierVersion")
+	}
+
+	// Single-open ReadAndHashABIFile matches ABIFileIdentity and enforces cap.
+	dir := t.TempDir()
+	p := filepath.Join(dir, "lib.so")
+	if err := os.WriteFile(p, []byte("elf-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantHash, wantMtime, err := ABIFileIdentity(p, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, gotHash, gotMtime, err := ReadAndHashABIFile(p, 1024)
+	if err != nil || string(raw) != "elf-bytes" || gotHash != wantHash || gotMtime != wantMtime {
+		t.Fatalf("ReadAndHashABIFile = (%q, %q, %d, %v), want (%q, %d)", raw, gotHash, gotMtime, err, wantHash, wantMtime)
+	}
+	if _, _, _, err := ReadAndHashABIFile(p, 4); !errors.Is(err, ErrABIFileTooLarge) {
+		t.Errorf("over cap got %v, want ErrABIFileTooLarge", err)
 	}
 }

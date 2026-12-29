@@ -14,11 +14,11 @@ const (
 	JVMClassMagic       uint32 = 0xCAFEBABE
 	abixMinClassMajor          = 45
 	abixMaxClassMajor          = 256
-	abixMaxArchiveBytes        = 64 << 20
-	abixMaxCDBytes             = 8 << 20
-	abixMaxZipEntries          = 16384
+	abixMaxArchiveBytes        = 256 << 20
+	abixMaxCDBytes             = 16 << 20
+	abixMaxZipEntries          = 32768
 	abixMaxClassBytes          = 4 << 20
-	abixMaxZipTotalOut         = 64 << 20
+	abixMaxZipTotalOut         = 256 << 20
 )
 
 var (
@@ -47,6 +47,10 @@ type JVMABIMismatch struct {
 	CompiledJava, FloorJava       Version
 }
 
+type JVMUnverified struct {
+	Entry, Reason string
+}
+
 type JVMArchiveReport struct {
 	MaxMajor, MinMajor                uint16
 	ClassCount, SkippedMR, CTSymCount int
@@ -54,6 +58,7 @@ type JVMArchiveReport struct {
 	Frameworks                        []string
 	Classes                           []JVMClassInfo
 	Mismatches                        []JVMABIMismatch
+	Unverified                        []JVMUnverified
 }
 
 func JVMVersionFromMajor(major uint16) (Version, bool) {
@@ -275,7 +280,8 @@ func verifyJVMZip(src abixZipSource, pins Pins) (JVMArchiveReport, error) {
 		}
 		info, err := ParseJVMClass(raw)
 		if err != nil {
-			return rep, err
+			rep.Unverified = append(rep.Unverified, JVMUnverified{Entry: e.name, Reason: err.Error()})
+			continue
 		}
 		recordJVMEntry(&rep, e.name, &info, isSig, floorJava, floor.Source, hasFloor)
 	}
@@ -352,18 +358,36 @@ func abixReadZipDir(src abixZipSource) ([]abixZipEntry, error) {
 	if int(tn) > abixMaxZipEntries || int(cdSz) > abixMaxCDBytes {
 		return nil, ErrZipLimitExceeded
 	}
-	if d != 0 || cdD != 0 || dn != tn || int64(cdOff)+int64(cdSz) > src.sz-tailLen+int64(eocdIdx) {
+	eocdAbsOff := src.sz - tailLen + int64(eocdIdx)
+	if d != 0 || cdD != 0 || dn != tn || int64(cdOff)+int64(cdSz) > eocdAbsOff {
 		return nil, ErrZipTruncated
 	}
 	cd := make([]byte, cdSz)
 	if err := src.readAt(int64(cdOff), cd); err != nil {
 		return nil, err
 	}
+	var prefix int64
+	if tn > 0 && (len(cd) < 4 || !bytes.Equal(cd[0:4], []byte{0x50, 0x4b, 0x01, 0x02})) {
+		cand := eocdAbsOff - (int64(cdOff) + int64(cdSz))
+		if cand > 0 && int64(cdOff)+cand+int64(cdSz) <= eocdAbsOff {
+			if err := src.readAt(int64(cdOff)+cand, cd); err != nil {
+				return nil, err
+			}
+			if len(cd) >= 4 && bytes.Equal(cd[0:4], []byte{0x50, 0x4b, 0x01, 0x02}) {
+				prefix = cand
+			}
+		}
+	}
 	entries, err := abixParseCD(cd, int(tn))
 	if err != nil {
 		return nil, err
 	}
-	if err := abixValidateZipLayout(entries, int64(cdOff)); err != nil {
+	if prefix > 0 {
+		for i := range entries {
+			entries[i].localOff += prefix
+		}
+	}
+	if err := abixValidateZipLayout(entries, int64(cdOff)+prefix); err != nil {
 		return nil, err
 	}
 	return entries, nil

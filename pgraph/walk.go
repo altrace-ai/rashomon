@@ -87,6 +87,9 @@ func (t Tree) Before(now, prev map[string]map[string]string) string {
 // such a tree must not be taken for current by its Digest.
 func (t Tree) Covers(root string, progs []*Program) bool {
 	for _, p := range progs {
+		if len(p.skipped) > 0 {
+			return false
+		}
 		if !t.covers(root, p.pkgs) {
 			return false
 		}
