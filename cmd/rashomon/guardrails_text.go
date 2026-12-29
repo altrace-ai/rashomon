@@ -222,7 +222,9 @@ func longFileHead(path string) []byte {
 
 // toolchainHits is what the change added that the runtime the project pins
 // does not take, and a pin it raised, which would make the first go away
-// without the code being right. A pin the person asked to move is none.
+// without the code being right. A pin the person asked to move is none. Last is
+// what it asks of an installed package that the package does not have
+// (surfaceHit), where no other hit of the kind stands.
 func toolchainHits(root, transcript string, c railChange) []railHit {
 	if !toolchain.Concerns(c.rel) {
 		return nil
@@ -239,6 +241,9 @@ func toolchainHits(root, transcript string, c railChange) []railHit {
 	}
 	add(toolchain.Mismatch(tr, ch))
 	add(toolchain.Raised(tr, ch))
+	if h, ok := surfaceHit(tr, ch); ok && !hasKind(out, h.kind) {
+		out = append(out, h)
+	}
 	return out
 }
 

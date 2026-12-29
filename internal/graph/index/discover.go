@@ -362,7 +362,7 @@ func storesOf(ms []member, kind, scope string, sm map[string]Scope) []Shared {
 			return nameIn(e, graph.Publishes, graph.Subscribes)
 		}
 		n, ok := strings.CutPrefix(string(e.Dst), "tbl:")
-		if !ok || e.Pred != graph.Reads && e.Pred != graph.Writes {
+		if !ok || e.Pred != graph.Reads && e.Pred != graph.Writes && e.Pred != graph.Migrates {
 			return ""
 		}
 		return n

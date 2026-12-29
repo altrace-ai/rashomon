@@ -53,7 +53,7 @@ type Symbol struct {
 type Contract struct {
 	Kind string `json:"kind"` // "route", "table" or "topic"
 	Name string `json:"name"`
-	How  string `json:"how"` // "serves", "reads", "writes", "publishes", "subscribes"
+	How  string `json:"how"` // "serves", "reads", "writes", "migrates", "publishes", "subscribes"
 }
 
 // Gate is one command that checks the project.
@@ -208,6 +208,8 @@ func contractOf(e graph.Edge) (Contract, bool) {
 		how = "reads"
 	case graph.Writes:
 		how = "writes"
+	case graph.Migrates:
+		how = "migrates"
 	case graph.Publishes:
 		how = "publishes"
 	case graph.Subscribes:
@@ -220,7 +222,10 @@ func contractOf(e graph.Edge) (Contract, bool) {
 		return Contract{Kind: "table", Name: pagetext.Clean(name, 60), How: how}, name != ""
 	}
 	parts := strings.SplitN(string(e.Dst), ":", 4) // contract:<kind>:<scope>:<name>
-	if len(parts) < 4 || parts[0] != "contract" || e.Pred == graph.Reads || e.Pred == graph.Writes {
+	if len(parts) < 4 || parts[0] != "contract" || e.Pred == graph.Reads || e.Pred == graph.Writes || e.Pred == graph.Migrates {
+		return Contract{}, false
+	}
+	if parts[1] == "rpc" { // the page lists routes, tables and topics: a method of a service is none of them
 		return Contract{}, false
 	}
 	name := parts[3]

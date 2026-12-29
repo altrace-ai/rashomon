@@ -13,14 +13,14 @@ import (
 // TestRoles_TaskANamesTheFourRoles (W-M1.12, AC-M1.1's shape): for Task A
 // the brief's first five lines are the unit that owns the task (the
 // target is "session expiry", what "respect" opens is the use phrase), the
-// file it enters by, the abstraction to reuse (the org settings accessor
-// names a word of the use phrase; "session" and "expiry" named the target
-// and are spent, so insert_session rests on a doc mention alone and
-// ranks after it; the daily report's doc mention of org_id outside the
-// unit is no reuse), the consumer outside the unit, and the knowledge
-// that applies: the unit's own lesson, reached through the table its db
-// module writes (W-M1.23); the decision on the reuse is the reuse line's
-// to show, never a knowledge line.
+// file it enters by, the abstraction to reuse (the class OrgSettings and
+// then the org settings accessor each name a word of the use phrase;
+// "session" and "expiry" named the target and are spent, so insert_session
+// rests on a doc mention alone and ranks after both; the daily report's doc
+// mention of org_id outside the unit is no reuse), the consumer outside the
+// unit, and the knowledge that applies: the unit's own lesson, reached
+// through the table its db module writes (W-M1.23); the decision on the
+// accessor is never a knowledge line.
 // No unit rule applies here: the shipped one (W-M1.40) withholds a unit
 // the request does not name.
 func TestRoles_TaskANamesTheFourRoles(t *testing.T) {
@@ -33,10 +33,10 @@ func TestRoles_TaskANamesTheFourRoles(t *testing.T) {
 	if r.Unit != auth || r.File != graph.FileID("services/auth/auth/sessions.py") || r.Why != ClassFull {
 		t.Fatalf("roles %+v", r)
 	}
-	if len(r.Reuse) == 0 || r.Reuse[0].File != graph.FileID("services/orgs/orgs/settings.py") {
-		t.Errorf("reuse %+v", r.Reuse)
+	if len(r.Reuse) < 2 || r.Reuse[0].File != graph.FileID("services/orgs/orgs/models.py") || r.Reuse[1].File != graph.FileID("services/orgs/orgs/settings.py") {
+		t.Fatalf("reuse %+v", r.Reuse)
 	}
-	for _, rf := range r.Reuse[1:] {
+	for _, rf := range r.Reuse[2:] {
 		if !strings.HasPrefix(string(rf.File), "file:services/auth/") {
 			t.Errorf("reuse %s outside the unit on a doc mention", rf.File)
 		}
@@ -63,7 +63,7 @@ func TestRoles_TaskANamesTheFourRoles(t *testing.T) {
 	wants := []string{
 		"unit 'services/auth' (by word coverage; runner-up '" + r.Picks[1].Path + "') declares 'is_expired', 'create_session', 'SESSION_TTL_SECONDS'; is consumed by 'jobs/purge_sessions.py', 'reports/daily.py' and 1 more",
 		"'services/auth/auth/sessions.py' declares",
-		"reuse 'services/orgs/orgs/settings.py' (named to use) declares 'get_org_settings'; imports 'orgs.models'; ADR-0007 applies",
+		"reuse 'services/orgs/orgs/models.py' (named to use) declares 'OrgSettings'",
 		"consumer 'jobs/purge_sessions.py'",
 		"lesson INC-212 (declared in the repository's .rashomon folder) applies to 'jobs/purge_sessions.py'",
 	}

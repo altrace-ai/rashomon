@@ -152,7 +152,7 @@ func heldBy(held []readAt, file graph.ID) []asked {
 			add(asked{id: e.Dst})
 		}
 		for _, id := range ids {
-			for _, e := range h.g.Out(id, h.rev, graph.Exposes, graph.Publishes, graph.Writes) {
+			for _, e := range h.g.Out(id, h.rev, graph.Exposes, graph.Publishes, graph.Writes, graph.Migrates) {
 				if p := userPred(e.Dst); e.Tier != graph.Inferred && p != "" {
 					add(asked{id: e.Dst, pred: p})
 				}

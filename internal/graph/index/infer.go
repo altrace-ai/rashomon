@@ -54,7 +54,7 @@ func Infer(root string) (Inferred, error) {
 	if err != nil {
 		return inf, err
 	}
-	units, loose, manifests := unitsOf(reg, files)
+	units, loose, manifests := unitsOf(reg, root, files)
 	inf.Units, inf.Left = units, append(inf.Left, loose...)
 	for _, u := range units {
 		inf.Config.Units = append(inf.Config.Units, u.declared())
@@ -84,18 +84,23 @@ func (u InferredUnit) declared() Unit {
 	return Unit{Path: u.Path, ModRoot: u.ModRoot, Modules: u.Modules, Lang: u.Lang}
 }
 
-// unitsOf is the units each inferrer of reg finds in files, in reg's order,
-// each path one left out, and the manifests they looked for.
-func unitsOf(reg *lang.Registry, files []string) (units []InferredUnit, left []lang.Left, manifests []string) {
+// unitsOf is the units each inferrer of reg finds in files, the files under
+// root, in reg's order, each path one left out, and the manifests they looked
+// for. An inferrer that takes hints (lang.InferrerHinted) is given what its
+// manifests say (hintsUnder).
+func unitsOf(reg *lang.Registry, root string, files []string) (units []InferredUnit, left []lang.Left, manifests []string) {
 	infs := reg.Inferrers()
 	dirs := manifestDirs(files, infs)
 	for k, i := range infs {
 		l := i.(lang.Resolver).Lang()
 		manifests = append(manifests, i.Manifests()...)
 		var got lang.Inferred
-		if a, ok := i.(lang.InferrerAmong); ok {
+		switch a := i.(type) {
+		case lang.InferrerHinted:
+			got = a.InferWithManifests(files, othersOf(dirs, k), hintsUnder(root, files, a.HintManifests()))
+		case lang.InferrerAmong:
 			got = a.InferAmong(files, othersOf(dirs, k))
-		} else {
+		default:
 			got = i.Infer(files)
 		}
 		for _, u := range got.Units {

@@ -18,7 +18,7 @@ import (
 // contracts and no call. "mute" states nothing. A possible call rests on
 // every file of the language.
 func impactUses() []lang.Uses {
-	joints := graph.Carried{graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes}
+	joints := graph.Carried{graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates}
 	whole := graph.Carried{graph.MayCall}
 	return []lang.Uses{
 		{Extractor: "types", Proves: true, Whole: whole, Carried: append(graph.Carried{graph.Calls, graph.MayCall, graph.References}, joints...)},
@@ -447,6 +447,27 @@ func TestImpact_ATable(t *testing.T) {
 	wantFigure(t, "FanOut of the table", got.FanOut, figure.Figure{})
 	if ids := directIDs(b.impact("writer")); !slices.Equal(ids, []graph.ID{r}) {
 		t.Errorf("the writer's dependents = %v, want the reader alone", ids)
+	}
+}
+
+// TestImpact_AMigrationProvidesItsTable: what makes or alters a table is one of
+// its ends, and a change to it reaches who reads the table, as a writer's does;
+// the table's own line names it with the writers. Break: leave migrates out of
+// what provides a table, and a migration reaches no one.
+func TestImpact_AMigrationProvidesItsTable(t *testing.T) {
+	b := newImpactGraph(t)
+	up := b.file("app/core/up.x", "types", "upgrade")
+	r := b.file("app/core/r.x", "types", "reader")
+	table := b.node("tbl:public.items", "table")
+	b.edge(up, graph.Migrates, table, graph.Algorithmic)
+	b.edge(r, graph.Reads, table, graph.Algorithmic)
+	wantFigure(t, "FanIn of the table", b.impact("public.items").FanIn, figure.Figure{Inclusive: 2, InclusiveKnown: true})
+	if ids := directIDs(b.impact("upgrade")); !slices.Equal(ids, []graph.ID{r}) {
+		t.Errorf("the migration's dependents = %v, want the reader", ids)
+	}
+	f := tableFact(b.s, b.rev, Line{Key: table}, nil)
+	if len(f.Writers) != 1 || f.Writers[0] != "upgrade" || len(f.Readers) != 1 || f.Readers[0] != "reader" {
+		t.Errorf("the table's line has writers %v and readers %v, want upgrade and reader", f.Writers, f.Readers)
 	}
 }
 

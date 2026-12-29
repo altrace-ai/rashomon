@@ -174,7 +174,7 @@ func (w *blastWalk) dependents(id graph.ID) []Dependent {
 	}
 	add("", false, w.g.In(id, w.rev, graph.Calls, graph.MayCall, graph.References))
 	if userPred(id) != "" {
-		add("", false, w.g.In(id, w.rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes))
+		add("", false, w.g.In(id, w.rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates))
 	}
 	for _, e := range w.provides(id) {
 		add(e.Dst, w.stale(e), w.g.In(e.Dst, w.rev, userPred(e.Dst)))
@@ -240,7 +240,7 @@ func (w *blastWalk) importers(id graph.ID) []Dependent {
 
 // provides is id's edge to each contract and table it provides.
 func (w *blastWalk) provides(id graph.ID) []graph.Edge {
-	return slices.DeleteFunc(w.g.Out(id, w.rev, graph.Exposes, graph.Publishes, graph.Writes), func(e graph.Edge) bool {
+	return slices.DeleteFunc(w.g.Out(id, w.rev, graph.Exposes, graph.Publishes, graph.Writes, graph.Migrates), func(e graph.Edge) bool {
 		return e.Tier == graph.Inferred || userPred(e.Dst) == ""
 	})
 }

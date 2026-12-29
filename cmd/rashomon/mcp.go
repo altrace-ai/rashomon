@@ -79,7 +79,7 @@ func cmdMCP(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return newMCPServer(dir).serve(os.Stdin, stdout)
+	return hookedMCPServer(dir).serve(os.Stdin, stdout)
 }
 
 // mcpDir is the project served: --dir, else the folder Claude Code names to

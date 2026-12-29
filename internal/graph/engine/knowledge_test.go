@@ -33,8 +33,9 @@ func TestKnowledge_AConsumersRecordNeverExpandsOnAUnitWithNone(t *testing.T) {
 
 // TestKnowledge_TheUnitsOwnRecordIsTheLine: on Task A the unit's own
 // record is the lesson on the unit itself (services/auth), found through
-// its target file (auth/sessions.py); the decision on the reuse
-// (orgs.settings) is the reuse line's to show and no knowledge line. The
+// its target file (auth/sessions.py); the decision on orgs.settings, the
+// second file to reuse, is no knowledge line. The first is orgs/models.py,
+// which declares the class OrgSettings and has no record of its own. The
 // unit line says the lesson applies; the whole line is pinned by hand.
 // No unit rule applies here: the shipped one (W-M1.40) withholds a unit
 // the request does not name.
@@ -50,8 +51,11 @@ func TestKnowledge_TheUnitsOwnRecordIsTheLine(t *testing.T) {
 	if via := r.KnowledgeVia["les:INC-212"]; via != graph.FileID("services/auth/auth/sessions.py") {
 		t.Errorf("INC-212 found through %s, want the unit's target file", via)
 	}
-	if !strings.Contains(b.Text(), "reuse 'services/orgs/orgs/settings.py' (named to use) declares 'get_org_settings'; imports 'orgs.models'; ADR-0007 applies") {
-		t.Errorf("the reuse line does not carry its record:\n%s", b.Text())
+	if !strings.Contains(b.Text(), "reuse 'services/orgs/orgs/models.py' (named to use) declares 'OrgSettings'") {
+		t.Errorf("no reuse line of the class:\n%s", b.Text())
+	}
+	if len(r.Reuse) < 2 || r.Reuse[1].File != graph.FileID("services/orgs/orgs/settings.py") {
+		t.Errorf("reuse %+v, want the settings accessor's file second", r.Reuse)
 	}
 	if !strings.Contains(b.Text(), "\nunit 'services/auth' (by word coverage; runner-up 'jobs') declares 'is_expired', 'create_session', 'SESSION_TTL_SECONDS'; is consumed by 'jobs/purge_sessions.py', 'reports/daily.py' and 1 more; INC-212 applies\n") {
 		t.Errorf("the unit line does not carry the unit's own lesson:\n%s", b.Text())

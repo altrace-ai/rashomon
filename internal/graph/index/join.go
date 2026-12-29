@@ -34,7 +34,7 @@ type end struct {
 // Two ends that both only use a contract are not joined: a change in one
 // does not reach the other.
 func (e end) provides() bool {
-	return e.Pred == graph.Exposes || e.Pred == graph.Publishes || e.Pred == graph.Writes
+	return e.Pred == graph.Exposes || e.Pred == graph.Publishes || e.Pred == graph.Writes || e.Pred == graph.Migrates
 }
 
 // meeting is a node under a declared scope. A contract's id holds its
@@ -239,7 +239,7 @@ func declaredBy(scope string) string { return WorkspaceFile + "#" + scope }
 // the store's order; one another repository has there is not among them.
 func endsOf(s *graph.Store, rev graph.Rev, w *Workspace, rid string) []end {
 	var out []end
-	for _, e := range s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes) {
+	for _, e := range s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates) {
 		if _, _, foreign := graph.SplitGlobal(e.Src); foreign {
 			continue
 		}
@@ -249,7 +249,7 @@ func endsOf(s *graph.Store, rev graph.Rev, w *Workspace, rid string) []end {
 			if ckind, canonical = contractParts(e.Dst); canonical == "" {
 				continue
 			}
-		case graph.Reads, graph.Writes:
+		case graph.Reads, graph.Writes, graph.Migrates:
 			if !strings.HasPrefix(string(e.Dst), "tbl:") {
 				continue
 			}

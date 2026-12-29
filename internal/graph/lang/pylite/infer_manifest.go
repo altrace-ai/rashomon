@@ -25,6 +25,9 @@ type ManifestHints struct {
 	Packages    []string          // the packages listed, by a dotted name or a slash path
 }
 
+// HintManifests is those of Manifests that ParseManifestHints reads.
+func (Resolver) HintManifests() []string { return []string{"pyproject.toml", "setup.cfg", "setup.py"} }
+
 // ParseManifestHints is the hints written as plain literals in content, a
 // pyproject.toml, setup.cfg or setup.py by manifestName. What it cannot
 // read, a computed value among it, is no hint, and never an error.

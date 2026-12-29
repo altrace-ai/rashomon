@@ -109,12 +109,12 @@ func TestCONTRACT1_AContractIsOutsideWhenAnEndIs(t *testing.T) {
 // still is of its writers and readers; it is not knowledge of a file that
 // only declares such code.
 func TestCONTRACT1_ARecordOnAContractReachesItsEnds(t *testing.T) {
-	for _, p := range append(fourEnds(), graph.Reads, graph.Writes) {
+	for _, p := range append(fourEnds(), graph.Reads, graph.Writes, graph.Migrates) {
 		g := contractFx{fx: newFx()}
 		file := g.file("src", "src/a.ts", fxC1)
 		end := g.sym(file, "src", "func", "a.end", fxC1, nil)
 		c := graph.ID("contract:event:?:t." + string(p))
-		if p == graph.Reads || p == graph.Writes {
+		if p == graph.Reads || p == graph.Writes || p == graph.Migrates {
 			c = graph.TableID("t_" + string(p))
 		}
 		g.s.AssertNode(graph.Node{ID: c, Kind: "contract", Rev: fxC1})

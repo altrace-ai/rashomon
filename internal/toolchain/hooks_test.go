@@ -151,9 +151,16 @@ func TestReadCapped_HoldsTheTighterCap(t *testing.T) {
 	root := filepath.Join(top, "project")
 	writeFile(t, top, "outside.txt", "secret")
 	writeFile(t, root, "big.txt", strings.Repeat("a", 3<<20))
-	writeFile(t, root, "huge.txt", strings.Repeat("a", maxFile+1))
+	writeFile(t, root, "model.txt", strings.Repeat("a", maxFile+1))
+	writeFile(t, root, "huge.txt", strings.Repeat("a", maxSurfaceRead+1))
 	writeFile(t, root, "small.txt", "ok")
 	tr := Open(root)
+	if _, ok := tr.Read("model.txt"); ok {
+		t.Error("Read took a file over maxFile")
+	}
+	if b, ok := tr.ReadCapped("model.txt", maxSurfaceRead); !ok || len(b) != maxFile+1 {
+		t.Errorf("a file over maxFile under a higher cap: %d bytes, %v", len(b), ok)
+	}
 	for range 2 { // before Read has the file, and after
 		if b, ok := tr.ReadCapped("big.txt", 2<<20); ok || b != nil {
 			t.Errorf("3 MiB under a 2 MiB cap: %d bytes, %v", len(b), ok)
@@ -209,7 +216,7 @@ func TestHooks_WriteNothing(t *testing.T) {
 // TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt: what a project tests on above
 // the floor it declares is no disagreement, and an old floor is still said
 // beside it; a version it is deployed, tested or developed on below that floor
-// is one. The last three rows also hold manifestPin to the kind it stands for.
+// is one. The last three rows also hold lang.ManifestPinKind to the kind it stands for.
 // Break: say each pin that differs from the floor.
 func TestConstraint_SaysOnlyAnOldFloorOrAPinBelowIt(t *testing.T) {
 	const ci = ".github/workflows/ci.yaml"

@@ -29,7 +29,7 @@ func PreflightNote(t Tree) string {
 				eco.Name(), d[0].Source, d[0].Version, floor.Source, floor.Version))
 			continue
 		}
-		if f, ok := pins.EffectiveFloor(); ok && isLegacyFloor(eco, f.Version) {
+		if f, ok := pins.EffectiveFloor(); ok && IsLegacyFloor(eco, f.Version) {
 			parts = append(parts, fmt.Sprintf("%s floor %s (%s)", eco.Name(), f.Version, f.Source))
 		}
 	}
@@ -133,7 +133,8 @@ func ecoProbeFile(eco Ecosystem) string {
 	return ""
 }
 
-func isLegacyFloor(eco Ecosystem, v Version) bool {
+// IsLegacyFloor reports whether v is one of the old floors PreflightNote says.
+func IsLegacyFloor(eco Ecosystem, v Version) bool {
 	if v.Parts == 0 {
 		return false
 	}

@@ -86,11 +86,11 @@ func codeFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate, rel 
 				f.Names = appendIdent(f.Names, short(m))
 			}
 		}
-		for _, e := range g.Out(m, rev, graph.Calls, graph.Reads, graph.Writes, graph.References) {
+		for _, e := range g.Out(m, rev, graph.Calls, graph.Reads, graph.Writes, graph.Migrates, graph.References) {
 			switch e.Pred {
 			case graph.Calls:
 				f.Calls = appendIdent(f.Calls, short(e.Dst))
-			case graph.Writes:
+			case graph.Writes, graph.Migrates:
 				f.Writes = appendTable(f.Writes, e)
 			case graph.Reads:
 				f.Reads = appendTable(f.Reads, e)
@@ -105,12 +105,13 @@ func codeFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate, rel 
 	return f
 }
 
-// tableFact is a table line's facts: who writes it, who reads it, each in
-// orderEndpoints' order, and the knowledge that applies to it.
+// tableFact is a table line's facts: who writes it or makes, alters or drops
+// it, who reads it, each in orderEndpoints' order, and the knowledge that
+// applies to it.
 func tableFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate) slot.TableFact {
 	f := slot.TableFact{Table: slot.Ident(strings.TrimPrefix(string(l.Key), "tbl:"))}
-	for _, e := range g.In(l.Key, rev, graph.Writes, graph.Reads) {
-		if e.Pred == graph.Writes {
+	for _, e := range g.In(l.Key, rev, graph.Writes, graph.Migrates, graph.Reads) {
+		if e.Pred != graph.Reads {
 			f.Writers = appendIdent(f.Writers, user(e.Src))
 		} else {
 			f.Readers = appendIdent(f.Readers, user(e.Src))

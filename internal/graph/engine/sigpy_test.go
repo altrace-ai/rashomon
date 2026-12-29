@@ -222,12 +222,11 @@ def run(a, b):
 
 // TestSignature_ConstructorCallRaisesNone: a class called as a constructor
 // raises no conflict, though Store(path) fails in Python once __init__
-// takes a mode. The index writes no class node, so the call ends at the
-// class id, which carries no arity, and the __init__ whose signature
-// changed has no caller. What a class call admits is what its __new__,
-// __init__ and metaclass admit; the preconditions fail first if the index
-// starts to write class nodes, and that case is then to be ruled before a
-// line says it.
+// takes a mode. The call ends at the class's node, which carries no
+// signature and no arity, and the __init__ whose signature changed has no
+// caller. What a class call admits is what its __new__, __init__ and
+// metaclass admit; the preconditions fail first if the index starts to say a
+// class's arity, and that case is then to be ruled before a line says it.
 func TestSignature_ConstructorCallRaisesNone(t *testing.T) {
 	const modelsPy = "lib/models.py"
 	const oldDef, newDef = "def __init__(self, path):", "def __init__(self, path, mode):"
@@ -247,8 +246,14 @@ def boot(path):
 		t.Fatalf("precondition: the constructor call does not end at %s at C1", class)
 	}
 	got := sigEdit(t, sp, modelsPy, oldDef, newDef)
-	if n, ok := sp.Store.Node(class, ov); ok {
-		t.Fatalf("precondition: the index wrote a class node %+v", n)
+	n, ok := sp.Store.Node(class, ov)
+	if !ok {
+		t.Fatalf("precondition: no node %s at the overlay", class)
+	}
+	for _, attr := range []string{"sig", "arity_min", "arity_max"} {
+		if v, has := n.Attrs[attr]; has {
+			t.Fatalf("precondition: the class node says %s %q", attr, v)
+		}
 	}
 	if n, ok := sp.Store.Node(ctor, ov); !ok || n.Attrs["sig"] != "(self, path, mode)" {
 		t.Fatalf("precondition: __init__ at the overlay is %+v, %v; want sig (self, path, mode)", n, ok)

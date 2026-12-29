@@ -31,9 +31,9 @@ func (Resolver) Fallbacks() []string { return []string{"requirements.txt", "Pipf
 func (r Resolver) Infer(files []string) lang.Inferred { return r.InferAmong(files, nil) }
 
 // InferAmong is Python's units under a root with no configuration, by the
-// layout alone (no manifest is parsed): a directory holding a manifest is a
-// project, one Fallbacks names only as it says, and a bare root (bare) is
-// one that no manifest marks; a project inside another is one of its own, as
+// layout alone (InferWithManifests is told what a manifest says): a
+// directory holding a manifest is a project, one Fallbacks names only as it
+// says, and a bare root (bare) is one that no manifest marks; a project inside another is one of its own, as
 // a nested Go module is, but one in a directory a default pytest run does not
 // enter is left out, named at that directory (skippedAt); and a file belongs
 // to the nearest project at or above it. A project's modules start at its src directory when that holds a

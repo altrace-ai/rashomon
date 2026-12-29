@@ -182,6 +182,7 @@ func syncColdTurn1(st *store.Store, run *store.Run, p *pendingPayload, specOf fu
 	opt := hookScorer()
 	opt.Rel = relTo(p.CWD, root)
 	opt.Refused = ri.Header.Refused
+	opt.Unclaimed = unclaimedLabels(ri.Header.Unclaimed)
 	writeUnitBriefs(storeRoot, p.SessionID, p.PromptID, root, ri.Header.Repo, sessionView{FilteredReader: view, ri: ri}, ri.Rev, engine.Brief{Rev: ri.Rev}, opt, v5)
 	writeConflictBase(storeRoot, p.SessionID, root, ri.Header.Repo, ri.Store, ri.Rev, specOf, kh.Rows, v5)
 }

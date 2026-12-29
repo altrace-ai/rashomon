@@ -133,7 +133,13 @@ func TestWire_AReaderIsToldTheUnitsOfItsPeers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g.Modules, g.Names = nil, nil; !reflect.DeepEqual(g, want) {
+		// Build's reader finds the aliases among the files it is given, so only
+		// the hook's is told where to look for them, and only in a language that
+		// has any.
+		if has := strings.HasSuffix(c.file, ".ts"); (g.Aliases != nil) != has || want.(scip.Resolver).Aliases != nil {
+			t.Errorf("%s: aliases set for the hook %v, for Build %v; want %v, false", c.file, g.Aliases != nil, want.(scip.Resolver).Aliases != nil, has)
+		}
+		if g.Modules, g.Names, g.Aliases = nil, nil, nil; !reflect.DeepEqual(g, want) {
 			t.Errorf("%s: the hook's reader = %+v, Build's = %+v", c.file, g, want)
 		}
 	}

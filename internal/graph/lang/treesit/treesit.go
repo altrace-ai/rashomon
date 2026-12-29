@@ -229,7 +229,7 @@ func (r Resolver) Uses() []lang.Uses {
 
 // contractPreds is the predicates a contract or a table is written under.
 func contractPreds() graph.Carried {
-	return graph.Carried{graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes}
+	return graph.Carried{graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates}
 }
 
 // ModulesUnder is the Modules of a hook under root: a regular file of the

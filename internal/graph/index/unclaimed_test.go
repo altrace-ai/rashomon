@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // mixedRepo is a repository of one unit whose language has a reader, with
@@ -38,19 +39,21 @@ func builds(c Config) map[string]func(root string) (Result, error) {
 // index counts each source file no reader claims by its extension, wherever
 // it is, the most first. A directory the walk skips is not counted, nor is a
 // directory of such a name, nor a file of a language that has a reader and no
-// unit; and the count is the same when the index is read back.
+// unit (tools/M.scala, tools/N.kt and tools/o.kts among them); and the count is
+// the same when the index is read back.
 func TestBuild_CountsTheFilesNoReaderClaims(t *testing.T) {
 	root, c := mixedRepo(t,
-		"app/src/A.scala", "core/B.scala", "C.SCALA", "app/src/D.kt", "stats/e.R", "stats/f.r",
-		"node_modules/n/G.scala", ".git/H.scala", "__pycache__/I.kt", ".hidden/J.kt",
-		"tools/k.py", "tools/L.java", "README.md")
-	if err := os.Mkdir(filepath.Join(root, "dir.kt"), 0o755); err != nil {
+		"app/src/A.groovy", "core/B.groovy", "C.GROOVY", "app/src/D.swift", "stats/e.R", "stats/f.r", "x/g.ex", "x/h.clj",
+		"node_modules/n/G.groovy", ".git/H.groovy", "__pycache__/I.swift", ".hidden/J.swift",
+		"tools/k.py", "tools/L.java", "tools/M.scala", "tools/N.kt", "tools/o.kts", "README.md")
+	if err := os.Mkdir(filepath.Join(root, "dir.swift"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("D.kt", filepath.Join(root, "app", "src", "Link.kt")); err != nil {
+	if err := os.Symlink("D.swift", filepath.Join(root, "app", "src", "Link.swift")); err != nil {
 		t.Fatal(err)
 	}
-	want := []graph.UnclaimedLang{{Ext: ".scala", Files: 3}, {Ext: ".R", Files: 1}, {Ext: ".kt", Files: 1}, {Ext: ".r", Files: 1}}
+	want := []graph.UnclaimedLang{{Ext: ".groovy", Files: 3}, {Ext: ".R", Files: 1}, {Ext: ".clj", Files: 1},
+		{Ext: ".ex", Files: 1}, {Ext: ".r", Files: 1}, {Ext: ".swift", Files: 1}}
 	for name, build := range builds(c) {
 		t.Run(name, func(t *testing.T) {
 			r, err := build(root)
@@ -77,11 +80,11 @@ func TestBuild_CountsTheFilesNoReaderClaims(t *testing.T) {
 
 // TestBuild_ABuildScriptIsNotUnclaimed: a Gradle or Zig build script is no
 // source of the program, so it is not counted, in any case of its name; a
-// Kotlin script and a Zig source beside it are.
+// Zig source beside it is, and a Kotlin script is not, for it has a reader.
 func TestBuild_ABuildScriptIsNotUnclaimed(t *testing.T) {
 	root, c := mixedRepo(t, "build.gradle.kts", "settings.gradle.kts", "app/Deps.Gradle.KTS", "app/src/Foo.kts",
 		"build.zig", "app/Build.Zig", "app/src/main.zig")
-	want := []graph.UnclaimedLang{{Ext: ".kts", Files: 1}, {Ext: ".zig", Files: 1}}
+	want := []graph.UnclaimedLang{{Ext: ".zig", Files: 1}}
 	for name, build := range builds(c) {
 		r, err := build(root)
 		if err != nil {
@@ -93,7 +96,21 @@ func TestBuild_ABuildScriptIsNotUnclaimed(t *testing.T) {
 	}
 }
 
-// TestBuild_AHeaderWithNoneUnclaimedIsAsBefore: where every source file has a
+// TestWire_ClaimsTheTrackedLanguagesThatHaveAReader: of the extensions counted
+// where nothing reads them, the ones Wire has a reader for are claimed, and
+// each other is not. Break: drop a language from Wire, and its files are
+// neither read nor missed here.
+func TestWire_ClaimsTheTrackedLanguagesThatHaveAReader(t *testing.T) {
+	read := []string{".scala", ".kt", ".kts"}
+	for _, ext := range lang.TrackableUnclaimedExts() {
+		_, ok, err := Wire().Claim(t.TempDir(), "u/A"+ext)
+		if err != nil || ok != slices.Contains(read, ext) {
+			t.Errorf("%s: claimed %v, %v; want %v", ext, ok, err, !ok)
+		}
+	}
+}
+
+// TestBuild_AHeaderWithNoneUnclaimedIsAsBefore:where every source file has a
 // reader the header does not say the word.
 func TestBuild_AHeaderWithNoneUnclaimedIsAsBefore(t *testing.T) {
 	root, c := mixedRepo(t, "tools/k.py", "node_modules/n/G.scala")

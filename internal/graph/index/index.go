@@ -140,7 +140,8 @@ type Skipped struct{ Dot, NodeModules, PyCache int }
 // a declared node per unit, then for each language the configuration
 // declares a unit of, that language's resolver over the files under its
 // units (a unit the resolver knows better takes the resolver's record),
-// then the knowledge records. A file outside every unit of its language,
+// then what files of two languages say together (wireFiles), then the
+// knowledge records. A file outside every unit of its language,
 // and every file of an undeclared language, is not indexed. A file a
 // resolver refuses (graph.Refusals: it could not be read, or its extractor
 // cannot parse it) is a gap, not a failure: the index is written without
@@ -203,6 +204,10 @@ func (m reading) index(root, commit string, c Config, f found) (Result, error) {
 		}
 		apply(s, recs)
 	}
+	short, err := wireFiles(s, root, rev, w)
+	if err != nil {
+		return Result{}, err
+	}
 	apply(s, declared(c, rev))
 	rows, err := knowledge.ReadDir(root)
 	if err != nil {
@@ -213,7 +218,7 @@ func (m reading) index(root, commit string, c Config, f found) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	w.left = append(append(w.left, apart...), f.loose...)
+	w.left = slices.Concat(w.left, short, apart, f.loose)
 	slices.SortFunc(w.left, func(a, b graph.LeftDir) int { return strings.Compare(a.Path, b.Path) })
 	sort.SliceStable(refused, func(a, b int) bool { return refused[a].Path < refused[b].Path })
 	h := graph.Header{Schema: graph.Schema, Repo: rid, Rev: graph.HeaderRev{Commit: commit}, Producers: wrote,

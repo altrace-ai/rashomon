@@ -87,8 +87,9 @@ func inProcess(r lang.Resolver, root string, files []string, rev graph.Rev) ([]g
 
 // DiscoverUnits is the units of root by the manifests in it (go.mod,
 // package.json and the like: lang.Inferrer.Manifests) of each language Wire
-// registers, whether or not root declares any. It reads no manifest and
-// writes nothing. The walk goes a level at a time and opens no directory
+// registers, whether or not root declares any. It reads a few manifests, those
+// that may say where a project's modules lie (hintsUnder), and writes nothing.
+// The walk goes a level at a time and opens no directory
 // past maxSeen files and directories, so a project near the root is found
 // however large one below it is. No unit is ErrNoConfig, the error naming
 // the manifests looked for.
@@ -151,7 +152,7 @@ func (m reading) discover(root string) ([]Unit, found, error) {
 	for _, l := range left {
 		f.unopened[l.Path] = l.Why
 	}
-	inf, loose, manifests := unitsOf(m.reg, files)
+	inf, loose, manifests := unitsOf(m.reg, root, files)
 	for _, l := range loose {
 		f.loose = append(f.loose, graph.LeftDir{Path: l.Path, Why: l.Why})
 	}

@@ -200,7 +200,7 @@ func dropRepeatedHubs(g Reader, rev graph.Rev, groups map[graph.ID]*Line, order 
 			}
 		}
 		pos := -1
-		for _, e := range g.In(key, rev, graph.Writes, graph.Reads) {
+		for _, e := range g.In(key, rev, graph.Writes, graph.Migrates, graph.Reads) {
 			if p := slices.Index(out, lineOf(g, rev, e.Src)); p >= MaxLines && (pos < 0 || p < pos) {
 				pos = p
 			}

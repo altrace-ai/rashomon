@@ -8,10 +8,23 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
+// maxSurfaceRead is the longest file ReadCapped reads, whatever its caller
+// allows: a library's data model runs longer than any lockfile (maxFile).
+const maxSurfaceRead = 16 << 20
+
 // ReadCapped is the file's bytes, false for one that is missing, not regular
-// or longer than maxBytes. It takes what Read already holds and keeps nothing
-// of its own, so a large file asked for once is not held for the whole call.
+// or longer than maxBytes or maxSurfaceRead, never read in part. It takes what
+// Read already holds and keeps nothing of its own, so a large file asked for
+// once is not held for the whole call, and a refusal here is none for Read.
+//
+// Like Read, it holds rel to the root by its spelling alone (filepath.IsLocal):
+// a link in the project is followed wherever it goes. Keeping links inside the
+// project is the caller's to do, by resolving the path before it asks.
 func (t *Tree) ReadCapped(rel string, maxBytes int64) ([]byte, bool) {
+	maxBytes = min(maxBytes, maxSurfaceRead)
+	if maxBytes <= 0 {
+		return nil, false
+	}
 	if b := t.read[rel]; b != nil {
 		if int64(len(b)) > maxBytes {
 			return nil, false

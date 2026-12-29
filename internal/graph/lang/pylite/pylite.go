@@ -113,10 +113,12 @@ const Name = "Python"
 // twelfth version wrote lacks those edges. The fourteenth version reads a
 // nested def's header on past a default whose call spans lines, so the calls
 // of the defaults after its close are read too. An index the thirteenth
-// version wrote lacks those edges.
+// version wrote lacks those edges. The sixteenth version writes a node for
+// each class a file declares, and the tables an ORM model, a query builder
+// or a migration names; an index the fifteenth version wrote lacks both.
 const (
 	provExtractor = "pylite"
-	provVersion   = "15"
+	provVersion   = "16"
 )
 
 // ErrParse is the refusal for content the reduced extractor cannot read:
@@ -522,7 +524,7 @@ func (Resolver) OverlayCarried() graph.Carried {
 // calls are read again and its tables are not.
 func (Resolver) Uses() []lang.Uses {
 	return []lang.Uses{{Extractor: provExtractor, Lang: Lang, Suffixes: []string{".py"},
-		Carried: graph.Carried{graph.Calls, graph.Reads, graph.Writes}, Edited: graph.Carried{graph.Calls}}}
+		Carried: graph.Carried{graph.Calls, graph.Reads, graph.Writes, graph.Migrates}, Edited: graph.Carried{graph.Calls}}}
 }
 
 // module is rel's dotted module name within its unit.

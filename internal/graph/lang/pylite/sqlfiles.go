@@ -51,6 +51,11 @@ func SQLFileRecords(rel string, src []byte, rev graph.Rev) []graph.Record {
 	return out
 }
 
+// StatementRecords is ScanSQLFiles, for an index (lang.StatementReader).
+func (Resolver) StatementRecords(root string, rev graph.Rev) ([]graph.Record, error) {
+	return ScanSQLFiles(root, rev)
+}
+
 // ScanSQLFiles is the records of every .sql file under root that
 // wiregraph.EachSQLFile reads. Where its walk was cut short, the records of
 // the files it did read come with its error.

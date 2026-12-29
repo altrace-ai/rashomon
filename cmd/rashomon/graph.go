@@ -349,6 +349,7 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	})
 	loaded := time.Since(start)
 	opt.Rel = relTo(cwd, root)
+	opt.Unclaimed = unclaimedLabels(h.Unclaimed)
 	opt.Refused = h.Refused
 	terms, stale, lexErr := lexicon.Load(root, s, rev)
 	opt.Lexicon = terms
@@ -464,6 +465,7 @@ func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID s
 	opt.Rel = relTo(cwd, root)
 	opt.PromptCut = cut
 	opt.Refused = h.Refused
+	opt.Unclaimed = unclaimedLabels(h.Unclaimed)
 	opt.Lexicon, _, _ = lexicon.Load(root, s, rev) // one that does not read adds no word; graph brief says so
 	opt.RankWeights, _ = liveRankWeights(root)     // weights that do not read rank nothing; graph brief says so
 	b := turnBrief(ri, view, string(prompt), opt)

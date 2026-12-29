@@ -70,6 +70,20 @@ func TestWhatUnitsShareComesFirst(t *testing.T) {
 	}
 }
 
+// A migration is a use of its table, and a remote method, which is no route, is
+// none of the kinds the page lists.
+func TestContractOf_AMigrationAndARemoteMethod(t *testing.T) {
+	made := graph.Edge{Src: "file:db/up.py", Pred: graph.Migrates, Dst: graph.TableID("orders")}
+	if c, ok := contractOf(made); !ok || c != (Contract{Kind: "table", Name: "orders", How: "migrates"}) {
+		t.Errorf("a migration is %+v, %v", c, ok)
+	}
+	for _, p := range []graph.Pred{graph.Exposes, graph.Consumes, graph.Migrates} {
+		if c, ok := contractOf(graph.Edge{Src: "file:a.py", Pred: p, Dst: graph.ContractID("rpc", graph.UnknownScope, "acme.Billing/Charge")}); ok {
+			t.Errorf("%s of a remote method is %+v, want none", p, c)
+		}
+	}
+}
+
 // wide is an index of n units that each call the first, and use a table of
 // their own, with n files refused and n folders left out, every one named by
 // word.

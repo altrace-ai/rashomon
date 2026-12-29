@@ -24,6 +24,17 @@ type InferrerAmong interface {
 	InferAmong(files, others []string) Inferred
 }
 
+// InferrerHinted is the optional half of an InferrerAmong whose manifests may
+// say where a project's modules lie. HintManifests is the names of those that
+// may, and InferWithManifests its InferAmong given also the bytes of each a
+// caller read, by its path in files; one it was not given is no hint, and the
+// layout alone decides.
+type InferrerHinted interface {
+	InferrerAmong
+	HintManifests() []string
+	InferWithManifests(files, others []string, manifests map[string][]byte) Inferred
+}
+
 // Inferred is what one language's rule found under a root: its units, and
 // each path it left out with why.
 type Inferred struct {

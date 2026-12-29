@@ -389,7 +389,7 @@ type autoSibling struct {
 // store (Store.EdgesByPred), so no list of the store's edges is made to learn
 // whether a repository exposes or reads an end.
 func hasEndEdge(s *graph.Store, rev graph.Rev) bool {
-	return len(s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes)) > 0
+	return len(s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates)) > 0
 }
 
 func joinAutoWorkspace(s *graph.Store, root, rid string, rev graph.Rev, deadline time.Time) {

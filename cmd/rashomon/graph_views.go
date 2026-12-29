@@ -374,6 +374,17 @@ func unclaimedLines(w io.Writer, unclaimed []graph.UnclaimedLang) {
 	}
 }
 
+// unclaimedLabels is the same counts as a brief's tables name them
+// (engine.Options.Unclaimed), nil for none.
+func unclaimedLabels(unclaimed []graph.UnclaimedLang) (labels []string) {
+	for _, u := range unclaimed {
+		if u.Files > 0 {
+			labels = append(labels, shown(u.Ext)+" ("+counted(u.Files, "file")+")")
+		}
+	}
+	return labels
+}
+
 func gapWords(g engine.Gap) string {
 	if g.Why == engine.Unclaimed { // Named is the files' extension, not some of the files
 		return fmt.Sprintf("%s with unindexed extension %s (%s)", counted(g.Files, "file"),

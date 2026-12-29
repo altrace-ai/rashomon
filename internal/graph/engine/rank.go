@@ -195,6 +195,9 @@ func knowledgeOf(g Reader, id graph.ID, rev graph.Rev) []graph.ID {
 	for _, e := range g.Out(id, rev, append(contractEnds(), graph.Reads, graph.Writes)...) {
 		add(e.Dst)
 	}
+	for _, e := range g.Out(id, rev, graph.Migrates) { // a lesson on a table is of what alters it too
+		add(e.Dst)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }

@@ -1,0 +1,195 @@
+package index
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+)
+
+// wiredFiles is one repository of each pair of files no one language's reader
+// joins: statements and a table, an interface and its two ends, a bridge into
+// one language and a bridge into another.
+func wiredFiles() map[string]string {
+	return map[string]string{
+		ConfigFile: `{"units":[{"path":"app","mod_root":".","modules":["app"],"lang":"py"},` +
+			`{"path":"core","lang":"java"},{"path":"native","lang":"rust"}]}`,
+		"app/__init__.py":   "",
+		"app/store.py":      "def load(db):\n    return db.execute(\"SELECT id FROM orders\")\n",
+		"app/client.py":     "def call(ch):\n    return pb.BillingStub(ch)\n",
+		"app/session.py":    "def conf(sc):\n    return sc._jvm.org.acme.core.Conf.make()\n",
+		"app/fast.py":       "from _native import compute\n\n\ndef go(x):\n    return compute(x)\n",
+		"db/up.sql":         "CREATE TABLE orders (id INT);\nINSERT INTO audit SELECT id FROM orders;\n",
+		"proto/bill.proto":  "syntax = \"proto3\";\npackage acme;\nservice Billing {\n  rpc Charge(Req) returns (Resp);\n}\n",
+		"tools/loose.py":    "def call(ch):\n    return pb.BillingStub(ch)\n",
+		"env/pyvenv.cfg":    "version = 3.12.1\n",
+		"env/lib/x.sql":     "CREATE TABLE hidden (id INT);\n",
+		"vendor/v.sql":      "CREATE TABLE vendored (id INT);\n",
+		"native/src/lib.rs": "use pyo3::prelude::*;\n#[pyfunction]\nfn compute(x: i64) -> i64 { x }\n#[pymodule]\nfn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {\n    m.add_function(wrap_pyfunction!(compute, m)?)?;\n    Ok(())\n}\n",
+		"core/src/main/java/org/acme/core/Conf.java": "package org.acme.core;\n\npublic class Conf {\n  public static Conf make() {\n    return null;\n  }\n}\n",
+		"core/src/main/java/org/acme/core/Bill.java": "package org.acme.core;\n\nclass Bill extends BillingGrpc.BillingImplBase {\n}\n",
+	}
+}
+
+const chargeRPC = graph.ID("contract:rpc:?:acme.Billing/Charge")
+
+// wireEdges is each edge of s that a wire pass wrote, as "src pred dst".
+func wireEdges(s *graph.Store, rev graph.Rev) []string {
+	var out []string
+	for _, e := range s.Edges(rev) {
+		if strings.HasPrefix(e.Prov.Extractor, "wiregraph-") {
+			out = append(out, fmt.Sprintf("%s %s %s", e.Src, e.Pred, e.Dst))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestBuild_WritesWhatFilesOfTwoLanguagesSay: an index of a repository holds
+// the tables its statements make, write and read, the remote method its
+// interface declares with who calls and who serves it, and what its Python
+// reaches through each bridge; and nothing of a file it did not index or of a
+// directory it left out. Break: take wireFiles out of Build.
+func TestBuild_WritesWhatFilesOfTwoLanguagesSay(t *testing.T) {
+	root := wireRoot(t, wiredFiles())
+	c, err := ReadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Build(root, "c1", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := graph.RevCommit("c1")
+	want := []string{
+		"file:app/client.py consumes " + string(chargeRPC),
+		"file:app/fast.py crosses file:native/src/lib.rs",
+		"file:core/src/main/java/org/acme/core/Bill.java exposes " + string(chargeRPC),
+		"file:db/up.sql migrates tbl:orders", "file:db/up.sql reads tbl:orders", "file:db/up.sql writes tbl:audit",
+	}
+	got := wireEdges(r.Store, rev)
+	jvm := slices.DeleteFunc(slices.Clone(got), func(e string) bool { return !strings.HasPrefix(e, "file:app/session.py crosses ") })
+	if len(jvm) != 1 || !strings.Contains(jvm[0], "Conf") {
+		t.Errorf("the bridge into the JVM: %q, want one edge to Conf or its member", jvm)
+	}
+	got = slices.DeleteFunc(got, func(e string) bool { return slices.Contains(jvm, e) })
+	if !slices.Equal(got, want) {
+		t.Errorf("edges\n %s\nwant\n %s", strings.Join(got, "\n "), strings.Join(want, "\n "))
+	}
+	if n, ok := r.Store.Node(chargeRPC, rev); !ok || n.Kind != "contract" || !slices.Equal(n.Prov.Evidence, []string{"file:proto/bill.proto"}) {
+		t.Errorf("the method's contract = %+v, %v", n, ok)
+	}
+	// A reader's own record of a table stands, and the two ends meet at it.
+	if n, ok := r.Store.Node("tbl:orders", rev); !ok || n.Prov.Extractor != "pylite" {
+		t.Errorf("tbl:orders = %+v, %v; want the reader's own node", n, ok)
+	}
+	if n, ok := r.Store.Node("tbl:audit", rev); !ok || n.Kind != "table" || n.Attrs["name"] != "audit" {
+		t.Errorf("tbl:audit = %+v, %v; want a table", n, ok)
+	}
+	for _, id := range []graph.ID{"tbl:hidden", "tbl:vendored", "file:db/up.sql", "file:proto/bill.proto"} {
+		if n, ok := r.Store.Node(id, rev); ok {
+			t.Errorf("the index holds %+v", n)
+		}
+	}
+	if len(r.Header.Producers) != 3 || slices.ContainsFunc(r.Left, func(d graph.LeftDir) bool { return d.Path == "." }) {
+		t.Errorf("producers %v, left %+v; want the three readers and no pass cut short", r.Header.Producers, r.Left)
+	}
+}
+
+// TestBuild_TheWireEdgesSurviveTheFile: what a wire pass wrote is read back
+// from the saved index as it was built.
+func TestBuild_TheWireEdgesSurviveTheFile(t *testing.T) {
+	root := wireRoot(t, wiredFiles())
+	c, err := ReadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := BuildFromSource(root, "c1", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.SaveFile(root, r.Store, r.Header); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := graph.LoadFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := graph.RevCommit("c1")
+	if got, want := wireEdges(s, rev), wireEdges(r.Store, rev); len(want) != 7 || !slices.Equal(got, want) {
+		t.Errorf("read back %q\nwant %q", got, want)
+	}
+}
+
+// TestWireFiles_AnEditOfACallerKeepsItsEdges: an edited file is read again by
+// its language's reader, which says nothing of a bridge or a remote method, so
+// the overlay of the edit retracts neither. Break: write one under a predicate
+// that reader's overlay carries.
+func TestWireFiles_AnEditOfACallerKeepsItsEdges(t *testing.T) {
+	root := wireRoot(t, wiredFiles())
+	r, err := BuildInMemory(root, "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := wireEdges(r.Store, graph.RevCommit("c1"))
+	ov := graph.RevOverlay("c1", 1)
+	for _, rel := range []string{"app/client.py", "app/fast.py", "app/session.py"} {
+		res, ok, err := Wire().Claim(root, rel)
+		if !ok || err != nil {
+			t.Fatalf("Claim(%s) = %v, %v", rel, ok, err)
+		}
+		src := []byte(wiredFiles()[rel] + "\nX = 1\n")
+		recs, err := res.Overlay(rel, src, graph.RevCommit("c1"), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Store.ApplyOverlay(graph.FileID(rel), src, recs, ov, res.OverlayCarried())
+	}
+	if after := wireEdges(r.Store, ov); !slices.Equal(after, before) {
+		t.Errorf("after the edits %q\nwant %q", after, before)
+	}
+}
+
+// TestInfer_AManifestSaysWhereModulesStart: a root with no configuration takes
+// the directory its manifest names as the one modules start at, and a
+// directory that only holds packages with no manifest's word for it, from the
+// disk and in memory alike. Break: give the rule no manifest's bytes.
+func TestInfer_AManifestSaysWhereModulesStart(t *testing.T) {
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  Unit
+	}{
+		"a hint": {map[string]string{
+			"pyproject.toml":         "[tool.setuptools.packages.find]\nwhere = [\"backend\"]\n",
+			"backend/shop/orders.py": "", "backend/shop/__init__.py": "",
+		}, Unit{Path: "backend/shop", ModRoot: "backend", Modules: []string{"shop"}, Lang: "py"}},
+		"a container": {map[string]string{
+			"python/pyspark/__init__.py": "", "python/pyspark/conf.py": "", "pom.xml": "<project/>\n", "python/setup.cfg": "[metadata]\n",
+		}, Unit{Path: "python/pyspark", ModRoot: "python", Modules: []string{"pyspark"}, Lang: "py"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for rel, text := range c.files {
+				put(t, filepath.Join(root, filepath.FromSlash(rel)), text)
+			}
+			inf, err := Infer(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found, err := DiscoverUnits(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for how, units := range map[string][]Unit{"Infer": inf.Config.Units, "DiscoverUnits": found} {
+				if !slices.ContainsFunc(units, func(u Unit) bool {
+					return u.Path == c.want.Path && u.ModRoot == c.want.ModRoot && u.Lang == c.want.Lang && slices.Equal(u.Modules, c.want.Modules)
+				}) {
+					t.Errorf("%s = %+v, want %+v among them", how, units, c.want)
+				}
+			}
+		})
+	}
+}

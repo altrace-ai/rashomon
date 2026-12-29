@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
@@ -18,8 +19,8 @@ const ReachBonus = 0.5
 
 // Outside is whether a node's code lies outside the hook's working
 // directory, under rel, the index path as that directory sees it: a file
-// by its path, a symbol by its declaring file, a table by any writer or
-// reader, a contract by any provider or user. A path outside begins with "../" once made relative; with the
+// by its path, a symbol by its declaring file, a table by any writer,
+// reader or migration, a contract by any provider or user. A path outside begins with "../" once made relative; with the
 // index root as the working directory nothing of this repository is
 // outside, and a node of another repository's (a global id) always is.
 //
@@ -54,6 +55,7 @@ func Outside(g Reader, rev graph.Rev, rel func(string) string) func(graph.ID) bo
 					return true
 				}
 			}
+			return slices.ContainsFunc(g.In(id, rev, graph.Migrates), func(e graph.Edge) bool { return outside(e.Src) })
 		case isContract(id):
 			for _, e := range g.In(id, rev, contractEnds()...) {
 				if outside(e.Src) {

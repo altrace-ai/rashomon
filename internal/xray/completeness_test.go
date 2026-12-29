@@ -22,8 +22,8 @@ func gappy() map[string]string {
 	fs := maps.Clone(shopFiles)
 	fs["pyproject.toml"] = "[project]\nname = \"shop\"\nrequires-python = \">=3.8\"\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n"
 	fs["Dockerfile"] = "FROM python:3.12-slim\n"
-	fs["jvm/A.scala"], fs["jvm/B.scala"], fs["db/up.sql"] = "", "", ""
-	fs["node_modules/p/x.scala"], fs[".hid/x.scala"], fs["store/__pycache__/x.scala"] = "", "", ""
+	fs["ios/A.swift"], fs["ios/B.swift"], fs["db/up.sql"] = "", "", ""
+	fs["node_modules/p/x.swift"], fs[".hid/x.swift"], fs["store/__pycache__/x.swift"] = "", "", ""
 	fs["store/bad.py"] = "def broken(\n"
 	return fs
 }
@@ -34,7 +34,7 @@ func TestDay0SaysWhatTheIndexDoesNotCover(t *testing.T) {
 	if c == nil || d.Summary == nil {
 		t.Fatalf("day 0 = %+v, want an index and what it covers", d)
 	}
-	if want := []graphview.ExtCount{{Ext: ".scala", Files: 2}, {Ext: ".sql", Files: 1}}; !slices.Equal(c.UnclaimedExts, want) || c.UnclaimedFiles != 3 || c.ScanTruncated {
+	if want := []graphview.ExtCount{{Ext: ".swift", Files: 2}, {Ext: ".sql", Files: 1}}; !slices.Equal(c.UnclaimedExts, want) || c.UnclaimedFiles != 3 || c.ScanTruncated {
 		t.Errorf("no reader covers %+v, %d files, want %+v", c.UnclaimedExts, c.UnclaimedFiles, want)
 	}
 	if len(c.Langs) != 1 || c.Langs[0].Lang != "Python" || c.Langs[0].Units != 2 {
@@ -128,7 +128,7 @@ func TestARuntimeIsFoundByAnEndingOnlyAReaderKnows(t *testing.T) {
 // A directory a language's rule leaves out of the index is not looked in.
 func TestADirectoryLeftOutByRuleIsNotCounted(t *testing.T) {
 	c := scanCompleteness(project(t, map[string]string{"app/main.py": "",
-		"env/pyvenv.cfg": "", "env/lib/m.py": "", "env/lib/x.scala": "",
+		"env/pyvenv.cfg": "", "env/lib/m.py": "", "env/lib/x.swift": "",
 		"target/CACHEDIR.TAG": "", "target/gen.rs": "", "target/x.sh": "",
 		"out/CMakeCache.txt": "", "out/gen.c": "", "out/x.sql": ""}))
 	if c.SourceFiles != 1 || c.UnclaimedFiles != 0 || len(c.UnclaimedExts) != 0 {
@@ -182,7 +182,7 @@ func TestTheGraphPageOfNoSessionSaysWhatIsNotCovered(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{`".scala"`, `store/bad.py`, `"Python"`, `pins disagree`} {
+		for _, want := range []string{`".swift"`, `store/bad.py`, `"Python"`, `pins disagree`} {
 			if !strings.Contains(string(html), want) {
 				t.Errorf("%s: the graph page does not hold %s", name, want)
 			}
@@ -247,7 +247,7 @@ func TestBothPagesShowWhatIsCovered(t *testing.T) {
 	m := day0Model(t, gappy())
 	holds(t, usedXRay(t, m, `const heads = all("#day0 .panel h3").map(n => n.textContent), t = one("#day0").textContent;
 say("heads", heads.slice(-4).join("|"));
-say("said", ["Python", "orders", ".scala", "2 files", "1 file refused", "store/bad.py", "3.8", "Dockerfile 3.12", "Take care: "].every(w => t.includes(w)));
+say("said", ["Python", "orders", ".swift", "2 files", "1 file refused", "store/bad.py", "3.8", "Dockerfile 3.12", "Take care: "].every(w => t.includes(w)));
 say("clean", !/undefined|\[object|NaN/.test(t));
 say("bars", all("#day0 .bar i").every(n => n.getBoundingClientRect().width > 20));
 say("wide", document.documentElement.scrollWidth <= innerWidth);`),
@@ -259,7 +259,7 @@ say("wide", document.documentElement.scrollWidth <= innerWidth);`),
 	}
 	v := graphview.Build(graphview.Input{Name: "shop", Store: g.Store, Rev: g.Rev, Header: g.Header, Completeness: scanCompleteness(root)})
 	holds(t, usedView(t, v, `{ const t = one("#completeness").textContent, side = one("aside");
-say("said", ["Python", "orders", ".scala", "1 file refused", "store/bad.py", "3.8", "Dockerfile 3.12", "Take care: "].every(w => t.includes(w)));
+say("said", ["Python", "orders", ".swift", "1 file refused", "store/bad.py", "3.8", "Dockerfile 3.12", "Take care: "].every(w => t.includes(w)));
 say("clean", !/undefined|\[object|NaN/.test(t));
 say("hubs", all(".hotspot-btn").length);
 say("fits", side.scrollWidth <= side.clientWidth && document.documentElement.scrollWidth <= innerWidth); }`),

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,17 +42,17 @@ func TestGraphImpact_AnUnindexedPeerIsNeverAZero(t *testing.T) {
 	putFiles(t, dir, rowFiles)
 	has(t, impactOf(t, "createFromByteArray", dir), "used directly by: unknown proven, 0 with possible uses\n")
 
-	putFiles(t, dir, map[string]string{"sql/core/src/main/scala/Exec.scala": "object Exec { UnsafeRow.createFromByteArray(1) }\n"})
+	putFiles(t, dir, map[string]string{"sql/core/src/main/groovy/Exec.groovy": "class Exec { def run() { UnsafeRow.createFromByteArray(1) } }\n"})
 	has(t, impactOf(t, "createFromByteArray", dir), "used directly by: unknown proven, unknown with possible uses\n",
-		"  1 file with unindexed extension .scala (calls)\n")
+		"  1 file with unindexed extension .groovy (calls)\n")
 	var indexed strings.Builder
 	if err := graphIndex([]string{dir}, &indexed); err != nil {
 		t.Fatal(err)
 	}
-	has(t, indexed.String(), "warning: 1 .scala file(s) not indexed: no reader\n")
+	has(t, indexed.String(), "warning: 1 .groovy file(s) not indexed: no reader\n")
 	s, h, err := graph.LoadFile(dir)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(h.Unclaimed) != 1 {
+		t.Fatalf("unclaimed %+v, %v; want the one extension", h.Unclaimed, err)
 	}
 	h.Unclaimed[0].Files = 6825
 	if err := graph.SaveFile(dir, s, h); err != nil {
@@ -61,7 +63,7 @@ func TestGraphImpact_AnUnindexedPeerIsNeverAZero(t *testing.T) {
 	has(t, out, "UnsafeRow.createFromByteArray (method)",
 		"used directly by: unknown proven, unknown with possible uses\n",
 		"reached in up to 3 steps: unknown proven, unknown with possible uses\n",
-		"not read, so a use there is in no count:\n  6825 files with unindexed extension .scala (calls)\nfrom the index")
+		"not read, so a use there is in no count:\n  6825 files with unindexed extension .groovy (calls)\nfrom the index")
 	for line := range strings.Lines(out) {
 		// What the method calls is in its own file, which was read.
 		if !strings.HasPrefix(line, "  calls: ") && strings.Contains(line, "0 with possible uses") {
@@ -73,7 +75,42 @@ func TestGraphImpact_AnUnindexedPeerIsNeverAZero(t *testing.T) {
 	}
 
 	has(t, impactOf(t, "width", dir), "used directly by: unknown proven, at least 2 with possible uses\n",
-		"  6825 files with unindexed extension .scala (calls)\n")
+		"  6825 files with unindexed extension .groovy (calls)\n")
+}
+
+// TestUnclaimedLabels_AreTheHeadersCounts: what a brief's tables are told of
+// the kinds of file no reader claimed, none for a kind of no file.
+func TestUnclaimedLabels_AreTheHeadersCounts(t *testing.T) {
+	got := unclaimedLabels([]graph.UnclaimedLang{{Ext: ".swift", Files: 12}, {Ext: ".lua"}, {Ext: ".zig", Files: 1}})
+	if want := []string{".swift (12 files)", ".zig (1 file)"}; !slices.Equal(got, want) {
+		t.Errorf("labels %q, want %q", got, want)
+	}
+	if got := unclaimedLabels(nil); got != nil {
+		t.Errorf("of none: %q", got)
+	}
+}
+
+// TestGraphBrief_SaysWhatNoReaderClaimed: the tables graph brief prints name
+// the kinds of file the index counted and did not read. Break: leave the
+// header's count out of the engine's options.
+func TestGraphBrief_SaysWhatNoReaderClaimed(t *testing.T) {
+	dir := t.TempDir()
+	putFiles(t, dir, rowFiles)
+	brief := func() string {
+		if err := graphIndex([]string{dir}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		out, errs, code := said(t, "graph", "brief", "--prompt", "fix UnsafeRow width", dir)
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, errs)
+		}
+		return out
+	}
+	if out := brief(); strings.Contains(out, "unclaimed: ") {
+		t.Errorf("every file has a reader:\n%s", out)
+	}
+	putFiles(t, dir, map[string]string{"ios/A.swift": "", "ios/B.swift": ""})
+	has(t, brief(), "unclaimed: .swift (2 files)\n")
 }
 
 // TestUnclaimedLines_OneForEachExtension: graph index says each extension it

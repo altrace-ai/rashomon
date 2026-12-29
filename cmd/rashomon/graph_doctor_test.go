@@ -22,8 +22,8 @@ import (
 )
 
 // doctorFiles is a project of four files, one of which imports another of
-// them, a second only the standard library, and beside them two files in
-// languages no reader claims.
+// them, a second only the standard library, and beside them files of two
+// kinds no reader claims.
 func doctorFiles() map[string]string {
 	return map[string]string{
 		".rashomon/graph.json": `{"units":[{"path":"app","mod_root":".","modules":["app"],"lang":"py"}]}`,
@@ -31,7 +31,7 @@ func doctorFiles() map[string]string {
 		"app/store.py":         "import json\n\n\ndef save(row):\n    return json.dumps(row)\n",
 		"app/api.py":           "from app.store import save\n\n\ndef post(row):\n    return save(row)\n",
 		"app/alone.py":         "def alone():\n    return 1\n",
-		"jobs/Load.scala":      "object Load\n",
+		"jobs/Load.swift":      "let x = 100\n",
 		"jobs/a.sql":           "select 1;\n",
 		"jobs/b.SQL":           "select 22;\n",
 	}
@@ -95,13 +95,13 @@ func TestGraphDoctor_AFreshIndex(t *testing.T) {
 	}
 	// The extension's case is folded, the most unclaimed comes first, and the
 	// bytes are the unclaimed files' own.
-	if want := []doctorExt{{".sql", 2, 2, 21}, {".scala", 1, 1, 12}}; !slices.Equal(r.UnclaimedExts, want) || r.SourceFiles != 7 || r.UnclaimedFiles != 3 {
+	if want := []doctorExt{{".sql", 2, 2, 21}, {".swift", 1, 1, 12}}; !slices.Equal(r.UnclaimedExts, want) || r.SourceFiles != 7 || r.UnclaimedFiles != 3 {
 		t.Errorf("unclaimed %v of %d, %d; want %v", r.UnclaimedExts, r.SourceFiles, r.UnclaimedFiles, want)
 	}
 	out := doctorText(t, filepath.Join(dir, "app")) // an index above DIR is the one read
 	has(t, out, "graph doctor: "+dir+"\n", "\nindex: fresh\n", r.IndexCommit+", the same as HEAD", "\n  Python: 1\n",
 		"\nfiles: 4 indexed, 0 refused, 0 dir(s) left out\n", "\nimports: 1 of 4 file(s) (25.0%)",
-		"\nsource files on disk: 7, 3 with no reader\n  .sql: 2 of 2 with no reader, 21 bytes\n  .scala: 1 of 1", "\nnext:\n  a use in a file with no reader")
+		"\nsource files on disk: 7, 3 with no reader\n  .sql: 2 of 2 with no reader, 21 bytes\n  .swift: 1 of 1", "\nnext:\n  a use in a file with no reader")
 	if strings.Contains(out, "rashomon graph index") {
 		t.Errorf("a fresh index is told to be written again:\n%s", out)
 	}
@@ -126,20 +126,21 @@ func TestGraphDoctor_NoIndex(t *testing.T) {
 		"web/package.json":              `{"engines":{"node":">=18"}}`,
 		"web/a.ts":                      "export const a = 1\n",
 		"web/package-lock.json":         "{}",
-		"jobs/Load.scala":               "object Load\n",
+		"jobs/Load.swift":               "let x = 100\n",
+		"jobs/Run.scala":                "object Run\n", // a language with a reader is a source file and no gap
 		".venv/pyvenv.cfg":              "version = 3.12.1\n",
 		".venv/lib/x.sql":               "",
 		"env/pyvenv.cfg":                "version = 3.12.1\n",
 		"env/lib/y.sql":                 "",
-		"node_modules/m/z.scala":        "",
-		"vendor/v.scala":                "",
-		"web/node_modules/deep/w.scala": "",
+		"node_modules/m/z.swift":        "",
+		"vendor/v.swift":                "",
+		"web/node_modules/deep/w.swift": "",
 	})
 	r := doctorJSON(t, dir)
 	if r.IndexStatus != indexMissing || r.IndexPath != "" || r.HeadCommit != "" || r.CommitMatch || r.GraphBytes != 0 || r.ImportPct != 0 {
 		t.Errorf("index state: %+v", r)
 	}
-	if want := []doctorExt{{".scala", 1, 1, 12}}; !slices.Equal(r.UnclaimedExts, want) || r.SourceFiles != 2 {
+	if want := []doctorExt{{".swift", 1, 1, 12}}; !slices.Equal(r.UnclaimedExts, want) || r.SourceFiles != 3 {
 		t.Errorf("unclaimed %v of %d, want %v: other people's code is not looked in", r.UnclaimedExts, r.SourceFiles, want)
 	}
 	if !slices.Equal(r.Lockfiles, []string{"uv.lock"}) || !slices.Equal(r.EnvDirs, []string{".venv", "node_modules"}) ||

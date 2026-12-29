@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 const (
@@ -16,9 +15,6 @@ const (
 	// maxFact is the longest name, version or source a note repeats. They are
 	// a file's own words, so a longer one is no version and is not repeated.
 	maxFact = 128
-	// manifestPin is the PinKind of the floor a project declares it supports,
-	// which the bridge gives no name.
-	manifestPin = 2
 )
 
 // ResolvedDep is one package as the project has it: the name it is published
@@ -53,32 +49,6 @@ type Hooks struct {
 // SetHooks gives t its hooks in place of the ones it had. They are t's alone:
 // two Trees share none. Like the rest of t, it is for one goroutine.
 func (t *Tree) SetHooks(h Hooks) { t.hooks = h }
-
-// ReadCapped is Read with a cap of limit bytes, or of maxFile where that is
-// less. A file over it is not known, never read in part. What it reads is not
-// kept, and a refusal here is none for Read, whose cap is higher.
-//
-// Like Read, it holds rel to the root by its spelling alone (filepath.IsLocal):
-// a link in the project is followed wherever it goes. Keeping links inside the
-// project is the caller's to do, by resolving the path before it asks.
-func (t *Tree) ReadCapped(rel string, limit int64) ([]byte, bool) {
-	limit = min(limit, maxFile)
-	if limit <= 0 {
-		return nil, false
-	}
-	if b := t.read[rel]; b != nil {
-		if int64(len(b)) > limit {
-			return nil, false
-		}
-		return b, true
-	}
-	p, ok := t.full(rel)
-	if !ok {
-		return nil, false
-	}
-	b, err := regfile.ReadCapped(p, limit)
-	return b, err == nil
-}
 
 // InspectChange is Mismatch's note of a landed change and then each hooked
 // verifier's, one of a kind. None is "none found", never "the change is right".
@@ -236,8 +206,8 @@ func constraintOf(t *Tree, eco lang.Ecosystem, dir string) (home, clause string)
 		return home, eco.Name() + " pins disagree (" + above.Source + " " + above.Version.String() + " vs " +
 			below.Source + " " + below.Version.String() + ")"
 	}
-	if legacy(t, eco, home, pins, floor) {
-		return home, floorClause(eco, floor, floor.Source)
+	if lang.IsLegacyFloor(eco, floor.Version) {
+		return home, eco.Name() + " floor " + floor.Version.String() + " (" + floor.Source + ")"
 	}
 	return home, ""
 }
@@ -247,7 +217,7 @@ func constraintOf(t *Tree, eco lang.Ecosystem, dir string) (home, clause string)
 // tool's or a local version that is older.
 func conflict(pins lang.RuntimePins, floor lang.RuntimePin) (above, below lang.RuntimePin, ok bool) {
 	low := floor.Version.Short()
-	if m, ok := pins.Of(manifestPin); ok && m.Version.Short().Compare(low) > 0 {
+	if m, ok := pins.Of(lang.ManifestPinKind); ok && m.Version.Short().Compare(low) > 0 {
 		return m, floor, true
 	}
 	for _, d := range pins.Disagreements() {
@@ -256,51 +226,6 @@ func conflict(pins lang.RuntimePins, floor lang.RuntimePin) (above, below lang.R
 		}
 	}
 	return above, below, false
-}
-
-func floorClause(eco lang.Ecosystem, floor lang.RuntimePin, source string) string {
-	return eco.Name() + " floor " + floor.Version.String() + " (" + source + ")"
-}
-
-// legacy reports whether the language package calls floor an old one. It says
-// so only of a project whose pins agree, so it is shown the floor's file alone,
-// a later version in that file written as the floor. Whatever else that rewrites,
-// only the very clause of this floor counts as a yes.
-func legacy(t *Tree, eco lang.Ecosystem, home string, pins lang.RuntimePins, floor lang.RuntimePin) bool {
-	body, ok := t.Read(floor.Source)
-	if !ok {
-		return false
-	}
-	text := string(body)
-	for _, d := range pins.Disagreements() {
-		if d.Source == floor.Source {
-			text = strings.ReplaceAll(text, d.Version.String(), floor.Version.String())
-		}
-	}
-	rel := strings.TrimPrefix(floor.Source, home+"/")
-	note := lang.ToolchainPreflightNote(loneFile{rel: rel, body: []byte(text)})
-	return strings.Contains("; "+note+"; ", "; "+floorClause(eco, floor, rel)+"; ")
-}
-
-// loneFile is a project of one file, in which every runtime is looked for.
-type loneFile struct {
-	rel  string
-	body []byte
-}
-
-func (f loneFile) Read(rel string) ([]byte, bool) { return f.body, rel == f.rel }
-func (f loneFile) Has(rel string) bool            { return rel == f.rel }
-
-func (f loneFile) List(dir string) []string {
-	var names []string
-	if dir == "." {
-		names = append(names, "Dockerfile") // any runtime may be pinned here
-	}
-	if path.Dir(f.rel) == dir {
-		names = append(names, path.Base(f.rel))
-	}
-	slices.Sort(names)
-	return names
 }
 
 // dialects is the libraries the lockfiles of dir hold at an old major version,
