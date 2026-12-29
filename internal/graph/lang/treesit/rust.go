@@ -155,7 +155,7 @@ func (r *reader) useRust(i, end int, prefix string) {
 			line = r.t[i].line
 		}
 	}
-	if spec += own.String(); line > 0 && !own.over && r.imports(spec, line) {
+	if spec += own.String(); line > 0 && !own.over && r.imports(ofFileRust(r.within, spec), line) {
 		r.bindRust(spec, alias)
 	}
 }
@@ -168,8 +168,8 @@ func (r *reader) modRust(x extent, end int, scope string) int {
 		r.itemsRust(i+2, r.t[i+1].pair, r.under(scope, r.text(i), i), false)
 		return r.t[i+1].pair + 1
 	}
-	if r.isWord(i) {
-		r.imports("self::"+r.text(i), r.t[i].line)
+	if r.isWord(i) && r.imports(strings.Join(selfRust(strings.TrimSuffix(scope, "."), []string{r.text(i)}), "::"), r.t[i].line) {
+		r.f.Imports[len(r.f.Imports)-1].Names = r.pathAttrRust(x)
 	}
 	return r.through(i, end)
 }

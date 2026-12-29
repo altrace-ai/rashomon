@@ -11,10 +11,13 @@ const madeJava = "new"
 func callsJava(r *reader) {
 	c := newCaller(r)
 	c.scopesJava()
+	c.typeParamsJava()
 	c.sortLocals()
+	types := newRefsJava(c)
 	name, dot := -1, -1 // the name after type arguments, and the dot before them
 	for i := range c.t {
 		c.reach(i)
+		types.read(i)
 		switch {
 		case c.is(i, "<") && c.is(i-1, ".") && c.skip[i] > i:
 			name, dot = c.skip[i], i-1

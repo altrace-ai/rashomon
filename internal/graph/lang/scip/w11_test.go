@@ -169,6 +169,27 @@ func TestW11M19_AFileUnchangedIsNotStale(t *testing.T) {
 	}
 }
 
+// TestW11_AReferenceByNameGivesWayToTheIndex: a type a Java file names is
+// written once, proven, where the index has a document of the file, and by name
+// where it has none. Break: keep each reference treesit read by name.
+func TestW11_AReferenceByNameGivesWayToTheIndex(t *testing.T) {
+	const java, other, row = "package p;\nclass A {\n  Row r;\n}\n", "package p;\nclass B {\n  Row r;\n}\n", "package p;\nclass Row {}\n"
+	const own = "scip-java maven a 1 p/"
+	root := repo(t, map[string]string{"pom.xml": "<project/>", "p/A.java": java, "p/B.java": other, "p/Row.java": row,
+		Sidecar: string(encodeIndex(t, map[string]docSpec{
+			"p/A.java":   {src: java, module: own + "`A.java`/", occs: []named{{"A", 0, own + "A#", true}, {"Row", 0, own + "Row#", false}}},
+			"p/Row.java": {src: row, module: own + "`Row.java`/", occs: []named{{"Row", 0, own + "Row#", true}}}}))})
+	recs, err := Resolver{treesit.Resolver{Of: "java", Units: []string{"."}}}.Extract(root, []string{"p/A.java", "p/B.java", "p/Row.java"}, rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "sym:java:.:class:p/A.A references sym:java:.:class:p/Row.Row proven line=3\n" +
+		"sym:java:.:class:p/B.B references sym:java:.:class:p/Row.Row algorithmic line=3"
+	if got := edges(recs, graph.References); got != want {
+		t.Errorf("references:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // oneLine is a file of one line, n functions and a call of each, and its index:
 // the bundle a build writes.
 func oneLine(n int) (src string, index []byte) {

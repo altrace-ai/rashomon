@@ -167,7 +167,7 @@ func FuzzScanAgreesWithCalls(f *testing.F) {
 		rel := relFor(n)
 		without, err := Scan(rel, []byte(src))
 		with, cerr := scanFile(rel, []byte(src), true)
-		with.calls, with.binds, with.exports, with.spans = nil, nil, nil, nil
+		with.calls, with.binds, with.exports, with.spans, with.refs = nil, nil, nil, nil, nil
 		if !reflect.DeepEqual(err, cerr) || !reflect.DeepEqual(without, with) {
 			t.Fatalf("%s: %q\nwithout calls: %+v, %v\nwith them: %+v, %v", rel, src, without, err, with, cerr)
 		}

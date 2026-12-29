@@ -1,7 +1,6 @@
 package treesit
 
 import (
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,6 +233,7 @@ type symIndex struct {
 	modules map[string]*module
 	byPkg   map[string][]*module
 	tops    map[string]map[string][]*module
+	types   map[string]sym // the types a reference may be of, nil where none is written (typesJavaOf)
 }
 
 // index is the symIndex of files.
@@ -273,22 +273,9 @@ func (r Resolver) index(sp *spec, files []scanned) *symIndex {
 			}
 		}
 	}
-	if len(x.modules) > 1 {
-		for _, m := range x.modules {
-			dir := m.at.stem
-			switch path.Base(dir) {
-			case "mod", "lib", "main":
-				dir = path.Dir(dir)
-			}
-			prefix := dir + "/"
-			for stem := range x.modules {
-				if stem != m.at.stem && (dir == "." || strings.HasPrefix(stem, prefix)) {
-					m.hasSubmod = true
-					break
-				}
-			}
-		}
-	}
+	x.submodsRust()
+	x.barrelsTS(files)
+	x.typesJavaOf(files)
 	return x
 }
 
@@ -363,6 +350,7 @@ func (a *around) inner(kinds ...string) (Decl, bool) {
 func (w *writer) calls(s scanned, x *symIndex) {
 	at := newAround(s.f.spans)
 	seen := map[[2]graph.ID]bool{}
+	var missed []typeRef
 	for _, c := range s.f.calls {
 		at.to(c.At)
 		src := graph.FileID(s.rel)
@@ -373,6 +361,9 @@ func (w *writer) calls(s scanned, x *symIndex) {
 		if !ok {
 			to, ok = w.peerCallee(x, x.modules[s.at.stem], at, &c)
 		}
+		if t, named := missedJava(c); named && !ok && x.types != nil {
+			missed = append(missed, t)
+		}
 		if !ok || to.id == src || seen[[2]graph.ID{src, to.id}] {
 			continue
 		}
@@ -382,5 +373,8 @@ func (w *writer) calls(s scanned, x *symIndex) {
 			attrs["argc"] = strconv.Itoa(c.Argc)
 		}
 		w.edge(src, graph.Calls, to.id, confCall, attrs)
+	}
+	if x.types != nil {
+		w.refs(s, x, missed)
 	}
 }

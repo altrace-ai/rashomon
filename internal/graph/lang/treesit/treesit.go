@@ -38,9 +38,11 @@ import (
 // package writes, and the string Producer states. The second version reads
 // the calls of TypeScript, JavaScript and Rust (spec.calls), and marks a
 // route a test or a benchmark serves or requests (routeScope); the third
-// reads those of Java, PHP, Ruby, and C and C++ as well; the fifth reads
-// Scala and Kotlin, and ends what Java imports and calls in their files. An
-// index an older version wrote is without them.
+// reads those of Java, PHP, Ruby, and C and C++ as well; and the fifth reads
+// Scala and Kotlin and ends what Java imports and calls in their files,
+// follows the aliases a TypeScript project configures and the files Rust's
+// path attributes name, and writes the references to types of a Java file's
+// own package. An index an older version wrote is without them.
 const (
 	provExtractor = "treesit"
 	provVersion   = "5"
@@ -96,6 +98,7 @@ type File struct {
 	calls          []Call
 	binds, exports []binding
 	spans          []Decl
+	refs           []typeRef // the types it names where one stands (refsJava)
 }
 
 // ParseError is a file refused: the line it was refused at, and why.
@@ -111,17 +114,20 @@ func (e ParseError) Error() string { return fmt.Sprintf("treesit: line %d: %s", 
 // path stem, from the root and less its suffix, and Names maps the name a
 // manifest gives its project to the project's unit: an import ends at a
 // file Modules finds or a unit Names holds, and one of neither writes
-// nothing. Extract makes both of what it is given where they are nil; a
-// hook sets them (ModulesUnder, NamesUnder), and one that does not gets an
-// overlay that says nothing of imports. PeerUnits is the path of every unit
-// of each other language this one's files name types of (Peers), by the
-// language, nil where none has a unit: a file of one of those is read, and an
-// edge ends at it, only where one of these units holds it.
+// nothing. Aliases is what the configuration of a unit's project says of where
+// an import lies, nil for nothing. Extract makes each of what it is given where
+// it is nil; a hook sets all three (ModulesUnder, NamesUnder, AliasesUnder): one
+// that sets no Modules gets an overlay that says nothing of imports, and one
+// that sets Modules and not the others an overlay that lacks some. PeerUnits
+// is the path of every unit of each other language this one's files name types
+// of (Peers), by the language, nil where none has a unit: a file of one of
+// those is read, and an edge ends at it, only where one of these units holds it.
 type Resolver struct {
 	Of        string
 	Units     []string
 	Modules   func(stem string) bool
 	Names     map[string]string
+	Aliases   func(unit string) *tsPathConfig
 	PeerUnits map[string][]string
 }
 
@@ -188,7 +194,9 @@ func unitOf(units []string, rel string) (string, bool) {
 // where the resolver can tell which end at a file. An overlay that carried
 // imports without that check would retract the index's true ones; so would
 // one of a language of the JVM with it, since the index ends some of those
-// at what other files declare (jvmImports), which an overlay does not read.
+// at what other files declare (jvmImports), which an overlay does not read,
+// or one of a Rust file, since where its modules lie an attribute in another
+// file of the crate may say (moveRust), which an edit alone does not show.
 func (r Resolver) OverlayCarried() graph.Carried {
 	if isJVMLang(r.Of) {
 		return graph.Carried{graph.Declares}
@@ -196,14 +204,18 @@ func (r Resolver) OverlayCarried() graph.Carried {
 	if r.Modules == nil {
 		return graph.Carried{graph.Declares}
 	}
+	if r.Of == "rust" {
+		return graph.Carried{graph.Declares}
+	}
 	return graph.Carried{graph.Declares, graph.Imports}
 }
 
 // Uses is what the text of a file says of uses: the contracts and tables
 // its literals name, and, of a language whose calls are read, the calls
-// whose callee its names lead to, none of them proven. It holds no
-// reference, and of any other language no call, so who uses a symbol there
-// is unknown under this reader alone.
+// whose callee its names lead to, none of them proven. The references
+// written are to types of a Java file's own package and no others, so none is
+// claimed, nor is a call of any other language: who uses a symbol there is
+// unknown under this reader alone.
 func (r Resolver) Uses() []lang.Uses {
 	u := lang.Uses{Extractor: provExtractor, Lang: r.Of, Carried: contractPreds()}
 	if sp := specOf(r.Of); sp != nil && sp.calls != nil {

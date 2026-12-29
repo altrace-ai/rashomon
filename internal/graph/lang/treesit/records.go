@@ -60,6 +60,9 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 	if r.Names == nil {
 		r.Names = r.NamesUnder(root)
 	}
+	if r.Aliases == nil {
+		r.Aliases = r.aliasesIn(rt)
+	}
 	var kept []scanned
 	var refused graph.Refusals
 	for _, rel := range files {
@@ -79,6 +82,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		}
 		kept = append(kept, s)
 	}
+	r.moveRust(sp, kept)
 	r.oneEach(sp, kept)
 	w := writer{r: r, sp: sp, rev: rev, conf: confRead}
 	bases := consumerBases(kept)
@@ -119,12 +123,15 @@ func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanne
 		return scanned{}, err
 	}
 	u, _ := unitOf(r.Units, rel)
-	return scanned{rel: rel, f: f, all: f.Decls, digest: graph.ContentDigest(content),
-		at: place{stem: strings.TrimSuffix(rel, sp.suffix(rel)), unit: u, units: r.Units, pkg: f.Package}}, nil
+	at := place{stem: strings.TrimSuffix(rel, sp.suffix(rel)), unit: u, units: r.Units, pkg: f.Package}
+	if r.Aliases != nil {
+		at.tsPaths = r.Aliases(u)
+	}
+	return scanned{rel: rel, f: f, all: f.Decls, digest: graph.ContentDigest(content), at: at}, nil
 }
 
 // Overlay reads one file's content after an edit and writes what it
-// declares, and what it imports where the resolver can tell (Modules), at
+// declares, and what it imports where one file can tell (OverlayCarried), at
 // the overlay revision. Content whose brackets do not pair writes nothing:
 // its error is the ParseError. Unit membership, contracts, tables and calls
 // are the index's, and stand (OverlayCarried); so do the imports of a
@@ -143,7 +150,8 @@ func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64)
 		return nil, err
 	}
 	if !r.OverlayCarried().Has(graph.Imports) {
-		r.Modules = nil // and so no import is written (imported)
+		r.Modules = nil   // and so no import is written (imported)
+		s.f.Imports = nil // the index's stand
 	}
 	w := writer{r: r, sp: sp, rev: graph.RevOverlay(base.Commit, seq), conf: confOverlay}
 	w.file(s)

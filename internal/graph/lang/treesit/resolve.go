@@ -8,11 +8,19 @@ import (
 )
 
 // place is where the file whose imports are resolved stands: its path less
-// its suffix, the unit it is in, every unit, and the package it states.
+// its suffix, the unit it is in, every unit, the package it states, and the
+// aliases the project's configuration gives, nil for none (Resolver.Aliases).
+// What follows those is known where the whole tree is read (Extract), and not
+// of one edit alone (Overlay): where an attribute sets the file of a Rust
+// module, the path that module has in its crate, "" for its file's own, and
+// the file of each such module by that path.
 type place struct {
 	stem, unit string
 	units      []string
 	pkg        string
+	tsPaths    *tsPathConfig
+	as         string
+	moved      map[string]string
 }
 
 // dir is the file's directory.
@@ -173,22 +181,19 @@ func inUnit(sp *spec, u, stem string) string {
 
 // targetsTS is where a TypeScript or JavaScript import may lie: a relative
 // path from the file, as written and less the suffix of what it compiles
-// to; and an alias of the kind bundlers set up, in the unit's src or in the
-// unit. Any other name is a package's.
+// to; where the project's configuration says a name lies (tsPathConfig); and
+// an alias of the kind bundlers set up, in the unit's src or in the unit. Any
+// other name is a package's.
 func targetsTS(im Import, at place) [][]string {
-	if rest, ok := strings.CutPrefix(im.Spec, "@/"); ok {
-		return [][]string{{path.Join(at.unit, "src", rest), path.Join(at.unit, rest)}}
+	if im.Spec == "." || im.Spec == ".." || strings.HasPrefix(im.Spec, "./") || strings.HasPrefix(im.Spec, "../") {
+		return [][]string{stemsTS(path.Join(at.dir(), im.Spec))}
 	}
-	if im.Spec != "." && im.Spec != ".." && !strings.HasPrefix(im.Spec, "./") && !strings.HasPrefix(im.Spec, "../") {
-		return nil
-	}
-	to := path.Join(at.dir(), im.Spec)
-	for _, s := range [...]string{".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"} {
-		if less, ok := strings.CutSuffix(to, s); ok {
-			return [][]string{{to, less}}
+	for _, alias := range [...]string{"@/", "~/"} {
+		if rest, ok := strings.CutPrefix(im.Spec, alias); ok {
+			return at.tsPaths.before(im.Spec, [][]string{{path.Join(at.unit, "src", rest), path.Join(at.unit, rest)}})
 		}
 	}
-	return [][]string{{to}}
+	return at.tsPaths.before(im.Spec, nil)
 }
 
 // targetsPython is where a Python import may lie: under the unit or its src
@@ -224,41 +229,6 @@ func targetsPython(im Import, at place) [][]string {
 		out = append(out, append(alts, mods...))
 	}
 	return out
-}
-
-// targetsRust is where a Rust path may lie: from the crate's root, the
-// file's own module or the one above it, its longest part that is a file,
-// and the module it starts from where none is. A path that starts with a
-// name is another crate's.
-func targetsRust(im Import, at place) [][]string {
-	src := path.Join(at.unit, "src")
-	dir := at.stem // what the file's own modules lie in
-	switch path.Base(dir) {
-	case "mod", "lib", "main":
-		dir = path.Dir(dir)
-	}
-	parts := segments(im.Spec, "::")
-	switch parts[0] {
-	case "crate":
-		dir = src
-	case "self":
-	case "super":
-		dir = path.Join(dir, "..")
-	default:
-		return nil
-	}
-	parts = parts[1:]
-	for len(parts) > 0 && parts[0] == "super" {
-		dir, parts = path.Join(dir, ".."), parts[1:]
-	}
-	var alts []string
-	for n := len(parts); n >= 0; n-- {
-		alts = append(alts, path.Join(dir, strings.Join(parts[:n], "/")))
-	}
-	if dir == src {
-		alts = append(alts, path.Join(src, "lib"), path.Join(src, "main"))
-	}
-	return [][]string{alts}
 }
 
 // targetsJava is where a Java import may lie: under the directory the

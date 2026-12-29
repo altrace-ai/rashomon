@@ -212,7 +212,8 @@ func prov() graph.Prov { return graph.Prov{Extractor: provExtractor, Version: pr
 // dropped: the index has said every call of a file as it stands, and what
 // one changed since calls is told as not known (staleReason). One on a line
 // where the index has a call under another name is kept as it was, by name: it
-// may be what stands there now.
+// may be what stands there now. A reference treesit read by name out of a file
+// that has a document is dropped as a call is: the index binds those too.
 func (p *prover) confirm(recs []graph.Record) []graph.Record {
 	told := map[graph.ID]bool{} // a file with a document, or a symbol of one
 	for _, s := range p.sources {
@@ -248,6 +249,8 @@ func (p *prover) confirm(recs []graph.Record) []graph.Record {
 		case r.Edge.Pred == graph.Calls && p.renamed[string(r.Edge.Src)+" "+r.Edge.Attrs["line"]] &&
 			!p.seen[string(r.Edge.Src)+" "+string(graph.Calls)+" "+string(r.Edge.Dst)]:
 		case r.Edge.Pred == graph.Calls && told[r.Edge.Src]:
+			continue
+		case r.Edge.Pred == graph.References && told[r.Edge.Src]:
 			continue
 		case r.Edge.Pred == graph.Contains && held[r.Edge.Dst], r.Edge.Pred == graph.Declares && held[r.Edge.Src] && held[r.Edge.Dst]:
 			r.Edge.Tier, r.Edge.Conf, r.Edge.Prov = graph.Proven, 1.0, prov()
