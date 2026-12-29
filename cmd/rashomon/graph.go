@@ -18,6 +18,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lexicon"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
@@ -457,7 +458,7 @@ func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID s
 	if auto && !autoBriefKeep(b, s, rev, storeRoot != "" && sessionID != "") {
 		return indexBrief{}, false
 	}
-	whole := h.Refused == 0 && len(h.Unclaimed) == 0
+	whole := lang.WholeIndex(root, h)
 	ib := indexBrief{Brief: b, Repo: h.Repo, KnowRepo: repoKey, WholeIndex: whole}
 	switch {
 	case unbound && storeRoot != "":

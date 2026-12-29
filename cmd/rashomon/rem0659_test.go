@@ -74,10 +74,13 @@ func TestRem0659_Strike3FailClosedHandoffsAndSkipPrecision(t *testing.T) {
 			t.Errorf("expected Strike 3 to DENY %q", cmd)
 		}
 	}
-	// P1-1: MCP handoff helper covers push/merge_request tools without "pull_request".
+	// P1-1: MCP handoff helper and PreToolUse fast-path cover push/merge_request tools without "pull_request".
 	for _, mcpTool := range []string{"mcp__gitlab__create_merge_request", "mcp__github__push_files", "mcp__git__git_push"} {
 		if !isStrikeMCPHandoff(mcpTool) {
 			t.Errorf("isStrikeMCPHandoff(%q) = false, want true", mcpTool)
+		}
+		if !denyPre(mcpTool, map[string]any{}) {
+			t.Errorf("expected Strike 3 PreToolUse hook to DENY MCP handoff %q", mcpTool)
 		}
 	}
 

@@ -62,7 +62,7 @@ func pretoolConcerns(p *hookio.Payload) bool {
 	}
 	tool := p.Value(hookio.ToolName)
 	return bytes.Equal(tool, []byte(`"Bash"`)) || bytes.Equal(tool, []byte(`"Edit"`)) || bytes.Equal(tool, []byte(`"MultiEdit"`)) ||
-		bytes.Equal(tool, []byte(`"Write"`)) || bytes.Equal(tool, []byte(`"NotebookEdit"`)) || bytes.Contains(tool, []byte("pull_request")) || shieldConcerns(p)
+		bytes.Equal(tool, []byte(`"Write"`)) || bytes.Equal(tool, []byte(`"NotebookEdit"`)) || isStrikeMCPHandoffBytes(tool) || shieldConcerns(p)
 }
 
 // pretoolAt is one call as every regime before it reads it: the payload's

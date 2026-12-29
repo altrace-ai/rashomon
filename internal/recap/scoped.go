@@ -23,7 +23,7 @@ func init() {
 	verify.UseScopeTools(verify.ScopeTools{
 		Edges: lang.ScopeEdges, EdgesWithOverlay: lang.ScopeEdgesWithOverlay, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
 		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags, RequiredRunFlags: lang.RequiredRunFlags,
-		IsRepoWide: lang.IsRepoWide, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
+		IsRepoWide: lang.IsRepoWide, FileMatchesRunner: lang.FileMatchesRunner, FileMatchesRunnerAt: lang.FileMatchesRunnerAt, DefaultGateArgv: lang.DefaultGateArgv,
 		Whole: lang.RepoWideEquivArgvs, WholeBare: lang.RepoWideOmittedFlagsArgvs, Narrow: lang.CommonNarrowProbeArgvs,
 		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs,
 		Compare: compareTargets, CompareWithReqs: compareTargetsWithReqs,

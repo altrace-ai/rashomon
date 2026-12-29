@@ -70,7 +70,7 @@ func runStage1Walk(view graph.View, rev graph.Rev, pkgNodes []graph.Node, adv Ad
 			srcStratum := nodeStratum(view, rev, e.Src)
 			nextPath := append(slices.Clone(cur.path), string(e.Src))
 			if rel, ok := strings.CutPrefix(string(e.Src), "file:"); ok {
-				if srcStratum != graph.StratumTest {
+				if srcStratum.Ships() {
 					if !containsString(w.prodFiles, rel) {
 						w.prodFiles = append(w.prodFiles, rel)
 						revPath := slices.Clone(nextPath)
