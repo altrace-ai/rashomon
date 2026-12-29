@@ -267,12 +267,15 @@ func contractRecs(fset *token.FileSet, f *ast.File, rel string, rev graph.Rev) [
 			}
 		}
 	}
-	return out
+	return append(out, clientSQLContractRecs(fset, f, rel, rev)...)
 }
 
 // mayHoldContract reports whether b holds the start of a call contractsOf
 // reads, so a file with none is not parsed for it.
 func mayHoldContract(b []byte) bool {
+	if mayHoldClientSQL(b) {
+		return true
+	}
 	for _, call := range []string{".Handle", ".Get(", ".Post(", ".Put(", ".Patch(", ".Delete(",
 		".GET(", ".POST(", ".PUT(", ".PATCH(", ".DELETE(", ".Publish(", ".Subscribe("} {
 		if bytes.Contains(b, []byte(call)) {
@@ -311,5 +314,6 @@ func (m *mapper) contracts(root string) []graph.Record {
 			out = append(out, contractRecs(fset, f, rel, m.rev)...)
 		}
 	}
+	reconcileConsumerBases(out)
 	return out
 }

@@ -116,7 +116,7 @@ const Name = "Python"
 // version wrote lacks those edges.
 const (
 	provExtractor = "pylite"
-	provVersion   = "15"
+	provVersion   = "16"
 )
 
 // ErrParse is the refusal for content the reduced extractor cannot read:
@@ -408,7 +408,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		case !ok:
 			continue
 		}
-		s.contracts, s.tables = contracts(string(b)), sqlTables(string(b))
+		s.contracts, s.tables, s.extra = contracts(string(b)), sqlTables(string(b)), scanPyQueuesFlags(string(b))
 		kept = append(kept, s)
 	}
 	// The second pass: every file read is in the table before any file's
@@ -419,9 +419,11 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 	t.inject(kept)
 	var out []graph.Record
 	bases := contractBases(kept)
+	prov := graph.Prov{Extractor: provExtractor, Version: provVersion}
 	for _, s := range kept {
 		out = append(out, r.write(s, t, rev, 1.0, 0.9, 0.5, true)...)
 		out = append(out, contractRecords(s, bases, rev)...)
+		out = append(out, pyExtraRecords(s, rev, prov)...)
 	}
 	if len(refused) > 0 {
 		return out, refusedError{refused: refused, causes: causes}
@@ -592,6 +594,7 @@ type scanned struct {
 	digest    string
 	tables    []tableRef
 	contracts []contractRef
+	extra     []pyExtraContract
 }
 
 // read is the first half of the one parser behind Extract and Overlay: it
@@ -666,6 +669,7 @@ func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, r
 				Tier: graph.Algorithmic, Conf: defConf, Rev: rev, Prov: algo}})
 		}
 	}
+	recs = append(recs, pyExtImports(r, u, f, file, rev, defConf, algo)...)
 	recs = append(recs, r.extras(u, f, file, rev, defConf, algo)...)
 	for _, c := range f.calls {
 		callees, unsure := r.calleeOf(u, c, local, byKey, f.imports, x)

@@ -19,6 +19,8 @@ func contractID(at place, c Contract) graph.ID {
 		return graph.TableID(c.Name)
 	case c.Kind == kindEvent:
 		return graph.ContractID(kindEvent, graph.UnknownScope, c.Name)
+	case c.Kind == kindFlag || c.Kind == kindJob:
+		return graph.ContractID(c.Kind, graph.UnknownScope, c.Name)
 	case c.Pred == graph.Exposes:
 		return graph.ContractID(kindHTTP, string(graph.CompID(at.unit)), graph.HTTPCanonical(c.Method, c.Name))
 	}

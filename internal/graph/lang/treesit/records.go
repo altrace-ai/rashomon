@@ -77,6 +77,9 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 			refused = append(refused, graph.Refusal{Path: rel, Line: pe.Line, Reason: pe.Why})
 			continue
 		}
+		if r.Of == "ts" {
+			s.f.Contracts = append(s.f.Contracts, fileBasedRoutes(s.at.unit, s.rel, b, s.f.Decls)...)
+		}
 		kept = append(kept, s)
 	}
 	r.oneEach(sp, kept)
@@ -219,6 +222,7 @@ func (w *writer) file(s scanned) {
 	for _, to := range w.r.imported(w.sp, s.at, s.f) {
 		w.edge(id, graph.Imports, to, w.conf, nil)
 	}
+	w.writeExtImports(id, s)
 }
 
 // attrs is what a symbol's node holds past its id.

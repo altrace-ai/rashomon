@@ -42,6 +42,7 @@ func (r *reader) contracts() {
 			}
 		}
 	}
+	r.enterpriseContracts()
 }
 
 // maxContractBytes is how long the name of a contract may be: a path, a topic
