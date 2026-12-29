@@ -21,39 +21,62 @@ const (
 // Infer is InferAmong with no project of another language.
 func (r Resolver) Infer(files []string) lang.Inferred { return r.InferAmong(files, nil) }
 
+// manifestsOf is the project manifest names of language of. C/C++ and
+// TypeScript/JavaScript additionally recognize SCons, GYP and Autoconf roots
+// while keeping spec.manifests[0] unchanged for package-name readers.
+func manifestsOf(of string) []string {
+	switch of {
+	case "cpp":
+		return []string{"CMakeLists.txt", "meson.build", "SConstruct", "SCsub", "node.gyp", "configure.ac"}
+	case "ts":
+		return []string{"package.json", "node.gyp"}
+	}
+	if sp := specOf(of); sp != nil {
+		return slices.Clone(sp.manifests)
+	}
+	return nil
+}
+
 // InferAmong is the language's units under a root with no configuration, by
 // the layout alone: no manifest is parsed. A unit is the directory of the
 // manifest nearest above a source file, or the topmost where the language's
 // tools put one in every directory (spec.outermost); a manifest over no
-// source marks none. A root that holds no manifest of any language is one
-// project, of the files no project below it owns. Any other source is in no
-// project, and is left out under the shallowest directory above it that
-// holds no project of a language the index reads (others is the directory
-// of each manifest of the others).
+// source marks none. A root that holds no manifest suppressing the language's
+// family is one project, of the files no project below it owns. Any other
+// source is in no project, and is left out under the shallowest directory
+// above it that holds no project of a language the index reads (others is the
+// directory of each manifest of the others).
 func (r Resolver) InferAmong(files, others []string) lang.Inferred {
 	sp := specOf(r.Of)
 	if sp == nil {
 		return lang.Inferred{}
 	}
+	manifests := manifestsOf(r.Of)
 	marks := map[string]string{} // a directory: the first manifest in it
-	bare := !slices.Contains(others, ".")
+	bare, sawRootMark := true, false
 	for _, f := range files {
-		if underTestdata(f) {
+		if underTestdata(f) || underVendored(f) {
 			continue
 		}
 		name, d := path.Base(f), path.Dir(f)
-		if d == "." && slices.Contains(lang.BuildManifests, name) {
-			bare = false
+		if d == "." && isKnownRootManifest(name) {
+			sawRootMark = true
+			if suppressesBare(r.Of, name) {
+				bare = false
+			}
 		}
-		if slices.Contains(sp.manifests, name) && (marks[d] == "" || f < marks[d]) {
+		if (slices.Contains(manifests, name) || r.Of == "cpp" && name == "Makefile") && (marks[d] == "" || f < marks[d]) {
 			marks[d] = f
 			bare = bare && d != "."
 		}
 	}
+	if slices.Contains(others, ".") && !sawRootMark {
+		bare = false
+	}
 	units := map[string]lang.Unit{}
 	var loose []string
 	for _, f := range files {
-		if underTestdata(f) || sp.suffix(f) == "" || gradleScript(f) {
+		if underTestdata(f) || underVendored(f) || sp.suffix(f) == "" || gradleScript(f) {
 			continue
 		}
 		d, ok := projectOf(path.Dir(f), marks, sp.outermost)
@@ -81,6 +104,55 @@ func (r Resolver) InferAmong(files, others []string) lang.Inferred {
 // gopg and pylite so fixture manifests never become inferred repository units.
 func underTestdata(p string) bool {
 	return slices.Contains(strings.Split(path.Dir(p), "/"), "testdata")
+}
+
+// underVendored reports whether p lies under a vendored third-party tree
+// (deps or thirdparty) so bundled dependencies never become inferred units.
+func underVendored(p string) bool {
+	for _, seg := range strings.Split(path.Dir(p), "/") {
+		if seg == "deps" || seg == "thirdparty" {
+			return true
+		}
+	}
+	return false
+}
+
+// isKnownRootManifest reports whether name is a project manifest of any
+// ecosystem recognized at the repository root.
+func isKnownRootManifest(name string) bool {
+	if slices.Contains(lang.BuildManifests, name) {
+		return true
+	}
+	switch name {
+	case "go.work", "setup.cfg", "requirements.txt", "Pipfile", "meson.build", "SConstruct", "SCsub", "node.gyp", "configure.ac":
+		return true
+	}
+	return false
+}
+
+// suppressesBare reports whether a root manifest named name prevents bare
+// unit discovery for language of. Scripting and web manifests (Python, Node,
+// Ruby, PHP) never suppress compiled/systems/JVM discovery, and Python or C/C++
+// manifests never suppress TypeScript/JavaScript discovery.
+func suppressesBare(of, name string) bool {
+	switch of {
+	case "cpp", "rust":
+		return slices.Contains(manifestsOf(of), name)
+	case "java", "scala", "kotlin":
+		switch name {
+		case "pom.xml", "build.gradle", "build.gradle.kts", "build.sbt":
+			return true
+		}
+		return false
+	case "ts":
+		switch name {
+		case "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile",
+			"CMakeLists.txt", "meson.build", "SConstruct", "SCsub", "configure.ac":
+			return false
+		}
+		return true
+	}
+	return true
 }
 
 // projectOf is the directory of the project a file in dir belongs to: of
@@ -124,7 +196,7 @@ func noProject(sp *spec, loose []string, marks map[string]string, others []strin
 			held[up] = true
 		}
 	}
-	why := lang.LeftNoProject + " (no " + strings.Join(sp.manifests, " or ") + " at or above it)"
+	why := lang.LeftNoProject + " (no " + strings.Join(manifestsOf(sp.lang), " or ") + " at or above it)"
 	var out []lang.Left
 	seen := map[string]bool{}
 	for _, f := range loose {
@@ -144,10 +216,16 @@ func noProject(sp *spec, loose []string, marks map[string]string, others []strin
 	return out
 }
 
-// LeftOut names a directory a tool wrote, by a file that tool leaves in it
+// LeftOut names a directory a tool wrote, by a file that tool leaves in it,
+// or a vendored dependency tree (deps, thirdparty) not explicitly configured
 // (lang.Leaver): the packages a package manager installed, or what a build
 // wrote. It stats that one name, follows no link and reads no file.
 func (r Resolver) LeftOut(root, rel string) (string, bool) {
+	if base := path.Base(rel); (base == "deps" || base == "thirdparty") && !r.holdsExplicitUnit(rel) {
+		if fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); err == nil && fi.IsDir() {
+			return lang.LeftEnvironment + " (vendored " + base + ")", true
+		}
+	}
 	mark, why := "", lang.LeftBuildOutput
 	switch r.Of {
 	case "php":
@@ -168,4 +246,14 @@ func (r Resolver) LeftOut(root, rel string) (string, bool) {
 		return "", false
 	}
 	return why + " (holds " + mark + ")", true
+}
+
+// holdsExplicitUnit reports whether rel overlaps an explicit non-root unit of r.
+func (r Resolver) holdsExplicitUnit(rel string) bool {
+	for _, u := range r.Units {
+		if u != "" && u != "." && (u == rel || strings.HasPrefix(u, rel+"/") || strings.HasPrefix(rel, u+"/")) {
+			return true
+		}
+	}
+	return false
 }

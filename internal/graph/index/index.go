@@ -441,6 +441,11 @@ func claimed(root string, ps []producer, unopened notOpened) (walked, error) {
 	cl := claimsOf(ps)
 	leavers := append(cl.reg.Leavers(), unopened)
 	w := walked{files: make([][]string, len(ps))}
+	trackOmitted := unopened == nil
+	var omitted omittedTracker
+	if trackOmitted {
+		omitted = newOmittedTracker(ps)
+	}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -464,10 +469,13 @@ func claimed(root string, ps []producer, unopened notOpened) (walked, error) {
 		if i, ok := cl.producer(root, rel); ok {
 			w.files[i] = append(w.files[i], rel)
 			w.total++
+		} else if trackOmitted {
+			omitted.see(root, rel, d.Type())
 		}
 		w.unclaimed.see(root, rel, d.Type())
 		return nil
 	})
+	w.left = append(w.left, omitted.dirs...)
 	for i := range w.files {
 		sort.Strings(w.files[i])
 	}

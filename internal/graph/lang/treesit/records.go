@@ -86,12 +86,14 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		kept = append(kept, s)
 	}
 	r.moveRust(sp, kept)
+	r.unifyCpp(sp, kept)
 	r.oneEach(sp, kept)
 	w := writer{r: r, sp: sp, rev: rev, conf: confRead}
 	bases := consumerBases(kept)
 	var x *symIndex
 	if sp.calls != nil {
 		x = r.index(sp, kept)
+		w.cpp = r.prepareCpp(sp, kept, x)
 	}
 	w.jvmPeers(kept, x, rt)
 	for _, s := range kept {
@@ -100,6 +102,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		w.contracts(s, bases)
 		if x != nil {
 			w.calls(s, x)
+			w.cppEdges(s, x)
 		}
 	}
 	if len(refused) > 0 {
@@ -122,6 +125,13 @@ func readReason(err error) string {
 // its contracts and calls, for an edit, which writes neither.
 func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanned, error) {
 	f, err := scanParts(rel, content, whole, whole)
+	if err != nil && r.Of == "cpp" {
+		if norm, ok := normalizeCppConds(content); ok {
+			if f2, err2 := scanParts(rel, norm, whole, whole); err2 == nil {
+				f, err = f2, nil
+			}
+		}
+	}
 	if err != nil {
 		return scanned{}, err
 	}
@@ -195,7 +205,11 @@ func (r Resolver) oneEach(sp *spec, files []scanned) {
 // symbol is a declaration's id: its module within the unit, then its name
 // with those of what it lies in.
 func (r Resolver) symbol(sp *spec, at place, d Decl) graph.ID {
-	return graph.SymID(r.Of, at.unit, d.Kind, inUnit(sp, at.unit, at.stem)+"."+d.Qual)
+	stem := at.stem
+	if d.stem != "" {
+		stem = d.stem
+	}
+	return graph.SymID(r.Of, at.unit, d.Kind, inUnit(sp, at.unit, stem)+"."+d.Qual)
 }
 
 // writer writes the records of files at one revision.
@@ -207,6 +221,7 @@ type writer struct {
 	recs []graph.Record
 
 	peers *peersJVM // the files of other languages these name, nil for none
+	cpp   *cppIndex // C/C++ method and multi-backend targets, nil for other languages
 }
 
 // prov is the provenance of every record.

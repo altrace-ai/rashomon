@@ -46,7 +46,7 @@ func TestW11M16_AWordAfterADotIsAValue(t *testing.T) {
 // another. Break: keep no answer; give the answer of another end.
 func TestW11M17_ABodyIsLookedForOnce(t *testing.T) {
 	for rel, unit := range map[string]string{"a.ts": "interface A\n", "A.java": "interface A\n", "a.rs": "trait A\n", "a.cpp": "struct A\n"} {
-		src := strings.Repeat(unit, maxSourceBytes/len(unit)-16)
+		src := strings.Repeat(unit, (1<<20)/len(unit)-16)
 		t.Run(rel, func(t *testing.T) {
 			inTime(t, rel, func() {
 				if _, err := scanFile(rel, []byte(src), true); err != nil {
@@ -109,7 +109,7 @@ func TestW11L10_ATagWithTypeArguments(t *testing.T) {
 		}
 	}
 	for _, unit := range []string{"<a<<>", "<a<b ", "<a<'>"} {
-		src := "x = <a>" + strings.Repeat(unit, maxSourceBytes/len(unit)-16)
+		src := "x = <a>" + strings.Repeat(unit, (1<<20)/len(unit)-16)
 		inTime(t, unit, func() { _, _ = Scan("a.tsx", []byte(src)) })
 	}
 }

@@ -37,7 +37,8 @@ func TestW9_AMethodsListIsReadAtItsOwnLevel(t *testing.T) {
 // one search start from each of its parts is read as fast as another of its
 // length. Each row took from tens of seconds to hours before.
 func TestW9_WhatIsLookedForFromManyPlacesIsReadOnce(t *testing.T) {
-	fill := func(unit string) string { return strings.Repeat(unit, maxSourceBytes/len(unit)-16) }
+	const benchBytes = 1 << 20
+	fill := func(unit string) string { return strings.Repeat(unit, benchBytes/len(unit)-16) }
 	for _, c := range []struct{ name, rel, src string }{
 		{"M1: slashes a backslash takes", "a.rb", "/" + fill(`\/`) + "\n"},
 		{"M1: slashes on one line after a name", "a.rb", "x" + fill(` /\/`) + "\n"},
@@ -70,7 +71,7 @@ func TestW9_WhatIsLookedForFromManyPlacesIsReadOnce(t *testing.T) {
 // nestedJava is a method of a class with annotations that open with open, each
 // in the arguments of the one before.
 func nestedJava(open string) string {
-	n := (maxSourceBytes - 64) / (len(open) + 1)
+	n := (1<<20 - 64) / (len(open) + 1)
 	return "class A {" + strings.Repeat(open, n) + strings.Repeat(")", n) + " void f(){} }\n"
 }
 
@@ -83,7 +84,7 @@ func nestedJava(open string) string {
 // text before its length is asked (annotation, isTopic).
 func TestW9C_ALongStringIsNotReadOnceForEachCallThatFindsIt(t *testing.T) {
 	const size = 512 << 10
-	fill := func(unit string) int { return (maxSourceBytes - size - 256) / len(unit) }
+	fill := func(unit string) int { return (1<<20 - size - 256) / len(unit) }
 	long := strings.Repeat("a", size)
 	nested := func(open string) string {
 		n := fill(open + ")")

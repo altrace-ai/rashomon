@@ -48,8 +48,8 @@ func (Resolver) ToolRan(root string) bool {
 const srcCallConf = 0.9
 
 // maxSourceBytes bounds one source file read, as the other readers of a
-// language bound it.
-const maxSourceBytes = 1 << 20
+// language bound it (4 MiB, matching pylite and treesit).
+const maxSourceBytes = 4 << 20
 
 // budgetReached is why a file the deadline came before was not read.
 const budgetReached = "auto-index time budget reached"
