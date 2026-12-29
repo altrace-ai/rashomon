@@ -277,17 +277,17 @@ func TestPgraph_GoWorkPreservesSiblingModuleAndBrokenLeafWarning(t *testing.T) {
 		t.Errorf("missing module facts: hasRoot=%v hasTools=%v", hasRoot, hasTools)
 	}
 
-	// P1-34: Broken leaf package must warn on stderr instead of silent retraction.
+	// P0-1 / P1-34: Broken leaf package must fail closed (never silently retract live facts) and name brokenpkg on stderr.
 	broken := module(t, map[string]string{
 		"go.mod":              "module example.com/leaf\n\ngo 1.25.0\n",
 		"okpkg/ok.go":         "package okpkg\n\nfunc OK() int { return 1 }\n",
 		"brokenpkg/broken.go": "package brokenpkg\n\nfunc Bad() { _ = undefinedSymbol }\n",
 	})
 	code, _, errs = sync(broken)
-	if code != 0 {
-		t.Fatalf("broken leaf sync exit=%d err=%q", code, errs)
+	if code != 1 {
+		t.Fatalf("broken leaf sync exit=%d err=%q, want fail-closed exit 1", code, errs)
 	}
-	if !strings.Contains(errs, "warning:") || !strings.Contains(errs, "brokenpkg") {
-		t.Errorf("expected broken-leaf warning naming brokenpkg on stderr, got %q", errs)
+	if !strings.Contains(errs, "brokenpkg") {
+		t.Errorf("expected broken-leaf error naming brokenpkg on stderr, got %q", errs)
 	}
 }
