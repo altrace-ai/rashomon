@@ -14,7 +14,7 @@ import (
 // this package sits a tier below it and may not import it: a caller above both
 // copies one into the other. TestRecords_AreTheGraphsOwn holds the two equal.
 type (
-	// ID is a node id: file:<path>, sym:<lang>:..., contract:rpc:<full name>.
+	// ID is a node id: file:<path>, sym:<lang>:..., contract:rpc:<scope>:<full name>.
 	ID string
 	// Pred is an edge predicate of the graph's closed vocabulary.
 	Pred string
@@ -79,30 +79,55 @@ type Record struct {
 // FileID is the node id of the file at rel.
 func FileID(rel string) ID { return ID("file:" + rel) }
 
+// UnknownScope is the scope of a contract whose serving component no one has
+// named, as the graph package spells it.
+const UnknownScope = "?"
+
+// ContractID is contract:<kind>:<scope>:<canonical>.
+func ContractID(kind, scope, canonical string) ID {
+	return ID("contract:" + kind + ":" + scope + ":" + canonical)
+}
+
 // recorder collects records of one extractor at one revision, each edge once.
 type recorder struct {
 	rev  Rev
 	prov Prov
-	seen map[string]bool
+	seen map[edgeEnds]edgeAt
 	out  []Record
 }
 
-func newRecorder(extractor string, rev Rev) *recorder {
-	return &recorder{rev: rev, prov: Prov{Extractor: extractor, Version: "1"}, seen: map[string]bool{}}
+// edgeEnds is what the store tells edges apart by: of two with the same it
+// keeps the one written last.
+type edgeEnds struct {
+	src  ID
+	pred Pred
+	dst  ID
 }
 
-// edge writes e with its line, unless one of the same ends, predicate, line
-// and tag is written already.
-func (r *recorder) edge(e Edge, line int, tag string) {
-	at := strconv.Itoa(line)
-	k := string(e.Src) + "\x00" + string(e.Pred) + "\x00" + string(e.Dst) + "\x00" + at + "\x00" + tag
-	if r.seen[k] {
+// edgeAt is where in out an edge is, and the line it was read on.
+type edgeAt struct{ at, line int }
+
+func newRecorder(extractor string, rev Rev) *recorder {
+	return &recorder{rev: rev, prov: Prov{Extractor: extractor, Version: "1"}, seen: map[edgeEnds]edgeAt{}}
+}
+
+// edge writes e with its line. Of the edges between the same ends the surest
+// is kept, and of those as sure the one on the earliest line, so what is kept
+// does not turn on the order they are read in.
+func (r *recorder) edge(e Edge, line int) {
+	e.Attrs["line"] = strconv.Itoa(line)
+	e.Tier, e.Rev, e.Prov = Algorithmic, r.rev, r.prov
+	k := edgeEnds{e.Src, e.Pred, e.Dst}
+	prev, held := r.seen[k]
+	if !held {
+		r.seen[k] = edgeAt{len(r.out), line}
+		r.out = append(r.out, Record{Edge: &e})
 		return
 	}
-	r.seen[k] = true
-	e.Attrs["line"] = at
-	e.Tier, e.Rev, e.Prov = Algorithmic, r.rev, r.prov
-	r.out = append(r.out, Record{Edge: &e})
+	if was := r.out[prev.at].Edge.Conf; e.Conf > was || e.Conf == was && line < prev.line {
+		r.seen[k] = edgeAt{prev.at, line}
+		r.out[prev.at].Edge = &e
+	}
 }
 
 // The bounds on one contract scan. A generated stub is longer than source a
@@ -130,11 +155,10 @@ func walkWire(dir string, keep func(rel string) bool) (files []string, cut bool)
 		for _, e := range es {
 			at := path.Join(rel, e.Name())
 			switch {
+			case len(files) >= maxFiles:
+				cut = true
+				return
 			case e.Type().IsRegular() && keep(at):
-				if len(files) >= maxFiles {
-					cut = true
-					return
-				}
 				files = append(files, at)
 			case e.IsDir() && !skippedDir(e.Name()):
 				if depth >= maxDepth {

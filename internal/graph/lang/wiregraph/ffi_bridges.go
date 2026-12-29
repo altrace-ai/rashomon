@@ -8,10 +8,14 @@ import (
 	"strings"
 )
 
-// The confidence of an edge a foreign-function bridge is read from.
+// The confidence of an edge a foreign-function bridge is read from. Each is
+// matched by name, which a build may map elsewhere, so none is as high as the
+// graph's CertainConf. pyo3WeakConf is of an import that more than one crate
+// answers to as well, or of a name its module is not seen to export.
 const (
-	py4jConf = 0.7
-	pyo3Conf = 0.8
+	py4jConf     = 0.7
+	pyo3Conf     = 0.7
+	pyo3WeakConf = 0.5
 )
 
 // Py4JRef is one JVM name a Python file reaches through Py4J.
@@ -23,8 +27,9 @@ type Py4JRef struct {
 }
 
 // ExtractPy4JRefs is every JVM name src reaches: _jvm.a.b.C, jvm.a.b.C and
-// java_import(jvm, "a.b.C"). A plain jvm may be any variable, so what follows
-// it is taken only for three names or more from a package root the JVM has.
+// java_import(jvm, "a.b.C"), and the short _jvm.C and _jvm.c.member an import
+// makes good. A plain jvm may be any variable, so what follows it is taken
+// only for three names or more from a package root the JVM has.
 func ExtractPy4JRefs(rel string, src []byte) []Py4JRef {
 	if !strings.Contains(string(src), "jvm") && !strings.Contains(string(src), "java_import") {
 		return nil
@@ -78,7 +83,40 @@ func jvmTarget(target string, plain bool) bool {
 	if plain {
 		return len(segs) >= 3 && packageRoot(segs[0])
 	}
-	return !upper(segs[0]) && (len(segs) >= 3 || len(segs) == 2 && upper(segs[1]))
+	return len(segs) >= 2 || upper(segs[0])
+}
+
+// shortName reports whether a chain names a class with no package before it,
+// so that only an import says which: C, C.member, or functions.col, where the
+// class is a Scala object of a lower-case name.
+func shortName(target string) bool {
+	segs := strings.Split(target, ".")
+	return upper(segs[0]) || len(segs) == 2 && !upper(segs[1])
+}
+
+// imported is the nodes the short name target is by the java_import targets
+// of its file, and its full name. A class imported by name comes before a
+// package, and the first package that holds one before the rest.
+func (x *jvmIndex) imported(target string, imports []string) ([]ID, string) {
+	class, member, _ := strings.Cut(target, ".")
+	for _, im := range imports {
+		if _, last := cutLast(im); last != class {
+			continue
+		}
+		full := strings.TrimSuffix(im+"."+member, ".")
+		if ids := x.find(full); len(ids) > 0 {
+			return ids, full
+		}
+	}
+	for _, im := range imports {
+		if pkg, all := strings.CutSuffix(im, ".*"); all {
+			full := pkg + "." + target
+			if ids := x.find(full); len(ids) > 0 {
+				return ids, full
+			}
+		}
+	}
+	return nil, ""
 }
 
 func packageRoot(s string) bool {
@@ -243,16 +281,25 @@ func (x *jvmIndex) within(pkg string) []ID {
 func Py4JRecords(pyFiles map[string][]byte, jvmNodes []Node, rev Rev) []Record {
 	x, rec := newJVMIndex(jvmNodes), newRecorder("wiregraph-ffi", rev)
 	for _, rel := range slices.Sorted(maps.Keys(pyFiles)) {
-		for _, ref := range ExtractPy4JRefs(rel, pyFiles[rel]) {
-			pred, ids := Crosses, []ID(nil)
-			if pkg, all := strings.CutSuffix(ref.Target, ".*"); all {
+		refs := ExtractPy4JRefs(rel, pyFiles[rel])
+		var imports []string
+		for _, ref := range refs {
+			if ref.Kind == "java_import" {
+				imports = append(imports, ref.Target)
+			}
+		}
+		for _, ref := range refs {
+			pred, target, ids := Crosses, ref.Target, []ID(nil)
+			if pkg, all := strings.CutSuffix(target, ".*"); all {
 				pred, ids = References, x.within(pkg)
+			} else if ref.Kind == "jvm_ref" && shortName(target) {
+				ids, target = x.imported(target, imports)
 			} else {
-				ids = x.find(ref.Target)
+				ids = x.find(target)
 			}
 			for _, id := range ids {
 				rec.edge(Edge{Src: FileID(rel), Pred: pred, Dst: id, Conf: py4jConf,
-					Attrs: map[string]string{"bridge": "py4j", "target": ref.Target, "kind": ref.Kind}}, ref.Line, ref.Target)
+					Attrs: map[string]string{"bridge": "py4j", "target": target, "kind": ref.Kind}}, ref.Line)
 			}
 		}
 	}
@@ -267,12 +314,12 @@ func PyO3Records(rsFiles, pyFiles map[string][]byte, rev Rev) []Record {
 	if len(crates) == 0 {
 		return nil
 	}
+	py := newPyTree(pyFiles)
 	for _, rel := range slices.Sorted(maps.Keys(pyFiles)) {
 		for _, im := range pyImports(pyFiles[rel]) {
-			for _, l := range linksOf(crates, rel, im, pyFiles) {
-				rec.edge(Edge{Src: FileID(rel), Pred: Crosses, Dst: FileID(l.exp.Path), Conf: pyo3Conf,
-					Attrs: map[string]string{"bridge": "pyo3", "module": l.exp.Module, "export": l.exp.PyName, "kind": l.exp.Kind}},
-					l.line, l.exp.Kind+"\x00"+l.exp.Module+"\x00"+l.exp.PyName)
+			for _, l := range linksOf(crates, rel, im, py) {
+				rec.edge(Edge{Src: FileID(rel), Pred: Crosses, Dst: FileID(l.exp.Path), Conf: l.conf,
+					Attrs: map[string]string{"bridge": "pyo3", "module": l.exp.Module, "export": l.exp.PyName, "kind": l.exp.Kind}}, l.line)
 			}
 		}
 	}
@@ -283,6 +330,7 @@ func PyO3Records(rsFiles, pyFiles map[string][]byte, rev Rev) []Record {
 type crate struct {
 	dir     string
 	modules map[string]PyO3Export
+	parents map[string]string // a submodule's module, both as Python has them
 	exports []PyO3Export
 }
 
@@ -297,7 +345,7 @@ func readCrates(files map[string][]byte) []*crate {
 		r := readRust(rel, files[rel])
 		dir := crateDir(rel)
 		if by[dir] == nil {
-			by[dir], regs[dir] = &crate{dir: dir, modules: map[string]PyO3Export{}}, map[string]string{}
+			by[dir], regs[dir] = &crate{dir: dir, modules: map[string]PyO3Export{}, parents: map[string]string{}}, map[string]string{}
 		}
 		by[dir].exports = append(by[dir].exports, r.exports()...)
 		for name, mod := range r.registered() {
@@ -310,6 +358,9 @@ func readCrates(files map[string][]byte) []*crate {
 		for _, e := range c.exports {
 			if _, dup := c.modules[e.PyName]; e.Kind == "module" && !dup {
 				c.modules[e.PyName] = e
+				if in := regs[dir][submodule+e.Name]; in != "" {
+					c.parents[e.PyName] = in
+				}
 			}
 		}
 		if len(c.modules) == 0 {

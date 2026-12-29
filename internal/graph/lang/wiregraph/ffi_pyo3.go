@@ -2,7 +2,6 @@ package wiregraph
 
 import (
 	"cmp"
-	"path"
 	"strings"
 )
 
@@ -203,11 +202,17 @@ func methodName(t text, from, end int, e PyO3Export) string {
 	return e.Name
 }
 
-// registration records the name wrap_pyfunction!(name) or add_class::<Name>
-// at i hands to a module.
+// submodule is written before a module's name where it is registered to another
+// module, since a function may have the same name.
+const submodule = "mod "
+
+// registration records the name wrap_pyfunction!(name), wrap_pymodule!(name)
+// or add_class::<Name> at i hands to a module.
 func (r *rustReader) registration(i int) {
-	t, at := r.t, -1
+	t, at, as := r.t, -1, ""
 	switch {
+	case t.is(i, "wrap_pymodule") && t.is(i+1, "!"):
+		at, as = i+3, submodule
 	case (t.is(i, "wrap_pyfunction") || t.is(i, "wrap_pyfunction_bound")) && t.is(i+1, "!"):
 		at = i + 3
 	case t.is(i, "add_class") && t.is(i+1, ":") && t.is(i+2, ":") && t.is(i+3, "<"):
@@ -219,7 +224,7 @@ func (r *rustReader) registration(i int) {
 	for t.is(at+1, ":") && t.is(at+2, ":") && t.isWord(at+3) {
 		at += 3
 	}
-	r.regs = append(r.regs, rustItem{PyO3Export{Name: t[at].s}, i})
+	r.regs = append(r.regs, rustItem{PyO3Export{Name: as + t[at].s}, i})
 }
 
 // moduleAt is the innermost module whose body holds the token at i.
@@ -246,9 +251,15 @@ func (r *rustReader) exports() []PyO3Export {
 	return out
 }
 
-// registered is the module each name the file registers is handed to.
+// registered is the module each name the file registers is handed to, and the
+// one each module written inside another is in.
 func (r *rustReader) registered() map[string]string {
 	out := map[string]string{}
+	for _, f := range r.found {
+		if in := r.moduleAt(f.at); f.exp.Kind == "module" && in != "" {
+			out[submodule+f.exp.Name] = in
+		}
+	}
 	for _, g := range r.regs {
 		if mod := r.moduleAt(g.at); mod != "" && out[g.exp.Name] == "" {
 			out[g.exp.Name] = mod
@@ -349,104 +360,4 @@ func importNames(t text, i int) []tok {
 		}
 	}
 	return out
-}
-
-// pyLink is one export an import names, and the line it is named on.
-type pyLink struct {
-	exp  PyO3Export
-	line int
-}
-
-// linksOf is the exports of crates the import im of the file at rel names.
-func linksOf(crates []*crate, rel string, im pyImport, files map[string][]byte) []pyLink {
-	var out []pyLink
-	_, last := cutLast(im.module)
-	for _, c := range nearest(crates, rel, last) {
-		if pythonModule(rel, im.dots, im.module, files) {
-			break
-		}
-		if len(im.names) == 0 {
-			out = append(out, pyLink{c.modules[last], im.line})
-		}
-		for _, n := range im.names {
-			out = append(out, c.named(last, n)...)
-		}
-	}
-	for _, n := range im.names { // from package import module
-		full := strings.TrimPrefix(im.module+"."+n.s, ".")
-		for _, c := range nearest(crates, rel, n.s) {
-			if n.s != last && !pythonModule(rel, im.dots, full, files) {
-				out = append(out, pyLink{c.modules[n.s], n.line})
-			}
-		}
-	}
-	return out
-}
-
-// named is what the name n taken from the module mod is, or the module itself
-// for a name no export is seen to have: a constant, a submodule, or all.
-func (c *crate) named(mod string, n tok) []pyLink {
-	var out []pyLink
-	for _, e := range c.exports {
-		if e.Module == mod && e.PyName == n.s && (e.Kind == "function" || e.Kind == "class") {
-			out = append(out, pyLink{e, n.line})
-		}
-	}
-	if len(out) == 0 {
-		out = append(out, pyLink{c.modules[mod], n.line})
-	}
-	return out
-}
-
-// nearest is the crates with a module of that name, those that share the most
-// of the importing file's path where there are more than one: each package of a
-// repository may have its own _native.
-func nearest(crates []*crate, rel, module string) []*crate {
-	var out []*crate
-	best := -1
-	for _, c := range crates {
-		if _, ok := c.modules[module]; !ok {
-			continue
-		}
-		n, dirs := 0, strings.Split(rel, "/")
-		for _, s := range strings.Split(c.dir, "/") {
-			if n >= len(dirs)-1 || dirs[n] != s {
-				break
-			}
-			n++
-		}
-		if n > best {
-			best, out = n, nil
-		}
-		if n == best {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// pythonModule reports whether a module imported by the file at rel is one of
-// files, and so is no extension of the same name.
-func pythonModule(rel string, dots int, module string, files map[string][]byte) bool {
-	at := strings.ReplaceAll(module, ".", "/")
-	held := func(p string) bool { return files[p+".py"] != nil || files[p+"/__init__.py"] != nil }
-	dir := path.Dir(rel)
-	if dots > 0 {
-		for ; dots > 1; dots-- {
-			dir = path.Dir(dir)
-		}
-		return held(path.Join(dir, at))
-	}
-	if held(at) || held("src/"+at) || held(path.Join(dir, at)) {
-		return true
-	}
-	if !strings.Contains(at, "/") {
-		return false
-	}
-	for p := range files {
-		if strings.HasSuffix(p, "/"+at+".py") || strings.HasSuffix(p, "/"+at+"/__init__.py") {
-			return true
-		}
-	}
-	return false
 }

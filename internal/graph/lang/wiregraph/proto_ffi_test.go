@@ -113,17 +113,17 @@ func TestRecords_AreTheGraphsOwn(t *testing.T) {
 	if string(Algorithmic) != string(graph.Algorithmic) || string(FileID("a/b.py")) != string(graph.FileID("a/b.py")) {
 		t.Error("the tier or the file id is not the graph's")
 	}
-	// Status and Certain are the store's to set.
+	const x = "p.S/M"
+	if UnknownScope != graph.UnknownScope || string(ContractID("rpc", UnknownScope, x)) != string(graph.ContractID("rpc", graph.UnknownScope, x)) {
+		t.Error("the contract id is not the graph's")
+	}
+	if rpcConf < graph.CertainConf || max(rpcSharedConf, py4jConf, pyo3Conf, pyo3WeakConf) >= graph.CertainConf {
+		t.Error("only a binding that is no guess is certain")
+	}
 	for _, c := range []struct{ mine, its any }{{Node{}, graph.Node{}}, {Edge{}, graph.Edge{}}, {Rev{}, graph.Rev{}}, {Prov{}, graph.Prov{}}, {Record{}, graph.Record{}}} {
 		m, g := reflect.TypeOf(c.mine), reflect.TypeOf(c.its)
-		for i := range g.NumField() {
-			f := g.Field(i)
-			if f.Name == "Status" || f.Name == "Certain" {
-				continue
-			}
-			if got, ok := m.FieldByName(f.Name); !ok || got.Type.Kind() != f.Type.Kind() {
-				t.Errorf("%s.%s is not held as the graph holds it", m.Name(), f.Name)
-			}
+		if why := unlike(m, g); why != "" {
+			t.Errorf("%s is not held as the graph holds it: %s", m.Name(), why)
 		}
 	}
 }
@@ -150,8 +150,8 @@ func TestProto_ReadsEachMethodAndNothingElse(t *testing.T) {
 		}
 		ids = append(ids, string(r.Node.ID))
 	}
-	same(t, "nodes", ids, []string{"contract:rpc:spark.connect.SparkConnectService/ExecutePlan",
-		"contract:rpc:spark.connect.SparkConnectService/AnalyzePlan", "contract:rpc:spark.connect.SparkConnectService/AddArtifacts"})
+	same(t, "nodes", ids, []string{"contract:rpc:?:spark.connect.SparkConnectService/ExecutePlan",
+		"contract:rpc:?:spark.connect.SparkConnectService/AnalyzePlan", "contract:rpc:?:spark.connect.SparkConnectService/AddArtifacts"})
 	wantAttrs := map[string]string{"name": "spark.connect.SparkConnectService/ExecutePlan", "kind": "rpc", "service": "SparkConnectService",
 		"method": "ExecutePlan", "package": "spark.connect", "req": "ExecutePlanRequest", "resp": "ExecutePlanResponse", "line": "15"}
 	if !reflect.DeepEqual(recs[0].Node.Attrs, wantAttrs) {
@@ -215,13 +215,21 @@ func TestGRPC_EachLanguageBindsItsEnds(t *testing.T) {
 		{"connect client", "c.mjs", "const c = createClient(SparkConnectService, transport)\n", "consumes", all, "createClient(SparkConnectService)", "1"},
 		{"rust server", "s.rs", "#[tonic::async_trait]\nimpl pb::SparkConnectService for Srv {}\n", "exposes", all, "impl SparkConnectService for Srv", "2"},
 		{"rust serve", "s.rs", "fn main() { b.add_service(SparkConnectServiceServer::new(s)); }\n", "exposes", all, "SparkConnectServiceServer::new", "1"},
+		{"python header over lines", "server.py", "class Impl(\n    Base,\n    g.SparkConnectServiceServicer,\n):\n    pass\n", "exposes", all, "Impl", "3"},
+		{"python generic class", "server.py", "class Impl[T](g.SparkConnectServiceServicer):\n    pass\n", "exposes", all, "Impl", "1"},
+		{"connect-go server", "main.go", "package main\nfunc main() {\n\tmux.Handle(v1.NewSparkConnectServiceHandler(&srv{}))\n}\n", "exposes", all, "NewSparkConnectServiceHandler", "3"},
+		{"connect-es server", "s.ts", "export default (r: ConnectRouter) => r.service(SparkConnectService, impl)\n", "exposes", all, "service(SparkConnectService)", "1"},
+		{"proto-loader client", "c.js", "const c = new pkg.spark.SparkConnectService(addr, creds)\n", "consumes", all, "SparkConnectService", "1"},
+		{"kotlin server", "S.kt", "class S : SparkConnectServiceGrpcKt.SparkConnectServiceCoroutineImplBase() {}\n", "exposes", all, "SparkConnectServiceCoroutineImplBase", "1"},
+		{"kotlin client", "C.kt", "val s = SparkConnectServiceGrpcKt.SparkConnectServiceCoroutineStub(ch)\n", "consumes", all, "SparkConnectServiceCoroutineStub", "1"},
+		{"scalapb server", "S.scala", "class S(x: Int) extends SparkConnectServiceGrpc.SparkConnectService {}\n", "exposes", all, "SparkConnectServiceGrpc.SparkConnectService", "1"},
 		{"rust client", "c.rs", "async fn f() { let c = SparkConnectServiceClient::connect(\"http://x\").await?; }\n", "consumes", all, "SparkConnectServiceClient::connect", "1"},
 	} {
 		recs := GRPCRecords(bytesOf(map[string]string{"base.proto": connectProto, c.rel: c.src}), testRev)
 		var want []string
 		for _, m := range []string{"ExecutePlan", "AnalyzePlan", "AddArtifacts"} {
 			if c.method == all || c.method == m {
-				want = append(want, "file:"+c.rel+" "+c.pred+" contract:rpc:spark.connect.SparkConnectService/"+m+" symbol="+c.symbol+" line="+c.line)
+				want = append(want, "file:"+c.rel+" "+c.pred+" contract:rpc:?:spark.connect.SparkConnectService/"+m+" symbol="+c.symbol+" line="+c.line)
 			}
 		}
 		same(t, c.name, edgesOf(t, recs, "symbol", "line"), want)
@@ -239,36 +247,6 @@ func TestGRPC_WhatOnlySaysTheNameBindsNothing(t *testing.T) {
 		"a.txt":      "SparkConnectServiceStub(ch)",
 	}), testRev)
 	same(t, "edges", edgesOf(t, recs), nil)
-}
-
-func TestGRPC_OneEdgeALineAndAGuessIsNotCertain(t *testing.T) {
-	recs := GRPCRecords(bytesOf(map[string]string{
-		"v1.proto": "package p.v1; service S { rpc M(A) returns (B); }",
-		"v2.proto": "package p.v2; service S { rpc M(A) returns (B); }",
-		"c.py":     "a, b = SStub(x), SStub(y)\nch.unary_unary('/p.v2.S/M')\n",
-		"c.go":     "package c\nfunc f() { cc.Invoke(ctx, S_M_FullMethodName, in) }\n",
-	}), testRev)
-	for _, r := range recs {
-		if e := r.Edge; e != nil && e.Src == "file:c.go" && e.Conf != rpcSharedConf {
-			t.Errorf("a constant either package may have written: %+v", e)
-		}
-	}
-	same(t, "edges", edgesOf(t, recs, "line"), []string{
-		"file:c.go consumes contract:rpc:p.v1.S/M line=2", "file:c.go consumes contract:rpc:p.v2.S/M line=2",
-		"file:c.py consumes contract:rpc:p.v1.S/M line=1", "file:c.py consumes contract:rpc:p.v2.S/M line=1", "file:c.py consumes contract:rpc:p.v2.S/M line=2"})
-	s := graph.NewStore()
-	for _, r := range asGraph(recs) {
-		if r.Node != nil {
-			s.AssertNode(*r.Node)
-		} else {
-			s.AssertEdge(*r.Edge)
-		}
-	}
-	for dst, certain := range map[graph.ID]bool{"contract:rpc:p.v1.S/M": false, "contract:rpc:p.v2.S/M": true} {
-		if e, ok := s.Edge("file:c.py", graph.Consumes, dst, graph.RevCommit("C1")); !ok || e.Certain != certain {
-			t.Errorf("%s: certain %v, want %v", dst, e.Certain, certain)
-		}
-	}
 }
 
 func TestScanProtoGRPC_ReadsATree(t *testing.T) {
@@ -444,7 +422,11 @@ func TestPyO3_CrossesFromTheImport(t *testing.T) {
 		"plain/src/lib.rs":   "pub fn compute() {}",
 	})
 	py := bytesOf(map[string]string{
+		"pkg/__init__.py":    "",
 		"app/a.py":           "from _native import compute, fast_sum, Mat\n",
+		"app/fast.py":        "from _native import fast_sum\n",
+		"app/mat.py":         "from _native import Mat\n",
+		"app/star.py":        "from pkg._native import *\n",
 		"app/b.py":           "from ._native import (\n    compute as c,  # one\n    extra,\n)\nfrom pkg._native import *\n",
 		"app/c.py":           "import os, _native as n\n",
 		"app/d.py":           "from . import _native; x = 1\n",
@@ -459,15 +441,22 @@ func TestPyO3_CrossesFromTheImport(t *testing.T) {
 	})
 	const lib = " crosses file:native/src/lib.rs export="
 	same(t, "edges", edgesOf(t, PyO3Records(rs, py, testRev), "export", "kind", "line"), []string{
-		"file:app/a.py" + lib + "compute kind=function line=1", "file:app/a.py" + lib + "fast_sum kind=function line=1", "file:app/a.py" + lib + "Mat kind=class line=1",
+		"file:app/a.py" + lib + "compute kind=function line=1", "file:app/fast.py" + lib + "fast_sum kind=function line=1", "file:app/mat.py" + lib + "Mat kind=class line=1",
 		"file:app/b.py" + lib + "compute kind=function line=2", "file:app/b.py crosses file:native/src/more.rs export=extra kind=function line=3",
-		"file:app/b.py" + lib + "_native kind=module line=5", "file:app/c.py" + lib + "_native kind=module line=1",
+		"file:app/star.py" + lib + "_native kind=module line=1", "file:app/c.py" + lib + "_native kind=module line=1",
 		"file:app/d.py" + lib + "_native kind=module line=1", "file:app/e.py" + lib + "_native kind=module line=1",
 		"file:app/twice.py" + lib + "compute kind=function line=1", "file:app/continued.py" + lib + "fast_sum kind=function line=2",
 		"file:app/not_a_name.py" + lib + "_native kind=module line=1",
 	})
+	// Fable P1-3: an import is matched by name, so it is never certain, and less
+	// sure still where the module is not seen to export the name.
+	weak := map[ID]bool{"file:app/star.py": true, "file:app/e.py": true, "file:app/not_a_name.py": true}
 	for _, r := range PyO3Records(rs, py, testRev) {
-		if e := r.Edge; e.Attrs["bridge"] != "pyo3" || e.Attrs["module"] != "_native" || e.Conf != 0.8 {
+		want := 0.7
+		if weak[r.Edge.Src] {
+			want = 0.5
+		}
+		if e := r.Edge; e.Attrs["bridge"] != "pyo3" || e.Attrs["module"] != "_native" || e.Conf != want {
 			t.Errorf("edge %+v", e)
 		}
 	}

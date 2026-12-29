@@ -22,8 +22,9 @@ type ProtoRPC struct {
 	ServerStream             bool
 }
 
-// ID is the method's contract node.
-func (r ProtoRPC) ID() ID { return ID("contract:rpc:" + r.FullName) }
+// ID is the method's contract node. A .proto file does not say which component
+// serves it, so its scope is unknown.
+func (r ProtoRPC) ID() ID { return ContractID("rpc", UnknownScope, r.FullName) }
 
 // ParseProtoRPCs is every method the .proto file src declares, in its order.
 // What does not parse is passed over, and so is a method with no reply type.
@@ -286,6 +287,6 @@ func (w *grpcWriter) file(rel string, src []byte) {
 		if b.shared {
 			e.Conf = rpcSharedConf
 		}
-		w.rec.edge(e, b.Line, "")
+		w.rec.edge(e, b.Line)
 	}
 }

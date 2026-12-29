@@ -89,9 +89,8 @@ func (b *binder) method(i int) (ProtoRPC, bool) {
 func (b *binder) python(i int) {
 	t := b.t
 	if s := b.svc(i, "", "Servicer"); s != "" {
-		// The generated base, or a class of the project's own that has it as one.
-		if from := t.lineStart(i); t.is(from, "class") && i != from+2 {
-			b.service(Exposes, s, i, t.at(from+1))
+		if class := classAt(t, i); class != "" {
+			b.service(Exposes, s, i, class)
 		}
 	}
 	if s := b.svc(i, "add_", "Servicer_to_server"); s != "" && t.is(i+1, "(") && !t.is(i-1, "def") {
@@ -103,11 +102,31 @@ func (b *binder) python(i int) {
 	b.path(i)
 }
 
+// classAt is the Python class the name at i declares, or the one it is a base
+// of, over however many lines its header is; "" for neither.
+func classAt(t text, i int) string {
+	if t.is(i-1, "class") {
+		return t[i].s
+	}
+	_, open := callee(t, i)
+	name := open - 1
+	if t.is(name, "]") && t[name].mate >= 0 { // class Impl[T](Base)
+		name = t[name].mate - 1
+	}
+	if !t.is(open, "(") || !t.is(name-1, "class") {
+		return ""
+	}
+	return t.at(name)
+}
+
 func (b *binder) golang(i int) {
 	t := b.t
 	// A declaration of the generated function is no use of it.
 	declared := t.is(i-1, "func") || t.is(i-1, ")") && !t[i].first
 	if s := b.svc(i, "Register", "Server"); s != "" && t.is(i+1, "(") && !declared {
+		b.service(Exposes, s, i, t[i].s)
+	}
+	if s := b.svc(i, "New", "Handler"); s != "" && t.is(i+1, "(") && !declared { // connect-go
 		b.service(Exposes, s, i, t[i].s)
 	}
 	if s := b.svc(i, "New", "Client"); s != "" && t.is(i+1, "(") && !declared {
@@ -230,12 +249,24 @@ func (b *binder) jvm(i int) {
 	if s := b.svc(i, "", "ImplBase"); s != "" && b.extended(i) {
 		b.service(Exposes, s, i, t[i].s)
 	}
+	if !t.is(i-1, "class") { // grpc-kotlin, and not where it is generated
+		if s := b.svc(i, "", "CoroutineImplBase"); s != "" && b.extended(i) {
+			b.service(Exposes, s, i, t[i].s)
+		}
+		if s := b.svc(i, "", "CoroutineStub"); s != "" && t.is(i+1, "(") {
+			b.service(Consumes, s, i, t[i].s)
+		}
+	}
 	s := b.svc(i, "", "Grpc")
 	if s == "" || !t.is(i+1, ".") || !t.isWord(i+2) {
 		return
 	}
 	symbol := t[i].s + "." + t[i+2].s
 	switch t[i+2].s {
+	case s: // ScalaPB's trait is named as the service is
+		if b.lang == "scala" && b.extended(i) {
+			b.service(Exposes, s, i, symbol)
+		}
 	case "AsyncService":
 		if b.extended(i) {
 			b.service(Exposes, s, i, symbol)
@@ -268,19 +299,29 @@ func (b *binder) extended(i int) bool {
 
 func (b *binder) script(i int) {
 	t := b.t
-	if s := b.svc(i, "", "Client"); s != "" && t.is(i+1, "(") {
-		from := i
-		for t.is(from-1, ".") && t.isWord(from-2) {
-			from -= 2
-		}
-		if t.is(from-1, "new") {
-			b.service(Consumes, s, i, t[i].s)
-		}
-	}
 	if !t.is(i+1, "(") {
 		return
 	}
+	from := i
+	for t.is(from-1, ".") && t.isWord(from-2) {
+		from -= 2
+	}
+	if t.is(from-1, "new") {
+		if s := b.svc(i, "", "Client"); s != "" {
+			b.service(Consumes, s, i, t[i].s)
+		}
+		// A client proto-loader makes has the service's bare name, as a class of
+		// the project's own may: it is in a package and takes its credentials
+		// after its address.
+		if s := b.svc(i, "", ""); s != "" && from < i && b.twoArgs(i+1) {
+			b.service(Consumes, s, i, t[i].s)
+		}
+	}
 	switch t[i].s {
+	case "service": // connect-es: router.service(Service, impl)
+		if t.is(i-1, ".") {
+			b.firstArg(Exposes, i, "", "Service", "Definition")
+		}
 	case "addService":
 		if t.is(i-1, ".") {
 			b.firstArg(Exposes, i, "Service", "Server", "Definition", "")
@@ -288,6 +329,18 @@ func (b *binder) script(i int) {
 	case "createClient", "createPromiseClient":
 		b.firstArg(Consumes, i, "", "Service", "Definition")
 	}
+}
+
+// twoArgs reports whether the call whose bracket opens at open is handed two
+// arguments or more.
+func (b *binder) twoArgs(open int) bool {
+	end := b.t.end(open)
+	for j := open + 1; j < end; j = b.t.past(j) {
+		if b.t.is(j, ",") {
+			return j+1 < end
+		}
+	}
+	return false
 }
 
 // firstArg binds the service the first argument of the call at i names, under
