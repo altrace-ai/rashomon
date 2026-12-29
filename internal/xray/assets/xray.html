@@ -86,7 +86,11 @@ p{margin:0 0 12px;max-width:68ch}
 .facts li:last-child{padding-bottom:0}
 .facts code{font:13px/1.45 var(--mono);overflow-wrap:anywhere}
 .facts .meta{font-variant-numeric:tabular-nums}
-.facts small{grid-column:1/-1;font-size:12px;color:var(--mute)}
+.facts small{grid-column:1/-1;font-size:12px;color:var(--mute);overflow-wrap:anywhere;min-width:0}
+.facts .bar{grid-column:1/-1}
+.facts .bar i{height:6px;border-radius:3px;max-width:none}
+.day0-sub{font-size:17px;margin:32px 0 0}
+.panel h4{font-size:13px;font-weight:600;margin:18px 0 8px}
 summary{cursor:pointer;color:var(--mute);font-size:13px;margin-top:4px}
 pre{font:12px/1.5 var(--mono);background:var(--surface);border-radius:6px;padding:10px 12px;margin:8px 0 0;white-space:pre-wrap;word-break:break-word}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:14px}
@@ -276,7 +280,7 @@ function day0() {
   if (s) {
     grid.append(panel("Size of the code", true, el("div", { class: "figures" }, figure(s.units, s.tests ? "production units" : "units"), figure(s.calls, "call edges between units"),
       figure(s.routes, "HTTP routes served"), figure(s.tables, "SQL tables used"), s.topics ? figure(s.topics, "topics") : null, s.tests ? figure(s.tests, "test and fixture units, held apart") : null)));
-    grid.append(panel("Units most others call", false, facts((s.hotspots || []).map(h => fact(h.label === "." ? "(root)" : h.label, plural(h.fanIn, "caller"), plural(h.reach, "unit depends", "units depend") + " on it in all")), "No unit here calls another.")));
+    grid.append(panel("Units most others call", false, facts((s.hubs || s.hotspots || []).map(h => fact(h.label === "." ? "(root)" : h.label, plural(h.fanIn, "caller"), plural(h.reach, "unit depends", "units depend") + " on it in all")), "No unit here calls another.")));
     grid.append(panel("Symbols most called from other units", false, facts((d.symbols || []).slice(0, 5).map(t => fact(t.name, plural(t.outside || t.callers, "caller"), t.kind + " in " + (t.unit === "." ? "(root)" : t.unit))), "The index holds no calls.")));
     if ((d.routes || []).length) grid.append(panel("HTTP routes served", false, facts(d.routes.map(n => fact(n)))));
     if ((d.tables || []).length) grid.append(panel("SQL tables used", false, facts(d.tables.map(n => fact(n)))));
@@ -285,7 +289,46 @@ function day0() {
       el("p", { class: "meta", style: "margin:12px 0 0" }, "Counted from file names: there is " + M.graphFrom + ".")));
   }
   grid.append(panel("How the project is checked", true, facts((d.gates || []).map(g => fact(g.command, "", (g.declared ? "Declared in " : "Inferred from ") + g.from)), "No test command was found in the project's files.")));
-  app.append(el("section", { id: "day0", "data-gad": "G" }, el("h2", {}, "Day 0: what the code holds"), grid));
+  app.append(el("section", { id: "day0", "data-gad": "G" }, el("h2", {}, "Day 0: what the code holds"), grid,
+    d.completeness ? completeness(d.completeness, !!s, { panel, facts, fact, figure }) : null));
+}
+
+// What the index covers and what it does not, so that a name missing from it
+// is not read as one missing from the code. The helpers are day0's.
+function completeness(c, indexed, { panel, facts, fact, figure }) {
+  const grid = el("div", { class: "day0-grid" });
+  const over = (n, one) => n > 0 ? el("p", { class: "meta", style: "margin:10px 0 0" }, "and " + plural(n, "more " + one) + ", not listed") : null;
+  const root = p => p === "." ? "(root)" : p;
+  const langs = c.langs || [], shared = c.contracts || [], exts = c.unclaimedExts || [], refused = c.refusedSample || [], left = c.leftOutSample || [];
+  if (indexed) {
+    const most = Math.max(1, ...langs.map(l => l.units));
+    grid.append(panel("Units by language", false, facts(langs.map(l => {
+      const row = fact(l.lang, plural(l.units, "unit") + (l.files ? ", " + plural(l.files, "file") : ""));
+      row.append(el("div", { class: "bar" }, el("i", { style: "width:" + Math.round(100 * l.units / most) + "%" })));
+      return row;
+    }), "The index names no language."), over(c.moreLangs, "language")));
+    grid.append(panel("Contracts, most shared first", false,
+      shared.length ? el("p", { class: "meta" }, (c.crossUnit ? plural(c.crossUnit, "table or topic is", "tables or topics are") + " used by two units or more." : "No table or topic is used by two units.")) : null,
+      facts(shared.map(x => fact(x.name, x.kind, "in " + x.in.map(root).join(", ") + (x.units > x.in.length ? " and " + (x.units - x.in.length) + " more" : ""))), "No route, table or topic was read from the code."),
+      over(c.moreContracts, "contract")));
+  }
+  const least = c.scanTruncated ? "at least " : "", gaps = [];
+  if (exts.length) gaps.push(el("h4", {}, "Source no reader covers: " + least + plural(c.unclaimedFiles, "file")),
+    facts(exts.map(x => fact(x.ext, plural(x.files, "file")))), over(c.moreExts, "file ending"));
+  if (c.refused) gaps.push(el("h4", {}, plural(c.refused, "file") + " refused"),
+    facts(refused.map(r => fact(r.path + (r.line ? ":" + r.line : ""), "", r.reason))), over(c.refused - refused.length, "file"));
+  if (c.leftOut) gaps.push(el("h4", {}, plural(c.leftOut, "folder") + " left out"),
+    facts(left.map(l => fact(l.path, "", l.why))), over(c.leftOut - left.length, "folder"));
+  grid.append(panel(indexed ? "What the index does not cover" : "What an index would not cover", true,
+    el("div", { class: "figures" }, indexed ? figure(c.indexedFiles || 0, "files indexed") : null,
+      figure(c.sourceFiles || 0, c.scanTruncated ? "source files seen before the look at the file names stopped" : "source files in the project")),
+    el("p", { class: "meta", style: "margin:14px 0 0" }, gaps.length ? "A name that is only in these is missing from the index, not from the code." : "No gap was found."), ...gaps));
+  grid.append(panel("Runtime and SDK versions", true, facts((c.runtimes || []).map(r => fact(r.name + (r.floor ? " " + r.floor : ""), r.edition ? "edition " + r.edition : "",
+    [r.source ? "Lowest version pinned, in " + r.source : r.editionSource ? "Edition in " + r.editionSource : "",
+      (r.disagree || []).length ? "Other pins: " + r.disagree.join(", ") + (r.moreDisagree ? " and " + r.moreDisagree + " more" : "") : ""].filter(Boolean).join(". "))),
+    "No file at the project's root pins a runtime."),
+    c.preflight ? el("p", { class: "meta", style: "margin:12px 0 0;overflow-wrap:anywhere" }, "Take care: " + c.preflight) : null));
+  return [el("h3", { class: "day0-sub" }, "Repository architecture and completeness"), grid];
 }
 
 // Three columns, never merged: what the project holds (G), what stayed in

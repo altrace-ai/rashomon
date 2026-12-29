@@ -85,6 +85,11 @@ type Summary struct {
 	Tables   int       `json:"tables"`
 	Topics   int       `json:"topics"`
 	Hotspots []Hotspot `json:"hotspots"`
+	// Hubs is Hotspots carried further, to maxHubs of them.
+	Hubs []Hotspot `json:"hubs,omitempty"`
+	// Completeness is what the index covers of the project and what it does
+	// not (Complete), nil where it was not asked for.
+	Completeness *Completeness `json:"completeness,omitempty"`
 }
 
 // Facts is what an index holds about its units beyond who calls whom.
@@ -92,6 +97,7 @@ type Facts struct {
 	deps      Deps
 	symbols   map[string][]Symbol
 	contracts map[string][]Contract
+	langs     map[string]langSet
 }
 
 // FactsOf reads the symbols and the contracts of each unit of g at rev.
@@ -100,6 +106,7 @@ func FactsOf(g *graph.Store, rev graph.Rev, d Deps) Facts {
 	if g == nil {
 		return f
 	}
+	f.langs = langsOf(g, rev)
 	holder := fileHolder(g, rev, d)
 	calls, outside := map[graph.ID]int{}, map[graph.ID]int{}
 	seen := map[string]map[Contract]bool{}
@@ -293,13 +300,14 @@ func (f Facts) Summary() *Summary {
 	}
 	s.Routes, s.Tables, s.Topics = len(kinds["route"]), len(kinds["table"]), len(kinds["topic"])
 	for _, u := range d.byFanIn() {
-		if len(s.Hotspots) == maxHotspots || len(d.Callers[u]) == 0 {
+		if len(s.Hubs) == maxHubs || len(d.Callers[u]) == 0 {
 			break
 		}
 		if !apart || !IsTest(u) {
-			s.Hotspots = append(s.Hotspots, Hotspot{Path: u, Label: unitLabel(u), FanIn: len(d.Callers[u]), Reach: len(d.Reach(u))})
+			s.Hubs = append(s.Hubs, Hotspot{Path: u, Label: unitLabel(u), FanIn: len(d.Callers[u]), Reach: len(d.Reach(u))})
 		}
 	}
+	s.Hotspots = append(s.Hotspots, first(s.Hubs, maxHotspots)...)
 	return s
 }
 

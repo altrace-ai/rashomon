@@ -41,6 +41,12 @@ type Day0 struct {
 	Tables  []string           `json:"tables,omitempty"`
 	Gates   []graphview.Gate   `json:"gates,omitempty"`
 	Setup   string             `json:"setup"`
+	// Completeness is what the index covers and what it does not, there with
+	// no index too. It is here alone and not in Summary as well, so that the
+	// page holds it once.
+	Completeness *graphview.Completeness `json:"completeness,omitempty"`
+	// seen is what the look at the disk found, kept for the graph page.
+	seen *graphview.Completeness
 }
 
 // Folder is a directory and how many files of source it holds.
@@ -56,12 +62,13 @@ func BuildDay0(root string, g Graph) *Day0 {
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return nil
 	}
-	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root)}
+	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root)}
+	f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
+	d.Completeness = graphview.Complete(f, g.Header, d.seen)
 	if g.Store == nil {
 		d.Folders = scan(root)
 		return d
 	}
-	f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
 	d.Summary, d.Symbols = f.Summary(), f.TopSymbols(day0Symbols)
 	routes, tables := f.Contracts("route"), f.Contracts("table")
 	d.Routes, d.Tables = routes[:min(len(routes), day0Contracts)], tables[:min(len(tables), day0Contracts)]

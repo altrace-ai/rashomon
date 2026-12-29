@@ -46,6 +46,11 @@ type Input struct {
 	Passed map[int]bool
 	// Gates are the commands that check the project (Gate).
 	Gates []Gate
+	// Header is the index's own, which says what it left out, and
+	// Completeness what a look at the disk found (Complete), nil for none.
+	// Both are read where no session was.
+	Header       graph.Header
+	Completeness *Completeness
 }
 
 // Unit is one unit of code on the page.
@@ -146,6 +151,7 @@ func Build(in Input) View {
 	v.Notes = notes(in.Rows, roles, d)
 	if len(in.Steps) == 0 && len(in.History) == 0 && in.Store != nil {
 		v.Summary = facts.Summary()
+		v.Summary.Completeness = Complete(facts, in.Header, in.Completeness)
 	}
 	v.Flow = FlowOf(in.History)
 	v.Unreplayed = unreplayed(v.Flow)
