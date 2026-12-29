@@ -16,20 +16,21 @@ const (
 )
 
 type lockIndex struct {
-	// eco -> normPkg -> []pinnedDep
-	pkgs map[string]map[string][]pinnedDep
-	// eco -> parentNormPkg -> []childNormPkg
-	edges map[string]map[string][]string
-	// eco -> whether at least one readable lockfile or manifest was found
-	hasEcoFile map[string]bool
-	// eco -> whether any manifest/lockfile in that eco was unreadable/truncated
+	pkgs          map[string]map[string][]pinnedDep
+	edges         map[string]map[string][]string
+	hasEcoFile    map[string]bool
+	hasEdgedLock  map[string]bool
+	hasPyProject  bool
+	testDeclared  map[string]map[string]bool
 	incompleteEco map[string]bool
+	walkTruncated bool
 }
 
 type pinnedDep struct {
 	name    string
 	version string
 	source  string
+	exact   bool
 }
 
 func buildLockIndex(absRoot string) lockIndex {
@@ -37,6 +38,8 @@ func buildLockIndex(absRoot string) lockIndex {
 		pkgs:          map[string]map[string][]pinnedDep{},
 		edges:         map[string]map[string][]string{},
 		hasEcoFile:    map[string]bool{},
+		hasEdgedLock:  map[string]bool{},
+		testDeclared:  map[string]map[string]bool{},
 		incompleteEco: map[string]bool{},
 	}
 	if absRoot == "" {
@@ -61,6 +64,7 @@ func buildLockIndex(absRoot string) lockIndex {
 			return nil
 		}
 		if seen++; seen > maxLockWalkEntries {
+			idx.walkTruncated = true
 			return fs.SkipAll
 		}
 		if !d.Type().IsRegular() {
@@ -80,25 +84,30 @@ func buildLockIndex(absRoot string) lockIndex {
 			idx.incompleteEco[ecoName] = true
 			return nil
 		}
-		idx.hasEcoFile[ecoName] = true
 		idx.parseFile(ecoName, kind, rel, data)
 		return nil
 	})
+	idx.scanInstalledEdgeMetadata(absRoot)
 	return idx
 }
 
-func (idx *lockIndex) addPkg(ecoName, pkg, ver, src string) {
+func (idx *lockIndex) addPkg(ecoName, pkg, ver, src string, exact bool) {
 	norm := canonicalPkgKey(ecoName, pkg)
 	if norm == "" {
 		return
+	}
+	v := strings.TrimSpace(ver)
+	if exact && (v == "" || strings.ContainsAny(v, "^~><*,| ")) {
+		exact = false
 	}
 	if idx.pkgs[ecoName] == nil {
 		idx.pkgs[ecoName] = map[string][]pinnedDep{}
 	}
 	idx.pkgs[ecoName][norm] = append(idx.pkgs[ecoName][norm], pinnedDep{
 		name:    pkg,
-		version: strings.TrimSpace(ver),
+		version: v,
 		source:  src,
+		exact:   exact,
 	})
 }
 
@@ -146,7 +155,6 @@ func (idx *lockIndex) lookup(ecoName, pkg string) []pinnedDep {
 	return nil
 }
 
-// isTransitivelyReachedFrom returns true if any rootPkg reaches targetPkg via lockfile edges.
 func (idx *lockIndex) isTransitivelyReachedFrom(ecoName, rootPkg, targetPkg string) bool {
 	em := idx.edges[ecoName]
 	if len(em) == 0 {
@@ -179,28 +187,72 @@ func (idx *lockIndex) isTransitivelyReachedFrom(ecoName, rootPkg, targetPkg stri
 
 func (idx *lockIndex) parseFile(ecoName, kind, rel string, data []byte) {
 	switch kind {
-	case "py_toml_lock", "cargo_lock":
+	case "py_toml_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
+		idx.parseTOMLLock(ecoName, rel, data)
+	case "cargo_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
 		idx.parseTOMLLock(ecoName, rel, data)
 	case "py_req":
+		idx.hasEcoFile[ecoName] = true
 		idx.parseRequirements(ecoName, rel, data)
 	case "py_pipfile_lock":
+		idx.hasEcoFile[ecoName] = true
 		idx.parsePipfileLock(ecoName, rel, data)
 	case "py_manifest":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasPyProject = true
 		idx.parsePyManifest(ecoName, rel, data)
 	case "npm_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
 		idx.parseNpmLock(ecoName, rel, data)
 	case "npm_manifest":
+		idx.hasEcoFile[ecoName] = true
 		idx.parseNpmManifest(ecoName, rel, data)
 	case "pnpm_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
 		idx.parsePnpmLock(ecoName, rel, data)
 	case "yarn_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
 		idx.parseYarnLock(ecoName, rel, data)
+	case "bun_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
+		idx.parseBunLock(ecoName, rel, data)
 	case "go_mod":
+		idx.hasEcoFile[ecoName] = true
 		idx.parseGoMod(ecoName, rel, data)
 	case "go_sum":
+		idx.hasEcoFile[ecoName] = true
 		idx.parseGoSum(ecoName, rel, data)
 	case "cargo_manifest":
+		idx.hasEcoFile[ecoName] = true
 		idx.parseCargoToml(ecoName, rel, data)
+	case "gemfile_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
+		idx.parseGemfileLock(ecoName, rel, data)
+	case "ruby_manifest":
+		idx.hasEcoFile[ecoName] = true
+		idx.parseGemfile(ecoName, rel, data)
+	case "composer_lock":
+		idx.hasEcoFile[ecoName] = true
+		idx.hasEdgedLock[ecoName] = true
+		idx.parseComposerLock(ecoName, rel, data)
+	case "php_manifest":
+		idx.hasEcoFile[ecoName] = true
+		idx.parseComposerJSON(ecoName, rel, data)
+	case "java_manifest":
+		idx.hasEcoFile[ecoName] = true
+		idx.parseJavaManifest(ecoName, rel, data)
+	default:
+		// Any recognized ecosystem file without a working parser must fail closed.
+		idx.incompleteEco[ecoName] = true
 	}
 }
 
@@ -210,7 +262,7 @@ func (idx *lockIndex) parseTOMLLock(ecoName, rel string, data []byte) {
 	inDeps := false
 	flush := func() {
 		if name != "" {
-			idx.addPkg(ecoName, name, ver, rel)
+			idx.addPkg(ecoName, name, ver, rel, ver != "")
 		}
 		name, ver = "", ""
 	}
@@ -271,17 +323,18 @@ func (idx *lockIndex) parseTOMLLock(ecoName, rel string, data []byte) {
 func parseTOMLDepTokens(s string) []string {
 	var out []string
 	for from := 0; from < len(s); {
-		q1 := strings.IndexByte(s[from:], '"')
-		if q1 < 0 {
+		qIdx := strings.IndexAny(s[from:], `"'`)
+		if qIdx < 0 {
 			break
 		}
-		rest := s[from+q1+1:]
-		q2 := strings.IndexByte(rest, '"')
+		q := s[from+qIdx]
+		rest := s[from+qIdx+1:]
+		q2 := strings.IndexByte(rest, q)
 		if q2 < 0 {
 			break
 		}
 		tok := rest[:q2]
-		from += q1 + 1 + q2 + 1
+		from += qIdx + 1 + q2 + 1
 		if f := strings.Fields(tok); len(f) > 0 {
 			dep := strings.TrimRight(f[0], "=<>;!~[")
 			if dep != "" {
@@ -312,13 +365,14 @@ func (idx *lockIndex) parseRequirements(ecoName, rel string, data []byte) {
 		if pkg, ver, ok := strings.Cut(t, "=="); ok {
 			pkg, _, _ = strings.Cut(pkg, "[")
 			ver, _, _ = strings.Cut(ver, ";")
-			idx.addPkg(ecoName, strings.TrimSpace(pkg), strings.TrimSpace(ver), rel)
+			ver = strings.TrimSpace(ver)
+			idx.addPkg(ecoName, strings.TrimSpace(pkg), ver, rel, ver != "")
 			continue
 		}
 		if idxSep := strings.IndexAny(t, "<>!~;[ "); idxSep > 0 {
-			idx.addPkg(ecoName, strings.TrimSpace(t[:idxSep]), "", rel)
+			idx.addPkg(ecoName, strings.TrimSpace(t[:idxSep]), t[idxSep:], rel, false)
 		} else {
-			idx.addPkg(ecoName, t, "", rel)
+			idx.addPkg(ecoName, t, "", rel, false)
 		}
 	}
 }
@@ -337,16 +391,31 @@ func (idx *lockIndex) parsePipfileLock(ecoName, rel string, data []byte) {
 		return
 	}
 	for k, v := range doc.Default {
-		idx.addPkg(ecoName, k, strings.TrimPrefix(v.Version, "=="), rel)
+		ver := strings.TrimPrefix(v.Version, "==")
+		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
 	}
 	for k, v := range doc.Develop {
-		idx.addPkg(ecoName, k, strings.TrimPrefix(v.Version, "=="), rel)
+		ver := strings.TrimPrefix(v.Version, "==")
+		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
+		idx.markTestDeclared(ecoName, k)
 	}
 }
 
 func (idx *lockIndex) parsePyManifest(ecoName, rel string, data []byte) {
-	for _, tok := range parseTOMLDepTokens(string(data)) {
-		idx.addPkg(ecoName, tok, "", rel)
+	section := ""
+	for line := range strings.Lines(string(data)) {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			section = strings.ToLower(t)
+			continue
+		}
+		isTestSec := strings.Contains(section, "optional-dependencies") || strings.Contains(section, "dependency-groups") || strings.Contains(section, ".dev") || strings.Contains(section, ".test")
+		for _, tok := range parseTOMLDepTokens(t) {
+			idx.addPkg(ecoName, tok, "", rel, false)
+			if isTestSec {
+				idx.markTestDeclared(ecoName, tok)
+			}
+		}
 	}
 }
 
@@ -366,12 +435,12 @@ func (idx *lockIndex) parseNpmLock(ecoName, rel string, data []byte) {
 		pkg := pkgFromNodeModulesPath(key)
 		if pkg == "" && key == "" {
 			for dep := range entry.Dependencies {
-				idx.addPkg(ecoName, dep, "", rel)
+				idx.addPkg(ecoName, dep, "", rel, false)
 			}
 			continue
 		}
 		if pkg != "" {
-			idx.addPkg(ecoName, pkg, entry.Version, rel)
+			idx.addPkg(ecoName, pkg, entry.Version, rel, entry.Version != "")
 			for dep := range entry.Dependencies {
 				idx.addEdge(ecoName, pkg, dep)
 			}
@@ -379,12 +448,11 @@ func (idx *lockIndex) parseNpmLock(ecoName, rel string, data []byte) {
 	}
 	for name, raw := range doc.Dependencies {
 		var d struct {
-			Version      string            `json:"version"`
-			Requires     map[string]string `json:"requires"`
-			Dependencies map[string]any    `json:"dependencies"`
+			Version  string            `json:"version"`
+			Requires map[string]string `json:"requires"`
 		}
 		if json.Unmarshal(raw, &d) == nil {
-			idx.addPkg(ecoName, name, d.Version, rel)
+			idx.addPkg(ecoName, name, d.Version, rel, d.Version != "")
 			for dep := range d.Requires {
 				idx.addEdge(ecoName, name, dep)
 			}
@@ -403,108 +471,26 @@ func (idx *lockIndex) parseNpmManifest(ecoName, rel string, data []byte) {
 		idx.incompleteEco[ecoName] = true
 		return
 	}
-	for _, m := range []map[string]string{doc.Dependencies, doc.DevDependencies, doc.OptionalDependencies, doc.PeerDependencies} {
+	for _, m := range []map[string]string{doc.Dependencies, doc.OptionalDependencies, doc.PeerDependencies} {
 		for k, v := range m {
-			idx.addPkg(ecoName, k, v, rel)
+			idx.addPkg(ecoName, k, v, rel, false)
 		}
+	}
+	for k, v := range doc.DevDependencies {
+		idx.addPkg(ecoName, k, v, rel, false)
+		idx.markTestDeclared(ecoName, k)
 	}
 }
 
-func (idx *lockIndex) parsePnpmLock(ecoName, rel string, data []byte) {
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if t == "" || strings.HasPrefix(t, "#") {
-			continue
-		}
-		if k, _, ok := strings.Cut(t, ":"); ok {
-			k = trimQuotes(k)
-			if strings.HasPrefix(k, "/") {
-				k = strings.TrimPrefix(k, "/")
-			}
-			if at := strings.LastIndexByte(k, '@'); at > 0 {
-				idx.addPkg(ecoName, k[:at], k[at+1:], rel)
-			}
-		}
+func (idx *lockIndex) markTestDeclared(ecoName, pkg string) {
+	norm := canonicalPkgKey(ecoName, pkg)
+	if norm == "" {
+		return
 	}
-}
-
-func (idx *lockIndex) parseYarnLock(ecoName, rel string, data []byte) {
-	var pkgs []string
-	for line := range strings.Lines(string(data)) {
-		if len(line) > 0 && line[0] != ' ' && line[0] != '\t' && !strings.HasPrefix(line, "#") {
-			pkgs = pkgs[:0]
-			for _, part := range strings.Split(strings.TrimRight(line, ":\r\n"), ",") {
-				p := trimQuotes(strings.TrimSpace(part))
-				if at := strings.LastIndexByte(p, '@'); at > 0 {
-					pkgs = append(pkgs, p[:at])
-				}
-			}
-			continue
-		}
-		t := strings.TrimSpace(line)
-		if after, ok := strings.CutPrefix(t, "version"); ok {
-			ver := trimQuotes(strings.TrimSpace(strings.TrimLeft(after, ": ")))
-			for _, p := range pkgs {
-				idx.addPkg(ecoName, p, ver, rel)
-			}
-			pkgs = pkgs[:0]
-		}
+	if idx.testDeclared[ecoName] == nil {
+		idx.testDeclared[ecoName] = map[string]bool{}
 	}
-}
-
-func (idx *lockIndex) parseGoMod(ecoName, rel string, data []byte) {
-	inReq := false
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if i := strings.Index(t, "//"); i >= 0 {
-			t = strings.TrimSpace(t[:i])
-		}
-		if t == "" {
-			continue
-		}
-		if strings.HasPrefix(t, "require (") || t == "require(" {
-			inReq = true
-			continue
-		}
-		if inReq && t == ")" {
-			inReq = false
-			continue
-		}
-		t = strings.TrimPrefix(t, "require ")
-		if f := strings.Fields(t); len(f) >= 2 && (inReq || strings.Contains(f[0], ".")) {
-			idx.addPkg(ecoName, f[0], f[1], rel)
-		}
-	}
-}
-
-func (idx *lockIndex) parseGoSum(ecoName, rel string, data []byte) {
-	for line := range strings.Lines(string(data)) {
-		f := strings.Fields(line)
-		if len(f) >= 2 {
-			ver := f[1]
-			if i := strings.IndexByte(ver, '/'); i >= 0 {
-				ver = ver[:i]
-			}
-			idx.addPkg(ecoName, f[0], ver, rel)
-		}
-	}
-}
-
-func (idx *lockIndex) parseCargoToml(ecoName, rel string, data []byte) {
-	inDeps := false
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "[") {
-			inDeps = strings.Contains(t, "dependencies")
-			continue
-		}
-		if !inDeps || t == "" || strings.HasPrefix(t, "#") {
-			continue
-		}
-		if k, v, ok := strings.Cut(t, "="); ok {
-			idx.addPkg(ecoName, strings.TrimSpace(k), trimQuotes(strings.TrimSpace(v)), rel)
-		}
-	}
+	idx.testDeclared[ecoName][norm] = true
 }
 
 func trimQuotes(s string) string {

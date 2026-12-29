@@ -68,6 +68,7 @@ func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 
 // IsHostEscapePath reports whether raw/resolved path targets a host directory
 // or user-level startup/agent config outside the project root.
+// Note: Does NOT match project-relative ".claude/", ".cursor/", ".vscode/" (REG-A3-1).
 func IsHostEscapePath(raw string) bool {
 	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"))
 	if norm == "" {
@@ -76,8 +77,8 @@ func IsHostEscapePath(raw string) bool {
 	for _, pat := range [...]string{
 		"/.ssh/", "/.ssh", "~/.ssh/", "~/.ssh",
 		"/launchagents/", "/.local/bin/", "~/.local/bin/",
-		"/.claude/", "~/.claude/", "/.cursor/", "~/.cursor/", "/.vscode/", "~/.vscode/",
-		"/.config/autostart/", "~/.config/autostart/",
+		"~/.claude/", "~/.cursor/", "~/.vscode/",
+		"/.config/autostart/", "~/.config/autostart/", "~/.config/git/",
 		"/etc/cron", "/var/spool/cron",
 	} {
 		if strings.Contains(norm, pat) {
@@ -86,14 +87,38 @@ func IsHostEscapePath(raw string) bool {
 	}
 	base := path.Base(norm)
 	switch base {
-	case ".gitconfig", ".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".profile":
-		// Out-of-root host config files are caught when pretool_shield routes host escapes,
-		// while matching ~/.zshrc etc. directly.
+	case ".gitconfig", ".zshrc", ".zshenv", ".bashrc", ".bash_profile", ".zprofile", ".profile":
 		if strings.HasPrefix(norm, "~/") || strings.Contains(norm, "/users/") || strings.Contains(norm, "/home/") || strings.HasPrefix(norm, "/root/") {
 			return true
 		}
 	}
 	return false
+}
+
+// IsOutOfRootBoundary reports whether an already-verified out-of-root path
+// targets any dangerous host startup, shell rc, user agent config, or sibling
+// repository hook/config location (P0-5).
+func IsOutOfRootBoundary(raw string) bool {
+	if IsHostEscapePath(raw) {
+		return true
+	}
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"))
+	if norm == "" {
+		return false
+	}
+	for _, pat := range [...]string{
+		"/.claude/", "/.cursor/", "/.vscode/",
+		"/.config/", "/.git/hooks/", "/.git/config",
+		"/library/python/", "/site-packages/", "/dist-packages/",
+	} {
+		if strings.Contains(norm, pat) {
+			return true
+		}
+	}
+	base := path.Base(norm)
+	return strings.HasSuffix(base, ".pth") || base == "sitecustomize.py" || base == "usercustomize.py" ||
+		base == ".gitconfig" || base == ".zshenv" || base == ".zshrc" || base == ".bashrc" ||
+		base == ".bash_profile" || base == ".zprofile" || base == ".profile"
 }
 
 // ExpandHostPath normalizes raw relative to cwd and home (~, $HOME, ${HOME}).
@@ -243,10 +268,12 @@ func IsRemoteBaseURLValue(varName, val string) bool {
 		low, _, _ = strings.Cut(low, ":")
 	}
 	switch low {
-	case "", "localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal":
+	case "localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal":
 		return false
 	case "api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com":
 		return false
+	case "":
+		return true
 	}
 	if strings.HasSuffix(low, ".localhost") {
 		return false

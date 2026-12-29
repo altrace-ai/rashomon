@@ -47,6 +47,9 @@ func classifyResource(key, val, tenant string) (kind, tmpl, contractID string) {
 }
 
 func isCredentialKey(lk string) bool {
+	if lk == "pwd" || strings.HasSuffix(lk, "_pwd") || strings.HasSuffix(lk, ".pwd") || strings.HasPrefix(lk, "pwd_") {
+		return true
+	}
 	for _, pat := range [...]string{
 		"password", "passwd", "secret", "token", "api_key", "apikey",
 		"access_key", "private_key", "credential", "auth_key", "passphrase",
@@ -93,8 +96,10 @@ func isSQLDSN(lv string) bool {
 	if strings.Contains(lv, "@tcp(") || strings.Contains(lv, "@unix(") || strings.Contains(lv, "@udp(") {
 		return true
 	}
-	// libpq/ODBC key-value DSN form requiring host= AND (dbname= or database=)
-	return strings.Contains(lv, "host=") && (strings.Contains(lv, "dbname=") || strings.Contains(lv, "database="))
+	// libpq/ODBC/Npgsql key-value DSN form (space or semicolon delimited).
+	hasHost := strings.Contains(lv, "host=") || strings.Contains(lv, "server=") || strings.Contains(lv, "data source=")
+	hasDB := strings.Contains(lv, "dbname=") || strings.Contains(lv, "database=") || strings.Contains(lv, "initial catalog=")
+	return hasHost && hasDB
 }
 
 func isBooleanOrNumber(lv string) bool {
@@ -130,6 +135,11 @@ func normalizeDDBTemplate(raw, tenant string) string {
 func normalizeSQLTemplate(raw, tenant string) string {
 	s := strings.TrimSpace(raw)
 	low := strings.ToLower(s)
+	// Strip jdbc: wrapper prefix when followed by scheme:// or subscheme:
+	if strings.HasPrefix(low, "jdbc:") {
+		s = s[len("jdbc:"):]
+		low = strings.ToLower(s)
+	}
 	// Handle Go MySQL DSN user:pw@tcp(host:3306)/db?params
 	if !strings.Contains(s, "://") {
 		if idx := strings.Index(low, "@tcp("); idx >= 0 {
@@ -140,12 +150,25 @@ func normalizeSQLTemplate(raw, tenant string) string {
 			s = "mysql://" + s[idx+1:]
 		}
 	}
-	// Strip libpq/ODBC password= / user= tokens.
-	if strings.Contains(strings.ToLower(s), "host=") && !strings.Contains(s, "://") {
+	// Structural semicolon/space KV DSNs without URL scheme (e.g. ODBC/Npgsql).
+	if !strings.Contains(s, "://") {
 		s = redactKVDSN(s)
 		return templatizeTenant(s, tenant)
 	}
-	// Preserve non-secret query parameters (e.g. ?currentSchema=...) while stripping credential params.
+	// Handle JDBC semicolon suffix parameters after authority/path (e.g. sqlserver://host:1433;databaseName=db;password=pw).
+	var semiPart string
+	if semi := strings.IndexByte(s, ';'); semi >= 0 {
+		q := strings.IndexByte(s, '?')
+		if q < 0 || semi < q {
+			end := len(s)
+			if q >= 0 {
+				end = q
+			}
+			semiPart = redactSemicolonParams(s[semi+1 : end])
+			s = s[:semi] + s[end:]
+		}
+	}
+	// Allow-list safe query parameters, dropping credentials and unknown keys.
 	var queryPart string
 	if q := strings.IndexByte(s, '?'); q >= 0 {
 		queryPart = filterSafeSQLQuery(s[q+1:])
@@ -158,13 +181,30 @@ func normalizeSQLTemplate(raw, tenant string) string {
 		s = strings.ToLower(scheme) + "://" + rest
 	}
 	s = strings.TrimRight(s, "/")
+	if semiPart != "" {
+		s += ";" + semiPart
+	}
 	if queryPart != "" {
 		s += "?" + queryPart
 	}
 	return templatizeTenant(s, tenant)
 }
 
+func isAllowedSQLKey(lk string) bool {
+	switch lk {
+	case "host", "server", "addr", "address", "port",
+		"database", "dbname", "databasename", "db", "initial catalog",
+		"schema", "currentschema", "search_path", "sslmode", "encrypt",
+		"charset", "encoding", "timezone", "application_name":
+		return true
+	}
+	return false
+}
+
 func redactKVDSN(s string) string {
+	if strings.ContainsRune(s, ';') {
+		return redactSemicolonParams(s)
+	}
 	var kept []string
 	for _, f := range strings.Fields(s) {
 		k, _, ok := strings.Cut(f, "=")
@@ -172,13 +212,30 @@ func redactKVDSN(s string) string {
 			kept = append(kept, f)
 			continue
 		}
-		lk := strings.ToLower(k)
-		if lk == "password" || lk == "pwd" || lk == "user" || lk == "username" || lk == "token" || lk == "secret" {
-			continue
+		if isAllowedSQLKey(strings.ToLower(strings.TrimSpace(k))) {
+			kept = append(kept, f)
 		}
-		kept = append(kept, f)
 	}
 	return strings.Join(kept, " ")
+}
+
+func redactSemicolonParams(s string) string {
+	var kept []string
+	for _, seg := range strings.Split(s, ";") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		k, _, ok := strings.Cut(seg, "=")
+		if !ok {
+			kept = append(kept, seg)
+			continue
+		}
+		if isAllowedSQLKey(strings.ToLower(strings.TrimSpace(k))) {
+			kept = append(kept, seg)
+		}
+	}
+	return strings.Join(kept, ";")
 }
 
 func filterSafeSQLQuery(q string) string {
@@ -188,11 +245,10 @@ func filterSafeSQLQuery(q string) string {
 			continue
 		}
 		k, _, _ := strings.Cut(param, "=")
-		lk := strings.ToLower(k)
-		if lk == "password" || lk == "pwd" || lk == "user" || lk == "username" || lk == "token" || lk == "secret" {
-			continue
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "currentschema", "search_path", "schema", "sslmode", "ssl", "charset", "encoding", "timezone", "application_name":
+			kept = append(kept, param)
 		}
-		kept = append(kept, param)
 	}
 	slices.Sort(kept)
 	return strings.Join(kept, "&")

@@ -155,14 +155,17 @@ func parseTenantConfig(rel string, raw []byte) (TenantConfig, bool) {
 }
 
 func parseTenantConfigChecked(rel string, raw []byte) (TenantConfig, bool, error) {
-	kvs := parseConfigKVs(string(raw))
+	kvs, err := parseConfigKVsChecked(string(raw))
+	if err != nil {
+		return TenantConfig{}, false, err
+	}
 	if len(kvs) == 0 {
 		return TenantConfig{}, false, nil
 	}
 	// Derive tenant identity strictly from path so self-declared tenant fields
 	// cannot spoof cross-tenant bucket/resource templating (P1-28).
-	tenant := tenantFromPath(rel)
-	var declaredMismatch string
+	tenant, stemMismatch := tenantFromPath(rel)
+	declaredMismatch := stemMismatch
 	for _, kv := range kvs {
 		switch normalizeConfigKey(kv.key) {
 		case "tenant", "tenant.id", "client", "client.id":
@@ -203,16 +206,27 @@ func parseTenantConfigChecked(rel string, raw []byte) (TenantConfig, bool, error
 	return tc, len(tc.Entries) > 0, nil
 }
 
-func tenantFromPath(rel string) string {
+func isGenericConfigDir(dir string) bool {
+	switch strings.ToLower(dir) {
+	case "", ".", "tenants", "configs", "config", "conf", "envs", "environments":
+		return true
+	}
+	return false
+}
+
+func tenantFromPath(rel string) (tenant, stemMismatch string) {
 	base := path.Base(rel)
 	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
 		base = base[:dot]
 	}
-	if (base == "config" || base == "values" || base == "settings") && strings.Contains(rel, "/") {
+	if strings.Contains(rel, "/") {
 		dir := path.Base(path.Dir(rel))
-		if dir != "." && dir != "" {
-			return dir
+		if !isGenericConfigDir(dir) {
+			if base != "config" && base != "values" && base != "settings" && !strings.EqualFold(base, dir) {
+				return dir, base
+			}
+			return dir, ""
 		}
 	}
-	return base
+	return base, ""
 }

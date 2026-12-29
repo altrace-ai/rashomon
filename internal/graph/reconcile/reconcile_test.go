@@ -462,4 +462,61 @@ prod:
 			t.Errorf("expected CRC32 mismatch error on corrupt gzip")
 		}
 	})
+
+	t.Run("Pass2_P0_10_REG_A5_SQL_allowlist_and_tenant_path_and_yaml_alias", func(t *testing.T) {
+		// JDBC SQLServer + ODBC semicolon DSNs strip user/password and keep only allow-listed keys.
+		kind, tmpl, _ := classifyResource("db_url", "jdbc:sqlserver://db.internal:1433;databaseName=tenant_a_prod;user=admin;password=Hunter2!;trustServerCertificate=true", "tenant_a")
+		if kind != "sql" || strings.Contains(tmpl, "Hunter2") || strings.Contains(tmpl, "admin") || strings.Contains(tmpl, "trustServerCertificate") {
+			t.Errorf("jdbc normalize leaked secret or unknown key: kind=%q tmpl=%q", kind, tmpl)
+		}
+		if !strings.Contains(tmpl, "databaseName=tenant_a_prod") {
+			t.Errorf("jdbc normalize missing allow-listed db: %q", tmpl)
+		}
+
+		kind2, tmpl2, _ := classifyResource("odbc_conn", "Host=pg.internal;Database=tenant_a_db;Username=svc;Password=S3cr3t;SslPassword=Leak!", "tenant_a")
+		if kind2 != "sql" || strings.Contains(tmpl2, "S3cr3t") || strings.Contains(tmpl2, "Leak!") || strings.Contains(tmpl2, "svc") {
+			t.Errorf("ODBC normalize leaked credential: kind=%q tmpl=%q", kind2, tmpl2)
+		}
+
+		_, tmplQ, _ := classifyResource("dsn", "postgres://u:pw@db.internal:5432/tenant_a?currentSchema=public&sslpassword=SecretQuery&access_token=tok", "tenant_a")
+		if strings.Contains(tmplQ, "SecretQuery") || strings.Contains(tmplQ, "access_token") || !strings.Contains(tmplQ, "currentSchema=public") {
+			t.Errorf("SQL query allow-list failed: %q", tmplQ)
+		}
+
+		// NEW-A5-10d: s3_pwd is treated as credential (never surfaced as s3_bucket template or value).
+		if k, _, _ := classifyResource("s3_pwd", "hunter2-secret", "tenant_a"); k != "" {
+			t.Errorf("s3_pwd classified as resource %q, want empty", k)
+		}
+
+		// P1-28: tenants/evil/victim.yaml derives tenant=evil and records mismatch=victim.
+		tcEvil, ok, err := parseTenantConfigChecked("tenants/evil/victim.yaml", []byte("s3_bucket: s3://victim-bucket/data\n"))
+		if err != nil || !ok || tcEvil.Tenant != "evil" || tcEvil.TenantMismatch != "victim" {
+			t.Errorf("tenants/evil/victim.yaml got tenant=%q mismatch=%q ok=%v err=%v", tcEvil.Tenant, tcEvil.TenantMismatch, ok, err)
+		}
+
+		// REG-A5-1: YAML alias expansion bomb fails closed with errArchiveLimit before consuming unbounded memory.
+		var bomb strings.Builder
+		bomb.WriteString("base: &a\n")
+		for i := 0; i < 120; i++ {
+			bomb.WriteString(fmt.Sprintf("  k%d: v%d\n", i, i))
+		}
+		for i := 0; i < 120; i++ {
+			bomb.WriteString(fmt.Sprintf("m%d:\n  <<: *a\n", i))
+		}
+		if _, err := parseConfigKVsChecked(bomb.String()); err == nil {
+			t.Errorf("expected YAML alias expansion bomb to exceed maxParsedKVs")
+		}
+
+		// NEW-A5-10e: fleetFromConfigs sanitizes image userinfo and validates AMI format.
+		repos := fleetFromConfigs([]TenantConfig{{
+			Tenant: "t1",
+			Entries: []ConfigEntry{
+				{Key: "ami_id", Value: "not-an-ami with spaces"},
+				{Key: "base_image", Value: "https://user:secret@registry.example/app:1.2"},
+			},
+		}})
+		if len(repos) != 1 || repos[0].AMI != "" || strings.Contains(repos[0].BaseImage, "secret") {
+			t.Errorf("fleetFromConfigs did not sanitize AMI/BaseImage: %+v", repos)
+		}
+	})
 }

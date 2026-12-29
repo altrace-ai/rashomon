@@ -120,7 +120,9 @@ func splitShellStages(line string) []string {
 
 func stageInvokesDownload(stage string) bool {
 	for _, f := range strings.Fields(stage) {
-		w := strings.Trim(f, `"'();&`)
+		w := strings.Trim(f, `"'();&`+"`")
+		w = strings.TrimLeft(w, "$`<(")
+		w = strings.TrimRight(w, ")`")
 		if w == "" || strings.Contains(w, "=") {
 			continue
 		}
@@ -134,7 +136,6 @@ func stageInvokesDownload(stage string) bool {
 		if strings.HasPrefix(w, "-") {
 			continue
 		}
-		// Keep scanning after semicolons (e.g. "x=1; curl ...").
 		if strings.Contains(f, ";") || strings.Contains(f, "&&") {
 			continue
 		}
@@ -149,7 +150,7 @@ func stageIsShellSink(stage string) bool {
 	}
 	fields := strings.Fields(head)
 	for i := 0; i < len(fields); i++ {
-		w := strings.Trim(fields[i], `"'()`)
+		w := strings.Trim(fields[i], `"'()`+"`")
 		if w == "" || strings.Contains(w, "=") {
 			continue
 		}
@@ -328,7 +329,14 @@ func gitLineRuling(line string) (Ruling, bool) {
 
 func shellStartupWrite(line string) bool {
 	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
-	hasWriteOp := strings.Contains(low, ">") ||
+	hasNonNullRedirect := false
+	for i := 0; i < len(low); i++ {
+		if low[i] == '>' && !isDevNullRedirect(low, i) {
+			hasNonNullRedirect = true
+			break
+		}
+	}
+	hasWriteOp := hasNonNullRedirect ||
 		strings.Contains(low, "tee ") || strings.Contains(low, "cp ") ||
 		strings.Contains(low, "mv ") || strings.Contains(low, "ln ") ||
 		strings.Contains(low, "sed ") || strings.Contains(low, "curl ") ||
@@ -341,7 +349,7 @@ func shellStartupWrite(line string) bool {
 		".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings",
 		".git/hooks/", ".git/config", ".gitconfig",
 		"package.json", "binding.gyp", ".github/workflows/",
-		".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".profile",
+		".zshrc", ".zshenv", ".bashrc", ".bash_profile", ".zprofile", ".profile",
 	} {
 		if strings.Contains(low, pat) {
 			return true

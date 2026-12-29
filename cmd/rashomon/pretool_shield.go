@@ -496,16 +496,22 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
 	}
-	if hostPath, escaped := hostEscapeEditTarget(cwd, tool, input); escaped {
-		f, ok = shield.Edit(hostPath, nil, []string{"host-escape"})
-		return f, hostPath, ok
-	}
-	ch, ok := pretoolEditChange(root, cwd, tool, input)
-	if !ok {
+	ch, inProj := pretoolEditChange(root, cwd, tool, input)
+	if !inProj {
+		if hostPath, escaped := hostEscapeEditTarget(cwd, tool, input); escaped {
+			f, ok = shield.EditHost(hostPath)
+			return f, hostPath, ok
+		}
 		return shield.Finding{}, "", false
 	}
+	replaceAll := false
+	if tool == "Edit" && bytes.Contains(input, []byte(`"replace_all"`)) {
+		if v, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "replace_all"); err == nil && v.Kind == jsonscan.True {
+			replaceAll = true
+		}
+	}
 	b, readOK := readForShield(filepath.Join(root, filepath.FromSlash(ch.Rel)))
-	before, after := shield.EditDiff(b, readOK, ch.Whole, ch.From, ch.To)
+	before, after := shield.EditDiffAll(b, readOK, ch.Whole, replaceAll, ch.From, ch.To)
 	f, ok = shield.Edit(ch.Rel, before, after)
 	return f, ch.Rel, ok
 }
@@ -522,7 +528,7 @@ func hostEscapeEditTarget(cwd, tool string, input []byte) (string, bool) {
 	home, _ := os.UserHomeDir()
 	exp := lang.ExpandHostPath(home, cwd, raw)
 	for _, c := range [...]string{raw, exp, resolveSymlinkTarget(filepath.FromSlash(exp))} {
-		if lang.IsHostEscapePath(c) {
+		if lang.IsOutOfRootBoundary(c) {
 			return filepath.ToSlash(c), true
 		}
 	}

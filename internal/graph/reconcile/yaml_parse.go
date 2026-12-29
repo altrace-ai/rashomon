@@ -15,11 +15,27 @@ type yamlScope struct {
 	anchor string
 }
 
+const (
+	maxParsedKVs = MaxKeysPerTenant * 2
+	maxAnchorKVs = 1024
+	maxFlowLines = 128
+	maxFlowBytes = 64 * 1024
+)
+
 func parseConfigKVs(body string) []rawKV {
+	kvs, _ := parseConfigKVsChecked(body)
+	return kvs
+}
+
+func parseConfigKVsChecked(body string) ([]rawKV, error) {
 	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
 	trimmed := strings.TrimSpace(body)
 	if strings.HasPrefix(trimmed, "{") {
-		return parseJSONLikeKVs(trimmed)
+		kvs := parseJSONLikeKVs(trimmed)
+		if len(kvs) > maxParsedKVs {
+			return nil, fmt.Errorf("parsed key count exceeds %d: %w", maxParsedKVs, errArchiveLimit)
+		}
+		return kvs, nil
 	}
 	var stack []yamlScope
 	var out []rawKV
@@ -31,6 +47,9 @@ func parseConfigKVs(body string) []rawKV {
 
 	lines := mergeMultilineFlows(body)
 	for _, line := range lines {
+		if len(out) > maxParsedKVs {
+			return nil, fmt.Errorf("parsed key count exceeds %d: %w", maxParsedKVs, errArchiveLimit)
+		}
 		clean := stripYAMLComment(line)
 		t := strings.TrimSpace(clean)
 		if t == "" || t == "---" || t == "..." {
@@ -70,34 +89,49 @@ func parseConfigKVs(body string) []rawKV {
 		}
 		prefix := joinKey(stackPrefix(stack), k)
 		if k == "<<" {
-			if alias, isAlias := strings.CutPrefix(strings.TrimSpace(v), "*"); isAlias {
-				parentPrefix := stackPrefix(stack)
-				for _, akv := range anchors[alias] {
-					out = append(out, rawKV{key: joinKey(parentPrefix, akv.key), val: akv.val})
-				}
+			if err := mergeYAMLAlias(stackPrefix(stack), v, anchors, &out); err != nil {
+				return nil, err
 			}
 			continue
 		}
 		emitYAMLPair(prefix, v, &stack, indent, k, anchors, anchorVal, &out, &inBlock, &blockIndent)
 	}
-	return out
+	if len(out) > maxParsedKVs {
+		return nil, fmt.Errorf("parsed key count exceeds %d: %w", maxParsedKVs, errArchiveLimit)
+	}
+	return out, nil
+}
+
+func mergeYAMLAlias(parentPrefix, v string, anchors map[string][]rawKV, out *[]rawKV) error {
+	alias, isAlias := strings.CutPrefix(strings.TrimSpace(v), "*")
+	if !isAlias {
+		return nil
+	}
+	for _, akv := range anchors[alias] {
+		if len(*out) >= maxParsedKVs {
+			return fmt.Errorf("alias expansion exceeds %d keys: %w", maxParsedKVs, errArchiveLimit)
+		}
+		*out = append(*out, rawKV{key: joinKey(parentPrefix, akv.key), val: akv.val})
+	}
+	return nil
 }
 
 func mergeMultilineFlows(body string) []string {
 	rawLines := strings.Split(body, "\n")
 	var merged []string
 	var buf strings.Builder
-	depth := 0
+	depth, flowLines := 0, 0
 	for _, line := range rawLines {
 		clean := stripYAMLComment(line)
 		if depth > 0 {
 			buf.WriteByte(' ')
 			buf.WriteString(strings.TrimSpace(clean))
 			depth += flowBalanceDelta(clean)
-			if depth <= 0 {
+			flowLines++
+			if depth <= 0 || flowLines >= maxFlowLines || buf.Len() >= maxFlowBytes {
 				merged = append(merged, buf.String())
 				buf.Reset()
-				depth = 0
+				depth, flowLines = 0, 0
 			}
 			continue
 		}
@@ -105,6 +139,7 @@ func mergeMultilineFlows(body string) []string {
 		if delta > 0 {
 			buf.WriteString(clean)
 			depth = delta
+			flowLines = 1
 			continue
 		}
 		merged = append(merged, line)
@@ -170,6 +205,9 @@ func emitYAMLPair(
 			return
 		}
 		for _, akv := range anchors[alias] {
+			if len(*out) >= maxParsedKVs {
+				break
+			}
 			*out = append(*out, rawKV{key: joinKey(fullKey, akv.key), val: akv.val})
 		}
 		return
@@ -211,13 +249,15 @@ func emitYAMLPair(
 }
 
 func appendWithAnchors(stack []yamlScope, fullKey, val string, anchors map[string][]rawKV, out *[]rawKV) {
-	*out = append(*out, rawKV{key: fullKey, val: val})
+	if len(*out) < maxParsedKVs {
+		*out = append(*out, rawKV{key: fullKey, val: val})
+	}
 	for i := range stack {
 		if stack[i].anchor == "" {
 			continue
 		}
 		pfx := stackPrefix(stack[:i+1])
-		if rel, ok := strings.CutPrefix(fullKey, pfx+"."); ok && rel != "" {
+		if rel, ok := strings.CutPrefix(fullKey, pfx+"."); ok && rel != "" && len(anchors[stack[i].anchor]) < maxAnchorKVs {
 			anchors[stack[i].anchor] = append(anchors[stack[i].anchor], rawKV{key: rel, val: val})
 		}
 	}

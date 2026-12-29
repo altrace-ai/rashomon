@@ -31,10 +31,10 @@ func boundaryCommandHint(cmd []byte) bool {
 	}
 	for _, tok := range [...]string{
 		"_base_url", ".pth", "sitecustomize", "usercustomize",
-		".mcp.json", "mcp.json", ".claude/settings", ".cursor/mcp.json", ".vscode/mcp.json",
+		".mcp.json", "mcp.json", ".claude/", ".cursor/", ".vscode/",
 		"launchagents", ".ssh", ".local/bin",
-		".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".profile",
-		".gitconfig", ".git/config", ".git/hooks",
+		".zshrc", ".zshenv", ".bashrc", ".bash_profile", ".zprofile", ".profile",
+		"library/python", ".gitconfig", ".git/config", ".git/hooks",
 		"package.json", "binding.gyp", ".github/workflows",
 		"git_ssh_command", "git_config", "git_external_diff", "git_pager", "git_editor",
 	} {
@@ -89,7 +89,7 @@ func hasBoundaryBaseHint(base []byte) bool {
 	for _, name := range [...]string{
 		"sitecustomize.py", "usercustomize.py", "package.json", "binding.gyp",
 		".mcp.json", "mcp.json", ".gitconfig", "action.yml", "action.yaml",
-		".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".profile",
+		".zshrc", ".zshenv", ".bashrc", ".bash_profile", ".zprofile", ".profile",
 	} {
 		if equalFoldBytes(base, name) {
 			return true
@@ -100,21 +100,60 @@ func hasBoundaryBaseHint(base []byte) bool {
 
 func hasBoundaryPathHint(file []byte) bool {
 	for _, seg := range [...]string{
-		".git/config", `.git\config`, ".git/hooks", `.git\hooks`, ".git/modules", `.git\modules`,
-		".github/workflows", `.github\workflows`,
-		"/.ssh", `\.ssh`, "~/.ssh", `~\.ssh`, "launchagents",
-		"/.local/bin", `\.local\bin`, "~/.local/bin", `~\.local\bin`,
-		"/.claude/", `\.claude\`, "~/.claude/", `~\.claude\`,
-		"/.cursor/", `\.cursor\`, "~/.cursor/", `~\.cursor\`,
-		"/.vscode/", `\.vscode\`, "~/.vscode/", `~\.vscode\`,
-		"/.config/", `\.config\`, "~/.config/", `~\.config\`,
-		"/etc/cron", "/var/spool/cron",
+		".git/config", ".git/hooks", ".git/modules",
+		".github/workflows",
+		"/.ssh", "~/.ssh", "launchagents",
+		"/.local/bin", "~/.local/bin",
+		"/.claude/", "~/.claude/",
+		"/.cursor/", "~/.cursor/",
+		"/.vscode/", "~/.vscode/",
+		"/.config/", "~/.config/",
+		"library/python/", "/etc/cron", "/var/spool/cron",
 	} {
-		if containsFoldBytes(file, seg) {
+		if containsPathFoldBytes(file, seg) {
 			return true
 		}
 	}
 	return false
+}
+
+func containsPathFoldBytes(hay []byte, lowerNormNeedle string) bool {
+	n := len(lowerNormNeedle)
+	if n == 0 {
+		return true
+	}
+	first := lowerNormNeedle[0]
+	for i := 0; i < len(hay); i++ {
+		hc := asciiLowerSep(hay[i])
+		if hc != first {
+			continue
+		}
+		hi, ni := i, 0
+		for hi < len(hay) && ni < n {
+			c := asciiLowerSep(hay[hi])
+			if c != lowerNormNeedle[ni] {
+				break
+			}
+			hi++
+			ni++
+			if lowerNormNeedle[ni-1] == '/' {
+				for hi < len(hay) && (hay[hi] == '/' || hay[hi] == '\\') {
+					hi++
+				}
+			}
+		}
+		if ni == n {
+			return true
+		}
+	}
+	return false
+}
+
+func asciiLowerSep(c byte) byte {
+	if c == '\\' {
+		return '/'
+	}
+	return asciiLower(c)
 }
 
 func bytesLastPathSep(b []byte) int {
@@ -296,26 +335,66 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 
 func hasShellOutputRedirect(line string) bool {
 	var quote byte
+	cmdSub := 0
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
+		if quote == '\'' {
+			if c == '\'' {
 				quote = 0
 			}
 			continue
 		}
+		if quote == '"' && cmdSub == 0 {
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				quote = 0
+			} else if c == '$' && i+1 < len(line) && line[i+1] == '(' {
+				cmdSub++
+				i++
+			} else if c == '`' {
+				cmdSub++
+			}
+			continue
+		}
 		switch c {
-		case '\'', '"':
-			quote = c
+		case '\'':
+			if cmdSub == 0 {
+				quote = c
+			}
+		case '"':
+			if cmdSub == 0 {
+				quote = c
+			}
 		case '\\':
 			i++
+		case '$':
+			if i+1 < len(line) && line[i+1] == '(' {
+				cmdSub++
+				i++
+			}
+		case ')':
+			if cmdSub > 0 {
+				cmdSub--
+			}
+		case '`':
+			if cmdSub > 0 {
+				cmdSub--
+			} else {
+				cmdSub++
+			}
 		case '>':
-			return true
+			if !isDevNullRedirect(line, i) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func isDevNullRedirect(line string, gtIdx int) bool {
+	rest := strings.TrimLeft(line[gtIdx+1:], "> \t")
+	return strings.HasPrefix(rest, "/dev/null")
 }
 
 func baseURLCommandRuling(line string) (Ruling, bool) {
@@ -391,7 +470,8 @@ func hostEscapeInLine(line string) bool {
 		"/.ssh", "~/.ssh", "$home/.ssh", "${home}/.ssh",
 		"launchagents", "/.local/bin", "~/.local/bin", "$home/.local/bin", "${home}/.local/bin",
 		"~/.claude/", "/.claude/", "~/.cursor/", "/.cursor/", "~/.vscode/",
-		"~/.gitconfig", "~/.zshrc", "~/.bashrc", "~/.bash_profile", "~/.zprofile", "~/.profile",
+		"~/.config/", "library/python/",
+		"~/.gitconfig", "~/.zshrc", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.zprofile", "~/.profile",
 	} {
 		if strings.Contains(low, pat) {
 			return true

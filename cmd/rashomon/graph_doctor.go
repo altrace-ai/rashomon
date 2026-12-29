@@ -99,6 +99,7 @@ type doctorSecurityReport struct {
 
 type doctorSecurityOpts struct {
 	enabled    bool
+	approveMCP bool
 	advisories []string
 	openvex    bool
 	openvexOut string
@@ -112,32 +113,33 @@ func parseDoctorFlags(args []string) (rest []string, asJSON bool, sec doctorSecu
 			asJSON = true
 		case a == "--security":
 			sec.enabled = true
-		case a == "--advisories":
-			if i+1 >= len(args) {
-				return nil, false, sec, fmt.Errorf("--advisories needs a value")
+		case a == "--approve-mcp":
+			sec.enabled, sec.approveMCP = true, true
+		case a == "--advisories", strings.HasPrefix(a, "--advisories="):
+			val, hasEq := strings.CutPrefix(a, "--advisories=")
+			if !hasEq {
+				if i+1 >= len(args) {
+					return nil, false, sec, fmt.Errorf("--advisories needs a value")
+				}
+				i++
+				val = args[i]
 			}
-			sec.enabled = true
-			sec.advisories = append(sec.advisories, args[i+1])
-			i++
-		case strings.HasPrefix(a, "--advisories="):
-			val := strings.TrimPrefix(a, "--advisories=")
 			if val == "" {
 				return nil, false, sec, fmt.Errorf("--advisories needs a value")
 			}
 			sec.enabled = true
 			sec.advisories = append(sec.advisories, val)
 		case a == "--openvex-out":
-			sec.enabled = true
-			sec.openvex = true
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && isVexOutPathArg(args, i+1) {
-				sec.openvexOut = args[i+1]
-				i++
+			sec.enabled, sec.openvex = true, true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				if fi, serr := os.Stat(args[i+1]); args[i+1] == "-" || serr != nil || !fi.IsDir() {
+					sec.openvexOut = args[i+1]
+					i++
+				}
 			}
 		case strings.HasPrefix(a, "--openvex-out="):
-			sec.enabled = true
-			sec.openvex = true
-			val := strings.TrimPrefix(a, "--openvex-out=")
-			if val != "-" {
+			sec.enabled, sec.openvex = true, true
+			if val := strings.TrimPrefix(a, "--openvex-out="); val != "-" {
 				sec.openvexOut = val
 			}
 		case strings.HasPrefix(a, "-"):
@@ -147,17 +149,6 @@ func parseDoctorFlags(args []string) (rest []string, asJSON bool, sec doctorSecu
 		}
 	}
 	return rest, asJSON, sec, nil
-}
-
-func isVexOutPathArg(args []string, idx int) bool {
-	cand := args[idx]
-	if cand == "-" {
-		return true
-	}
-	if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
-		return false
-	}
-	return true
 }
 
 // doctorEco is one runtime the project has a sign of, and a source file of it
@@ -239,10 +230,13 @@ func graphDoctor(args []string, stdout io.Writer) error {
 }
 
 func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout io.Writer) (bool, error) {
+	openFn := openStoreForRead
+	if opts.approveMCP {
+		openFn = openStore
+	}
 	var hOpts harnessaudit.Options
-	if st, err := openStoreForRead(); err == nil {
-		hOpts.StoreRoot = st.Root()
-		hOpts.StoreKey = st.Key()
+	if st, err := openFn(); err == nil {
+		hOpts.StoreRoot, hOpts.StoreKey, hOpts.ApproveMCP = st.Root(), st.Key(), opts.approveMCP
 	}
 	hRep, err := harnessaudit.Run(r.Root, hOpts)
 	if err != nil {

@@ -105,9 +105,9 @@ func outlierDisplayValue(e ConfigEntry) string {
 	if e.Value == "" {
 		return ""
 	}
-	// Digest non-resource values so secrets/credentials never appear in outlier reports (P0-10).
-	sum := sha256.Sum256([]byte(e.Key + "\x00" + e.Value))
-	return "sha256:" + hex.EncodeToString(sum[:8])
+	// 128-bit salted digest so non-resource secrets never appear in outlier reports (P0-10/P2).
+	sum := sha256.Sum256([]byte("reconcile-outlier-v1\x00" + e.Key + "\x00" + e.Value))
+	return "sha256:" + hex.EncodeToString(sum[:16])
 }
 
 func evaluateOutlierGroup(g *keyGroupAccum, allTenants []string) (OutlierGroup, bool) {

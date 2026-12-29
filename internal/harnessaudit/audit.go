@@ -177,7 +177,7 @@ func (st *auditState) walkSubtree(startDir string, deferVendor bool) error {
 		}
 		rel := filepath.ToSlash(relOS)
 		if d.Type()&fs.ModeSymlink != 0 {
-			return st.handleSymlink(p, rel, d)
+			return st.handleSymlink(p, rel, d, !deferVendor)
 		}
 		depth := 1 + strings.Count(rel, "/")
 		if d.IsDir() {
@@ -212,7 +212,7 @@ func (st *auditState) walkSubtree(startDir string, deferVendor bool) error {
 	})
 }
 
-func (st *auditState) handleSymlink(p, rel string, d fs.DirEntry) error {
+func (st *auditState) handleSymlink(p, rel string, d fs.DirEntry, inVendor bool) error {
 	if st.visited[rel] {
 		if d.IsDir() {
 			return filepath.SkipDir
@@ -221,12 +221,16 @@ func (st *auditState) handleSymlink(p, rel string, d fs.DirEntry) error {
 	}
 	st.visited[rel] = true
 	if d.IsDir() {
-		st.addUnread("symlink skipped")
+		if !inVendor {
+			st.addUnread("symlink skipped")
+		}
 		return filepath.SkipDir
 	}
 	target, err := filepath.EvalSymlinks(p)
 	if err != nil || (!isConfined(st.absRoot, target) && !isConfined(st.resolvedRoot, target)) {
-		st.addUnread("symlink skipped")
+		if !inVendor || needsFullScan(rel) {
+			st.addUnread("symlink skipped")
+		}
 		if needsFullScan(rel) {
 			st.rep.Findings = append(st.rep.Findings, Finding{
 				Kind:     "boundary_symlink_escape",
@@ -239,7 +243,9 @@ func (st *auditState) handleSymlink(p, rel string, d fs.DirEntry) error {
 	}
 	info, err := os.Stat(target)
 	if err != nil || !info.Mode().IsRegular() {
-		st.addUnread("symlink skipped")
+		if !inVendor || needsFullScan(rel) {
+			st.addUnread("symlink skipped")
+		}
 		return nil
 	}
 	if needsFullScan(rel) {
@@ -282,7 +288,7 @@ func (st *auditState) scanPriorityNamedDir(relDir string) {
 		childRel := relDir + "/" + e.Name()
 		childPath := filepath.Join(p, e.Name())
 		if e.Type()&fs.ModeSymlink != 0 {
-			_ = st.handleSymlink(childPath, childRel, e)
+			_ = st.handleSymlink(childPath, childRel, e, false)
 			continue
 		}
 		if e.IsDir() || !e.Type().IsRegular() || st.visited[childRel] {
@@ -315,7 +321,7 @@ func (st *auditState) scanPriorityDir(dir string, depth int) {
 		}
 		rel := filepath.ToSlash(relOS)
 		if e.Type()&fs.ModeSymlink != 0 {
-			_ = st.handleSymlink(p, rel, e)
+			_ = st.handleSymlink(p, rel, e, false)
 			continue
 		}
 		if e.IsDir() {
@@ -348,7 +354,7 @@ func (st *auditState) scanPriorityVenvPth(dir, relDir string, depth int) {
 		p := filepath.Join(dir, e.Name())
 		rel := relDir + "/" + e.Name()
 		if e.Type()&fs.ModeSymlink != 0 {
-			_ = st.handleSymlink(p, rel, e)
+			_ = st.handleSymlink(p, rel, e, true)
 			continue
 		}
 		if e.IsDir() {

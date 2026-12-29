@@ -60,7 +60,7 @@ func Command(line, cwd, root string, read Reader) (Finding, bool) {
 }
 
 func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
-	cmds, ok := shape.Commands(line)
+	cmds, ok := shape.CommandsEvery(line)
 	dir := cwd
 	for _, c := range cmds {
 		if len(c.Words) == 2 && c.Words[0] == "cd" && !c.Expands[1] {
