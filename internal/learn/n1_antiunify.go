@@ -6,15 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"io/fs"
 	"math"
-	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
 	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
@@ -22,10 +17,19 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/spec/compile"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // ColdStartUpper95 is U_95(0, 1) = 1 - 0.05^1 = 0.95 at N=1 cold start.
 const ColdStartUpper95 = 0.95
+
+// N1MatureCleanSessions matches backtest.MatureCleanSessions (30 clean sessions
+// with 0 false blocks holds U_95 under 10%) so N=1 drafts cannot promote to
+// blocking on a single clean session.
+const N1MatureCleanSessions = 30
+
+// maxN1InputBytes bounds Bad/Good correction snippets before AST parsing.
+const maxN1InputBytes = 4096
 
 const (
 	N1Advisory               = "advisory"
@@ -81,36 +85,10 @@ var (
 	errN1Invalid = errors.New("learn: n1 synthesized rule failed spec validation")
 )
 
-type astNode struct {
-	kind, label string
-	children    []astNode
-}
-type holePair struct{ bad, good astNode }
-
 // AntiUnify performs structural AST/token anti-unification (Plotkin LGG).
 func AntiUnify(bad, good string) AntiUnifyResult {
-	bad, good = strings.TrimSpace(bad), strings.TrimSpace(good)
-	if bad == "" {
-		return AntiUnifyResult{}
-	}
-	holes, holeList, pairs := map[string]int{}, []AntiUnifyHole(nil), []holePair(nil)
-	tBad, sBad := parseAnyAST(bad)
-	if good == "" {
-		r := renderAST(generalizeSingle(tBad, true, holes, &holeList, &pairs), nil, nil, 0, false)
-		return AntiUnifyResult{GeneralizedBad: r, Invariant: r, Mode: tBad.kind, Holes: holeList, ASTStructured: sBad}
-	}
-	tGood, sGood := parseAnyAST(good)
-	lgg := lggTrees(tBad, tGood, holes, &holeList, &pairs)
-	var disc []string
-	for _, h := range holeList {
-		if h.Bad != "" && !slices.Contains(disc, h.Bad) {
-			disc = append(disc, h.Bad)
-		}
-	}
-	return AntiUnifyResult{
-		GeneralizedBad: renderAST(lgg, holeList, pairs, -1, false), GeneralizedGood: renderAST(lgg, holeList, pairs, 1, false),
-		Invariant: renderAST(lgg, nil, nil, 0, false), Mode: tBad.kind, Holes: holeList, Discriminating: disc, ASTStructured: sBad && sGood,
-	}
+	au, _ := antiUnifyState(bad, good)
+	return au
 }
 
 // ClopperPearsonUpper95 returns the exact one-sided 95% Clopper-Pearson upper FPR bound.
@@ -145,48 +123,63 @@ func CompileN1(ep CorrectionEpisode, score *compile.ReplayScore) (N1Draft, error
 	if strings.TrimSpace(ep.Bad) == "" && ep.Act.Program == "" && ep.Scope.Dir == "" && ep.FilePath == "" {
 		return N1Draft{}, errN1Empty
 	}
+	if len(ep.Bad) > maxN1InputBytes || len(ep.Good) > maxN1InputBytes {
+		return N1Draft{}, errN1Invalid
+	}
 	if secretshape.Secretish(ep.Bad) || secretshape.Secretish(ep.Good) {
 		return N1Draft{}, errN1Barred
 	}
-	au := AntiUnify(ep.Bad, ep.Good)
-	rule, err := buildN1Rule(ep, au)
+	if refuseHostsText(ep.Bad) || refuseHostsText(ep.Good) {
+		return N1Draft{}, errN1Barred
+	}
+	au, st := antiUnifyState(ep.Bad, ep.Good)
+	rule, err := buildN1Rule(ep, au, st)
 	if err != nil {
 		return N1Draft{}, err
 	}
-	draft := applyN1Evidence(N1Draft{Rule: rule, AntiUnify: au}, score)
+	draft := applyN1Evidence(N1Draft{Rule: rule, AntiUnify: au}, score, false)
 	return draft, screenAndValidateN1(&draft)
 }
 
-// EvaluateN1Replay gates promotion past advisory on FalseBlocks == 0 and TrueHits >= 1.
+// EvaluateN1Replay gates promotion past advisory on FalseBlocks == 0,
+// TrueHits >= 1, and CleanSessions >= N1MatureCleanSessions.
 func EvaluateN1Replay(d N1Draft, score compile.ReplayScore, promoteToBlocking bool) N1Draft {
-	out := applyN1Evidence(d, &score)
-	if promoteToBlocking && out.PassesReplayGate && score.FalseBlocks == 0 {
-		out.Enforcement = N1Blocking
-	}
-	return out
+	return applyN1Evidence(d, &score, promoteToBlocking)
 }
 
-func applyN1Evidence(d N1Draft, score *compile.ReplayScore) N1Draft {
+func applyN1Evidence(d N1Draft, score *compile.ReplayScore, promoteToBlocking bool) N1Draft {
 	d.ColdStartUpper95, d.Enforcement = ColdStartUpper95, N1Advisory
+	d.FalseBlocks, d.CleanSessions, d.TrueHits = 0, 0, 0
 	if score == nil || score.CleanSessions <= 0 {
 		d.EvidenceStatus, d.UpperFPR95, d.PassesReplayGate = N1EvidenceColdStart, 1.0, false
 		if score != nil && score.FalseBlocks > 0 {
 			d.FalseBlocks, d.TrueHits, d.EvidenceStatus = score.FalseBlocks, score.TrueHits, N1EvidenceConflict
-			d.Rule.Why = clipRunes(fmt.Sprintf("N=1 anti-unified rule in conflict (%d false blocks); kept advisory.", score.FalseBlocks), spec.MaxWhyRunes)
 		}
 	} else {
 		d.FalseBlocks, d.CleanSessions, d.TrueHits = score.FalseBlocks, score.CleanSessions, score.TrueHits
 		d.UpperFPR95 = ClopperPearsonUpper95(score.FalseBlocks, score.CleanSessions)
-		d.PassesReplayGate = score.FalseBlocks == 0 && score.TrueHits >= 1
-		d.EvidenceStatus = N1EvidenceUnmatched
-		if score.FalseBlocks > 0 {
+		d.PassesReplayGate = score.FalseBlocks == 0 && score.TrueHits >= 1 && score.CleanSessions >= N1MatureCleanSessions
+		switch {
+		case score.FalseBlocks > 0:
 			d.EvidenceStatus = N1EvidenceConflict
-		} else if d.PassesReplayGate {
+		case d.PassesReplayGate:
 			d.EvidenceStatus = N1EvidenceReplayVerified
+		case score.TrueHits >= 1:
+			d.EvidenceStatus = N1EvidenceColdStart
+		default:
+			d.EvidenceStatus = N1EvidenceUnmatched
 		}
 	}
+	if promoteToBlocking && d.PassesReplayGate && d.FalseBlocks == 0 {
+		d.Enforcement = N1Blocking
+	}
+	d.Rule.Why = n1WhyFor(d)
 	lbl := strings.ReplaceAll(d.EvidenceStatus, "_", " ")
-	d.AdvisoryGuidance = fmt.Sprintf("Advisory (%s, n %d, U95 %.2f, false blocks %d): %s", lbl, d.CleanSessions, d.UpperFPR95, d.FalseBlocks, d.Rule.HardControl)
+	prefix := "Advisory"
+	if d.Enforcement == N1Blocking {
+		prefix = "Blocking"
+	}
+	d.AdvisoryGuidance = fmt.Sprintf("%s (%s, n %d, U95 %.2f, false blocks %d): %s", prefix, lbl, d.CleanSessions, d.UpperFPR95, d.FalseBlocks, d.Rule.HardControl)
 	d.SkillMarkdown = fmt.Sprintf("<!-- rashomon:%s -->\n- [%s | %s | U95 %.2f] %s", d.Rule.ID, d.Enforcement, lbl, d.UpperFPR95, d.Rule.Why)
 	if d.Rule.Alternative != "" {
 		d.SkillMarkdown += " Prefer: " + d.Rule.Alternative
@@ -194,8 +187,23 @@ func applyN1Evidence(d N1Draft, score *compile.ReplayScore) N1Draft {
 	return d
 }
 
+func n1WhyFor(d N1Draft) string {
+	switch {
+	case d.EvidenceStatus == N1EvidenceConflict:
+		return clipRunes(fmt.Sprintf("N=1 anti-unified rule in conflict (%d false blocks); kept advisory.", d.FalseBlocks), spec.MaxWhyRunes)
+	case d.Enforcement == N1Blocking:
+		return clipRunes(fmt.Sprintf("N=1 anti-unified rule replay-verified (%d clean sessions, 0 false blocks); promoted to blocking.", d.CleanSessions), spec.MaxWhyRunes)
+	case d.EvidenceStatus == N1EvidenceReplayVerified:
+		return clipRunes(fmt.Sprintf("N=1 anti-unified rule replay-verified (%d clean sessions, 0 false blocks); kept advisory.", d.CleanSessions), spec.MaxWhyRunes)
+	default:
+		return "N=1 human correction anti-unified rule (advisory at cold start until replay FalseBlocks==0)."
+	}
+}
+
 // CompileN1FromRows synthesizes initial advisory N=1 drafts from kept correction rows,
 // retiring the 3 sessions x 2 UTC days cold-start wait for generating a draft rule.
+// Command corrections without a recorded diff (Removed/Added) are skipped so the
+// miner never emits a whole-command ban claiming to be anti-unified.
 func CompileN1FromRows(rows []episodeRow) (drafts []N1Draft) {
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -207,11 +215,13 @@ func CompileN1FromRows(rows []episodeRow) (drafts []N1Draft) {
 			continue
 		}
 		ep := CorrectionEpisode{ID: r.ID, SessionID: r.Session, Kind: r.Key.Detail, Act: k.Act, Scope: k.Scope}
-		if k.Act.Class == trace.ActExec && k.Act.Program != "" {
-			ep.Bad = strings.TrimSpace(k.Act.Program + " " + k.Act.Verb + " " + strings.Join(r.Removed, " "))
-			if len(r.Added) > 0 {
-				ep.Good = strings.TrimSpace(k.Act.Program + " " + k.Act.Verb + " " + strings.Join(r.Added, " "))
+		if k.Act.Class == trace.ActExec {
+			if k.Act.Program == "" || (len(r.Removed) == 0 && len(r.Added) == 0) {
+				continue
 			}
+			prefix := strings.TrimSpace(k.Act.Program + " " + k.Act.Verb)
+			ep.Bad = strings.TrimSpace(prefix + " " + strings.Join(r.Removed, " "))
+			ep.Good = strings.TrimSpace(prefix + " " + strings.Join(r.Added, " "))
 		}
 		if d, err := CompileN1(ep, nil); err == nil && !seen[d.Rule.ID] {
 			seen[d.Rule.ID], drafts = true, append(drafts, d)
@@ -220,47 +230,113 @@ func CompileN1FromRows(rows []episodeRow) (drafts []N1Draft) {
 	return drafts
 }
 
-func buildN1Rule(ep CorrectionEpisode, au AntiUnifyResult) (spec.Rule, error) {
+func buildN1Rule(ep CorrectionEpisode, au AntiUnifyResult, st *auASTState) (spec.Rule, error) {
 	ref := ep.SessionID
 	if ep.ID != "" {
 		ref = ep.ID
 	}
 	r := spec.Rule{
-		Why: "N=1 human correction anti-unified rule (advisory at cold start until replay FalseBlocks==0).", HardControl: "Advisory check: verify with the human or prefer the corrected form before proceeding.",
-		Languages: ep.Languages, Origin: &spec.RuleOrigin{SourceKind: spec.OriginCorrection, SourceRef: clipRunes(ref, spec.MaxWhyRunes)},
+		Why:         "N=1 human correction anti-unified rule (advisory at cold start until replay FalseBlocks==0).",
+		HardControl: "Advisory check: verify with the human or prefer the corrected form before proceeding.",
+		Languages:   ep.Languages,
+		Origin:      &spec.RuleOrigin{SourceKind: spec.OriginCorrection, SourceRef: clipRunes(ref, spec.MaxWhyRunes)},
 	}
 	if ep.Good != "" {
 		alt := strings.TrimSpace(au.GeneralizedGood)
 		if alt == "" {
 			alt = strings.TrimSpace(ep.Good)
 		}
+		alt = sanitizeInlineText(alt)
 		r.Alternative = clipRunes("Use "+alt+" instead.", spec.MaxAlternativeRunes)
 	}
-	if ep.Act.Class == trace.ActExec || ep.Kind == "command" || (au.Mode == "cmd" && ep.FilePath == "" && !au.ASTStructured) {
-		argv, flags, req := commandMatchFromEpisode(ep)
-		if len(argv) == 0 {
-			return spec.Rule{}, errN1Empty
-		}
-		r.Kind, r.Command, r.ID = string(spec.ForbidCommand), &spec.CommandMatch{Argv: argv, Flags: flags, RequireFlags: req}, n1RuleID("n1-cmd", strings.Join(argv, "-")+"-"+strings.Join(flags, "-"), ep.Bad+ep.Good)
-		return r, nil
+	if ep.Act.Class == trace.ActExec || ep.Kind == "command" || (au.Mode == "cmd" && ep.FilePath == "" && !au.ASTStructured && strings.TrimSpace(ep.Bad) != "" && isCommandShape(ep.Bad)) {
+		return buildN1CommandRule(r, ep)
 	}
-	if ep.Bad == "" && (ep.Scope.Dir != "" || ep.FilePath != "") {
-		pat := ep.FilePath
-		if pat == "" {
-			pat = ep.Scope.Dir + "/**"
-		}
-		r.Kind, r.Paths, r.ID = string(spec.ProtectPath), []string{pat}, n1RuleID("n1-path", pat, ep.FilePath+ep.Scope.Dir)
-		return r, nil
+	if strings.TrimSpace(ep.Bad) == "" && (ep.Scope.Dir != "" || ep.FilePath != "") {
+		return buildN1PathRule(r, ep)
 	}
-	pat, err := compileAntiUnifyRegex(au, ep.Bad)
+	return buildN1CodeRule(r, ep, au, st)
+}
+
+func buildN1CommandRule(r spec.Rule, ep CorrectionEpisode) (spec.Rule, error) {
+	argv, flags, req := commandMatchFromEpisode(ep)
+	if len(argv) == 0 {
+		return spec.Rule{}, errN1Empty
+	}
+	cmdMatch := &spec.CommandMatch{Argv: argv, Flags: flags, RequireFlags: req}
+	badLine := strings.TrimSpace(ep.Bad)
+	if badLine == "" {
+		badLine = strings.Join(argv, " ")
+	}
+	if verify.MatchCommand(cmdMatch, badLine) != verify.Violation {
+		return spec.Rule{}, errN1Invalid
+	}
+	if goodLine := strings.TrimSpace(ep.Good); goodLine != "" && verify.MatchCommand(cmdMatch, goodLine) != verify.NoRecordedViolation {
+		return spec.Rule{}, errN1Invalid
+	}
+	r.Kind, r.Command = string(spec.ForbidCommand), cmdMatch
+	r.ID = n1RuleID("n1-cmd", strings.Join(argv, "-")+"-"+strings.Join(flags, "-"), ep.Bad+ep.Good)
+	return r, nil
+}
+
+func buildN1PathRule(r spec.Rule, ep CorrectionEpisode) (spec.Rule, error) {
+	var pat string
+	switch {
+	case ep.FilePath != "":
+		if ep.Act.Class != 0 && ep.Act.Class != trace.ActEdit && ep.Act.Class != trace.ActWrite {
+			return spec.Rule{}, errN1Invalid
+		}
+		if !plainPathPattern(ep.FilePath) {
+			return spec.Rule{}, errN1Invalid
+		}
+		pat = ep.FilePath
+	case ep.Act.Class == trace.ActEdit || ep.Act.Class == trace.ActWrite:
+		if !n1PlainDir(ep.Scope.Dir) {
+			return spec.Rule{}, errN1Invalid
+		}
+		pat = ep.Scope.Dir + "/**"
+	default:
+		return spec.Rule{}, errN1Invalid
+	}
+	r.Kind, r.Paths = string(spec.ProtectPath), []string{pat}
+	r.ID = n1RuleID("n1-path", pat, ep.FilePath+ep.Scope.Dir)
+	return r, nil
+}
+
+func buildN1CodeRule(r spec.Rule, ep CorrectionEpisode, au AntiUnifyResult, st *auASTState) (spec.Rule, error) {
+	pat, err := compileASTRegex(st, ep.Bad, ep.Good)
 	if err != nil {
 		return spec.Rule{}, err
 	}
-	r.Kind, r.Pattern, r.ID = string(spec.ForbidCode), pat, n1RuleID("n1-code", au.Invariant, ep.Bad+ep.Good)
-	if ep.FilePath != "" {
+	r.Kind, r.Pattern = string(spec.ForbidCode), pat
+	r.ID = n1RuleID("n1-code", au.Invariant, ep.Bad+ep.Good)
+	switch {
+	case ep.FilePath != "":
 		r.Paths = []string{ep.FilePath}
+	case n1PlainDir(ep.Scope.Dir):
+		r.Paths = []string{ep.Scope.Dir + "/**"}
+	default:
+		r.Paths = []string{"**"}
 	}
 	return r, nil
+}
+
+func n1PlainDir(dir string) bool {
+	return dir != "" && dir != "." && fs.ValidPath(dir) && !strings.ContainsAny(dir, `*?[]{}\`)
+}
+
+func plainPathPattern(p string) bool {
+	return p != "" && p != "." && fs.ValidPath(strings.TrimPrefix(p, "/")) && !strings.ContainsAny(p, `[]{}\`)
+}
+
+// isCommandShape distinguishes shell invocations from non-Go code snippets that
+// also fall back to the token scanner (e.g. `x := eval(y)`, `requests.get(...)`,
+// multi-line statements).
+func isCommandShape(src string) bool {
+	if strings.ContainsAny(src, "\n;(){}") || strings.Contains(src, ":=") || strings.Contains(src, "==") {
+		return false
+	}
+	return true
 }
 
 func commandMatchFromEpisode(ep CorrectionEpisode) (argv, flags, req []string) {
@@ -268,72 +344,119 @@ func commandMatchFromEpisode(ep CorrectionEpisode) (argv, flags, req []string) {
 	if len(badToks) == 0 && ep.Act.Program != "" {
 		badToks = append([]string{ep.Act.Program}, strings.Fields(ep.Act.Verb)...)
 	}
-	for _, tok := range badToks {
-		if strings.HasPrefix(tok, "-") && !slices.Contains(goodToks, tok) && !slices.Contains(flags, tok) {
-			flags = append(flags, tok)
-		} else if !strings.HasPrefix(tok, "-") && len(argv) < 3 && (len(goodToks) == 0 || slices.Contains(goodToks, tok) || len(argv) == 0) {
-			argv = append(argv, tok)
+	sawFlag := false
+	diverged := false
+	for i, tok := range badToks {
+		if strings.HasPrefix(tok, "-") {
+			sawFlag = true
+			if !slices.Contains(goodToks, tok) && !slices.Contains(flags, tok) {
+				flags = append(flags, tok)
+			}
+			continue
 		}
+		if sawFlag || diverged {
+			continue
+		}
+		if i < len(goodToks) && strings.HasPrefix(goodToks[i], "-") {
+			sawFlag = true
+			continue
+		}
+		if len(goodToks) == 0 {
+			if len(argv) < 3 {
+				argv = append(argv, tok)
+			}
+			continue
+		}
+		if i < len(goodToks) && goodToks[i] == tok {
+			if len(argv) < 6 {
+				argv = append(argv, tok)
+			}
+			continue
+		}
+		argv = append(argv, tok)
+		diverged = true
 	}
-	if len(argv) == 0 && len(badToks) > 0 {
+	if len(argv) == 0 && len(badToks) > 0 && !strings.HasPrefix(badToks[0], "-") {
 		argv = []string{badToks[0]}
 	}
-	for _, tok := range goodToks {
-		if strings.HasPrefix(tok, "-") && !slices.Contains(badToks, tok) && !slices.Contains(req, tok) {
-			req = append(req, tok)
+	if len(flags) == 0 && !diverged {
+		for _, tok := range goodToks {
+			if strings.HasPrefix(tok, "-") && !slices.Contains(badToks, tok) && !slices.Contains(req, tok) {
+				req = append(req, tok)
+			}
 		}
 	}
 	return argv, flags, req
 }
 
-func compileAntiUnifyRegex(au AntiUnifyResult, rawBad string) (string, error) {
-	src := au.GeneralizedBad
-	if src == "" {
-		src = rawBad
-	}
-	var b strings.Builder
-	for i := 0; i < len(src); {
-		if src[i] == '?' && i+1 < len(src) && src[i+1] >= '0' && src[i+1] <= '9' {
-			for i++; i < len(src) && src[i] >= '0' && src[i] <= '9'; i++ {
-			}
-			b.WriteString(`[^\n;]{1,64}`)
-		} else if unicode.IsSpace(rune(src[i])) {
-			for ; i < len(src) && unicode.IsSpace(rune(src[i])); i++ {
-			}
-			b.WriteString(`\s*`)
-		} else {
-			b.WriteString(regexp.QuoteMeta(src[i : i+1]))
-			i++
-		}
-	}
-	pat := b.String()
-	if pat == "" || len(pat) > spec.MaxPatternBytes {
-		return "", errN1Invalid
-	}
-	prog, err := syntax.Parse(pat, syntax.Perl)
-	if err != nil {
-		return "", err
-	}
-	if cprog, err := syntax.Compile(prog.Simplify()); err != nil || len(cprog.Inst) > spec.MaxPatternInstructions {
-		return "", errN1Invalid
-	}
-	return pat, nil
-}
-
 func screenAndValidateN1(d *N1Draft) error {
+	// ep.Bad and ep.Good are already screened by secretshape.Secretish in
+	// CompileN1; do not pass regex syntax (Pattern) or the HTML comment ID
+	// marker in SkillMarkdown to the entropy scanner.
 	for _, txt := range []string{d.Rule.Why, d.Rule.HardControl, d.Rule.Alternative, d.AdvisoryGuidance} {
 		if secretshape.Secretish(txt) {
 			return errN1Barred
 		}
 	}
-	if (d.Rule.Command != nil && compile.Gone(d.Rule.Command.Argv)) || compile.Gone(d.Rule.Paths) || slot.RefuseHosts(d.AdvisoryGuidance) != nil {
+	for _, txt := range []string{d.Rule.Why, d.Rule.HardControl, d.Rule.Alternative, d.AdvisoryGuidance, d.SkillMarkdown} {
+		if refuseHostsText(txt) {
+			return errN1Barred
+		}
+	}
+	if d.Rule.Command != nil {
+		for _, words := range [][]string{d.Rule.Command.Argv, d.Rule.Command.Flags, d.Rule.Command.RequireFlags} {
+			if compile.Gone(words, hiddenWord) {
+				return errN1Barred
+			}
+			for _, w := range words {
+				if refuseHostsText(w) {
+					return errN1Barred
+				}
+			}
+		}
+	}
+	if compile.Gone(d.Rule.Paths, hiddenWord) {
 		return errN1Barred
+	}
+	for _, p := range d.Rule.Paths {
+		if refuseHostsText(p) {
+			return errN1Barred
+		}
 	}
 	b, err := json.Marshal(spec.File{RashomonSpec: 1, Rules: []spec.Rule{d.Rule}})
 	if err == nil {
 		_, _, err = spec.Parse(b)
 	}
 	return err
+}
+
+// refuseHostsText runs slot.RefuseHosts on s and on s with string quotes
+// replaced by spaces so quoted hostnames (e.g. `dial("db.corp:8443")`) are
+// screened alongside bare host tokens.
+func refuseHostsText(s string) bool {
+	if slot.RefuseHosts(s) != nil {
+		return true
+	}
+	cleaned := strings.NewReplacer(`"`, " ", `'`, " ", "`", " ").Replace(s)
+	return slot.RefuseHosts(cleaned) != nil
+}
+
+// sanitizeInlineText collapses newlines and control characters so synthesized
+// Alternative strings satisfy spec.Parse's no-control-character invariant.
+func sanitizeInlineText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "; ")
+	s = strings.ReplaceAll(s, "\n", "; ")
+	s = strings.ReplaceAll(s, "\r", "; ")
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 func n1RuleID(prefix, slug, seed string) string {
@@ -361,169 +484,4 @@ func clipRunes(s string, limit int) string {
 		return string(runes[:limit])
 	}
 	return s
-}
-
-func parseAnyAST(src string) (astNode, bool) {
-	if expr, err := parser.ParseExpr(src); err == nil && expr != nil {
-		return goExprToNode(expr), true
-	}
-	if f, err := parser.ParseFile(token.NewFileSet(), "", "package p\nfunc _() {\n"+src+"\n}\n", 0); err == nil && len(f.Decls) == 1 {
-		if fn, ok := f.Decls[0].(*ast.FuncDecl); ok && fn.Body != nil && len(fn.Body.List) > 0 {
-			return goExprToNode(fn.Body.List[0]), true
-		}
-	}
-	toks := strings.Fields(strings.NewReplacer("(", " ( ", ")", " ) ", ",", " ").Replace(src))
-	kids := make([]astNode, len(toks))
-	for i, t := range toks {
-		k := "ident"
-		if strings.HasPrefix(t, "-") {
-			k = "flag"
-		} else if len(t) > 0 && (t[0] == '"' || t[0] == '\'' || t[0] == '`' || (t[0] >= '0' && t[0] <= '9')) {
-			k = "lit"
-		}
-		kids[i] = astNode{kind: k, label: t}
-	}
-	return astNode{kind: "cmd", label: "cmd", children: kids}, false
-}
-
-func goExprToNode(node ast.Node) astNode {
-	switch e := node.(type) {
-	case *ast.ExprStmt:
-		return goExprToNode(e.X)
-	case *ast.Ident:
-		return astNode{kind: "ident", label: e.Name}
-	case *ast.BasicLit:
-		return astNode{kind: "lit", label: e.Value}
-	case *ast.SelectorExpr:
-		return astNode{kind: "sel", label: e.Sel.Name, children: []astNode{goExprToNode(e.X)}}
-	case *ast.CallExpr:
-		kids := make([]astNode, 1+len(e.Args))
-		kids[0] = goExprToNode(e.Fun)
-		for i, a := range e.Args {
-			kids[i+1] = goExprToNode(a)
-		}
-		return astNode{kind: "call", label: "()", children: kids}
-	case *ast.BinaryExpr:
-		return astNode{kind: "binop", label: e.Op.String(), children: []astNode{goExprToNode(e.X), goExprToNode(e.Y)}}
-	default:
-		return astNode{kind: "expr", label: fmt.Sprintf("%T", node)}
-	}
-}
-
-func lggTrees(a, b astNode, holes map[string]int, list *[]AntiUnifyHole, pairs *[]holePair) astNode {
-	if a.kind == b.kind && a.label == b.label && len(a.children) == len(b.children) {
-		if len(a.children) == 0 {
-			return a
-		}
-		kids := make([]astNode, len(a.children))
-		for i := range a.children {
-			kids[i] = lggTrees(a.children[i], b.children[i], holes, list, pairs)
-		}
-		return astNode{kind: a.kind, label: a.label, children: kids}
-	}
-	r := func(n astNode) string { return renderAST(n, nil, nil, 0, false) }
-	if a.kind == "call" && b.kind == "call" && len(a.children) > 0 && len(b.children) > 0 && r(a.children[0]) == r(b.children[0]) {
-		return astNode{kind: "call", label: "()", children: append([]astNode{a.children[0]}, lggFlat(a.children[1:], b.children[1:], r, holes, list, pairs)...)}
-	}
-	if a.kind == b.kind && (a.kind == "cmd" || a.kind == "seq") {
-		return astNode{kind: a.kind, label: a.label, children: lggFlat(a.children, b.children, r, holes, list, pairs)}
-	}
-	return makeHole(a, b, holes, list, pairs)
-}
-
-func lggFlat(ac, bc []astNode, r func(astNode) string, holes map[string]int, list *[]AntiUnifyHole, pairs *[]holePair) (out []astNode) {
-	for i, j := 0, 0; i < len(ac) || j < len(bc); {
-		if i < len(ac) && j < len(bc) && r(ac[i]) == r(bc[j]) {
-			out, i, j = append(out, ac[i]), i+1, j+1
-		} else if i < len(ac) && j+1 < len(bc) && r(ac[i]) == r(bc[j+1]) {
-			out, j = append(out, makeHole(astNode{}, bc[j], holes, list, pairs)), j+1
-		} else if i+1 < len(ac) && j < len(bc) && r(ac[i+1]) == r(bc[j]) {
-			out, i = append(out, makeHole(ac[i], astNode{}, holes, list, pairs)), i+1
-		} else if i < len(ac) && j < len(bc) {
-			out, i, j = append(out, lggTrees(ac[i], bc[j], holes, list, pairs)), i+1, j+1
-		} else if i < len(ac) {
-			out, i = append(out, makeHole(ac[i], astNode{}, holes, list, pairs)), i+1
-		} else {
-			out, j = append(out, makeHole(astNode{}, bc[j], holes, list, pairs)), j+1
-		}
-	}
-	return out
-}
-
-func generalizeSingle(n astNode, keep bool, holes map[string]int, list *[]AntiUnifyHole, pairs *[]holePair) astNode {
-	if !keep && (n.kind == "lit" || n.kind == "ident") {
-		return makeHole(n, astNode{}, holes, list, pairs)
-	}
-	kids := make([]astNode, len(n.children))
-	for i, ch := range n.children {
-		kids[i] = generalizeSingle(ch, (n.kind == "call" && i == 0) || (n.kind == "cmd" && (i <= 1 || ch.kind == "flag")) || n.kind == "sel", holes, list, pairs)
-	}
-	return astNode{kind: n.kind, label: n.label, children: kids}
-}
-
-func makeHole(a, b astNode, holes map[string]int, list *[]AntiUnifyHole, pairs *[]holePair) astNode {
-	rb, rg := renderAST(a, nil, nil, 0, false), renderAST(b, nil, nil, 0, false)
-	key := rb + "\x00" + rg
-	if idx, ok := holes[key]; ok {
-		return astNode{kind: "hole", label: fmt.Sprintf("?%d", idx)}
-	}
-	idx, kind := len(*list), a.kind
-	if kind == "" {
-		kind = b.kind
-	}
-	v := fmt.Sprintf("?%d", idx)
-	holes[key] = idx
-	*list, *pairs = append(*list, AntiUnifyHole{Var: v, Kind: kind, Bad: rb, Good: rg}), append(*pairs, holePair{bad: a, good: b})
-	return astNode{kind: "hole", label: v}
-}
-
-func renderAST(n astNode, holes []AntiUnifyHole, pairs []holePair, side int, keep bool) string {
-	if n.kind == "hole" && side != 0 {
-		for i, h := range holes {
-			if h.Var == n.label {
-				sn := map[bool]astNode{true: pairs[i].bad, false: pairs[i].good}[side < 0]
-				if sn.kind == "" {
-					return ""
-				}
-				if keep || sn.kind == "flag" || sn.kind == "lit" || len(sn.children) > 0 {
-					return renderSub(sn, n.label, keep)
-				}
-				return n.label
-			}
-		}
-	}
-	if len(n.children) == 0 {
-		return n.label
-	}
-	parts, calChg := make([]string, 0, len(n.children)), side != 0 && n.kind == "call" && len(n.children) > 0 && n.children[0].kind == "hole"
-	for i, c := range n.children {
-		if calChg && i > 0 && c.kind == "ident" {
-			parts = append(parts, fmt.Sprintf("?%d", len(holes)+i-1))
-		} else if s := renderAST(c, holes, pairs, side, n.kind == "call" && i == 0); s != "" {
-			parts = append(parts, s)
-		}
-	}
-	switch n.kind {
-	case "sel":
-		return parts[0] + "." + n.label
-	case "call":
-		return parts[0] + "(" + strings.Join(parts[1:], ", ") + ")"
-	case "binop":
-		return parts[0] + " " + n.label + " " + parts[1]
-	case "group":
-		return n.label[:1] + strings.Join(parts, " ") + n.label[1:]
-	default:
-		return strings.Join(parts, " ")
-	}
-}
-
-func renderSub(sn astNode, fb string, keep bool) string {
-	if len(sn.children) == 0 {
-		return map[bool]string{true: fb, false: sn.label}[sn.kind == "ident" && !keep]
-	}
-	kids := make([]astNode, len(sn.children))
-	for i, c := range sn.children {
-		kids[i] = astNode{label: renderSub(c, fb, (sn.kind == "call" && i == 0) || sn.kind == "sel" || c.kind == "lit" || c.kind == "flag")}
-	}
-	return renderAST(astNode{kind: sn.kind, label: sn.label, children: kids}, nil, nil, 0, false)
 }

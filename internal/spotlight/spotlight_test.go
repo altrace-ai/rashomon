@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -311,10 +312,236 @@ func f() { slog.Error("json failure code=%d") }
 	if err != nil {
 		t.Fatalf("DemuxLog edge cases: %v", err)
 	}
-	if res.Stats.LinesProcessed != 152 || res.Stats.MatchedLines != 1 {
-		t.Errorf("stats = %+v, want 152 lines, 1 matched", res.Stats)
+	if res.Stats.LinesProcessed != 152 || res.Stats.MatchedLines != 1 || res.Stats.ThreadsObserved != 151 {
+		t.Errorf("stats = %+v, want 152 lines, 1 matched, 151 threads observed", res.Stats)
 	}
 	if len(res.Cards) != 1 || res.Cards[0].ThreadID != "thr-149" {
 		t.Errorf("cards = %+v, want thr-149", res.Cards)
 	}
+	if len(res.Cards[0].Steps) != 1 || res.Cards[0].Steps[0].Count != 1 {
+		t.Errorf("single hit step count = %+v, want Count=1", res.Cards[0].Steps)
+	}
+}
+
+func TestP1_8_TrailingAndInteriorNewlineTemplates(t *testing.T) {
+	src := []byte(`package pay
+import "log"
+func f(id string, err error) {
+	log.Printf("payment failed for %s\n", id)
+	log.Printf("disk flush failed for %s\ndetails: %v\n", id, err)
+}
+`)
+	anchors := ExtractAnchors("pay/worker.go", src)
+	if len(anchors) != 2 {
+		t.Fatalf("got %d anchors, want 2: %+v", len(anchors), anchors)
+	}
+	logs := strings.Join([]string{
+		"2026-12-29T10:00:01Z [tid=w1] ERROR payment failed for ord_9",
+		"2026-12-29T10:00:02Z [tid=w2] ERROR disk flush failed for vol_3",
+	}, "\n") + "\n"
+	res, err := DemuxLog(strings.NewReader(logs), anchors)
+	if err != nil {
+		t.Fatalf("DemuxLog: %v", err)
+	}
+	if res.Stats.MatchedLines != 2 {
+		t.Errorf("MatchedLines = %d, want 2 (newline templates must match)", res.Stats.MatchedLines)
+	}
+}
+
+func TestP1_9_NearEmptyTemplatesAndExplicitLineSeverityWins(t *testing.T) {
+	src := []byte(`package srv
+import ("errors"; "fmt"; "log/slog")
+func f(a string, err error) error {
+	_ = fmt.Errorf("%s: %w", a, err)
+	_ = errors.New("not a log call")
+	slog.Error("server ready for traffic")
+	return nil
+}
+`)
+	anchors := ExtractAnchors("srv/main.go", src)
+	if len(anchors) != 1 {
+		t.Fatalf("got %d anchors, want 1 (fmt.Errorf and errors.New excluded): %+v", len(anchors), anchors)
+	}
+	// Inject a manual near-empty anchor (": ") to verify compileAnchors rejects it too.
+	anchors = append(anchors, Anchor{
+		ID:        AnchorPrefix + "deadbeef00000001",
+		Template:  "<*>: <*>",
+		LevelHint: SevError,
+		Segments:  []string{": "},
+	})
+	logs := strings.Join([]string{
+		"2026-12-29T10:00:01Z [tid=t1] INFO server: healthy",
+		"2026-12-29T10:00:02Z [tid=t2] INFO server ready for traffic",
+		"2026-12-29T10:00:03Z [tid=t3] server ready for traffic",
+	}, "\n") + "\n"
+	res, err := DemuxLog(strings.NewReader(logs), anchors)
+	if err != nil {
+		t.Fatalf("DemuxLog: %v", err)
+	}
+	if res.Stats.MatchedLines != 2 {
+		t.Fatalf("MatchedLines = %d, want 2 (near-empty anchor must not match)", res.Stats.MatchedLines)
+	}
+	byTID := map[string]FlowCard{}
+	for _, c := range res.Cards {
+		byTID[c.ThreadID] = c
+	}
+	if byTID["t2"].Severity != SevInfo || byTID["t2"].ErrorCount != 0 {
+		t.Errorf("explicit INFO line was promoted to %v (errors=%d)", byTID["t2"].Severity, byTID["t2"].ErrorCount)
+	}
+	if byTID["t3"].Severity != SevError || byTID["t3"].ErrorCount != 1 {
+		t.Errorf("line without explicit severity should inherit anchor SevError, got %+v", byTID["t3"])
+	}
+}
+
+func TestP1_10_FullFlowTableDoesNotMergeOrEvictWrongly(t *testing.T) {
+	anchors := ExtractAnchors("svc.go", []byte(`package svc
+import "log/slog"
+func f() {
+	slog.Error("database query failed on shard %d")
+	slog.Debug("cache lookup missed for key %s")
+	slog.Info("background sweep completed in %dms")
+}
+`))
+	var sb strings.Builder
+	for i := 0; i < 64; i++ {
+		fmt.Fprintf(&sb, "2026-12-29T10:00:00Z [tid=err-%02d] ERROR database query failed on shard %d\n", i, i)
+	}
+	// 65th thread DEBUG must NOT merge into an existing ERROR thread's card.
+	sb.WriteString("2026-12-29T10:00:01Z [tid=dbg-65] DEBUG cache lookup missed for key k1\n")
+	// 66th thread INFO must NOT evict an existing ERROR flow.
+	sb.WriteString("2026-12-29T10:00:02Z [tid=inf-66] INFO background sweep completed in 4ms\n")
+
+	res, err := DemuxLog(strings.NewReader(sb.String()), anchors)
+	if err != nil {
+		t.Fatalf("DemuxLog: %v", err)
+	}
+	if len(res.Cards) != MaxFlowCards {
+		t.Fatalf("got %d cards, want %d", len(res.Cards), MaxFlowCards)
+	}
+	for _, c := range res.Cards {
+		if !strings.HasPrefix(c.ThreadID, "err-") || c.Severity != SevError {
+			t.Errorf("unexpected card evicted/merged: %+v", c)
+		}
+		if c.HitCount != 1 || len(c.Steps) != 1 || c.Steps[0].Count != 1 {
+			t.Errorf("card %s had foreign line merged: hits=%d steps=%+v", c.ThreadID, c.HitCount, c.Steps)
+		}
+	}
+}
+
+type zeroNoProgressReader struct{}
+
+func (zeroNoProgressReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestP2_SpotlightRegressions(t *testing.T) {
+	// P2-S2: CRITICAL and TRACE severities are detected.
+	if got := detectSeverity([]byte("2026-12-29 CRITICAL disk full")); got != SevFatal {
+		t.Errorf("detectSeverity(CRITICAL) = %v, want SevFatal", got)
+	}
+	if got := detectSeverity([]byte("2026-12-29 TRACE entering handler")); got != SevDebug {
+		t.Errorf("detectSeverity(TRACE) = %v, want SevDebug", got)
+	}
+
+	// P2-S3: Anchors past 512 are counted in AnchorsDropped, and ExtractDir skips tests/docs.
+	many := make([]Anchor, 522)
+	for i := range many {
+		tmpl := fmt.Sprintf("unique static anchor message number %04d", i)
+		a, ok := buildAnchor("f.go", i+1, "", "slog.Info", tmpl, SevInfo, nil)
+		if !ok {
+			t.Fatalf("buildAnchor %d failed", i)
+		}
+		many[i] = a
+	}
+	dropRes, err := DemuxLog(strings.NewReader(""), many)
+	if err != nil {
+		t.Fatalf("DemuxLog many anchors: %v", err)
+	}
+	if dropRes.Stats.AnchorsLoaded != maxAnchors || dropRes.Stats.AnchorsDropped != 10 {
+		t.Errorf("anchor stats = loaded:%d dropped:%d, want 512/10", dropRes.Stats.AnchorsLoaded, dropRes.Stats.AnchorsDropped)
+	}
+
+	// P2-S3: ExtractDir skips _test.go and .md docs.
+	dir := t.TempDir()
+	writeFile := func(rel, body string) {
+		t.Helper()
+		p := dir + "/" + rel
+		if err := writeTestFile(p, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("svc.go", "package p\nimport \"log/slog\"\nfunc f() { slog.Error(\"production error on shard %d\") }\n")
+	writeFile("svc_test.go", "package p\nimport \"testing\"\nfunc TestX(t *testing.T) { t.Fatalf(\"unit test assertion failure %d\", 1) }\n")
+	writeFile("README.md", "Example: `logger.error(\"documentation example failure\")`\n")
+	dirAnchors, err := ExtractDir(dir)
+	if err != nil {
+		t.Fatalf("ExtractDir: %v", err)
+	}
+	if len(dirAnchors) != 1 || dirAnchors[0].File != "svc.go" {
+		t.Errorf("ExtractDir anchors = %+v, want only svc.go", dirAnchors)
+	}
+
+	// P2-S4: Go slog.Log(ctx, level, "msg") and log.Error(err, "msg").
+	goSrc := []byte(`package p
+import ("context"; "log/slog")
+type logr interface{ Error(error, string, ...any) }
+func f(ctx context.Context, err error, log logr) {
+	slog.Log(ctx, slog.LevelError, "connection pool exhausted for %s", "db", "main")
+	log.Error(err, "reconcile loop aborted for %s", "key", "k1")
+}
+`)
+	goAnchors := ExtractAnchors("p/svc.go", goSrc)
+	if len(goAnchors) != 2 {
+		t.Fatalf("Go slog.Log + log.Error got %d anchors, want 2: %+v", len(goAnchors), goAnchors)
+	}
+	if goAnchors[0].LevelHint != SevError || goAnchors[1].LevelHint != SevError {
+		t.Errorf("unexpected level hints: %+v", goAnchors)
+	}
+
+	// P2-S4: Python f-strings and calls following // or # inside strings.
+	pySrc := []byte(`
+url = "https://example.com/v1"; logger.warn("retrying upstream request to %s")
+color = "#ff00aa"; logger.error(f"invalid palette entry {name} for tenant {tid}")
+`)
+	pyAnchors := ExtractAnchors("p/worker.py", pySrc)
+	if len(pyAnchors) != 2 {
+		t.Fatalf("f-string + string-with-comment-chars got %d anchors, want 2: %+v", len(pyAnchors), pyAnchors)
+	}
+	if !strings.Contains(pyAnchors[1].Template, "invalid palette entry <*> for tenant <*>") {
+		t.Errorf("f-string template = %q", pyAnchors[1].Template)
+	}
+
+	// P2-S5: Sample secret starting near byte 150 is redacted before display clipping,
+	// and ThreadID is redacted and stripped of ANSI escapes.
+	secAnchors := ExtractAnchors("s.go", []byte(`package s
+import "log/slog"
+func f() { slog.Error("upstream webhook failed for account") }
+`))
+	pad := strings.Repeat("a", 65)
+	secLine := fmt.Sprintf("2026-12-29T10:00:00Z [tid=\x1b[31mworker-9\x1b[0m] ERROR upstream webhook failed for account %s sk-ant-api03-secretvalue1234567890abcdef\n", pad)
+	secRes, err := DemuxLog(strings.NewReader(secLine), secAnchors)
+	if err != nil || len(secRes.Cards) != 1 {
+		t.Fatalf("DemuxLog secret sample: res=%+v err=%v", secRes, err)
+	}
+	if strings.Contains(secRes.Cards[0].SampleLine, "sk-ant") || strings.Contains(secRes.Cards[0].SampleLine, "secretvalue") {
+		t.Errorf("SampleLine leaked split secret: %q", secRes.Cards[0].SampleLine)
+	}
+	if secRes.Cards[0].ThreadID != "worker-9" {
+		t.Errorf("ThreadID = %q, want ANSI-stripped worker-9", secRes.Cards[0].ThreadID)
+	}
+	tidSecLine := "2026-12-29T10:00:00Z [tid=sk-ant-api03-secretvalue1234567890abcdef] ERROR upstream webhook failed for account x\n"
+	tidSecRes, err := DemuxLog(strings.NewReader(tidSecLine), secAnchors)
+	if err != nil || len(tidSecRes.Cards) != 1 {
+		t.Fatalf("DemuxLog secret tid: res=%+v err=%v", tidSecRes, err)
+	}
+	if strings.Contains(tidSecRes.Cards[0].ThreadID, "secretvalue") {
+		t.Errorf("ThreadID leaked secret: %q", tidSecRes.Cards[0].ThreadID)
+	}
+
+	// P2-S6: Reader returning (0, nil) forever returns io.ErrNoProgress instead of hanging.
+	if _, err := DemuxLog(zeroNoProgressReader{}, secAnchors); err != io.ErrNoProgress {
+		t.Errorf("zeroNoProgressReader err = %v, want io.ErrNoProgress", err)
+	}
+}
+
+func writeTestFile(path, body string) error {
+	return os.WriteFile(path, []byte(body), 0o600)
 }

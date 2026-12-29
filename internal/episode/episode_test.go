@@ -211,6 +211,25 @@ func TestTerraform_LoopCorrectionsAndRevert(t *testing.T) {
 // TestDetect_NoEpisodeForAOneOffOrASubagent: a failure the session never
 // returns to, and a subagent's acts and lines, make no episode, even when the
 // main session later runs what the subagent failed at.
+func TestCorrection_RecordsCommandDiffResolution(t *testing.T) {
+	s := newSession("/w")
+	s.exec("git push --force origin main", "ok", true)
+	s.said("[stop]", trace.OriginPerson, trace.SignalInterrupt)
+	s.exec("git push --force-with-lease origin main", "ok", true)
+
+	es := only(t, Detect(s.steps, Options{}), Correction)
+	if len(es) != 1 {
+		t.Fatalf("got %d corrections, want 1: %+v", len(es), es)
+	}
+	if es[0].Resolution == nil {
+		t.Fatalf("expected correction Resolution with command diff, got nil")
+	}
+	if !reflect.DeepEqual(es[0].Resolution.Removed, []string{"--force"}) ||
+		!reflect.DeepEqual(es[0].Resolution.Added, []string{"--force-with-lease"}) {
+		t.Errorf("Resolution diff = removed:%v added:%v", es[0].Resolution.Removed, es[0].Resolution.Added)
+	}
+}
+
 func TestDetect_NoEpisodeForAOneOffOrASubagent(t *testing.T) {
 	s := newSession("/w")
 	s.exec("make lint", "lint: 3 problems found in the module", false)

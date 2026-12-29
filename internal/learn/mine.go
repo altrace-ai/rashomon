@@ -207,7 +207,9 @@ func Mine(l *Ledger, sources []MineSource, o MineOptions) (MineResult, error) {
 	// No room for the marks under the learner caps: the old ones stand, what
 	// was read is read again and known by its ids, and the run still proposes.
 	m.res.OverCap = m.res.OverCap || err != nil
-	m.res.N1Drafts = CompileN1FromRows(m.rows)
+	if len(m.freshN1) > 0 {
+		m.res.N1Drafts = CompileN1FromRows(m.freshN1)
+	}
 	return m.res, propose(l, m.rows, &m.res, m.now(), m.o.Mode)
 }
 
@@ -253,6 +255,7 @@ type miner struct {
 	// next are the marks to write. spent is set when the episode file is
 	// full, started once a chunk has been read.
 	next           []mark
+	freshN1        []episodeRow
 	spent, started bool
 }
 
@@ -584,6 +587,9 @@ func (r MineResult) Write(w io.Writer) error {
 	}
 	if r.Proposed > 0 {
 		fmt.Fprintln(bw, "`rashomon learn` lists them; `rashomon learn approve ID` approves one")
+	}
+	if len(r.N1Drafts) > 0 {
+		fmt.Fprintf(bw, "%d N=1 advisory rule drafts synthesized from corrections\n", len(r.N1Drafts))
 	}
 	return bw.Flush()
 }

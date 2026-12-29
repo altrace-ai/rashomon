@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 )
@@ -14,7 +15,7 @@ func (a *demuxArena) recordMatch(lineNum int64, tIdx int, lineSev Severity, aIdx
 	a.seq++
 	ca := &a.anchors[aIdx]
 	sev := lineSev
-	if ca.sev > sev {
+	if sev == SevUnknown {
 		sev = ca.sev
 	}
 	ts := &a.threads[tIdx]
@@ -52,9 +53,13 @@ func appendThreadStep(ts *threadSlot, aIdx uint16, sev uint8) {
 
 func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineNum int64, line []byte) {
 	rootIdx := ts.recent[0]
-	fIdx := a.findOrAllocFlow(ts.hash, rootIdx, sev)
+	fIdx := a.findOrAllocFlow(ts.hash, rootIdx, sev, ts.recentLen)
+	if fIdx < 0 {
+		return
+	}
 	fl := &a.flows[fIdx]
-	if !fl.used {
+	isNew := !fl.used
+	if isNew {
 		*fl = flowSlot{
 			threadHash: ts.hash,
 			firstLine:  ts.firstLine,
@@ -79,13 +84,39 @@ func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineN
 	if sev >= SevError {
 		fl.errCount++
 	}
-	if sev >= fl.maxSev {
-		fl.maxSev = sev
-		n := min(len(line), maxSampleLen)
-		copy(fl.sample[:], line[:n])
-		fl.sampleLen = uint8(n)
+	if isNew || sev >= fl.maxSev {
+		if sev > fl.maxSev {
+			fl.maxSev = sev
+		}
+		fl.sampleLen = copyIntactSample(fl.sample[:], line)
 	}
-	mergeFlowStep(fl, aIdx, sev)
+	if !isNew {
+		mergeFlowStep(fl, aIdx, sev)
+	}
+}
+
+// copyIntactSample copies line into dst without splitting a trailing token
+// across the buffer boundary, so secrets straddling maxSampleLen are omitted
+// whole rather than truncated below the redactor's minimum length.
+func copyIntactSample(dst, line []byte) uint16 {
+	if len(line) <= len(dst) {
+		copy(dst, line)
+		return uint16(len(line))
+	}
+	cut := len(dst)
+	for cut > 0 && line[cut-1] != ' ' && line[cut-1] != '\t' {
+		cut--
+	}
+	if cut == 0 {
+		// Single >maxSampleLen token: keep full prefix so high-entropy redaction catches it.
+		cut = len(dst)
+	} else {
+		for cut > 0 && (line[cut-1] == ' ' || line[cut-1] == '\t') {
+			cut--
+		}
+	}
+	copy(dst, line[:cut])
+	return uint16(cut)
 }
 
 func (ts *threadSlot) threadIDBytes() []byte {
@@ -111,7 +142,7 @@ func mergeFlowStep(fl *flowSlot, aIdx uint16, sev Severity) {
 	}
 }
 
-func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity) int {
+func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity, stepCount uint8) int {
 	empty := -1
 	weakest := 0
 	weakScore := math.MaxFloat64
@@ -135,26 +166,38 @@ func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity)
 	if empty >= 0 {
 		return empty
 	}
-	if float64(sev)*300 > weakScore {
+	if newcomerFlowScore(sev, stepCount) > weakScore {
 		a.flows[weakest] = flowSlot{}
 		return weakest
 	}
-	return weakest
+	return -1
+}
+
+func severityWeight(sev Severity) float64 {
+	switch sev {
+	case SevFatal:
+		return 1000
+	case SevError:
+		return 300
+	case SevWarn:
+		return 50
+	case SevInfo:
+		return 10
+	default:
+		return 1.0
+	}
+}
+
+func newcomerFlowScore(sev Severity, stepCount uint8) float64 {
+	errCount := 0.0
+	if sev >= SevError {
+		errCount = 1.0
+	}
+	return severityWeight(sev) + float64(stepCount)*25.0 + math.Log1p(1.0)*20.0 + errCount*2.0
 }
 
 func flowScore(fl *flowSlot) float64 {
-	sevW := 1.0
-	switch fl.maxSev {
-	case SevFatal:
-		sevW = 1000
-	case SevError:
-		sevW = 300
-	case SevWarn:
-		sevW = 50
-	case SevInfo:
-		sevW = 10
-	}
-	return sevW + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
+	return severityWeight(fl.maxSev) + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
 }
 
 func (a *demuxArena) finalizeCards(anchors []Anchor) []FlowCard {
@@ -236,7 +279,9 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 		})
 	}
 	redactedSample, _ := secretshape.Redact(string(fl.sample[:fl.sampleLen]))
-	tid := string(fl.threadID[:fl.threadLen])
+	redactedSample = clipUTF8(sanitizeTerminal(redactedSample), maxDisplaySampleLen)
+	redactedTID, _ := secretshape.Redact(string(fl.threadID[:fl.threadLen]))
+	tid := sanitizeTerminal(redactedTID)
 	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
 		fl.maxSev.String(), root.Template, root.File, root.Line, fl.hitCount, fl.errCount)
 	return FlowCard{
@@ -257,6 +302,65 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 	}
 }
 
+// sanitizeTerminal removes ANSI escape sequences and ASCII/C1 control
+// characters so untrusted log text cannot inject terminal controls.
+func sanitizeTerminal(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) {
+			next := s[i+1]
+			if next == '[' {
+				j := i + 2
+				for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+					j++
+				}
+				if j < len(s) {
+					j++
+				}
+				i = j
+				continue
+			}
+			if next == ']' {
+				j := i + 2
+				for j < len(s) && s[j] != 0x07 && !(s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\') {
+					j++
+				}
+				if j < len(s) {
+					if s[j] == 0x07 {
+						j++
+					} else {
+						j += 2
+					}
+				}
+				i = j
+				continue
+			}
+			i += 2
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			i += w
+			continue
+		}
+		b.WriteString(s[i : i+w])
+		i += w
+	}
+	return b.String()
+}
+
+func clipUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // FormatFlowCards writes a compact Studio 2.0 / CLI representation of res.
 func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	if _, err := fmt.Fprintf(w, "spotlight: %d lines (%d bytes), %d matched, %d threads, arena %d/%d B, %d flow cards\n",
@@ -266,7 +370,7 @@ func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	}
 	for _, c := range res.Cards {
 		if _, err := fmt.Fprintf(w, "  #%d [tid=%s] %s (%s) score=%.1f lines=%d..%d\n",
-			c.Rank, c.ThreadID, c.RootAnchorID, c.Summary, c.Score, c.FirstLine, c.LastLine); err != nil {
+			c.Rank, sanitizeTerminal(c.ThreadID), c.RootAnchorID, c.Summary, c.Score, c.FirstLine, c.LastLine); err != nil {
 			return err
 		}
 		for _, s := range c.Steps {

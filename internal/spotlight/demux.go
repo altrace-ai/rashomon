@@ -13,16 +13,18 @@ const (
 	// MaxFlowCards is the maximum number of ranked causal flow cards surfaced.
 	MaxFlowCards = 3
 
-	arenaReadCap   = 32 << 10
-	arenaLineCap   = 8 << 10
-	arenaSegCap    = 32 << 10
-	maxAnchors     = 512
-	maxSegsPerAnch = 8
-	maxThreadSlots = 128
-	maxFlowSlots   = 64
-	maxFlowSteps   = 4
-	maxThreadIDLen = 32
-	maxSampleLen   = 160
+	arenaReadCap        = 32 << 10
+	arenaLineCap        = 8 << 10
+	arenaSegCap         = 32 << 10
+	maxAnchors          = 512
+	maxSegsPerAnch      = 8
+	maxThreadSlots      = 128
+	maxFlowSlots        = 64
+	maxFlowSteps        = 4
+	maxThreadIDLen      = 64
+	maxSampleLen        = 512
+	maxDisplaySampleLen = 160
+	maxEmptyReads       = 100
 )
 
 // FlowStep is one anchor step in a ranked causal flow card.
@@ -60,6 +62,8 @@ type DemuxStats struct {
 	BytesProcessed  int64 `json:"bytes_processed"`
 	MatchedLines    int64 `json:"matched_lines"`
 	ThreadsObserved int   `json:"threads_observed"`
+	AnchorsLoaded   int   `json:"anchors_loaded"`
+	AnchorsDropped  int   `json:"anchors_dropped,omitempty"`
 	ArenaBytesUsed  int   `json:"arena_bytes_used"`
 	ArenaCapBytes   int   `json:"arena_cap_bytes"`
 }
@@ -107,10 +111,10 @@ type flowSlot struct {
 	stepAnchors [maxFlowSteps]uint16
 	stepSev     [maxFlowSteps]uint8
 	rootAnchor  uint16
+	sampleLen   uint16
 	stepCount   uint8
 	maxSev      Severity
 	threadLen   uint8
-	sampleLen   uint8
 	used        bool
 	threadID    [maxThreadIDLen]byte
 	sample      [maxSampleLen]byte
@@ -118,16 +122,17 @@ type flowSlot struct {
 
 // demuxArena is a single fixed-size memory arena strictly <= MaxArenaBytes (280 KiB).
 type demuxArena struct {
-	readBuf    [arenaReadCap]byte
-	lineBuf    [arenaLineCap]byte
-	segSlab    [arenaSegCap]byte
-	anchors    [maxAnchors]compiledAnchor
-	threads    [maxThreadSlots]threadSlot
-	flows      [maxFlowSlots]flowSlot
-	anchorLen  int
-	segUsed    int
-	threadsObs int
-	seq        uint64
+	readBuf        [arenaReadCap]byte
+	lineBuf        [arenaLineCap]byte
+	segSlab        [arenaSegCap]byte
+	anchors        [maxAnchors]compiledAnchor
+	threads        [maxThreadSlots]threadSlot
+	flows          [maxFlowSlots]flowSlot
+	anchorLen      int
+	anchorsDropped int
+	segUsed        int
+	threadsObs     int
+	seq            uint64
 }
 
 // Compile-time proof that demuxArena fits inside MaxArenaBytes (280 KiB).
@@ -148,6 +153,8 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 	var stats DemuxStats
 	stats.ArenaBytesUsed = ArenaSizeBytes()
 	stats.ArenaCapBytes = MaxArenaBytes
+	stats.AnchorsLoaded = a.anchorLen
+	stats.AnchorsDropped = a.anchorsDropped
 
 	var tidScratch [maxThreadIDLen]byte
 	readStart, readEnd := 0, 0
@@ -181,20 +188,27 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 }
 
 func (a *demuxArena) compileAnchors(anchors []Anchor) {
-	for i := 0; i < len(anchors) && a.anchorLen < maxAnchors; i++ {
+	for i := 0; i < len(anchors); i++ {
 		src := anchors[i]
-		if len(src.Segments) == 0 {
+		if len(src.Segments) == 0 || staticAlnumCount(src.Segments) < minAnchorAlnum {
+			continue
+		}
+		if a.anchorLen >= maxAnchors {
+			a.anchorsDropped++
 			continue
 		}
 		var ca compiledAnchor
 		ca.origIdx = uint16(i)
 		ca.sev = src.LevelHint
 		var bestLen int
+		segStart := a.segUsed
 		for _, seg := range src.Segments {
 			if len(seg) == 0 || ca.segCount >= maxSegsPerAnch {
 				continue
 			}
 			if a.segUsed+len(seg) > len(a.segSlab) {
+				ca.segCount = 0
+				a.segUsed = segStart
 				break
 			}
 			off := a.segUsed
@@ -211,6 +225,7 @@ func (a *demuxArena) compileAnchors(anchors []Anchor) {
 			ca.segCount++
 		}
 		if ca.segCount == 0 {
+			a.anchorsDropped++
 			continue
 		}
 		bOff := int(ca.segOff[ca.bestSeg])
@@ -233,6 +248,7 @@ func (a *demuxArena) nextLine(r io.Reader, start, end *int, eof *bool) ([]byte, 
 	lineLen := 0
 	totalRead := 0
 	truncated := false
+	emptyReads := 0
 	for {
 		if *start < *end {
 			chunk := a.readBuf[*start:*end]
@@ -263,6 +279,7 @@ func (a *demuxArena) nextLine(r io.Reader, start, end *int, eof *bool) ([]byte, 
 		}
 		n, err := r.Read(a.readBuf[:])
 		if n > 0 {
+			emptyReads = 0
 			*start, *end = 0, n
 			continue
 		}
@@ -272,6 +289,10 @@ func (a *demuxArena) nextLine(r io.Reader, start, end *int, eof *bool) ([]byte, 
 		}
 		if err != nil {
 			return nil, totalRead, err
+		}
+		emptyReads++
+		if emptyReads >= maxEmptyReads {
+			return nil, totalRead, io.ErrNoProgress
 		}
 	}
 }
@@ -294,8 +315,8 @@ func scanLineFeatures(line []byte) (Severity, uint64) {
 func detectSeverity(line []byte) Severity {
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if c != 'F' && c != 'P' && c != 'E' && c != 'W' && c != 'I' && c != 'D' &&
-			c != 'f' && c != 'p' && c != 'e' && c != 'w' && c != 'i' && c != 'd' {
+		if c != 'F' && c != 'P' && c != 'C' && c != 'E' && c != 'W' && c != 'I' && c != 'D' && c != 'T' &&
+			c != 'f' && c != 'p' && c != 'c' && c != 'e' && c != 'w' && c != 'i' && c != 'd' && c != 't' {
 			continue
 		}
 		if i > 0 && isTokenWord(line[i-1]) {
@@ -478,11 +499,10 @@ func (a *demuxArena) upsertThread(tid []byte, lineNum int64) int {
 			evictIdx = i
 		}
 	}
+	a.threadsObs++
 	slotIdx := emptyIdx
 	if slotIdx < 0 {
 		slotIdx = evictIdx
-	} else {
-		a.threadsObs++
 	}
 	ts := &a.threads[slotIdx]
 	*ts = threadSlot{
