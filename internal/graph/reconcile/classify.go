@@ -1,0 +1,256 @@
+package reconcile
+
+import "strings"
+
+func classifyResource(key, val, tenant string, tenantInferred bool) (kind, tmpl, contractID, region, account string) {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		return "", "", "", "", ""
+	}
+	lk, lv := strings.ToLower(key), strings.ToLower(v)
+	if _, svc, reg, acct, _, ok := parseAWSARN(v); ok {
+		switch svc {
+		case "s3":
+			kind = "s3"
+			tmpl = normalizeS3Template(v, tenant, tenantInferred)
+			return kind, tmpl, "contract:" + kind + ":" + tmpl, reg, acct
+		case "dynamodb":
+			kind = "ddb"
+			tmpl, region, account = normalizeDDBTemplate(v, tenant, tenantInferred)
+			return kind, tmpl, "contract:" + kind + ":" + tmpl, region, account
+		}
+	}
+	switch {
+	case strings.HasPrefix(lv, "s3://"):
+		kind = "s3"
+		tmpl = normalizeS3Template(v, tenant, tenantInferred)
+	case strings.HasPrefix(lv, "dynamodb://"):
+		kind = "ddb"
+		tmpl, region, account = normalizeDDBTemplate(v, tenant, tenantInferred)
+	case isSQLDSN(lv):
+		kind = "sql"
+		tmpl = normalizeSQLTemplate(v, tenant, tenantInferred)
+	case isTableConfigKey(lk):
+		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
+			kind = "table"
+			tmpl = templatizeTenant(strings.TrimSpace(v), tenant, tenantInferred)
+		}
+	case strings.Contains(lk, "s3") || strings.Contains(lk, "bucket"):
+		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) && !strings.HasPrefix(lv, "http://") && !strings.HasPrefix(lv, "https://") {
+			kind = "s3"
+			tmpl = normalizeS3Template("s3://"+strings.TrimPrefix(v, "/"), tenant, tenantInferred)
+		}
+	case strings.Contains(lk, "ddb") || strings.Contains(lk, "dynamo"):
+		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
+			kind = "ddb"
+			tmpl, region, account = normalizeDDBTemplate(v, tenant, tenantInferred)
+		}
+	case isSQLConfigKey(lk):
+		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
+			kind = "sql"
+			tmpl = normalizeSQLTemplate(v, tenant, tenantInferred)
+		}
+	}
+	if kind == "" {
+		return "", "", "", "", ""
+	}
+	return kind, tmpl, "contract:" + kind + ":" + tmpl, region, account
+}
+
+func isTableConfigKey(lk string) bool {
+	return strings.Contains(lk, "db_table") || strings.Contains(lk, "sql_table") ||
+		strings.Contains(lk, "postgres_table") || strings.Contains(lk, "mysql_table") ||
+		strings.HasSuffix(lk, ".table_name") || lk == "table_name"
+}
+
+func isSQLConfigKey(lk string) bool {
+	return strings.Contains(lk, "sql") || strings.Contains(lk, "postgres") || strings.Contains(lk, "mysql") ||
+		strings.HasSuffix(lk, ".dsn") || lk == "dsn" || strings.Contains(lk, "database_url")
+}
+
+func isResourceMetadataKey(lk string) bool {
+	norm := normalizeConfigKey(lk)
+	parts := strings.Split(norm, ".")
+	leaf := parts[len(parts)-1]
+	switch leaf {
+	case "region", "endpoint", "timeout", "retries", "retry", "port", "prefix",
+		"acl", "kms", "role", "ssl", "tls", "mode", "driver", "dialect",
+		"encoding", "charset", "version", "enabled", "disabled", "pool",
+		"max", "min", "size", "connections", "encryption", "class", "path",
+		"style", "force", "verify", "ca", "cert", "log", "debug", "level":
+		return true
+	}
+	for _, suf := range [...]string{
+		".region", ".endpoint", ".timeout", ".retries", ".port", ".acl",
+		".kms", ".role", ".ssl", ".tls", ".mode", ".driver", ".dialect",
+		".version", ".pool.size", ".max.connections", ".storage.class",
+		".force.path.style", ".encryption",
+	} {
+		if strings.HasSuffix(norm, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseAWSARN(raw string) (partition, service, region, account, resource string, ok bool) {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(s), "arn:") {
+		return "", "", "", "", "", false
+	}
+	parts := strings.SplitN(s, ":", 6)
+	if len(parts) != 6 {
+		return "", "", "", "", "", false
+	}
+	part := strings.ToLower(parts[1])
+	if !strings.HasPrefix(part, "aws") {
+		return "", "", "", "", "", false
+	}
+	return part, strings.ToLower(parts[2]), strings.ToLower(parts[3]), parts[4], parts[5], true
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
+	}
+	return s, false
+}
+
+func isSQLDSN(lv string) bool {
+	for _, pre := range [...]string{"postgres://", "postgresql://", "mysql://", "sqlite://", "sqlserver://", "jdbc:"} {
+		if strings.HasPrefix(lv, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBooleanOrNumber(lv string) bool {
+	if lv == "true" || lv == "false" || lv == "null" || lv == "none" {
+		return true
+	}
+	for i := 0; i < len(lv); i++ {
+		if (lv[i] < '0' || lv[i] > '9') && lv[i] != '.' && lv[i] != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeS3Template(raw, tenant string, tenantInferred bool) string {
+	s := strings.TrimSpace(raw)
+	if _, svc, _, _, res, ok := parseAWSARN(s); ok && svc == "s3" {
+		s = "s3://" + res
+	} else if after, ok := cutPrefixFold(s, "s3://"); ok {
+		s = "s3://" + after
+	}
+	s = strings.TrimRight(s, "/")
+	return templatizeTenant(s, tenant, tenantInferred)
+}
+
+func normalizeDDBTemplate(raw, tenant string, tenantInferred bool) (tmpl, region, account string) {
+	s := strings.TrimSpace(raw)
+	if after, ok := cutPrefixFold(s, "dynamodb://"); ok {
+		s = after
+	} else if _, svc, reg, acct, res, ok := parseAWSARN(s); ok && svc == "dynamodb" {
+		region, account = reg, acct
+		if after, ok2 := cutPrefixFold(res, "table/"); ok2 {
+			s = after
+		} else {
+			s = res
+		}
+	}
+	s = strings.Trim(s, "/")
+	// Cut at first '/' so index/stream suffixes normalize to the base table name.
+	if tbl, _, hasSlash := strings.Cut(s, "/"); hasSlash && tbl != "" {
+		s = tbl
+	}
+	return templatizeTenant(s, tenant, tenantInferred), region, account
+}
+
+func normalizeSQLTemplate(raw, tenant string, tenantInferred bool) string {
+	s := stripDSNUserinfo(raw)
+	if scheme, rest, ok := strings.Cut(s, "://"); ok {
+		s = strings.ToLower(scheme) + "://" + rest
+	}
+	return templatizeTenant(strings.TrimRight(s, "/"), tenant, tenantInferred)
+}
+
+func templatizeTenant(val, tenant string, tenantInferred bool) string {
+	tok := tenantTemplateToken(tenant, tenantInferred)
+	if tok == "" {
+		return val
+	}
+	return replaceBoundedToken(val, tok, "{tenant}")
+}
+
+func tenantTemplateToken(tenant string, inferred bool) string {
+	if tenant == "" {
+		return ""
+	}
+	// For disambiguated inferred paths like "acme/prod", prefer the specific
+	// parent segment over generic env names.
+	if inferred && strings.Contains(tenant, "/") {
+		parts := strings.Split(tenant, "/")
+		for i := len(parts) - 1; i >= 0; i-- {
+			p := parts[i]
+			if len(p) >= 2 && !isGenericEnvName(p) {
+				return p
+			}
+		}
+		return ""
+	}
+	if len(tenant) < 2 {
+		return ""
+	}
+	if inferred && isGenericEnvName(tenant) {
+		return ""
+	}
+	return tenant
+}
+
+func isGenericEnvName(s string) bool {
+	switch strings.ToLower(s) {
+	case "prod", "production", "staging", "stage", "dev", "development",
+		"test", "testing", "qa", "uat", "default", "config", "values", "settings":
+		return true
+	}
+	return false
+}
+
+func replaceBoundedToken(val, tok, repl string) string {
+	if !strings.Contains(val, tok) {
+		return val
+	}
+	var b strings.Builder
+	b.Grow(len(val))
+	i := 0
+	for i < len(val) {
+		idx := strings.Index(val[i:], tok)
+		if idx < 0 {
+			b.WriteString(val[i:])
+			break
+		}
+		start := i + idx
+		end := start + len(tok)
+		leftOK := start == 0 || isTokenDelim(val[start-1])
+		rightOK := end == len(val) || isTokenDelim(val[end])
+		if leftOK && rightOK {
+			b.WriteString(val[i:start])
+			b.WriteString(repl)
+			i = end
+		} else {
+			b.WriteString(val[i : start+1])
+			i = start + 1
+		}
+	}
+	return b.String()
+}
+
+func isTokenDelim(c byte) bool {
+	return c == '/' || c == '-' || c == '_' || c == '.' || c == ':'
+}
+
+func normalizeConfigKey(k string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "_", ".")
+}

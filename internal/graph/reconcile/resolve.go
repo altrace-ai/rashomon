@@ -9,15 +9,23 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
+type ddbProducer struct {
+	id      graph.ID
+	region  string
+	account string
+}
+
 type graphIndex struct {
-	cfgEdges  map[string][]graph.Edge
-	upstreams map[string][]graph.ID
+	cfgEdges     map[string][]graph.Edge
+	upstreams    map[string][]graph.ID
+	ddbUpstreams map[string][]ddbProducer
+	kindsPresent map[string]bool
 }
 
 // Resolve performs 2-hop symbolic resolution:
 //
 //	Hop 1: Code -> contract:cfg:<key> (Reads, Writes, Migrates, Consumes, Exposes)
-//	Hop 2: contract:cfg:<key> -> contract:{s3,ddb,sql}:<template>
+//	Hop 2: contract:cfg:<key> -> contract:{s3,ddb,sql,table}:<template>
 //
 // and joins resolved targets against view to discover missing upstream producers.
 func Resolve(view graph.View, rev graph.Rev, configs []TenantConfig) ([]Binding, []UpstreamDiscovery) {
@@ -30,46 +38,23 @@ func Resolve(view graph.View, rev graph.Rev, configs []TenantConfig) ([]Binding,
 
 	for _, tc := range configs {
 		for _, entry := range tc.Entries {
-			if entry.Kind == "" || entry.ContractID == "" {
+			if entry.Redacted || entry.Kind == "" || entry.ContractID == "" {
 				continue
 			}
 			hop1 := idx.lookupCfgEdges(entry.Key)
-			upNodes := idx.lookupUpstreams(entry.Kind, entry.Template)
-			status := classifyUpstreamStatus(hasView, upNodes)
+			upNodes := idx.lookupUpstreams(entry)
+			status := classifyUpstreamStatus(hasView, idx.kindsPresent[entry.Kind], upNodes)
 
 			if len(hop1) == 0 {
-				b := Binding{
-					ConfigContract: graph.ID("contract:cfg:" + entry.Key),
-					ConfigKey:      entry.Key,
-					Tenant:         tc.Tenant,
-					RawValue:       entry.Value,
-					TargetKind:     entry.Kind,
-					TargetTemplate: entry.Template,
-					TargetContract: graph.ID(entry.ContractID),
-					Status:         status,
-					UpstreamNodes:  upNodes,
-				}
+				b := makeBinding(graph.ID(""), graph.Pred(""), graph.ID("contract:cfg:"+entry.Key), tc.Tenant, entry, status, upNodes)
 				appendUniqueBinding(&bindings, seenBinding, b)
 				if status == StatusUnresolvedUpstream {
 					recordUpstreamDiscovery(upMap, b)
 				}
 				continue
 			}
-
 			for _, edge := range hop1 {
-				b := Binding{
-					SourceNode:     edge.Src,
-					EdgePred:       edge.Pred,
-					ConfigContract: edge.Dst,
-					ConfigKey:      entry.Key,
-					Tenant:         tc.Tenant,
-					RawValue:       entry.Value,
-					TargetKind:     entry.Kind,
-					TargetTemplate: entry.Template,
-					TargetContract: graph.ID(entry.ContractID),
-					Status:         status,
-					UpstreamNodes:  upNodes,
-				}
+				b := makeBinding(edge.Src, edge.Pred, edge.Dst, tc.Tenant, entry, status, upNodes)
 				appendUniqueBinding(&bindings, seenBinding, b)
 				if status == StatusUnresolvedUpstream {
 					recordUpstreamDiscovery(upMap, b)
@@ -83,10 +68,28 @@ func Resolve(view graph.View, rev graph.Rev, configs []TenantConfig) ([]Binding,
 	return bindings, discoveries
 }
 
+func makeBinding(src graph.ID, pred graph.Pred, cfgContract graph.ID, tenant string, entry ConfigEntry, status string, upNodes []graph.ID) Binding {
+	return Binding{
+		SourceNode:     src,
+		EdgePred:       pred,
+		ConfigContract: cfgContract,
+		ConfigKey:      entry.Key,
+		Tenant:         tenant,
+		RawValue:       entry.Value,
+		TargetKind:     entry.Kind,
+		TargetTemplate: entry.Template,
+		TargetContract: graph.ID(entry.ContractID),
+		Status:         status,
+		UpstreamNodes:  upNodes,
+	}
+}
+
 func indexGraphView(view graph.View, rev graph.Rev) graphIndex {
 	idx := graphIndex{
-		cfgEdges:  map[string][]graph.Edge{},
-		upstreams: map[string][]graph.ID{},
+		cfgEdges:     map[string][]graph.Edge{},
+		upstreams:    map[string][]graph.ID{},
+		ddbUpstreams: map[string][]ddbProducer{},
+		kindsPresent: map[string]bool{},
 	}
 	if view == nil {
 		return idx
@@ -98,23 +101,72 @@ func indexGraphView(view graph.View, rev graph.Rev) graphIndex {
 			idx.cfgEdges[nk] = append(idx.cfgEdges[nk], e)
 		}
 		if e.Pred == graph.Exposes || e.Pred == graph.Writes || e.Pred == graph.Migrates {
-			for _, lookupKey := range resourceLookupKeysFromID(e.Dst) {
-				if !slices.Contains(idx.upstreams[lookupKey], e.Src) {
-					idx.upstreams[lookupKey] = append(idx.upstreams[lookupKey], e.Src)
-				}
-			}
+			idx.indexProducer(e.Src, e.Dst)
 		}
 	}
 	return idx
+}
+
+func (idx *graphIndex) indexProducer(src, dst graph.ID) {
+	s := string(dst)
+	if tbl, ok := strings.CutPrefix(s, "tbl:"); ok && tbl != "" {
+		idx.kindsPresent["table"] = true
+		k := "table:" + strings.ToLower(tbl)
+		if !slices.Contains(idx.upstreams[k], src) {
+			idx.upstreams[k] = append(idx.upstreams[k], src)
+		}
+		return
+	}
+	rest, ok := strings.CutPrefix(s, "contract:")
+	if !ok {
+		return
+	}
+	kind, body, ok := strings.Cut(rest, ":")
+	if !ok || body == "" {
+		return
+	}
+	kind = strings.ToLower(kind)
+	canonical := stripContractScope(body)
+	idx.kindsPresent[kind] = true
+	if kind == "ddb" {
+		tbl, reg, acct := normalizeDDBTemplate(canonical, "", false)
+		tk := strings.ToLower(tbl)
+		prod := ddbProducer{id: src, region: reg, account: acct}
+		if !slices.Contains(idx.ddbUpstreams[tk], prod) {
+			idx.ddbUpstreams[tk] = append(idx.ddbUpstreams[tk], prod)
+		}
+		return
+	}
+	for _, lk := range resourceLookupKeys(kind, canonical, true) {
+		if !slices.Contains(idx.upstreams[lk], src) {
+			idx.upstreams[lk] = append(idx.upstreams[lk], src)
+		}
+	}
 }
 
 func (idx graphIndex) lookupCfgEdges(key string) []graph.Edge {
 	return idx.cfgEdges[normalizeConfigKey(key)]
 }
 
-func (idx graphIndex) lookupUpstreams(kind, tmpl string) []graph.ID {
+func (idx graphIndex) lookupUpstreams(entry ConfigEntry) []graph.ID {
 	var out []graph.ID
-	for _, lk := range resourceLookupKeys(kind, tmpl) {
+	if entry.Kind == "ddb" {
+		tk := strings.ToLower(strings.TrimSpace(entry.Template))
+		for _, p := range idx.ddbUpstreams[tk] {
+			if entry.Region != "" && p.region != "" && !strings.EqualFold(entry.Region, p.region) {
+				continue
+			}
+			if entry.Account != "" && p.account != "" && entry.Account != p.account {
+				continue
+			}
+			if !slices.Contains(out, p.id) {
+				out = append(out, p.id)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, lk := range resourceLookupKeys(entry.Kind, entry.Template, false) {
 		for _, id := range idx.upstreams[lk] {
 			if !slices.Contains(out, id) {
 				out = append(out, id)
@@ -125,12 +177,15 @@ func (idx graphIndex) lookupUpstreams(kind, tmpl string) []graph.ID {
 	return out
 }
 
-func classifyUpstreamStatus(hasView bool, upNodes []graph.ID) string {
+func classifyUpstreamStatus(hasView, hasKindInView bool, upNodes []graph.ID) string {
 	if !hasView {
 		return StatusConfigOnly
 	}
 	if len(upNodes) > 0 {
 		return StatusResolvedInGraph
+	}
+	if !hasKindInView {
+		return StatusConfigOnly
 	}
 	return StatusUnresolvedUpstream
 }
@@ -145,7 +200,6 @@ func parseCfgContractKey(id graph.ID) (string, bool) {
 		k := strings.TrimPrefix(rest, "?:")
 		return k, k != ""
 	}
-	// If scoped as contract:cfg:comp:name:key or contract:cfg:repo:key (3+ segments), take tail.
 	if skind, after, hasColon := strings.Cut(rest, ":"); hasColon {
 		if skind == "comp" || skind == "repo" || skind == "svc" || skind == "db" || skind == "broker" {
 			if _, tail, ok2 := strings.Cut(after, ":"); ok2 && tail != "" {
@@ -154,24 +208,6 @@ func parseCfgContractKey(id graph.ID) (string, bool) {
 		}
 	}
 	return rest, true
-}
-
-func resourceLookupKeysFromID(id graph.ID) []string {
-	s := string(id)
-	if tbl, ok := strings.CutPrefix(s, "tbl:"); ok && tbl != "" {
-		return []string{"sql:" + strings.ToLower(tbl), "table:" + strings.ToLower(tbl)}
-	}
-	rest, ok := strings.CutPrefix(s, "contract:")
-	if !ok {
-		return nil
-	}
-	kind, body, ok := strings.Cut(rest, ":")
-	if !ok || body == "" {
-		return nil
-	}
-	// Strip optional scope prefix (?, comp:svc, db:main, etc.)
-	canonical := stripContractScope(body)
-	return resourceLookupKeys(kind, canonical)
 }
 
 func stripContractScope(body string) string {
@@ -191,7 +227,11 @@ func stripContractScope(body string) string {
 	return body
 }
 
-func resourceLookupKeys(kind, tmpl string) []string {
+// resourceLookupKeys returns canonical lookup keys for kind and tmpl.
+// When isProducer is true, S3 paths do NOT emit a bare bucket key (only bare
+// bucket producers index s3:<bucket>), preventing cross-prefix false matches.
+// SQL DSNs ("sql") and table names ("table") stay in separate key spaces.
+func resourceLookupKeys(kind, tmpl string, isProducer bool) []string {
 	k := strings.ToLower(kind)
 	t := strings.ToLower(strings.TrimSpace(tmpl))
 	if k == "" || t == "" {
@@ -200,23 +240,25 @@ func resourceLookupKeys(kind, tmpl string) []string {
 	keys := []string{k + ":" + t}
 	switch k {
 	case "s3":
-		noScheme := strings.TrimPrefix(t, "s3://")
+		noScheme := strings.TrimRight(strings.TrimPrefix(t, "s3://"), "/")
 		keys = append(keys, "s3:"+noScheme, "s3:s3://"+noScheme)
-		if bucket, _, ok := strings.Cut(noScheme, "/"); ok && bucket != "" {
-			keys = append(keys, "s3:"+bucket)
-		}
-	case "ddb":
-		if _, tbl, ok := strings.Cut(t, ":table/"); ok && tbl != "" {
-			keys = append(keys, "ddb:"+tbl)
-		}
-	case "sql", "table":
-		keys = append(keys, "sql:"+t, "table:"+t)
-		if _, after, ok := strings.Cut(t, "://"); ok {
-			if _, dbPart, ok2 := strings.Cut(after, "/"); ok2 && dbPart != "" {
-				keys = append(keys, "sql:"+dbPart, "table:"+dbPart)
+		if !isProducer {
+			if bucket, _, ok := strings.Cut(noScheme, "/"); ok && bucket != "" {
+				keys = append(keys, "s3:"+bucket)
 			}
 		}
+	case "sql":
+		clean := strings.TrimRight(stripDSNUserinfo(t), "/")
+		keys = append(keys, "sql:"+clean)
+		if _, after, ok := strings.Cut(clean, "://"); ok {
+			if host, dbPart, ok2 := strings.Cut(after, "/"); ok2 && dbPart != "" {
+				keys = append(keys, "sqldb:"+host+"/"+dbPart)
+			}
+		}
+	case "table":
+		keys = append(keys, "table:"+t)
 	}
+	slices.Sort(keys)
 	return slices.Compact(keys)
 }
 

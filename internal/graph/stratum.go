@@ -19,6 +19,17 @@ const (
 	StratumInfra   Stratum = 5
 )
 
+// StratumClassifierVersion tracks changes to ClassifyPathStratum and
+// DefaultNodeStratum so .ridx readers can detect stale baked strata.
+const StratumClassifierVersion uint32 = 2
+
+// Ships reports whether code in stratum s can execute in shipped or deployed
+// environments. Only StratumTest is excluded from the execute path; generated,
+// vendored, and infra/deploy code may execute in production.
+func (s Stratum) Ships() bool {
+	return s != StratumTest
+}
+
 // String returns the canonical lowercase name of s.
 func (s Stratum) String() string {
 	switch s {

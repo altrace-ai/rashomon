@@ -93,9 +93,11 @@ func IgnoresKnowledge(root string) bool {
 	return ignoreHasLine(root, "knowledge/")
 }
 
-// IgnoresRidx reports whether IgnoreFile under root holds the line graph.ridx.
-// Returns true when IgnoreFile is absent (not yet created or unrelated) and false
-// when IgnoreFile exists on disk without a graph.ridx line.
+// HasIgnoreWithoutRidx reports whether IgnoreFile exists as a regular file
+// under root and does not list the line graph.ridx (trailing spaces and CR
+// trimmed). Returns false when IgnoreFile is absent, unreadable, or already
+// lists graph.ridx. Existing ignore files are never rewritten (ruling 53/77);
+// callers use this predicate to print a note when an older file lacks graph.ridx.
 func HasIgnoreWithoutRidx(root string) bool {
 	r, err := os.OpenRoot(root)
 	if err != nil {

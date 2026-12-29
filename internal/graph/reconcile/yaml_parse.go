@@ -12,110 +12,323 @@ type rawKV struct {
 type yamlScope struct {
 	indent int
 	key    string
+	anchor string
 }
 
-func parseConfigKVs(body string) []rawKV {
-	trimmed := strings.TrimSpace(body)
-	if strings.HasPrefix(trimmed, "{") {
-		return parseJSONLikeKVs(trimmed)
+type yamlParser struct {
+	stack       []yamlScope
+	out         []rawKV
+	listIdx     map[string]int
+	scalarAnch  map[string]string
+	mapAnch     map[string][]rawKV
+	inBlock     bool
+	blockIndent int
+	truncated   bool
+}
+
+// splitYAMLDocs splits a multi-document YAML stream on document separator
+// lines ("---") outside block scalars, returning non-empty document bodies.
+func splitYAMLDocs(body string) []string {
+	var docs []string
+	var cur strings.Builder
+	inBlock := false
+	blockIndent := 0
+	flush := func() {
+		s := strings.TrimSpace(cur.String())
+		if s != "" {
+			docs = append(docs, cur.String())
+		}
+		cur.Reset()
 	}
-	var stack []yamlScope
-	var out []rawKV
-	listIdx := map[string]int{}
 	for line := range strings.Lines(body) {
-		clean := stripYAMLComment(line)
-		t := strings.TrimSpace(clean)
-		if t == "" || t == "---" || t == "..." {
-			continue
-		}
-		indent := countIndent(clean)
-		for len(stack) > 0 && indent <= stack[len(stack)-1].indent {
-			stack = stack[:len(stack)-1]
-		}
-		if after, isItem := strings.CutPrefix(t, "- "); isItem {
-			prefix := stackPrefix(stack)
-			idx := listIdx[prefix]
-			listIdx[prefix] = idx + 1
-			itemTrim := strings.TrimSpace(after)
-			if k, v, ok := splitYAMLKV(itemTrim); ok {
-				itemPrefix := joinKey(prefix, fmt.Sprintf("[%d]", idx))
-				stack = append(stack, yamlScope{indent: indent + 1, key: fmt.Sprintf("[%d]", idx)})
-				emitYAMLPair(joinKey(itemPrefix, k), v, &stack, indent+2, k, &out)
-			} else if itemTrim != "" {
-				out = append(out, rawKV{key: joinKey(prefix, fmt.Sprintf("[%d]", idx)), val: unquoteScalar(itemTrim)})
+		rawTrim := strings.TrimSpace(line)
+		indent := countIndent(line)
+		if inBlock {
+			if rawTrim == "" || indent > blockIndent {
+				cur.WriteString(line)
+				continue
 			}
+			inBlock = false
+		}
+		clean := strings.TrimSpace(stripYAMLComment(line))
+		if clean == "---" || strings.HasPrefix(clean, "--- ") {
+			flush()
 			continue
 		}
-		k, v, ok := splitYAMLKV(t)
-		if !ok || k == "" {
+		if clean == "..." {
+			flush()
 			continue
 		}
-		prefix := joinKey(stackPrefix(stack), k)
-		emitYAMLPair(prefix, v, &stack, indent, k, &out)
+		if _, v, ok := splitYAMLKV(clean); ok {
+			_, vRest := extractYAMLAnchor(strings.TrimSpace(v))
+			if isBlockScalarHeader(vRest) {
+				inBlock = true
+				blockIndent = indent
+			}
+		}
+		cur.WriteString(line)
 	}
-	return out
+	flush()
+	return docs
 }
 
-func emitYAMLPair(fullKey, rawVal string, stack *[]yamlScope, indent int, localKey string, out *[]rawKV) {
-	v := strings.TrimSpace(rawVal)
-	if v == "" || v == "|" || v == ">" || v == "|-" || v == ">-" {
-		*stack = append(*stack, yamlScope{indent: indent, key: localKey})
-		return
+func parseConfigKVs(rel, body string) ([]rawKV, bool, error) {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return nil, false, nil
+	}
+	lowerRel := strings.ToLower(rel)
+	if strings.HasSuffix(lowerRel, ".cfg") || strings.HasSuffix(lowerRel, ".conf") {
+		if looksLikeINI(trimmed) {
+			return parseINIKVs(body)
+		}
+	}
+	if strings.HasSuffix(lowerRel, ".json") || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		return parseJSONKVs(trimmed)
+	}
+	return parseYAMLKVs(body)
+}
+
+func looksLikeINI(body string) bool {
+	hasEq, hasColon := false, false
+	for line := range strings.Lines(body) {
+		t := strings.TrimSpace(stripINIComment(line))
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			return true
+		}
+		if _, _, ok := splitYAMLKV(t); ok {
+			hasColon = true
+		} else if strings.Contains(t, "=") {
+			hasEq = true
+		}
+	}
+	return hasEq && !hasColon
+}
+
+func parseYAMLKVs(body string) ([]rawKV, bool, error) {
+	p := yamlParser{
+		listIdx:    map[string]int{},
+		scalarAnch: map[string]string{},
+		mapAnch:    map[string][]rawKV{},
+	}
+	for line := range strings.Lines(body) {
+		if p.truncated {
+			break
+		}
+		if err := p.feedLine(line); err != nil {
+			return nil, p.truncated, err
+		}
+	}
+	return p.out, p.truncated, nil
+}
+
+func (p *yamlParser) feedLine(line string) error {
+	rawTrim := strings.TrimSpace(line)
+	indent := countIndent(line)
+	if p.inBlock {
+		if rawTrim == "" || indent > p.blockIndent {
+			return nil
+		}
+		p.inBlock = false
+	}
+	clean := stripYAMLComment(line)
+	t := strings.TrimSpace(clean)
+	if t == "" || t == "---" || t == "..." {
+		return nil
+	}
+	isSeq := strings.HasPrefix(t, "- ") || t == "-"
+	for len(p.stack) > 0 {
+		top := p.stack[len(p.stack)-1]
+		if indent > top.indent ||
+			(isSeq && indent == top.indent && !strings.HasPrefix(top.key, "[")) {
+			break
+		}
+		p.stack = p.stack[:len(p.stack)-1]
+	}
+	if len(p.stack) >= MaxParseDepth {
+		return errConfigDepth
+	}
+	if isSeq {
+		return p.feedSeqItem(t, indent)
+	}
+	k, v, ok := splitYAMLKV(t)
+	if !ok || k == "" {
+		return nil
+	}
+	if k == "<<" {
+		return p.mergeAlias(v)
+	}
+	prefix := joinKey(stackPrefix(p.stack), k)
+	if len(prefix) > MaxKeyBytes {
+		return errConfigKeyLen
+	}
+	return p.emitPair(prefix, v, indent, k)
+}
+
+func (p *yamlParser) feedSeqItem(t string, indent int) error {
+	after := ""
+	if len(t) > 2 {
+		after = t[2:]
+	}
+	prefix := stackPrefix(p.stack)
+	idx := p.listIdx[prefix]
+	p.listIdx[prefix] = idx + 1
+	elemKey := fmt.Sprintf("[%d]", idx)
+	itemPrefix := joinKey(prefix, elemKey)
+	if len(itemPrefix) > MaxKeyBytes {
+		return errConfigKeyLen
+	}
+	itemTrim := strings.TrimSpace(after)
+	if itemTrim == "" {
+		p.stack = append(p.stack, yamlScope{indent: indent + 1, key: elemKey})
+		return nil
+	}
+	if k, v, ok := splitYAMLKV(itemTrim); ok {
+		p.stack = append(p.stack, yamlScope{indent: indent + 1, key: elemKey})
+		if k == "<<" {
+			return p.mergeAlias(v)
+		}
+		full := joinKey(itemPrefix, k)
+		if len(full) > MaxKeyBytes {
+			return errConfigKeyLen
+		}
+		return p.emitPair(full, v, indent+2, k)
+	}
+	anch, val := extractYAMLAnchor(itemTrim)
+	resolved := p.resolveScalarAlias(unquoteScalar(val))
+	if anch != "" {
+		p.scalarAnch[anch] = resolved
+	}
+	return p.recordKV(itemPrefix, resolved)
+}
+
+func (p *yamlParser) emitPair(fullKey, rawVal string, indent int, localKey string) error {
+	anch, v := extractYAMLAnchor(strings.TrimSpace(rawVal))
+	if isBlockScalarHeader(v) {
+		p.inBlock = true
+		p.blockIndent = indent
+		return nil
+	}
+	if v == "" {
+		p.stack = append(p.stack, yamlScope{indent: indent, key: localKey, anchor: anch})
+		return nil
 	}
 	if strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}") {
 		for _, sub := range parseFlowMap(v[1 : len(v)-1]) {
-			*out = append(*out, rawKV{key: joinKey(fullKey, sub.key), val: sub.val})
+			fk := joinKey(fullKey, sub.key)
+			rv := p.resolveScalarAlias(sub.val)
+			if err := p.recordKV(fk, rv); err != nil {
+				return err
+			}
+			if anch != "" {
+				p.mapAnch[anch] = append(p.mapAnch[anch], rawKV{key: sub.key, val: rv})
+			}
+			if p.truncated {
+				return nil
+			}
 		}
-		return
+		return nil
 	}
 	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
 		for i, elem := range splitTopLevel(v[1:len(v)-1], ',') {
-			s := unquoteScalar(strings.TrimSpace(elem))
+			s := p.resolveScalarAlias(unquoteScalar(strings.TrimSpace(elem)))
 			if s != "" {
-				*out = append(*out, rawKV{key: joinKey(fullKey, fmt.Sprintf("[%d]", i)), val: s})
-			}
-		}
-		return
-	}
-	*out = append(*out, rawKV{key: fullKey, val: unquoteScalar(v)})
-}
-
-func parseJSONLikeKVs(body string) []rawKV {
-	var out []rawKV
-	walkJSONObject(body, "", &out)
-	return out
-}
-
-func walkJSONObject(obj, prefix string, out *[]rawKV) {
-	s := strings.TrimSpace(obj)
-	if !strings.HasPrefix(s, "{") || !strings.HasSuffix(s, "}") {
-		return
-	}
-	for _, field := range splitTopLevel(s[1:len(s)-1], ',') {
-		k, v, ok := splitYAMLKV(strings.TrimSpace(field))
-		if !ok || k == "" {
-			continue
-		}
-		fk := joinKey(prefix, k)
-		v = strings.TrimSpace(v)
-		switch {
-		case strings.HasPrefix(v, "{") && strings.HasSuffix(v, "}"):
-			walkJSONObject(v, fk, out)
-		case strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]"):
-			for i, elem := range splitTopLevel(v[1:len(v)-1], ',') {
-				et := strings.TrimSpace(elem)
-				if strings.HasPrefix(et, "{") && strings.HasSuffix(et, "}") {
-					walkJSONObject(et, joinKey(fk, fmt.Sprintf("[%d]", i)), out)
-				} else if u := unquoteScalar(et); u != "" {
-					*out = append(*out, rawKV{key: joinKey(fk, fmt.Sprintf("[%d]", i)), val: u})
+				fk := joinKey(fullKey, fmt.Sprintf("[%d]", i))
+				if err := p.recordKV(fk, s); err != nil {
+					return err
+				}
+				if p.truncated {
+					return nil
 				}
 			}
-		default:
-			if v != "null" {
-				*out = append(*out, rawKV{key: fk, val: unquoteScalar(v)})
+		}
+		return nil
+	}
+	resolved := p.resolveScalarAlias(unquoteScalar(v))
+	if anch != "" {
+		p.scalarAnch[anch] = resolved
+	}
+	return p.recordKV(fullKey, resolved)
+}
+
+func (p *yamlParser) recordKV(fullKey, val string) error {
+	if err := appendBoundedKV(&p.out, fullKey, val, &p.truncated); err != nil {
+		return err
+	}
+	for i := range p.stack {
+		if p.stack[i].anchor == "" {
+			continue
+		}
+		ancPrefix := stackPrefix(p.stack[:i+1])
+		rel := strings.TrimPrefix(fullKey, ancPrefix+".")
+		if rel != fullKey && len(p.mapAnch[p.stack[i].anchor]) < MaxKeysPerTenant {
+			p.mapAnch[p.stack[i].anchor] = append(p.mapAnch[p.stack[i].anchor], rawKV{key: rel, val: val})
+		}
+	}
+	return nil
+}
+
+func (p *yamlParser) mergeAlias(rawVal string) error {
+	v := strings.TrimSpace(rawVal)
+	var names []string
+	if strings.HasPrefix(v, "[") && strings.HasSuffix(v, "]") {
+		for _, elem := range splitTopLevel(v[1:len(v)-1], ',') {
+			if n, ok := strings.CutPrefix(strings.TrimSpace(elem), "*"); ok && n != "" {
+				names = append(names, n)
+			}
+		}
+	} else if n, ok := strings.CutPrefix(v, "*"); ok && n != "" {
+		names = append(names, n)
+	}
+	prefix := stackPrefix(p.stack)
+	for _, name := range names {
+		for _, kv := range p.mapAnch[name] {
+			if err := p.recordKV(joinKey(prefix, kv.key), kv.val); err != nil {
+				return err
+			}
+			if p.truncated {
+				return nil
 			}
 		}
 	}
+	return nil
+}
+
+func (p *yamlParser) resolveScalarAlias(v string) string {
+	if name, ok := strings.CutPrefix(v, "*"); ok && name != "" {
+		if repl, found := p.scalarAnch[name]; found {
+			return repl
+		}
+	}
+	return v
+}
+
+func extractYAMLAnchor(v string) (anchor, rest string) {
+	if !strings.HasPrefix(v, "&") {
+		return "", v
+	}
+	sp := strings.IndexAny(v, " \t")
+	if sp < 0 {
+		return v[1:], ""
+	}
+	return v[1:sp], strings.TrimSpace(v[sp+1:])
+}
+
+func isBlockScalarHeader(v string) bool {
+	if len(v) == 0 || (v[0] != '|' && v[0] != '>') {
+		return false
+	}
+	rest := v[1:]
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c != '-' && c != '+' && (c < '1' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func parseFlowMap(inner string) []rawKV {
@@ -145,7 +358,9 @@ func splitTopLevel(s string, sep byte) []string {
 		}
 		switch c {
 		case '"', '\'':
-			quote = c
+			if isQuoteStart(s, i) {
+				quote = c
+			}
 		case '{':
 			depthBrace++
 		case '}':
@@ -179,7 +394,7 @@ func splitYAMLKV(s string) (key, val string, ok bool) {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if (c == '"' || c == '\'') && isQuoteStart(s, i) {
 			quote = c
 			continue
 		}
@@ -202,7 +417,7 @@ func stripYAMLComment(line string) string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if (c == '"' || c == '\'') && isQuoteStart(line, i) {
 			quote = c
 			continue
 		}
@@ -211,6 +426,17 @@ func stripYAMLComment(line string) string {
 		}
 	}
 	return line
+}
+
+func isQuoteStart(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	switch s[i-1] {
+	case ' ', '\t', ':', ',', '[', '{', '=', '-':
+		return true
+	}
+	return false
 }
 
 func countIndent(s string) int {
@@ -245,116 +471,4 @@ func joinKey(prefix, k string) string {
 		return k
 	}
 	return prefix + "." + k
-}
-
-func classifyResource(key, val, tenant string) (kind, tmpl, contractID string) {
-	v := strings.TrimSpace(val)
-	if v == "" {
-		return "", "", ""
-	}
-	lk, lv := strings.ToLower(key), strings.ToLower(v)
-	switch {
-	case strings.HasPrefix(lv, "s3://") || strings.HasPrefix(lv, "arn:aws:s3:::"):
-		kind = "s3"
-		tmpl = normalizeS3Template(v, tenant)
-	case strings.HasPrefix(lv, "arn:aws:dynamodb:") || strings.HasPrefix(lv, "dynamodb://"):
-		kind = "ddb"
-		tmpl = normalizeDDBTemplate(v, tenant)
-	case isSQLDSN(lv):
-		kind = "sql"
-		tmpl = normalizeSQLTemplate(v, tenant)
-	case strings.Contains(lk, "s3") || strings.Contains(lk, "bucket"):
-		if !isBooleanOrNumber(lv) {
-			kind = "s3"
-			tmpl = normalizeS3Template("s3://"+strings.TrimPrefix(v, "/"), tenant)
-		}
-	case strings.Contains(lk, "ddb") || strings.Contains(lk, "dynamo"):
-		if !isBooleanOrNumber(lv) {
-			kind = "ddb"
-			tmpl = normalizeDDBTemplate(v, tenant)
-		}
-	case strings.Contains(lk, "sql") || strings.Contains(lk, "postgres") || strings.Contains(lk, "mysql") ||
-		strings.HasSuffix(lk, ".dsn") || lk == "dsn" || strings.Contains(lk, "database_url") || strings.Contains(lk, "db_table"):
-		if !isBooleanOrNumber(lv) {
-			kind = "sql"
-			tmpl = normalizeSQLTemplate(v, tenant)
-		}
-	}
-	if kind == "" {
-		return "", "", ""
-	}
-	return kind, tmpl, "contract:" + kind + ":" + tmpl
-}
-
-func isSQLDSN(lv string) bool {
-	for _, pre := range [...]string{"postgres://", "postgresql://", "mysql://", "sqlite://", "sqlserver://", "jdbc:"} {
-		if strings.HasPrefix(lv, pre) {
-			return true
-		}
-	}
-	return false
-}
-
-func isBooleanOrNumber(lv string) bool {
-	if lv == "true" || lv == "false" || lv == "null" || lv == "none" {
-		return true
-	}
-	for i := 0; i < len(lv); i++ {
-		if (lv[i] < '0' || lv[i] > '9') && lv[i] != '.' && lv[i] != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-func normalizeS3Template(raw, tenant string) string {
-	s := strings.TrimSpace(raw)
-	if after, ok := strings.CutPrefix(s, "arn:aws:s3:::"); ok {
-		s = "s3://" + after
-	}
-	s = strings.TrimRight(s, "/")
-	return templatizeTenant(s, tenant)
-}
-
-func normalizeDDBTemplate(raw, tenant string) string {
-	s := strings.TrimSpace(raw)
-	if after, ok := strings.CutPrefix(s, "dynamodb://"); ok {
-		s = after
-	} else if strings.HasPrefix(strings.ToLower(s), "arn:aws:dynamodb:") {
-		if _, tbl, ok := strings.Cut(s, ":table/"); ok {
-			s = tbl
-		}
-	}
-	return templatizeTenant(strings.Trim(s, "/"), tenant)
-}
-
-func normalizeSQLTemplate(raw, tenant string) string {
-	s := strings.TrimSpace(raw)
-	if q := strings.IndexByte(s, '?'); q >= 0 {
-		s = s[:q]
-	}
-	if scheme, rest, ok := strings.Cut(s, "://"); ok {
-		if at := strings.LastIndexByte(rest, '@'); at >= 0 {
-			rest = rest[at+1:]
-		}
-		s = strings.ToLower(scheme) + "://" + rest
-	}
-	return templatizeTenant(strings.TrimRight(s, "/"), tenant)
-}
-
-func templatizeTenant(val, tenant string) string {
-	if tenant == "" || len(tenant) < 2 {
-		return val
-	}
-	if strings.Contains(val, "/"+tenant) {
-		val = strings.ReplaceAll(val, "/"+tenant+"/", "/{tenant}/")
-		if strings.HasSuffix(val, "/"+tenant) {
-			val = strings.TrimSuffix(val, "/"+tenant) + "/{tenant}"
-		}
-	}
-	return val
-}
-
-func normalizeConfigKey(k string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "_", ".")
 }

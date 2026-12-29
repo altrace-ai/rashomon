@@ -12,31 +12,56 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
-// IngestConfigs reads multi-tenant YAML/JSON config files from a directory or a
-// .tar / .tar.gz / .tgz archive, enforcing strict entry and byte caps.
+// IngestConfigs reads multi-tenant YAML/JSON/INI config files from a directory,
+// a single config file, or a .tar / .tar.gz / .tgz archive, enforcing strict
+// entry and byte caps.
 func IngestConfigs(srcPath string) ([]TenantConfig, error) {
+	configs, _, err := ingestConfigsDetailed(srcPath)
+	return configs, err
+}
+
+func ingestConfigsDetailed(srcPath string) ([]TenantConfig, []SkippedFile, error) {
 	if srcPath == "" {
-		return nil, fmt.Errorf("reconcile: config path is empty")
+		return nil, nil, fmt.Errorf("reconcile: config path is empty")
 	}
 	fi, err := os.Lstat(srcPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		if target, serr := os.Stat(srcPath); serr == nil {
 			fi = target
 		}
 	}
+	var configs []TenantConfig
+	var skipped []SkippedFile
 	if fi.IsDir() {
-		return ingestDir(srcPath)
+		configs, skipped, err = ingestDir(srcPath)
+	} else if isConfigFilename(filepath.Base(srcPath)) {
+		configs, skipped, err = ingestSingleFile(srcPath)
+	} else {
+		configs, skipped, err = ingestArchive(srcPath)
 	}
-	return ingestArchive(srcPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	disambiguateInferredTenants(configs)
+	return configs, skipped, nil
 }
 
-func ingestDir(dir string) ([]TenantConfig, error) {
+func ingestSingleFile(filePath string) ([]TenantConfig, []SkippedFile, error) {
+	raw, err := regfile.ReadCapped(filePath, MaxEntryBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	configs, skipped := parseTenantConfigs(filepath.Base(filePath), raw)
+	return configs, skipped, nil
+}
+
+func ingestDir(dir string) ([]TenantConfig, []SkippedFile, error) {
 	d, err := regfile.OpenDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_ = d.Close()
 
@@ -70,56 +95,79 @@ func ingestDir(dir string) ([]TenantConfig, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	slices.Sort(files)
 
 	var totalBytes int64
 	out := make([]TenantConfig, 0, len(files))
+	var skipped []SkippedFile
 	for _, rel := range files {
 		raw, err := regfile.ReadCapped(filepath.Join(dir, filepath.FromSlash(rel)), MaxEntryBytes)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		totalBytes += int64(len(raw))
 		if totalBytes > MaxBundleBytes {
-			return nil, errArchiveLimit
+			return nil, nil, errArchiveLimit
 		}
-		if tc, ok := parseTenantConfig(rel, raw); ok {
-			out = append(out, tc)
-		}
+		tcs, sk := parseTenantConfigs(rel, raw)
+		out = append(out, tcs...)
+		skipped = append(skipped, sk...)
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
-func ingestArchive(archivePath string) ([]TenantConfig, error) {
+func ingestArchive(archivePath string) ([]TenantConfig, []SkippedFile, error) {
 	raw, err := regfile.ReadCapped(archivePath, MaxBundleBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if isGzip(raw) || strings.HasSuffix(strings.ToLower(archivePath), ".gz") || strings.HasSuffix(strings.ToLower(archivePath), ".tgz") {
 		raw, err = gunzipBounded(raw, MaxBundleBytes)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	entries, err := parseTar(raw, MaxEntries, MaxEntryBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	slices.SortFunc(entries, func(a, b tarEntry) int {
+	// Deduplicate tar members keeping the last occurrence (matching tar extraction).
+	latestIdx := make(map[string]int, len(entries))
+	for i, e := range entries {
+		latestIdx[e.Name] = i
+	}
+	dedup := make([]tarEntry, 0, len(latestIdx))
+	for i, e := range entries {
+		if latestIdx[e.Name] == i {
+			dedup = append(dedup, e)
+		}
+	}
+	slices.SortFunc(dedup, func(a, b tarEntry) int {
 		return strings.Compare(a.Name, b.Name)
 	})
-	out := make([]TenantConfig, 0, len(entries))
-	for _, e := range entries {
-		if !isConfigFilename(path.Base(e.Name)) {
+	out := make([]TenantConfig, 0, len(dedup))
+	var skipped []SkippedFile
+	for _, e := range dedup {
+		if hasHiddenDir(e.Name) || !isConfigFilename(path.Base(e.Name)) {
 			continue
 		}
-		if tc, ok := parseTenantConfig(e.Name, e.Data); ok {
-			out = append(out, tc)
+		tcs, sk := parseTenantConfigs(e.Name, e.Data)
+		out = append(out, tcs...)
+		skipped = append(skipped, sk...)
+	}
+	return out, skipped, nil
+}
+
+func hasHiddenDir(p string) bool {
+	segs := strings.Split(p, "/")
+	for _, seg := range segs[:len(segs)-1] {
+		if strings.HasPrefix(seg, ".") {
+			return true
 		}
 	}
-	return out, nil
+	return false
 }
 
 func isConfigFilename(name string) bool {
@@ -134,44 +182,121 @@ func isConfigFilename(name string) bool {
 		strings.HasSuffix(lower, ".conf")
 }
 
-func parseTenantConfig(rel string, raw []byte) (TenantConfig, bool) {
-	kvs := parseConfigKVs(string(raw))
-	if len(kvs) == 0 {
-		return TenantConfig{}, false
+func parseTenantConfigs(rel string, raw []byte) ([]TenantConfig, []SkippedFile) {
+	body := string(raw)
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return nil, []SkippedFile{{Source: rel, Reason: "empty config file"}}
 	}
-	tenant := tenantFromPath(rel)
-	for _, kv := range kvs {
-		switch kv.key {
-		case "tenant", "tenant_id", "client", "client_id":
-			if kv.val != "" {
-				tenant = kv.val
-			}
+	lowerRel := strings.ToLower(rel)
+	isYAML := !strings.HasSuffix(lowerRel, ".json") &&
+		!strings.HasSuffix(lowerRel, ".cfg") &&
+		!strings.HasSuffix(lowerRel, ".conf") &&
+		!strings.HasPrefix(trimmed, "{") &&
+		!strings.HasPrefix(trimmed, "[")
+	docs := []string{body}
+	if isYAML {
+		if split := splitYAMLDocs(body); len(split) > 0 {
+			docs = split
 		}
 	}
+	var out []TenantConfig
+	var skipped []SkippedFile
+	for i, doc := range docs {
+		src := rel
+		if len(docs) > 1 {
+			src = fmt.Sprintf("%s#%d", rel, i)
+		}
+		tc, trunc, err := parseOneTenantDoc(src, rel, doc)
+		if err != nil {
+			skipped = append(skipped, SkippedFile{Source: src, Reason: err.Error()})
+			continue
+		}
+		if len(tc.Entries) == 0 {
+			skipped = append(skipped, SkippedFile{Source: src, Reason: "no parseable key-value entries"})
+			continue
+		}
+		if trunc {
+			skipped = append(skipped, SkippedFile{Source: src, Reason: fmt.Sprintf("truncated at MaxKeysPerTenant (%d)", MaxKeysPerTenant)})
+		}
+		out = append(out, tc)
+	}
+	return out, skipped
+}
+
+func parseTenantConfig(rel string, raw []byte) (TenantConfig, bool) {
+	tcs, _ := parseTenantConfigs(rel, raw)
+	if len(tcs) == 0 {
+		return TenantConfig{}, false
+	}
+	return tcs[0], true
+}
+
+func parseOneTenantDoc(src, rel, doc string) (TenantConfig, bool, error) {
+	kvs, truncated, err := parseConfigKVs(rel, doc)
+	if err != nil {
+		return TenantConfig{}, truncated, err
+	}
+	if len(kvs) == 0 {
+		return TenantConfig{}, truncated, nil
+	}
+	tenant, inferred := resolveDocTenant(rel, kvs)
 	tc := TenantConfig{
-		Tenant: tenant,
-		Source: rel,
-		byKey:  make(map[string]ConfigEntry, len(kvs)),
+		Tenant:   tenant,
+		Source:   src,
+		byKey:    make(map[string]ConfigEntry, len(kvs)),
+		inferred: inferred,
 	}
 	for _, kv := range kvs {
 		if len(tc.Entries) >= MaxKeysPerTenant {
+			truncated = true
 			break
 		}
 		if _, dup := tc.byKey[kv.key]; dup {
 			continue
 		}
-		kind, tmpl, cid := classifyResource(kv.key, kv.val, tenant)
+		val, redacted := sanitizeConfigValue(kv.key, kv.val)
+		var kind, tmpl, cid, region, account string
+		if !redacted {
+			kind, tmpl, cid, region, account = classifyResource(kv.key, val, tenant, inferred)
+		}
 		e := ConfigEntry{
 			Key:        kv.key,
-			Value:      kv.val,
+			Value:      val,
 			Kind:       kind,
 			Template:   tmpl,
 			ContractID: cid,
+			Region:     region,
+			Account:    account,
+			Redacted:   redacted,
 		}
 		tc.Entries = append(tc.Entries, e)
 		tc.byKey[kv.key] = e
 	}
-	return tc, len(tc.Entries) > 0
+	return tc, truncated, nil
+}
+
+// resolveDocTenant picks the tenant identity by explicit precedence
+// (tenant > tenant_id > client > client_id), first match wins per key.
+func resolveDocTenant(rel string, kvs []rawKV) (string, bool) {
+	order := [...]string{"tenant", "tenant_id", "client", "client_id"}
+	found := [4]string{}
+	for _, kv := range kvs {
+		if kv.val == "" {
+			continue
+		}
+		for i, k := range order {
+			if kv.key == k && found[i] == "" {
+				found[i] = kv.val
+			}
+		}
+	}
+	for _, v := range found {
+		if v != "" {
+			return v, false
+		}
+	}
+	return tenantFromPath(rel), true
 }
 
 func tenantFromPath(rel string) string {
@@ -186,4 +311,50 @@ func tenantFromPath(rel string) string {
 		}
 	}
 	return base
+}
+
+func disambiguateInferredTenants(configs []TenantConfig) {
+	counts := map[string]int{}
+	hasInferred := map[string]bool{}
+	for _, tc := range configs {
+		counts[tc.Tenant]++
+		if tc.inferred {
+			hasInferred[tc.Tenant] = true
+		}
+	}
+	for i := range configs {
+		tc := &configs[i]
+		if !tc.inferred || counts[tc.Tenant] < 2 || !hasInferred[tc.Tenant] {
+			continue
+		}
+		qual := qualifiedTenantFromSource(tc.Source)
+		if qual == "" || qual == tc.Tenant {
+			continue
+		}
+		tc.Tenant = qual
+		for j := range tc.Entries {
+			e := &tc.Entries[j]
+			if e.Redacted {
+				continue
+			}
+			e.Kind, e.Template, e.ContractID, e.Region, e.Account = classifyResource(e.Key, e.Value, tc.Tenant, true)
+			tc.byKey[e.Key] = *e
+		}
+	}
+}
+
+func qualifiedTenantFromSource(src string) string {
+	clean := src
+	frag := ""
+	if base, f, ok := strings.Cut(src, "#"); ok {
+		clean, frag = base, "#"+f
+	}
+	ext := path.Ext(clean)
+	stem := strings.TrimSuffix(clean, ext)
+	base := path.Base(stem)
+	if (base == "config" || base == "values" || base == "settings") && strings.Contains(stem, "/") {
+		stem = path.Dir(stem)
+	}
+	stem = strings.Trim(stem, "./")
+	return stem + frag
 }
