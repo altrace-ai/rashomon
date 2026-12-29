@@ -178,7 +178,7 @@ func TestRem0659_SilenceGateMutatingDocPromptAndOpeningRules(t *testing.T) {
 		Brief:      engine.Brief{Lines: []engine.Line{{Key: graph.FileID("leaf.go")}}, Kept: 1},
 		WholeIndex: true,
 	}
-	keepGraph, silenceAll := applySilenceGate(&pendingPayload{Prompt: []byte("update leaf.go")}, &intent.Intent{Verb: intent.VerbRefactor}, sp, false, true, gb, false, false, true)
+	keepGraph, silenceAll := applySilenceGate(&pendingPayload{Prompt: []byte("update leaf.go")}, &intent.Intent{Verb: intent.VerbRefactor}, sp, false, gb, false, false, true)
 	if !keepGraph || silenceAll {
 		t.Fatalf("opening rules dropped on Turn 1: keepGraph=%v silenceAll=%v", keepGraph, silenceAll)
 	}

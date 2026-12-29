@@ -136,6 +136,14 @@ func applySilenceGate(p *pendingPayload, in *intent.Intent, sp *spec.Compiled, h
 		verb = probe.Verb
 		hasRules = hasRules || len(probe.Rules) > 0
 	}
+	if !hasRules && sp != nil {
+		for _, r := range sp.Rules {
+			if spec.RuleTrust(sp.TrustOf(r.Source)) {
+				hasRules = true
+				break
+			}
+		}
+	}
 	keepGraph = graphNote && !suppressGraphPreflight(promptSilenceIn{
 		Frame:      gb.Brief.Roles.Frame,
 		Verb:       verb,
