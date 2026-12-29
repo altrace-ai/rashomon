@@ -41,6 +41,14 @@ const wrapUsage = `  rashomon wrap --print-shell    print a shell script that ru
                                then the script of the gates to run; print what
                                was seen and remove D. The last two do nothing
                                where what is in D is not what S is of
+  rashomon wrap snapshot [--agent cursor|codex|antigravity|windsurf|aider]
+                               print a sealed pre-turn tree & edit-mark snapshot
+                               as JSON on stdout (pure Go, no subprocesses)
+  rashomon wrap verify [--agent cursor|codex|antigravity|windsurf|aider]
+                       [--snapshot FILE|-] [--seal S] [--json]
+                               compare the current tree against a snapshot,
+                               flag test/assertion tampering and rule breaks,
+                               and emit a receipt with receipt_digest
   rashomon wrap pre-commit       judge a staged change, git's own account of it
                                on stdin; exit 1 where it breaks a rule, and
                                under a hook added with --enforce where it
@@ -60,7 +68,7 @@ const wrapUsage = `  rashomon wrap --print-shell    print a shell script that ru
 // program's (TRU-40, H-17).
 func cmdWrap(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("wrap takes begin, settle, end, pre-commit or --print-shell")
+		return errors.New("wrap takes begin, settle, end, snapshot, verify, pre-commit or --print-shell")
 	}
 	rest := args[1:]
 	switch args[0] {
@@ -87,6 +95,10 @@ func cmdWrap(args []string, stdout io.Writer) error {
 		return wrapSettle(rest, stdout, os.Stderr)
 	case "end":
 		return wrapEnd(rest, stdout)
+	case "snapshot":
+		return wrapSnapshot(rest, stdout)
+	case "verify":
+		return wrapVerify(rest, os.Stdin, stdout)
 	case "pre-commit":
 		if len(rest) > 0 {
 			return commitHook(rest, install.Executable, stdout)
