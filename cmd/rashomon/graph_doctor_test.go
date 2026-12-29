@@ -1,17 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 )
@@ -185,6 +190,24 @@ func TestGraphDoctor_ImportsOfEveryReader(t *testing.T) {
 	}{
 		{"go", collisionGoFiles(), []string{flagSource}, 1, 3, 33.3},
 		{"php", shopFiles, nil, 1, 2, 50},
+		// One module many files import: each of them counts, whichever of them
+		// the module's declarer was looked up for.
+		{"ts", map[string]string{
+			"package.json": "{}\n",
+			"src/a.ts":     "import { save } from './hot'\nexport const a = save\n",
+			"src/b.ts":     "import { save } from './hot'\nexport const b = save\n",
+			"src/hot.ts":   "export function save() { return 1 }\n",
+			"src/z.mjs":    "import { save } from './hot'\nexport const z = save\n",
+			"src/alone.ts": "import { x } from 'elsewhere'\nexport const y = x\n",
+		}, nil, 3, 5, 60},
+		{"py", map[string]string{
+			"pyproject.toml":  "[project]\nname = \"app\"\n",
+			"app/__init__.py": "",
+			"app/a.py":        "from app.hot import save\n",
+			"app/b.py":        "from app.hot import save\n",
+			"app/hot.py":      "def save():\n    return 1\n",
+			"app/z.py":        "from app import hot\n",
+		}, nil, 3, 5, 60},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -235,6 +258,165 @@ func TestGraphDoctor_AnImportOfNothingHeldIsNotCounted(t *testing.T) {
 	}
 	if want := []doctorUnits{{"x", 2}, {"a", 1}}; !slices.Equal(r.UnitsByLang, want) {
 		t.Errorf("units %v, want %v", r.UnitsByLang, want)
+	}
+}
+
+// What is at the end of an import is looked up once and holds for every file
+// that imports it, the file that declares it among them wherever it comes in
+// the order. Break: keep the answer for the first importer.
+func TestGraphDoctor_AHotModuleCountsForEachImporterButItsOwnFile(t *testing.T) {
+	rev := graph.RevCommit("c1")
+	one, two := graph.SymID("x", "u", "mod", "one"), graph.SymID("x", "u", "mod", "two")
+	for _, c := range []struct {
+		name      string
+		dst       graph.ID
+		declarers []string
+		with      int
+	}{
+		{"declared by the first importer", one, []string{"a"}, 4},
+		{"declared by one in the middle", one, []string{"c"}, 4},
+		{"declared by the last importer", one, []string{"e"}, 4},
+		{"declared by two importers", two, []string{"a", "c"}, 5},
+		{"declared by none", two, nil, 0},
+		{"a file, itself an importer", graph.FileID("c"), nil, 4},
+	} {
+		s := graph.NewStore()
+		for _, f := range []string{"a", "b", "c", "d", "e"} {
+			s.AssertNode(graph.Node{ID: graph.FileID(f), Kind: "file", Rev: rev})
+			s.AssertEdge(graph.Edge{Src: graph.FileID(f), Pred: graph.Imports, Dst: c.dst, Rev: rev})
+		}
+		for _, f := range c.declarers {
+			s.AssertEdge(graph.Edge{Src: graph.FileID(f), Pred: graph.Declares, Dst: c.dst, Rev: rev})
+		}
+		var r doctorReport
+		r.readRecords(s, rev, doctorEcos{})
+		if r.ImportEdges != 5 || r.FilesWithImports != c.with {
+			t.Errorf("%s: %d of %d edges reach another file, want %d of 5", c.name, r.FilesWithImports, r.ImportEdges, c.with)
+		}
+	}
+}
+
+// Every file the index holds is one of the source files on disk, whether or
+// not its extension is one a tree with no index is counted by.
+func TestGraphDoctor_AFileAReaderClaimsIsCounted(t *testing.T) {
+	dir := t.TempDir()
+	putFiles(t, dir, map[string]string{
+		"native/CMakeLists.txt": "project(x)\n",
+		"native/a.h":            "int twice(int n);\n",
+		"native/a.cpp":          "#include \"a.h\"\nint twice(int n) { return 2 * n; }\n",
+		"web/package.json":      "{}\n",
+		"web/x.mjs":             "export const x = 1\n",
+		"notes.txt":             "not source\n",
+	})
+	if err := graphIndex([]string{dir}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	r := doctorJSON(t, dir)
+	if r.IndexedFiles != 3 || r.SourceFiles < r.IndexedFiles || r.SourceFiles != 3 || r.UnclaimedFiles != 0 || len(r.UnclaimedExts) != 0 {
+		t.Errorf("%d indexed, %d on disk, %d unclaimed %v; want 3, 3 and none", r.IndexedFiles, r.SourceFiles, r.UnclaimedFiles, r.UnclaimedExts)
+	}
+}
+
+// A runtime whose only source files have an extension that a tree with no
+// index is not counted by still has its version read, from below the root.
+func TestGraphDoctor_ARuntimeIsSeenByAnyFileOfIt(t *testing.T) {
+	dir := t.TempDir()
+	putFiles(t, dir, map[string]string{
+		"native/CMakeLists.txt": "set(CMAKE_CXX_STANDARD 17)\n",
+		"native/a.cxx":          "int a;\n",
+		"types/pyproject.toml":  "[project]\nrequires-python = \">=3.9\"\n",
+		"types/a.pyi":           "a: int\n",
+		"web/package.json":      `{"engines":{"node":">=18"}}`,
+		"web/a.mjs":             "export const a = 1\n",
+	})
+	r := doctorJSON(t, dir)
+	var got []string
+	for _, rt := range r.Runtimes {
+		got = append(got, rt.Ecosystem+" "+rt.Version+" "+rt.Source)
+	}
+	if want := []string{"C++ 17 native/CMakeLists.txt", "Node.js 18 web/package.json", "Python 3.9 types/pyproject.toml"}; !slices.Equal(got, want) {
+		t.Errorf("runtimes %q, want %q", got, want)
+	}
+	if r.SourceFiles != 2 { // no reader claims a stub, and its extension is none counted
+		t.Errorf("%d source files, want 2", r.SourceFiles)
+	}
+}
+
+// A repository whose HEAD is refused is not one with no HEAD: the index may
+// be at it or not, so it is called neither fresh nor stale, and graph index,
+// which would fail on the same read, is not what to do about it. The control
+// is the same index with no repository around it.
+func TestGraphDoctor_AHeadThatCannotBeReadIsUnknown(t *testing.T) {
+	for _, commit := range []string{strings.Repeat("a", 12), noCommit} {
+		dir := t.TempDir()
+		if err := graph.SaveFile(dir, graph.NewStore(), graph.Header{Repo: "r", Rev: graph.HeaderRev{Commit: commit}}); err != nil {
+			t.Fatal(err)
+		}
+		if r := doctorJSON(t, dir); r.IndexStatus == indexUnknown || r.IndexError != "" {
+			t.Errorf("control, index at %s and no repository: %s, %q", commit, r.IndexStatus, r.IndexError)
+		}
+		putFiles(t, dir, map[string]string{".git": "gitdir: x\n" + strings.Repeat(" ", baseline.MaxGitFileBytes)})
+		r := doctorJSON(t, dir)
+		if r.IndexStatus != indexUnknown || r.IndexError == "" || r.IndexCommit != commit || r.HeadCommit != "" || r.CommitMatch {
+			t.Errorf("index at %s: %s, %q, HEAD %q, match %v", commit, r.IndexStatus, r.IndexError, r.HeadCommit, r.CommitMatch)
+		}
+		out := doctorText(t, dir)
+		has(t, out, "\nindex: unknown\n", "  commit: "+commit+", and whether HEAD is another is unknown\n  error: HEAD could not be read: ")
+		if strings.Contains(out, "rashomon graph index") {
+			t.Errorf("told to index again:\n%s", out)
+		}
+	}
+}
+
+func TestGraphDoctor_ADirectoryItCannotListIsCounted(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a mode keeps no directory from this user")
+	}
+	dir := t.TempDir()
+	putFiles(t, dir, map[string]string{"a.sql": "", "shut/b.sql": "", "z/c.sql": ""})
+	shut := filepath.Join(dir, "shut")
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o755) })
+	if r := doctorJSON(t, dir); r.ScanUnread != 1 || r.SourceFiles != 2 || r.ScanTruncated {
+		t.Errorf("%d unread, %d source files, truncated %v; want 1, 2, false", r.ScanUnread, r.SourceFiles, r.ScanTruncated)
+	}
+	has(t, doctorText(t, dir), "\n  1 dir(s) could not be read, so are not counted\n")
+}
+
+// A named pipe with a source file's name is no source file, and opening one
+// would wait for a writer that never comes. The pipes are made by the
+// command, since syscall.Mkfifo is not on every platform this file builds for.
+func TestGraphDoctor_ANamedPipeIsPassed(t *testing.T) {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skip("no mkfifo")
+	}
+	dir := t.TempDir()
+	putFiles(t, dir, map[string]string{"a.sql": ""})
+	for _, name := range []string{"pipe.sql", "pipe.py", "pipe.h"} {
+		if out, err := exec.Command(mkfifo, filepath.Join(dir, name)).CombinedOutput(); err != nil {
+			t.Skipf("mkfifo: %v\n%s", err, out)
+		}
+	}
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- graphDoctor([]string{"--json", dir}, &out) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits on a pipe")
+	}
+	var r doctorReport
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.SourceFiles != 1 || r.UnclaimedFiles != 1 || len(r.Runtimes) != 0 {
+		t.Errorf("%d source files, %d unclaimed, runtimes %v; want the one regular file", r.SourceFiles, r.UnclaimedFiles, r.Runtimes)
 	}
 }
 
@@ -297,7 +479,7 @@ func TestGraphDoctor_QuotesWhatDoesNotPrint(t *testing.T) {
 		UnitsByLang: []doctorUnits{{bad, 1}}, RefusedSample: []graph.Refusal{{Path: bad, Reason: bad}}, LeftOutSample: []graph.LeftDir{{Path: bad, Why: bad}},
 		UnclaimedExts: []doctorExt{{Ext: bad}}, Manifests: []string{bad}, Lockfiles: []string{bad}, EnvDirs: []string{bad}, PreflightNote: bad,
 		Runtimes: []doctorRuntime{{Ecosystem: bad, Version: bad, Source: bad, Field: bad, Edition: 1, EditionSource: bad, Disagreements: []doctorPin{{bad, bad, bad}}}}}
-	for _, status := range []string{indexStale, indexUnreadable} {
+	for _, status := range []string{indexStale, indexUnknown, indexUnreadable} {
 		r.IndexStatus, r.IndexError = status, bad
 		var b strings.Builder
 		r.print(&b, index.Wire())
@@ -314,7 +496,7 @@ func TestGraphDoctor_TheWalkStopsAtItsCapAndSaysSo(t *testing.T) {
 		limit, files int
 		truncated    bool
 	}{{2, 2, true}, {3, 3, false}} {
-		r := doctorReport{Root: dir}
+		r := doctorReport{Root: dir, IndexStatus: indexMissing}
 		if err := r.scan(index.Wire(), c.limit, doctorEcos{}); err != nil {
 			t.Fatal(err)
 		}
