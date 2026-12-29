@@ -24,7 +24,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 )
 
-const maxEpisodeScanBytes = 8 << 20
+const maxEpisodeScanBytes = 16 << 20
 
 // defaultSpecTarget is the spec file of the project at repoRoot: its
 // repository spec, or with local the project's own under the store root
@@ -152,7 +152,7 @@ func correctionSessionsByRule() map[string]map[string]bool {
 			sc = episode.Scope{Dir: dir}
 		}
 		rk := episode.Key{
-			V: 1, Kind: episode.Correction, Detail: detail,
+			V: int(applyScanInt(raw, ks[0])), Kind: episode.Correction, Detail: detail,
 			Act:   episode.ActSig{Class: cls, Program: applyScanText(raw, as[1]), Verb: applyScanText(raw, as[2])},
 			Scope: sc,
 		}

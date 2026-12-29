@@ -72,14 +72,6 @@ func buildHealVector(cause verify.ContinueCause) healVector {
 	return v
 }
 
-// healVector returns the Kitchen-Pass self-healing vector for s's current turn.
-func (s stopTurn) healVector() healVector {
-	if !s.stops || !s.summary {
-		return healVector{}
-	}
-	return buildHealVector(s.view.ContinueCause(s.named))
-}
-
 // formatHealHint renders a concise deterministic Kitchen-Pass remediation hint.
 func formatHealHint(v healVector) string {
 	if v.Kind == "" {

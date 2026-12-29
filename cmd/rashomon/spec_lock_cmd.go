@@ -126,6 +126,37 @@ func validateSpecLockOpts(opts specLockOptions) error {
 	return nil
 }
 
+// boundedSourceRef joins failure session IDs within spec.RuleOrigin.SourceRef's
+// 300-byte limit, summarizing the tail as "(+N more)" when needed.
+func boundedSourceRef(ids []string) string {
+	const limit = 280
+	if len(ids) == 0 {
+		return ""
+	}
+	joined := strings.Join(ids, ",")
+	if len(joined) <= limit {
+		return joined
+	}
+	var kept []string
+	size := 0
+	for i, id := range ids {
+		add := len(id)
+		if i > 0 {
+			add++
+		}
+		suffix := fmt.Sprintf(" (+%d more)", len(ids)-i)
+		if size+add+len(suffix) > limit {
+			if len(kept) == 0 {
+				return id[:min(len(id), limit-len(suffix))] + suffix
+			}
+			return strings.Join(kept, ",") + suffix
+		}
+		kept = append(kept, id)
+		size += add
+	}
+	return strings.Join(kept, ",")
+}
+
 func buildLockRule(opts specLockOptions, failureIDs []string) (spec.Rule, error) {
 	clause := plainClause(opts.clause)
 	r := spec.Rule{
@@ -137,7 +168,7 @@ func buildLockRule(opts specLockOptions, failureIDs []string) (spec.Rule, error)
 		Languages:    opts.languages,
 		Origin: &spec.RuleOrigin{
 			SourceKind: spec.OriginDeclared,
-			SourceRef:  strings.Join(failureIDs, ","),
+			SourceRef:  boundedSourceRef(failureIDs),
 		},
 	}
 	switch {
@@ -280,7 +311,7 @@ func cmdSpecLock(args []string, stdout io.Writer) error {
 		return err
 	}
 	if len(failures) > 0 {
-		f.Rules[0].Origin.SourceRef = strings.Join(failures, ",")
+		f.Rules[0].Origin.SourceRef = boundedSourceRef(failures)
 	}
 	for i := range sessions {
 		if slices.Contains(failures, sessions[i].ID) {

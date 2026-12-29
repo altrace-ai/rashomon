@@ -343,6 +343,28 @@ func TestLearnCorrections_ApplyDisclosesColdStartAndBlocksReplayBypass(t *testin
 		}
 	})
 
+	t.Run("denied session v2 key plus clean session succeeds replay backed", func(t *testing.T) {
+		p := newSpecProject(t, specUnit)
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, at := range []int64{1_790_000_000, 1_790_000_060, 1_790_200_000} {
+			row := fmt.Sprintf(`{"id":"%032x","session":"sv2-%d","at_unix":%d,"key":{"v":2,"kind":"correction","act":{"class":%d,"program":"git","verb":"push"},"scope":{},"detail":"reject"}}`,
+				i+11, i, at, trace.ActExec)
+			if err := learn.AppendRow(p.root, learn.ProjectDir(p.root, cwd), learn.FileEpisodes, []byte(row)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeDeniedShellCopy(t, "sv2-0", "git push origin main")
+		writeShellCopy(t, "s-clean-status", "git status")
+		code, stdout, stderr := learnRun(t, "corrections", "--apply")
+		if code != 0 {
+			t.Fatalf("expected v2 replay-backed apply to succeed, exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		has(t, stdout, "wrote 1 drafted rules", "evidence_status=replay_backed", "true_hits=1", "false_blocks=0", "clean_sessions=1")
+	})
+
 	t.Run("conflicts with clean session are refused", func(t *testing.T) {
 		p := newSpecProject(t, specUnit)
 		repeatedPush(t, p.root)

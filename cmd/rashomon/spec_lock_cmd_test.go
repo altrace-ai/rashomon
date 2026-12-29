@@ -244,4 +244,15 @@ func TestSpecLock_AutoSelectGuardsAndUnknownFailureSession(t *testing.T) {
 			t.Error("/dev/null must not be treated as an interactive TTY")
 		}
 	})
+
+	t.Run("bounded source ref stays under 300 chars for many UUIDs", func(t *testing.T) {
+		var ids []string
+		for range 12 {
+			ids = append(ids, "12345678-1234-1234-1234-1234567890ab")
+		}
+		got := boundedSourceRef(ids)
+		if len(got) > 280 || !strings.Contains(got, "more)") {
+			t.Errorf("boundedSourceRef len=%d got=%q", len(got), got)
+		}
+	})
 }

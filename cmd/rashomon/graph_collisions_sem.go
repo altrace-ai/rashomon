@@ -29,10 +29,10 @@ func (n errSemanticSkew) Error() string {
 	return "graph collisions: detected " + counted(int(n), "semantic write-skew")
 }
 
-type errCollisionsIncomplete struct{ notCompared, sessionsUnchecked int }
+type errCollisionsIncomplete struct{ notCompared, goneWorktrees, sessionsUnchecked int }
 
 func (e errCollisionsIncomplete) Error() string {
-	return fmt.Sprintf("graph collisions: incomplete (%d worktrees not compared, %d live sessions unchecked)", e.notCompared, e.sessionsUnchecked)
+	return fmt.Sprintf("graph collisions: incomplete (%d worktrees not compared, %d gone, %d live sessions unchecked)", e.notCompared, e.goneWorktrees, e.sessionsUnchecked)
 }
 
 type semanticSkew struct {
@@ -369,21 +369,46 @@ func mustCommonDir(root string) string {
 }
 
 func checkLiveSessionsSemantic(reg *lang.Registry, own *worktreeGraph, sessions []store.LiveSessionEntry, report *graphCollisionsReport, seen map[semanticSkew]bool, skews *[]semanticSkew) {
-	var allFiles []string
-	for _, s := range sessions {
-		allFiles = append(allFiles, s.Paths...)
+	type loadedGraph struct {
+		g   graph.Reader
+		rev graph.Rev
+		ok  bool
 	}
-	g, rev := graphFromCurrent(own, reg, allFiles)
-	if g == nil {
-		report.SessionsUnchecked = len(sessions)
-		return
+	graphs := map[string]loadedGraph{}
+	filesByWT := map[string][]string{}
+	wtKey := func(s store.LiveSessionEntry) string {
+		if s.Worktree != "" {
+			return filepath.Clean(s.Worktree)
+		}
+		return filepath.Clean(own.dir)
+	}
+	for _, s := range sessions {
+		k := wtKey(s)
+		filesByWT[k] = append(filesByWT[k], s.Paths...)
+	}
+	for k, files := range filesByWT {
+		wg := own
+		if k != filepath.Clean(own.dir) {
+			wg = &worktreeGraph{dir: k}
+		}
+		g, rev, ok := graphFromCurrentChecked(wg, reg, files)
+		graphs[k] = loadedGraph{g: g, rev: rev, ok: ok}
+	}
+	for _, s := range sessions {
+		if !graphs[wtKey(s)].ok {
+			report.SessionsUnchecked++
+		}
 	}
 	for i := 0; i < len(sessions); i++ {
 		for j := i + 1; j < len(sessions); j++ {
 			a, b := sessions[i], sessions[j]
+			ga, gb := graphs[wtKey(a)], graphs[wtKey(b)]
+			if !ga.ok && !gb.ok {
+				continue
+			}
 			detectSkewsBetween(
-				semActor{name: sessionLabel(a), session: a.Session, files: a.Paths, g: g, rev: rev, source: "live_session"},
-				semActor{name: sessionLabel(b), session: b.Session, files: b.Paths, g: g, rev: rev, source: "live_session"},
+				semActor{name: sessionLabel(a), session: a.Session, files: a.Paths, g: ga.g, rev: ga.rev, source: "live_session"},
+				semActor{name: sessionLabel(b), session: b.Session, files: b.Paths, g: gb.g, rev: gb.rev, source: "live_session"},
 				seen, skews,
 			)
 		}
@@ -391,10 +416,19 @@ func checkLiveSessionsSemantic(reg *lang.Registry, own *worktreeGraph, sessions 
 }
 
 func graphFromCurrent(wg *worktreeGraph, reg *lang.Registry, files []string) (graph.Reader, graph.Rev) {
-	if ri, err := wg.currentIndex(reg, files); err == nil && ri != nil && ri.Store != nil {
-		return ri.Store, ri.Rev
+	g, rev, _ := graphFromCurrentChecked(wg, reg, files)
+	return g, rev
+}
+
+func graphFromCurrentChecked(wg *worktreeGraph, reg *lang.Registry, files []string) (graph.Reader, graph.Rev, bool) {
+	ri, err := wg.currentIndex(reg, files)
+	if err != nil || ri == nil || ri.Store == nil {
+		return nil, graph.Rev{}, false
 	}
-	return nil, graph.Rev{}
+	if indexTruncated(ri) != "" {
+		return ri.Store, ri.Rev, false
+	}
+	return ri.Store, ri.Rev, true
 }
 
 func sessionLabel(s store.LiveSessionEntry) string {
@@ -466,8 +500,8 @@ func writeSemanticReport(w io.Writer, r graphCollisionsReport, exitCode, asJSON 
 			return errCollisionsMet(met)
 		case unchecked > 0:
 			return errDependentsUnread(unchecked)
-		case r.NotCompared > 0 || r.SessionsUnchecked > 0:
-			return errCollisionsIncomplete{notCompared: r.NotCompared, sessionsUnchecked: r.SessionsUnchecked}
+		case r.NotCompared > 0 || r.GoneWorktrees > 0 || r.SessionsUnchecked > 0:
+			return errCollisionsIncomplete{notCompared: r.NotCompared, goneWorktrees: r.GoneWorktrees, sessionsUnchecked: r.SessionsUnchecked}
 		}
 	}
 	return nil
