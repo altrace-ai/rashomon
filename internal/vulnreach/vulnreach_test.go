@@ -315,8 +315,8 @@ func TestGoldenAMIFilterAndELFCompat(t *testing.T) {
 		t.Fatalf("Analyze: %v", err)
 	}
 	r := rep.Results[0]
-	if !r.AMIFiltered || r.Status != StatusNotAffected || r.Justification != JustificationCodeNotPresent {
-		t.Fatalf("got %+v, want AMIFiltered=true and not_affected(%s)", r, JustificationCodeNotPresent)
+	if !r.AMIFiltered || r.Status != StatusNotAffected || r.Justification != JustificationNotPresent {
+		t.Fatalf("got %+v, want AMIFiltered=true and not_affected(%s)", r, JustificationNotPresent)
 	}
 	if len(rep.AMI.Warnings) == 0 {
 		t.Fatalf("expected wheel platform mismatch warning in AMIProfile, got none")

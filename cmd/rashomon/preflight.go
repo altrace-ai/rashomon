@@ -215,7 +215,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	}
 	opening := run.LastSeq() == 0 && len(lines) == 0
 	var silenceAll bool
-	graphNote, silenceAll = applySilenceGate(p, in, sp, proj.lessons.Any(), opening, gb, briefed, done, graphNote)
+	graphNote, silenceAll = applySilenceGate(p, in, sp, proj.lessons.Any(), gb, briefed, done, graphNote)
 	if silenceAll {
 		return steer.Output{}, steer.Client{}
 	}

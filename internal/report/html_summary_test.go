@@ -125,7 +125,7 @@ func TestSummaryOf_Rem0659OrderingDatesParensAndAuxFields(t *testing.T) {
 	}
 
 	// 2. Unredacted report preserves 8-digit dates, 8-hex short commits, and quoted semicolons.
-	unred := cleanHTMLField(`Release 20261229 at deadbeef ran "echo a; echo b"; next step`, 42, false, true)
+	unred := cleanHTMLSummary(`Release 20261229 at deadbeef ran "echo a; echo b"; next step`, 42, false)
 	for _, want := range []string{"20261229", "deadbeef", `"echo a; echo b", next step`} {
 		if !strings.Contains(unred, want) {
 			t.Errorf("unredacted cleanHTMLField corrupted %q: got %q", want, unred)
@@ -133,7 +133,7 @@ func TestSummaryOf_Rem0659OrderingDatesParensAndAuxFields(t *testing.T) {
 	}
 
 	// 3. Redacted cleaning preserves opening paren around 8-hex MAC digest: (deadbeef) -> (redacted).
-	redCleaned := cleanHTMLField("Host (deadbeef) failed.", 42, true, true)
+	redCleaned := cleanHTMLSummary("Host (deadbeef) failed.", 42, true)
 	if redCleaned != "Host (redacted) failed." {
 		t.Errorf("redacted cleanHTMLField = %q, want %q", redCleaned, "Host (redacted) failed.")
 	}

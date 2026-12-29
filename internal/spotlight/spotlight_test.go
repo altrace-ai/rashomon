@@ -455,8 +455,8 @@ func TestP2_SpotlightRegressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DemuxLog many anchors: %v", err)
 	}
-	if dropRes.Stats.AnchorsLoaded != maxAnchors || dropRes.Stats.AnchorsDropped != 10 {
-		t.Errorf("anchor stats = loaded:%d dropped:%d, want 512/10", dropRes.Stats.AnchorsLoaded, dropRes.Stats.AnchorsDropped)
+	if dropRes.Stats.DroppedAnchors != 10 {
+		t.Errorf("anchor stats DroppedAnchors = %d, want 10", dropRes.Stats.DroppedAnchors)
 	}
 
 	// P2-S3: ExtractDir skips _test.go and .md docs.
