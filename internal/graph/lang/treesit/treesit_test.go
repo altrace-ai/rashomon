@@ -82,6 +82,7 @@ func TestExtract_Monorepo(t *testing.T) {
 		"unit:ts:packages/log contains file:packages/log/index.ts",
 	})
 	eq(t, "imports", edges(recs, graph.Imports), []string{
+		"file:packages/api/src/auth.ts imports pkg:ts:fs",
 		"file:packages/api/src/auth.ts imports sym:ts:packages/api:mod:src/db",
 		"file:packages/api/src/auth.ts imports unit:ts:packages/log",
 		"file:packages/api/src/db/index.ts imports sym:ts:packages/api:mod:src/auth",
@@ -194,18 +195,18 @@ func TestExtract_ImportsByLanguage(t *testing.T) {
 		want  []string
 	}{
 		{"py", []string{"."}, map[string]string{"app/__init__.py": "", "app/a.py": "from app import b\nfrom .c.d import x\nimport app.b\nimport os\n", "app/b.py": "", "app/c/d.py": ""},
-			[]string{"file:app/a.py imports sym:py:.:mod:app/b", "file:app/a.py imports sym:py:.:mod:app/c/d"}},
+			[]string{"file:app/a.py imports pkg:py:os", "file:app/a.py imports sym:py:.:mod:app/b", "file:app/a.py imports sym:py:.:mod:app/c/d"}},
 		{"rust", []string{"core", "."}, map[string]string{"core/src/lib.rs": "mod db;\nuse crate::db::pool::Pool;\n", "core/src/db/mod.rs": "mod pool;\n", "core/src/db/pool.rs": "use super::super::db;\n"},
 			[]string{"file:core/src/db/mod.rs imports sym:rust:core:mod:src/db/pool", "file:core/src/db/pool.rs imports sym:rust:core:mod:src/db",
 				"file:core/src/lib.rs imports sym:rust:core:mod:src/db", "file:core/src/lib.rs imports sym:rust:core:mod:src/db/pool"}},
 		{"java", []string{"a", "b"}, map[string]string{"a/src/main/java/com/x/A.java": "package com.x;\nimport com.x.db.B;\nimport com.y.C.D;\nimport java.util.List;\n", "a/src/main/java/com/x/db/B.java": "package com.x.db;\n", "b/src/main/java/com/y/C.java": "package com.y;\n"},
-			[]string{"file:a/src/main/java/com/x/A.java imports sym:java:a:mod:src/main/java/com/x/db/B", "file:a/src/main/java/com/x/A.java imports sym:java:b:mod:src/main/java/com/y/C"}},
+			[]string{"file:a/src/main/java/com/x/A.java imports pkg:java:java.util", "file:a/src/main/java/com/x/A.java imports sym:java:a:mod:src/main/java/com/x/db/B", "file:a/src/main/java/com/x/A.java imports sym:java:b:mod:src/main/java/com/y/C"}},
 		{"php", []string{"."}, map[string]string{"app/Http/C.php": "<?php\nnamespace App\\Http;\nuse App\\Models\\User;\nrequire __DIR__ . '/h.php';\n", "app/Models/User.php": "<?php\nnamespace App\\Models;\n", "app/Http/h.php": "<?php\n"},
 			[]string{"file:app/Http/C.php imports sym:php:.:mod:app/Http/h", "file:app/Http/C.php imports sym:php:.:mod:app/Models/User"}},
 		{"ruby", []string{"."}, map[string]string{"lib/a.rb": "require_relative 'b/c'\nrequire 'b/d'\nrequire 'json'\n", "lib/b/c.rb": "", "lib/b/d.rb": ""},
-			[]string{"file:lib/a.rb imports sym:ruby:.:mod:lib/b/c", "file:lib/a.rb imports sym:ruby:.:mod:lib/b/d"}},
+			[]string{"file:lib/a.rb imports pkg:ruby:json", "file:lib/a.rb imports sym:ruby:.:mod:lib/b/c", "file:lib/a.rb imports sym:ruby:.:mod:lib/b/d"}},
 		{"cpp", []string{"."}, map[string]string{"src/a.cpp": "#include \"a.h\"\n#include \"b.h\"\n#include <net/c.h>\n#include <vector>\n", "src/a.h": "", "src/b.h": "", "include/net/c.h": ""},
-			[]string{"file:src/a.cpp imports sym:cpp:.:mod:include/net/c", "file:src/a.cpp imports sym:cpp:.:mod:src/b"}},
+			[]string{"file:src/a.cpp imports pkg:cpp:vector", "file:src/a.cpp imports sym:cpp:.:mod:include/net/c", "file:src/a.cpp imports sym:cpp:.:mod:src/b"}},
 	} {
 		t.Run(c.lang, func(t *testing.T) {
 			root, files := tree(t, c.files)

@@ -79,10 +79,23 @@ func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64)
 			genDecl(d, add)
 		}
 	}
-	if r.Imports != nil {
-		out = append(out, fileImports(f, rel, *r.Imports, func(dst graph.ID) graph.Record {
+	if r.mapsImports() {
+		known := map[string]bool{}
+		cached := ImportMap{
+			Module: r.Imports.Module,
+			IsDir: func(dir string) bool {
+				v, ok := known[dir]
+				if !ok {
+					v = r.Imports.IsDir(dir)
+					known[dir] = v
+				}
+				return v
+			},
+		}
+		out = append(out, fileImports(f, rel, cached, func(dst graph.ID) graph.Record {
 			return graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Imports, Dst: dst, Tier: graph.Algorithmic, Conf: overlayConf, Rev: rev, Prov: overlayProv}}
 		})...)
+		out = append(out, fileExtImports(f, rel, cached, nil, rev, overlayProv, overlayConf)...)
 	}
 	return out, nil
 }
