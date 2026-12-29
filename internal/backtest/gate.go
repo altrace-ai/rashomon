@@ -68,9 +68,12 @@ func ReplayCandidate(f spec.File, projectRoot, scope string, sessions []SessionT
 			return compile.ReplayScore{}, fmt.Errorf("backtest: session %s: %w", s.ID, err)
 		}
 		switch {
-		case s.TargetFailure && stopped:
-			score.TrueHits++
-		case !s.TargetFailure:
+		case s.TargetFailure:
+			score.TargetSessions++
+			if stopped {
+				score.TrueHits++
+			}
+		default:
 			score.CleanSessions++
 			if stopped {
 				score.FalseBlocks++
@@ -266,7 +269,7 @@ func (g *stage) refused(f *spec.File, scope string, calls []Call) bool {
 		if c.Done || c.Unhooked {
 			return false
 		}
-		call := verify.RuleCall{ToolName: c.Name, Project: g.root, CWD: c.Cwd}
+		call := verify.RuleCall{ToolName: c.Name, Project: g.root, CWD: c.Cwd, Seq: 1}
 		call.Command, _ = shape.CommandLine(c.Name, c.Input, store.MaxCommandBytes)
 		if p := shape.DeclaredPath(c.Name, c.Input); p != nil {
 			call.FilePath = *p
@@ -275,7 +278,7 @@ func (g *stage) refused(f *spec.File, scope string, calls []Call) bool {
 			call.Input = c.Input
 		}
 		call.Landed = g.refusedLanded(c)
-		v := verify.RulesAtCall(sp, call, verify.Point{}, string(steer.EventPostToolUse))
+		v := verify.RulesAtCall(sp, call, verify.Point{Seq: 1}, string(steer.EventPostToolUse))
 		return len(v.Hits) > 0 || slices.ContainsFunc(v.Findings, func(f steer.Finding) bool { return f.Pattern != pattern.DeclaredFact })
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -244,9 +245,10 @@ func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 			t.Errorf("%s: exit %d, %+v, stderr %q; want %+v", name, code, got, stderr, want)
 		}
 	}
+	oneCleanFPR := 1.0 - math.Pow(0.05, 1.0)
 	const mined = `,"origin":{"source_kind":"correction"}`
-	check("no store", specBacktestDoc{Passed: true}, file("web/**", ""))
-	check("no store, mined", specBacktestDoc{Passed: false}, file("web/**", mined))
+	check("no store", specBacktestDoc{Passed: true, EvidenceStatus: "no_evidence", UpperFPR95: 1.0}, file("web/**", ""))
+	check("no store, mined", specBacktestDoc{Passed: false, EvidenceStatus: "no_evidence", UpperFPR95: 1.0}, file("web/**", mined))
 	if _, err := os.Stat(root); err == nil {
 		t.Error("a backtest made the store")
 	}
@@ -254,12 +256,12 @@ func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanCopy(t, "web/a.go")
-	check("stops a clean session", specBacktestDoc{FalseBlocks: 1, CleanSessions: 1}, file("web/**", ""))
-	check("stops none", specBacktestDoc{CleanSessions: 1, Passed: true}, file("db/**", ""))
-	check("mined, hits none", specBacktestDoc{CleanSessions: 1}, file("db/**", mined))
-	check("mined, hits target failure", specBacktestDoc{TrueHits: 1, Passed: true}, "--failure-session", "s-clean", file("web/**", mined))
-	if code, stdout, _ := specRun(t, "", "backtest", file("db/**", "")); code != 0 || strings.Count(stdout, "\n") != 1 {
-		t.Errorf("the summary: exit %d, stdout %q; want one line", code, stdout)
+	check("stops a clean session", specBacktestDoc{FalseBlocks: 1, CleanSessions: 1, EvidenceStatus: "conflict", UpperFPR95: 1.0}, file("web/**", ""))
+	check("stops none", specBacktestDoc{CleanSessions: 1, Passed: true, EvidenceStatus: "unmatched_target", UpperFPR95: oneCleanFPR}, file("db/**", ""))
+	check("mined, hits none", specBacktestDoc{CleanSessions: 1, EvidenceStatus: "unmatched_target", UpperFPR95: oneCleanFPR}, file("db/**", mined))
+	check("mined, hits target failure", specBacktestDoc{TrueHits: 1, TargetSessions: 1, Passed: true, EvidenceStatus: "replay_backed", UpperFPR95: 1.0}, "--failure-session", "s-clean", file("web/**", mined))
+	if code, stdout, _ := specRun(t, "", "backtest", file("db/**", "")); code != 0 || strings.Count(stdout, "\n") != 1 || !strings.Contains(stdout, "evidence_status=unmatched_target") || !strings.Contains(stdout, "upper_fpr_95=") {
+		t.Errorf("the summary: exit %d, stdout %q; want one line with evidence_status and upper_fpr_95", code, stdout)
 	}
 	if code, _, stderr := specRun(t, "", "backtest", filepath.Join(t.TempDir(), "none.json")); code == 0 || stderr == "" {
 		t.Errorf("no file: exit %d, stderr %q", code, stderr)
