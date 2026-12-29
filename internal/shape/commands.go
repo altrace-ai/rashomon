@@ -2,6 +2,7 @@ package shape
 
 import (
 	"encoding/json"
+	"path"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
@@ -38,6 +39,34 @@ type Command struct {
 // program word the shell expands.
 func Commands(line string) ([]Command, bool) {
 	return commands(&listReading{cmd: line}, false)
+}
+
+// CommandsPastAssignments is Commands while stepping over assignment-only
+// stages (`X=1; git push`) instead of stopping at them.
+func CommandsPastAssignments(line string) ([]Command, bool) {
+	return commands(&listReading{cmd: line}, true)
+}
+
+// ShellSubCommand returns the `-c` command body when cmd invokes a POSIX shell
+// (`sh`, `bash`, `zsh`, `dash`, `ksh`) with a `-c` flag (including combined
+// short flags such as `-lc` or `-ec`).
+func ShellSubCommand(cmd Command) (string, bool) {
+	if len(cmd.Words) < 3 {
+		return "", false
+	}
+	if !shells[path.Base(cmd.Words[0])] {
+		return "", false
+	}
+	for i := 1; i+1 < len(cmd.Words); i++ {
+		w := cmd.Words[i]
+		if w == "--" {
+			return "", false
+		}
+		if len(w) >= 2 && w[0] == '-' && w[1] != '-' && strings.ContainsRune(w[1:], 'c') {
+			return cmd.Words[i+1], true
+		}
+	}
+	return "", false
 }
 
 // commands is Commands over line's reading, which the walks of one call

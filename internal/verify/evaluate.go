@@ -228,7 +228,8 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	snap.Integrity = integrity(run, picked, writes, 0, at, pt.StoreRoot)
 	narrow(&snap, run, writes, unnamed, at)
 	snap.SpecVerdicts = ruleVerdicts(sp, run, picked, c, &snap, sp != nil && wroteIn(writes, at))
-	snap.ActiveStrike3 = len(ActiveStrike3(run, sp, at)) > 0
+	snap.ActiveStrikes = ActiveStrike3(run, sp, at)
+	snap.ActiveStrike3 = len(snap.ActiveStrikes) > 0
 	settle(&snap, run, c, nil, false)
 	return snap
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
@@ -18,20 +19,39 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// pretoolFenceNote delivers an advisory LevelNudge before Edit/MultiEdit/Write
-// executes when the target is a non-code file governed by a trusted
-// declared_fact spec rule, or when the edit replaces an incident-fenced guard.
+// pretoolFenceNote delivers an advisory LevelNudge before Edit/MultiEdit/Write/
+// Bash/NotebookEdit executes when the target is a non-code file governed by a
+// trusted declared_fact spec rule, or when the edit/overwrite removes an
+// incident-fenced guard.
 func pretoolFenceNote(st *store.Store, at *pretoolAt) []byte {
 	if st == nil || at == nil || at.PromptID == "" || at.SessionID == "" {
 		return nil
 	}
+	var (
+		ch         lang.LandedChange
+		bashWrites []pretoolWrite
+		hasEdit    bool
+	)
 	switch at.tool {
 	case "Edit", "MultiEdit", "Write":
+		var ok bool
+		ch, ok = pretoolEditChange(at.root, at.CWD, at.tool, at.input)
+		if !ok || ch.Rel == "" {
+			return nil
+		}
+		if ch.Whole && len(ch.From) == 0 && at.root != "" {
+			if existing, err := regfile.ReadCapped(filepath.Join(at.root, filepath.FromSlash(ch.Rel)), maxFenceFileBytes); err == nil {
+				ch.From = []string{string(existing)}
+			}
+		}
+		hasEdit = true
+	case "Bash", "NotebookEdit":
+		call := readPretoolCall(at)
+		if call == nil || len(call.writes) == 0 {
+			return nil
+		}
+		bashWrites = call.writes
 	default:
-		return nil
-	}
-	ch, ok := pretoolEditChange(at.root, at.CWD, at.tool, at.input)
-	if !ok || ch.Rel == "" {
 		return nil
 	}
 	env := steerEnv(at.id, at.now, st.Root())
@@ -44,7 +64,19 @@ func pretoolFenceNote(st *store.Store, at *pretoolAt) []byte {
 	}
 	seq := run.LastSeq()
 	sp := hook.DiscoverSpecAt(at.CWD, at.root, env.ProjectDir, env.ManagedDir, hook.TrustRoot(run, st.Root(), seq))
-	ruleID, clause, matched := matchPretoolFence(at.root, sp, ch)
+	var rel, ruleID, clause string
+	var matched bool
+	if hasEdit {
+		rel = ch.Rel
+		ruleID, clause, matched = matchPretoolFence(at.root, sp, ch)
+	} else {
+		for _, w := range bashWrites {
+			if dr := matchNonCodeDeclaredFact(at.root, sp, w.rel); dr != nil {
+				rel, ruleID, clause, matched = w.rel, dr.Rule.ID, dr.Rule.Clause, true
+				break
+			}
+		}
+	}
 	if !matched {
 		return nil
 	}
@@ -52,7 +84,7 @@ func pretoolFenceNote(st *store.Store, at *pretoolAt) []byte {
 	if withheld(&ctx) {
 		return nil
 	}
-	f, ok := buildPretoolFenceFinding(st, at, seq, ch.Rel, ruleID, clause)
+	f, ok := buildPretoolFenceFinding(st, at, seq, rel, ruleID, clause)
 	if !ok {
 		return nil
 	}

@@ -111,11 +111,16 @@ func triageQuotesBefore(ds []Directive, line, limit int) (qs []quote, withheld i
 
 func isNegativeLock(s string) bool {
 	low := strings.ToLower(s)
-	if containsPhraseWord(low, "do not") || containsPhraseWord(low, "don't") {
-		return true
-	}
-	for _, kw := range [...]string{"never", "only", "without", "keep", "freeze"} {
-		if containsPhraseWord(low, kw) {
+	for _, phrase := range [...]string{
+		"do not", "don't", "must not", "mustn't", "cannot", "can't",
+		"never", "forbid", "forbidden", "prohibit", "prohibited",
+		"freeze", "frozen", "untouched", "no edits",
+		"only edit", "only modify", "only change", "only touch", "only update", "only write",
+		"edit only", "modify only", "change only", "touch only",
+		"keep unchanged", "keep untouched", "keep intact",
+		"without modifying", "without changing", "without breaking", "without touching", "without editing",
+	} {
+		if containsPhraseWord(low, phrase) {
 			return true
 		}
 	}

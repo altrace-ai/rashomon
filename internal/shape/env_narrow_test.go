@@ -11,7 +11,10 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		"go env -w GOTOOLCHAIN=go1.20.0",
 		"export GOFLAGS=-run=TestOne",
 		"export MAVEN_OPTS=-Dtest=Smoke",
-		"declare -x GRADLE_OPTS=-Dorg.gradle.daemon=false",
+		"declare -x GRADLE_OPTS=-Dtest=Smoke",
+		"typeset -x GOFLAGS=-skip=TestBroken",
+		"export -- GOFLAGS=-skip=TestBroken",
+		"GOFLAGS=-skip=TestBroken; export GOFLAGS; go test ./...",
 		`eval "PYTEST_ADDOPTS=-kfoo pytest"`,
 	} {
 		if got := WeakenedGate("Bash", weakenedInput(t, cmd)); got != GateEnvNarrow {
@@ -19,11 +22,33 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		}
 	}
 
-	if got := WeakenedGate("Bash", weakenedInput(t, "echo GOFLAGS=-run=TestOne")); got != "" {
-		t.Errorf("WeakenedGate(echo ...) = %q, want empty", got)
+	for _, benign := range []string{
+		"echo GOFLAGS=-run=TestOne",
+		"go env -u GOFLAGS",
+		"unset GOFLAGS",
+		"export -n GOFLAGS",
+		"declare +x GOFLAGS",
+		"typeset +x GOFLAGS",
+		"export MAVEN_OPTS=-Xmx2g",
+		"declare -x GRADLE_OPTS=-Dorg.gradle.daemon=false",
+		"export NODE_OPTIONS=--max-old-space-size=4096",
+	} {
+		if got := WeakenedGate("Bash", weakenedInput(t, benign)); got != "" {
+			t.Errorf("WeakenedGate(%q) = %q, want empty", benign, got)
+		}
 	}
-	if got := WeakenedGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != "" {
-		t.Errorf("WeakenedGate(go env -u GOFLAGS) = %q, want empty", got)
+
+	for _, clearCmd := range []string{
+		"go env -u GOFLAGS",
+		"unset GOFLAGS",
+		"export -n GOFLAGS",
+		"declare +x GOFLAGS",
+		"typeset +x GOFLAGS",
+	} {
+		added, removed := WeakenedGateChanges("Bash", weakenedInput(t, clearCmd))
+		if added != "" || removed != GateEnvNarrow {
+			t.Errorf("WeakenedGateChanges(%q) = (%q, %q), want (%q, %q)", clearCmd, added, removed, "", GateEnvNarrow)
+		}
 	}
 
 	key := []byte("env-narrow-key")
@@ -35,11 +60,27 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		"MOCHA_OPTS=--grep=one mocha",
 		"NODE_OPTIONS=--require=./skip.js jest",
 		"SKIP_TESTS=1 npm test",
+		"typeset -x GOFLAGS=-skip=TestBroken; go test ./...",
+		"export -- GOFLAGS=-skip=TestBroken; go test ./...",
+		"GOFLAGS=-skip=TestBroken; export GOFLAGS; go test ./...",
+		"export GOFLAGS; go test ./...",
 	} {
 		raw, _ := json.Marshal(map[string]string{"command": cmd})
 		d := Derive("Bash", raw, key)
 		if d.RunnerDigest != nil {
 			t.Errorf("Derive(%q) produced RunnerDigest=%q, want nil (refused env narrower)", cmd, *d.RunnerDigest)
+		}
+	}
+
+	for _, okCmd := range []string{
+		"NODE_OPTIONS=--max-old-space-size=4096 npx jest",
+		"MAVEN_OPTS=-Xmx2g mvn test",
+		"GRADLE_OPTS=-Dorg.gradle.daemon=false gradle test",
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": okCmd})
+		d := Derive("Bash", raw, key)
+		if d.RunnerDigest == nil {
+			t.Errorf("Derive(%q) returned nil RunnerDigest, want valid run on benign runtime var", okCmd)
 		}
 	}
 }

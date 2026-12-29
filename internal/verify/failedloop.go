@@ -3,7 +3,9 @@ package verify
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -118,6 +120,9 @@ func sameCheck(a, b checkRun) bool {
 	if a.d.CWDDigest != b.d.CWDDigest {
 		return false
 	}
+	if fa, fb := runnerFamily(a), runnerFamily(b); fa != "" || fb != "" {
+		return fa != "" && fa == fb
+	}
 	if r := a.runner(); r != "" || b.runner() != "" {
 		return r == b.runner()
 	}
@@ -128,15 +133,27 @@ func sameCheck(a, b checkRun) bool {
 		*a.d.Shape.Program == *b.d.Shape.Program && scriptFile(*a.d.Shape.Program)
 }
 
-// scriptFile reports a program named as a script file is, by an extension: a
-// shell or an interpreter has none.
+// scriptFile reports a program named as a script file is, by a non-numeric
+// extension: a shell or versioned interpreter (`python3.11`) has none.
 func scriptFile(program string) bool {
-	for i := len(program) - 1; i > 0; i-- {
-		if program[i] == '.' {
-			return i < len(program)-1
+	base := path.Base(program)
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 || dot >= len(base)-1 {
+		return false
+	}
+	ext := base[dot+1:]
+	hasLetter := false
+	for i := 0; i < len(ext); i++ {
+		c := ext[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			hasLetter = true
+		case c >= '0' && c <= '9':
+		default:
+			return false
 		}
 	}
-	return false
+	return hasLetter
 }
 
 // bashRuns is the Bash calls that landed at or before at, in declaration

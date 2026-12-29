@@ -540,7 +540,6 @@ func ScopeEdges(root string) (base string, edges [][3]string, whole bool) {
 			edges = append(edges, [3]string{string(e.Src), string(e.Pred), string(e.Dst)})
 		}
 	}
-	whole = h.Refused == 0 && h.LeftOut == 0 && len(h.Unclaimed) == 0 &&
-		ProducersCurrent(h.Producers) && HeadMatchesCommit(base, h.Rev.Commit)
+	whole = WholeIndex(base, h)
 	return base, edges, whole
 }

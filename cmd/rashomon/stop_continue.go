@@ -51,11 +51,11 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 	if !s.stops || !s.summary || p.StopHookActive || promptID == "" {
 		return continued{}
 	}
-	if verify.HasActiveStrike3(s.view.Snap) {
-		return continued{}
-	}
 	cause := s.view.ContinueCause(s.named)
 	if cause.Kind == "" {
+		return continued{}
+	}
+	if verify.Strike3SuppressesCause(s.view.Snap, cause) {
 		return continued{}
 	}
 	if c, err := store.ReadConfig(st.Root()); err != nil || !c.ContinueUntestedOn() {

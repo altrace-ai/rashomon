@@ -112,13 +112,14 @@ type ScopeTools struct {
 	Units, UnitsBare func(runner string, gate, units, rows []string) [][]string
 	Unit             func(runner string, gate []string, unit string, rows []string) (kept, bare [][]string)
 	// Compare is what the command run covers of the gate's.
-	Compare           func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
-	EdgesWithOverlay  func(root string, dirty []string) (base string, edges [][3]string, whole bool)
-	RequiredRunFlags  func(root string, rels []string) []string
-	IsRepoWide        func(runner string, argv []string) bool
-	FileMatchesRunner func(runner, rel string) bool
-	DefaultGateArgv   func(runner string) []string
-	CompareWithReqs   func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
+	Compare             func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
+	EdgesWithOverlay    func(root string, dirty []string) (base string, edges [][3]string, whole bool)
+	RequiredRunFlags    func(root string, rels []string) []string
+	IsRepoWide          func(runner string, argv []string) bool
+	FileMatchesRunner   func(runner, rel string) bool
+	FileMatchesRunnerAt func(root, runner, rel string) bool
+	DefaultGateArgv     func(runner string) []string
+	CompareWithReqs     func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
 }
 
 var scopeTools ScopeTools
@@ -211,14 +212,15 @@ func (g *scopeGraph) walk(from []string) (units []string, whole bool) {
 
 // scoper finds one declared gate's scope.
 type scoper struct {
-	g       *declaredGate
-	graph   *scopeGraph
-	key     []byte
-	root    string
-	writes  []write
-	unnamed []int64
-	unitOf  UnitOf
-	digests map[string][2]string
+	g        *declaredGate
+	graph    *scopeGraph
+	key      []byte
+	root     string
+	writes   []write
+	unnamed  []int64
+	unitOf   UnitOf
+	digests  map[string][2]string
+	narrowed bool
 }
 
 // evaluateGateScopes sets the scope of each green gate whose last run had
@@ -261,7 +263,7 @@ func evaluateGateScopes(gates []GateState, dgs []declaredGate, cands []lineRun, 
 			graph = scopeGraphAt(root, dirtyRelPaths(c, root, at))
 		}
 		s := scoper{g: &dg, graph: graph, key: key, root: root, writes: c.writes, unnamed: c.unnamed, unitOf: c.unitOf,
-			digests: map[string][2]string{}}
+			digests: map[string][2]string{}, narrowed: narrowedGate}
 		g.scope = s.eval(cands, g.LastRun.Seq, at)
 	}
 }
@@ -316,7 +318,7 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 		case failed(r):
 			red = true
 		case !green(r), r.Wrapped:
-		case !s.g.otherWords(r):
+		case !s.narrowed && !s.g.otherWords(r):
 			from, red = r.Seq, false
 		default:
 			if v, _ := s.judge(r, from, false); v.Scope == string(ScopeFull) || v.Scope == string(ScopeBlastComplete) && !red {
@@ -470,7 +472,7 @@ func (s *scoper) coneExtras(from, to int64) (impacted, near []string, whole bool
 		if !slices.Contains(dirty, rel) {
 			dirty = append(dirty, rel)
 		}
-		if scopeTools.FileMatchesRunner != nil && s.g.runnerName != "" && !scopeTools.FileMatchesRunner(s.g.runnerName, rel) {
+		if !fileMatchesRunner(s.root, s.g.runnerName, rel) {
 			if !slices.Contains(foreign, rel) {
 				foreign = append(foreign, rel)
 			}

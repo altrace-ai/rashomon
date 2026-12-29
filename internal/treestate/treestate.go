@@ -208,9 +208,10 @@ func FileName(key []byte, role, toolUseID string) string {
 // Listed keeps a file by its project-relative path, slashed. Pruned skips a
 // folder by its project-relative path, slashed, with no closing slash; a
 // folder holding a file named in Markers is skipped too. The walk itself
-// skips the git folder and every other folder whose name starts with a dot
-// (the test, type and lint caches, tox and nox among them). Known limit: a
-// change inside a dot folder is not seen by state.
+// skips VCS, Rashomon internal store, and tool-cache dot-directories
+// (SkippedDotDir), while walking operational/CI/config dot-directories such as
+// .github, .cargo, and .config. Known limit: a change inside an excluded cache
+// or VCS dot-folder is not seen by state.
 //
 // Aside, where set, is asked once, after the walk has listed its files and
 // before its deadline is read the last time, with every listed path in walk

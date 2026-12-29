@@ -91,7 +91,14 @@ type RuleHit struct {
 // PostToolUse only, under an index that has established a family (D164):
 // the call's declaration seq, which its writes carry, is looked up only
 // then.
-func SteerAt(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, root string, pt Point, now time.Time, event, toolUseID string) SteerView {
+func SteerAt(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, root string, pt Point, now time.Time, event, toolUseID string, strikeMeta ...string) SteerView {
+	var script, capturedOut string
+	if len(strikeMeta) > 0 {
+		script = strikeMeta[0]
+	}
+	if len(strikeMeta) > 1 {
+		capturedOut = strikeMeta[1]
+	}
 	var c classified
 	snap := evaluate(run, idx, sp, key, nil, root, pt, now, &c)
 	facts := regressionLocations(snap, c.runs, c.writes, pt, event, toolUseID)
@@ -103,11 +110,11 @@ func SteerAt(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, r
 	facts = append(facts, maskedStatus(snap, c.runs, pt, event, toolUseID)...)
 	facts = append(facts, integrityRaises(run, snap, c.runs, event, toolUseID)...)
 	found, dropped := mapFacts(run, facts, pt, decl)
-	found = append(found, strikeFindingsAtCall(run, sp, pt, event, toolUseID)...)
+	found = append(found, strikeFindingsAtCall(run, sp, pt, event, toolUseID, script, capturedOut)...)
 	return SteerView{Findings: found, ProjectRoot: snap.ProjectRoot, Dropped: dropped, Spec: snap.Spec}
 }
 
-func strikeFindingsAtCall(run *store.Run, sp *spec.Compiled, pt Point, event, toolUseID string) []steer.Finding {
+func strikeFindingsAtCall(run *store.Run, sp *spec.Compiled, pt Point, event, toolUseID, script, capturedOut string) []steer.Finding {
 	if run == nil || toolUseID == "" {
 		return nil
 	}
@@ -129,17 +136,23 @@ func strikeFindingsAtCall(run *store.Run, sp *spec.Compiled, pt Point, event, to
 	}
 	var out []steer.Finding
 	if pipedFail {
-		out = append(out, FailedLoop(run, pt, toolUseID, "")...)
+		out = append(out, FailedLoop(run, pt, toolUseID, script)...)
 	}
-	if sp != nil && runs[last].failed() {
+	if runs[last].failed() {
 		skipDelete := func(d *store.Declaration) bool {
 			_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
 			return pure
 		}
 		chain := failureChain(run, picked, runs, last, skipDelete)
-		if len(chain) == 2 {
+		if script == "" {
+			script = inferChainScript(chain)
+		}
+		switch {
+		case len(chain) == 2 && (sp != nil || capturedOut != ""):
 			paths, edits := editsBetweenPicked(run, picked, chain[0].d.Seq, chain[1].d.Seq, skipDelete)
-			out = append(out, EvaluateStrike(run, sp, chain, paths, edits, pt, inferChainScript(chain))...)
+			out = append(out, EvaluateStrike(run, sp, chain, paths, edits, pt, script, capturedOut)...)
+		case len(chain) >= 3 && len(out) == 0 && event != string(steer.EventPostToolUseFailure):
+			out = append(out, EvaluateStrike(run, sp, chain, nil, 0, pt, script, capturedOut)...)
 		}
 	}
 	return out

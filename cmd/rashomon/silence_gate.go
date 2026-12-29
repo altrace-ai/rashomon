@@ -23,7 +23,7 @@ func suppressGraphPreflight(in promptSilenceIn) bool {
 	if in.OwedOrRed {
 		return false
 	}
-	if in.Verb == intent.VerbDocument || in.Frame.ReadOnly() {
+	if in.Frame.ReadOnly() {
 		return !in.HasRules
 	}
 	if in.Brief.Empty() {
@@ -83,12 +83,10 @@ func unitBriefHasProdBlast(b engine.Brief, whole bool) bool {
 	return false
 }
 
-// isReadOnlyPrompt reports whether prompt parses as pure document/inspect/show.
-func isReadOnlyPrompt(prompt []byte, cut bool) bool {
-	in := intent.Resolve(prompt, cut, intent.Project{})
-	if in.Verb == intent.VerbDocument {
-		return true
-	}
+// isReadOnlyPrompt reports whether prompt parses strictly as inspect/show via
+// Frame.ReadOnly (never shortcutting on a leading doc word like "docs" in a
+// mutating prompt).
+func isReadOnlyPrompt(prompt []byte, _ bool) bool {
 	return engine.Parse(string(prompt)).ReadOnly()
 }
 
@@ -112,32 +110,39 @@ func canStandFirstAt(st *store.Store, run *store.Run, session string, prompt []b
 			return false
 		}
 	}
-	lines, _, _ := st.ReadSteer(session)
-	return len(lines) == 0
+	lines, _, err := st.ReadSteer(session)
+	return err == nil && len(lines) == 0
 }
 
 // applySilenceGate evaluates prompt-level zero-noise suppression after graph
 // brief and intent resolution, returning whether the graph brief stays and
 // whether the entire read-only prompt should emit 0 bytes.
-func applySilenceGate(p *pendingPayload, in *intent.Intent, sp *spec.Compiled, hasLessons bool, gb indexBrief, briefed, done, graphNote bool) (keepGraph, silenceAll bool) {
+func applySilenceGate(p *pendingPayload, in *intent.Intent, sp *spec.Compiled, hasLessons, opening bool, gb indexBrief, briefed, done, graphNote bool) (keepGraph, silenceAll bool) {
 	var verb intent.Verb
 	hasRules := hasLessons
 	if in != nil {
 		verb = in.Verb
 		hasRules = hasRules || len(in.Rules) > 0
-	} else {
+	} else if !hasRules && sp != nil {
 		probe := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Spec: sp})
 		verb = probe.Verb
-		hasRules = hasRules || len(probe.Rules) > 0
+		hasRules = len(probe.Rules) > 0
+	}
+	if opening && !hasRules && sp != nil {
+		hasRules = len(intent.OpeningRules(sp, in)) > 0
+	}
+	frame := gb.Brief.Roles.Frame
+	if !graphNote {
+		frame = engine.Parse(string(p.Prompt))
 	}
 	keepGraph = graphNote && !suppressGraphPreflight(promptSilenceIn{
-		Frame:      gb.Brief.Roles.Frame,
+		Frame:      frame,
 		Verb:       verb,
 		Brief:      gb.Brief,
 		WholeIndex: gb.WholeIndex,
 		HasRules:   hasRules,
 		OwedOrRed:  p.owed.Seq > 0 || p.unverified || briefed,
 	})
-	silenceAll = isReadOnlyPrompt(p.Prompt, p.PromptCut) && !hasRules && p.owed.Seq <= 0 && !p.unverified && !briefed && !done && !keepGraph
+	silenceAll = frame.ReadOnly() && !hasRules && p.owed.Seq <= 0 && !p.unverified && !briefed && !done && !keepGraph
 	return keepGraph, silenceAll
 }
