@@ -65,7 +65,7 @@ func TestH1_AQualifiedNamePastTheCapIsRefused(t *testing.T) {
 // Break: join a scope with + where under does, and a row allocates past the
 // bound.
 func TestH1_ALongNameCostsItsLengthOnce(t *testing.T) {
-	const size = maxSourceBytes - 64
+	const size = 1<<20 - 64
 	fill := func(head, part, tail string) string {
 		return head + strings.Repeat(part, (size-len(head)-len(tail))/len(part)) + tail
 	}

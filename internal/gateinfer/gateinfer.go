@@ -126,7 +126,7 @@ type manifest struct {
 func manifests() []manifest {
 	manifestsOnce.Do(func() {
 		manifestsOnce.v = []manifest{
-			{file: "go.mod", argv: []string{"go", "test", "./..."}},
+			{file: "go.mod", argv: []string{"go", "test", "./..."}}, {file: "go.work", argv: []string{"go", "test", "./..."}},
 			{file: "pytest.ini", argv: []string{"pytest"}, declared: true},
 			{file: "conftest.py", argv: []string{"pytest"}, declared: true},
 			{file: "pyproject.toml", argv: []string{"pytest"}, declared: true, decide: contains("[tool.pytest")},
@@ -600,7 +600,8 @@ const MaxWalk = 2048
 // open and one listing per directory entered, MaxWalk entries at most.
 func byNames(root string, t lang.TestNames) (Inferred, bool) {
 	present := func(m string) bool { return regular(root, m) }
-	if len(t.Argv) == 0 || !slices.ContainsFunc(t.Manifests, present) && (!t.Bare || slices.ContainsFunc(lang.BuildManifests, present)) {
+	nonBare := []string{"SConstruct", "SCsub", "node.gyp", "configure.ac"}
+	if len(t.Argv) == 0 || !slices.ContainsFunc(t.Manifests, present) && (!t.Bare || slices.ContainsFunc(lang.BuildManifests, present) || slices.ContainsFunc(nonBare, present)) {
 		return Inferred{}, false
 	}
 	left := MaxWalk
@@ -636,7 +637,7 @@ func byNames(root string, t lang.TestNames) (Inferred, bool) {
 // index walk's skipDir does (W-DEBT.6), copied so that this package imports
 // no index.
 func skipDir(name string) bool {
-	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "__pycache__"
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "__pycache__" || name == "deps" || name == "thirdparty"
 }
 
 // matchAny reports whether name matches one of patterns (path.Match); a

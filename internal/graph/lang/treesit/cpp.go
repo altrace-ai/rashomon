@@ -101,20 +101,57 @@ func (r *reader) usingCpp(i, last int) {
 	r.f.binds = append(r.f.binds, binding{local: local, spec: strings.TrimPrefix(spec.String(), "::")})
 }
 
-// aloneCpp is the token after the macros at i that stand alone on their
-// lines before a declaration, or i. Such a macro may open a namespace or
-// close one, and is no part of what follows. Before anything else the name
-// may be the type a function gives, and stays.
+// aloneCpp is the token after uppercase identifier or parameterized macros at
+// i that precede a declaration keyword, either on earlier lines or on the same
+// line (such as GDCLASS, SAFE_NUMERIC_TYPE_PUN_GUARANTEES(uint32_t) or MY_API
+// class Node), or i when what follows may be a function's return type.
 func (r *reader) aloneCpp(i, end int) int {
 	k := i
-	for k+1 < end && r.isWord(k) && r.t[k].first && r.t[k+1].first && strings.ToUpper(r.text(k)) == r.text(k) {
-		k++
+	for k < end && r.isWord(k) && isMacroWordCpp(r.text(k)) {
+		next := k + 1
+		if next < end && r.is(next, "(") {
+			next = r.past(next)
+		}
+		if next >= end {
+			break
+		}
+		if r.t[k].first && r.t[next].first || next > k+1 || r.leadsDeclCpp(next) {
+			k = next
+			continue
+		}
+		break
 	}
-	if r.in(k, "class", "enum", "export", "extern", "friend", "inline", "namespace", "static_assert", "struct", "template",
-		"typedef", "union", "using") {
+	if r.leadsDeclCpp(k) {
 		return k
 	}
 	return i
+}
+
+// leadsDeclCpp reports whether token k opens a C/C++ declaration construct
+// rather than a bare identifier or return type.
+func (r *reader) leadsDeclCpp(k int) bool {
+	return r.in(k, "class", "enum", "export", "extern", "friend", "inline", "namespace",
+		"public", "private", "protected", "static_assert", "struct", "template", "typedef", "union", "using")
+}
+
+// isMacroWordCpp reports whether s is an all-uppercase C/C++ macro identifier
+// of at least two characters containing at least one ASCII uppercase letter.
+func isMacroWordCpp(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	hasAlpha := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			hasAlpha = true
+		case c >= '0' && c <= '9', c == '_':
+		default:
+			return false
+		}
+	}
+	return hasAlpha
 }
 
 // namespaceCpp reads what a namespace holds; one with no name adds none.
@@ -136,8 +173,12 @@ func (r *reader) namespaceCpp(i, end int, scope string) int {
 	case name.parts > 0:
 		scope = r.under(scope, name.String(), i)
 	}
-	r.blockCpp(open+1, r.t[open].pair, scope, "")
-	return r.t[open].pair + 1
+	closeBrace := r.t[open].pair
+	r.blockCpp(open+1, closeBrace, scope, "")
+	if name.parts == 0 {
+		r.markLocalSpanCpp(r.t[open].at, r.t[closeBrace].end)
+	}
+	return closeBrace + 1
 }
 
 // typeCpp reads the definition of the class, structure, union or
@@ -150,10 +191,10 @@ func (r *reader) typeCpp(x extent, i, end int, scope string) int {
 	}
 	for k < end && !r.in(k, "{", ":", ";") {
 		switch {
-		case r.is(k, "["), r.is(k, "(") && r.in(k-1, "alignas", "__attribute__", "__declspec"):
-			k = r.past(k) // an attribute
+		case r.is(k, "["), r.is(k, "(") && (r.in(k-1, "alignas", "__attribute__", "__declspec") || isMacroWordCpp(r.text(k-1))):
+			k = r.past(k) // an attribute or export macro
 			continue
-		case r.isWord(k) && !r.is(k, "final"):
+		case r.isWord(k) && !r.in(k, "final", "alignas", "__attribute__", "__declspec"):
 			name = k
 		case r.angle(k) > k:
 			k = r.angle(k)
@@ -361,7 +402,50 @@ func (r *reader) functionCpp(x extent, start, name, open, end int, scope, class 
 		return r.through(open, end)
 	}
 	x.name = name
-	return r.bodyCpp(x, open, end, scope+qual, text, kind)
+	local := class == "" && q.parts == 0 && r.hasStaticCpp(start, first)
+	next := r.bodyCpp(x, open, end, scope+qual, text, kind)
+	if local {
+		r.markLocalDeclCpp(kind, scope+qual+text)
+	}
+	return next
+}
+
+// hasStaticCpp reports whether token range [from, to) declares static storage.
+func (r *reader) hasStaticCpp(from, to int) bool {
+	for k := from; k < to; k = r.past(k) {
+		if r.is(k, "static") {
+			return true
+		}
+	}
+	return false
+}
+
+// markLocalDeclCpp marks the declaration (kind, qual) as file-local.
+func (r *reader) markLocalDeclCpp(kind, qual string) {
+	if idx, ok := r.at[kind+" "+qual]; ok {
+		r.f.Decls[idx].local = true
+	}
+	for i := len(r.f.spans) - 1; i >= 0; i-- {
+		if r.f.spans[i].Kind == kind && r.f.spans[i].Qual == qual {
+			r.f.spans[i].local = true
+			break
+		}
+	}
+}
+
+// markLocalSpanCpp marks free functions inside an anonymous namespace [from, to]
+// as file-local so they are never unified across translation units.
+func (r *reader) markLocalSpanCpp(from, to int) {
+	for i := range r.f.Decls {
+		if r.f.Decls[i].From >= from && r.f.Decls[i].To <= to {
+			r.f.Decls[i].local = true
+		}
+	}
+	for i := range r.f.spans {
+		if r.f.spans[i].From >= from && r.f.spans[i].To <= to {
+			r.f.spans[i].local = true
+		}
+	}
 }
 
 // sameLast reports whether the last name of qual, a dot after each, is

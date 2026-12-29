@@ -49,6 +49,7 @@ func callsCpp(r *reader) {
 			i = c.t[i].pair
 		case c.isWord(i):
 			c.callCpp(i)
+			c.refCpp(i)
 		}
 	}
 }
@@ -247,9 +248,13 @@ func (c *callerCpp) callCpp(i int) {
 	case c.is(i-1, "->") && c.is(i-2, thisCpp):
 		recv, from = thisCpp, i-2
 	case c.in(i-1, ".", "->"):
+		c.f.mayCalls = append(c.f.mayCalls, Call{Name: name, At: c.t[i].at, Line: c.t[i].line, Argc: c.argumentsCpp(open)})
 		return
 	case c.is(i-1, "::"):
 		if recv, from = c.pathCpp(i - 1); from < 0 || c.in(from-1, ".", "->") {
+			if from >= 0 && c.in(from-1, ".", "->") {
+				c.f.mayCalls = append(c.f.mayCalls, Call{Name: name, Recv: recv, At: c.t[i].at, Line: c.t[i].line, Argc: c.argumentsCpp(open)})
+			}
 			return
 		}
 	case c.until[name] > i:
