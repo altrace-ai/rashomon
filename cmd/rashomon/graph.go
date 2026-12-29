@@ -73,7 +73,7 @@ const graphUsage = `  rashomon graph index [--source] [DIR]
   rashomon graph knowledge untrust ID...
                                take that trust back
 
-` + graphCollisionsUsage + graphDoctorUsage
+` + graphCollisionsUsage + graphDoctorUsage + graphReconcileUsage
 
 // cmdGraph is the repository graph's person-typed entry (graphUsage).
 func cmdGraph(args []string, stdout io.Writer) error {
@@ -102,6 +102,8 @@ func cmdGraph(args []string, stdout io.Writer) error {
 		return graphCollisions(args[1:], stdout)
 	case "doctor":
 		return graphDoctor(args[1:], stdout)
+	case "reconcile":
+		return graphReconcile(args[1:], stdout)
 	}
 	return fmt.Errorf("unknown graph command %q", args[0])
 }
