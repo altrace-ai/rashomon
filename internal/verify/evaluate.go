@@ -102,6 +102,11 @@ type classified struct {
 	// builds the line the gate would print once required (StopView.
 	// PendingView, the PM's rule of 3:22:54 PM 11-28). False otherwise.
 	pendingAsIf bool
+	// stop marks a Stop's view, the one evaluateGateScopes reads the graph
+	// index for, and unitOf is its StopInput.UnitOf: both are set before
+	// evaluate runs.
+	stop   bool
+	unitOf UnitOf
 }
 
 // evaluate is Evaluate, which also fills c, and joins the gates sp declares
@@ -210,6 +215,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 		if len(dgs) > 0 {
 			snap.Gates = withDeclared(snap.Gates, dgs, cands, runs, writes, unnamed, snap.ProjectRoot, at, &pt)
 			yieldInferred(snap.Gates, dgs, idx)
+			evaluateGateScopes(snap.Gates, dgs, cands, key, snap.ProjectRoot, at, c)
 		}
 	}
 	if !learned {
@@ -468,8 +474,9 @@ func turnRowHeld(gates []GateState, unresolved int) bool {
 }
 
 // allGreen is recordGreen's reading before unnamedHolds: no record finding,
-// at least one gate the point reads, each Green with a LastGreen, and the
-// latest LastGreen among them, else nil.
+// at least one gate the point reads, each Green with a LastGreen and none by
+// a run that covers less than its edits reach (PartialScope), and the latest
+// LastGreen among them, else nil.
 func allGreen(gates []GateState, unresolved int) (bool, *int64) {
 	if unresolved > 0 {
 		return false, nil
@@ -490,6 +497,9 @@ func allGreen(gates []GateState, unresolved int) (bool, *int64) {
 			continue
 		}
 		if g.State != Green || g.LastGreen == nil {
+			return false, nil
+		}
+		if g.PartialScope() {
 			return false, nil
 		}
 		if n == 0 || g.LastGreen.Seq > at {
@@ -576,7 +586,7 @@ const (
 // Rows is the table's order.
 var Rows = []Row{
 	RowUnknown, RowRed, RowMasked, RowBackgrounded, RowRanOnly,
-	RowUnverified, RowNoGate, RowUnnamedWrite, RowVerified, RowFindings,
+	RowUnverified, RowNoGate, RowUnnamedWrite, RowVerified, RowScopedPass, RowFindings,
 }
 
 // SummaryMaxBytes bounds the value line (VER-65).
@@ -724,73 +734,6 @@ func Advisory(gates []GateState) bool {
 // value line names its gates by the same rule.
 func TurnGate(g GateState, advisory bool) bool {
 	return !g.offTurn && (g.Required || advisory && g.Source == sourceLearned)
-}
-
-// readsAdvisory reports whether lines hold a gate the cap reads as advisory:
-// on the turn, learned and not required, which TurnGate admits only where
-// Advisory holds. With none, no gate the line names is advisory and the row
-// carries no "advisory only": a turn whose rows all stand off it reads
-// Advisory true over no row (ruling 190 item 2), and S1's no-check words, or
-// an earlier turn's red, would print the cap of a green they do not name.
-func readsAdvisory(lines []GateState) bool {
-	return slices.ContainsFunc(lines, func(g GateState) bool {
-		return !g.offTurn && !g.Required && g.Source == sourceLearned
-	})
-}
-
-// LineRows reports, for each gate of gates in order, whether the end line
-// reads it (ruling 185 item 2, on my send-42's predicate): a turn gate
-// (TurnGate); a row role counts (gateRole) that is not green and that a call
-// of the turn ran in the project of (on the turn, card F2); a counted red
-// row wherever it stands (ruling 183 (b)); and a counted row off the turn
-// that has not run since a named edit at its root (NotRunSinceEdit, S5: case D of
-// ruling 185 item 3, which then leads the line). TurnSummary reads its row
-// and its record-green point over these rows, and recap's turnGates names
-// the same ones, so no lead picker reads another set. The stored flag reads
-// every row (recordGreenOf); the two differ only where the flag is false for
-// an earlier turn's cause that is neither a red nor an edit not run since,
-// in a repository the turn did not write in: a masked, backgrounded or
-// unknown run (case C) or a written entry with no row (case F)
-// (TestS1_TheFlagAndTheLineGiveOneAnswer). O(G x R).
-func LineRows(gates []GateState) []bool {
-	advisory := Advisory(gates)
-	owed := owedRoots(gates)
-	rows := make([]bool, len(gates))
-	for i := range gates {
-		g := &gates[i]
-		switch {
-		case TurnGate(*g, advisory):
-			rows[i] = true
-		case g.State == Green || !gateRole(g, owed).counts():
-		default:
-			rows[i] = !g.offTurn || g.State == Red || g.NotRunSinceEdit()
-		}
-	}
-	return rows
-}
-
-// NotRunSinceEdit reports whether g has not run since a named edit the record
-// counts at its root (S5): stale or absent (never_run_after_write) with a
-// counted write after its last run (LastWrite), the edit S5's clause names.
-// Not a masked, backgrounded or unknown run (case C), whose words are about
-// the run and not the edit; not a row stale only because files it lists moved
-// with no named write (tree_changed, a bind), whose words are about the move;
-// and not a row that never ran with no write (empty_run), which owes nothing.
-// LineRows and recap's S5 clause read this one predicate.
-func (g *GateState) NotRunSinceEdit() bool {
-	return g.LastWrite != nil && (g.State == Stale || g.State == Absent && g.Reason == NeverRunAfterWrite)
-}
-
-// LineGates is the gates LineRows marks, copies, in the snapshot's order.
-func LineGates(gates []GateState) []GateState {
-	rows := LineRows(gates)
-	var line []GateState
-	for i := range gates {
-		if rows[i] {
-			line = append(line, gates[i])
-		}
-	}
-	return line
 }
 
 // Advisory reports whether the row was read from advisory gates alone, which
@@ -949,20 +892,13 @@ func TurnSummary(snap Snapshot, turn TurnCounts) Summary {
 		row, wroteUnchecked = RowUnverified, true
 	case green:
 		row = RowVerified
+	case k == 0 && hasPartialScope(lines):
+		row = RowScopedPass
 	default:
 		row = RowFindings
 	}
 	s := Summary{Row: row, Findings: k}
-	s.unchecked, s.alsoUnchecked = uncheckedRoots(unchecked, wroteUnchecked, row)
-	if earlier {
-		s.earlier, s.earlierCall = true, turn.earlierCall
-	}
-	if row == RowUnnamedWrite && held && unnamed {
-		s.Unread = unread
-	}
-	if row == RowUnnamedWrite && !unnamed {
-		s.HeldCall = heldAt
-	}
+	s.finishTurn(&snap, turn, advisory, k, unchecked, wroteUnchecked, earlier, held, unnamed, unread, heldAt)
 	switch {
 	case advisory && row != RowRed && readsAdvisory(lines):
 		// The phrase is the cap's word: it says why an advisory green does
@@ -972,25 +908,5 @@ func TurnSummary(snap Snapshot, turn TurnCounts) Summary {
 	case row == RowFindings:
 		s.Sentence = findingsSentence(k)
 	}
-	if row == RowFindings || row == RowRanOnly {
-		s.Narrowed, s.Others = narrowedOf(&snap, advisory, k)
-	}
 	return s
-}
-
-// EarlierWrite is, on the unnamed-write row that only a write no call of the
-// turn made fired (turnRowHeld, G11), that write's call by its
-// declaration's seq, 0 where none was set, and true; 0 and false on every
-// other row.
-func (s Summary) EarlierWrite() (call int64, ok bool) {
-	return s.earlierCall, s.earlier
-}
-
-// OthersClause is the count clause beside a narrowed pair's sentence: the
-// record findings its pair did not make, "" with none.
-func (s Summary) OthersClause() string {
-	if s.Others == 0 {
-		return ""
-	}
-	return strconv.Itoa(s.Others) + " more record finding(s) in this turn"
 }

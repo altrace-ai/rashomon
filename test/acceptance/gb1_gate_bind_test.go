@@ -6,11 +6,18 @@ package acceptance
 // pytest`, `go test`, `npm test`); a launcher row (`make`, `npm run`), whose
 // next word names the work, keeps the exact words; match:exact keeps the
 // whole line. A bound run whose words are not the gate's never reads as the
-// gate passed: "ran with other arguments and passed", within 80 columns.
+// gate passed: "ran with other arguments and passed", within 80 columns, and
+// it is a scoped pass that waits for a human unless it ran the whole gate or
+// covered every unit the edits reach.
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/consent"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // gb1Spec is a repository spec declaring one gate per entry: id, kind, the
@@ -58,15 +65,29 @@ func gb1Columns(t *testing.T, out string) {
 	}
 }
 
+// gb1Scoped fails t unless out is a scoped pass that names 'unit' as run with
+// other arguments and never says verified.
+func gb1Scoped(t *testing.T, out string) {
+	t.Helper()
+	for _, want := range []string{"scoped pass - ", "'unit' ran with other arguments and passed."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Stop line %q, want it to contain %q", out, want)
+		}
+	}
+	if strings.Contains(out, "verified") {
+		t.Errorf("Stop line %q says verified for a run that waits for a human", out)
+	}
+	gb1Columns(t, out)
+}
+
 // TestGB1a_ARunOfTheGatesRunnerWithOtherArgumentsBindsIt: QA-2's 4b (e2e/
 // live/bind4b.txt). Each run is the gate's runner with words the gate does
 // not have: a flag, a path, a selector. Each binds the gate, and the line
 // says the run's words were other than the gate's instead of a bare
-// "passed".
-// Break: key the gate by its exact words (today's RunnerDigest), or print a
-// bound run whose words differ as "passed".
+// "passed", and is a scoped pass.
+// Break: key the gate by its exact words (today's RunnerDigest), print a
+// bound run whose words differ as "passed", or open the line with verified.
 func TestGB1a_ARunOfTheGatesRunnerWithOtherArgumentsBindsIt(t *testing.T) {
-	const want = "verified - 'unit' ran with other arguments and passed."
 	for _, c := range []struct{ name, argv, run string }{
 		{"python3 -m pytest with a flag and a path", `["python3", "-m", "pytest"]`, "python3 -m pytest -q -p no:cacheprovider tests/test_a.py"},
 		{"pytest with a flag and a path", `["pytest"]`, "pytest -q tests/test_a.py"},
@@ -76,13 +97,10 @@ func TestGB1a_ARunOfTheGatesRunnerWithOtherArgumentsBindsIt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := gb1Stop(t, gb1Spec([4]string{"unit", "test", c.argv, ""}), c.run)
-			if !strings.Contains(got, want) {
-				t.Errorf("Stop line %q, want it to contain %q", got, want)
-			}
+			gb1Scoped(t, got)
 			if strings.Contains(got, "'unit' passed") {
 				t.Errorf("Stop line %q says 'unit' passed for a run whose words are not the gate's", got)
 			}
-			gb1Columns(t, got)
 		})
 	}
 	t.Run("go test -count=1 is the gate's own words (28)", func(t *testing.T) {
@@ -131,19 +149,22 @@ func TestGB1b_ControlsTheGatesOwnWordsExactAndLaunchers(t *testing.T) {
 func TestGB1c_TheLineFitsWithALongIDAndBesideAPlainGate(t *testing.T) {
 	t.Run("a 24-rune id", func(t *testing.T) {
 		got := gb1Stop(t, gb1Spec([4]string{"unit-tests-of-the-module", "test", `["go", "test", "./..."]`, ""}), "go test -short ./...")
-		if !strings.Contains(got, "ran with other arguments and passed.") {
-			t.Errorf("Stop line %q, want the run named as ran with other arguments and passed", got)
+		if !strings.Contains(got, "scoped pass - go test ran with other arguments and passed.") || strings.Contains(got, "unit-tests-of-the-module") {
+			t.Errorf("Stop line %q, want the long id dropped for go test ran with other arguments and passed", got)
+		}
+		if strings.Contains(got, "verified") {
+			t.Errorf("Stop line %q, want a scoped pass and never verified", got)
 		}
 		gb1Columns(t, got)
 	})
 	t.Run("beside a plain gate", func(t *testing.T) {
 		doc := gb1Spec([4]string{"unit", "test", `["go", "test", "./..."]`, ""}, [4]string{"vet", "lint", `["go", "vet", "./..."]`, ""})
 		got := gb1Stop(t, doc, "go vet ./...", "go test -short ./...")
-		const want = "verified - 'vet' passed, 'unit' ran with other arguments and passed."
+		const want = "scoped pass - 'vet' passed,"
 		if !strings.Contains(got, want) {
 			t.Errorf("Stop line %q, want it to contain %q", got, want)
 		}
-		gb1Columns(t, got)
+		gb1Scoped(t, got)
 	})
 	t.Run("beside a plain gate, go test -count=1 is the gate's own words (28)", func(t *testing.T) {
 		doc := gb1Spec([4]string{"unit", "test", `["go", "test", "./..."]`, ""}, [4]string{"vet", "lint", `["go", "vet", "./..."]`, ""})
@@ -154,6 +175,124 @@ func TestGB1c_TheLineFitsWithALongIDAndBesideAPlainGate(t *testing.T) {
 		}
 		gb1Columns(t, got)
 	})
+}
+
+// gb1Index writes in dir an index of two packages, internal/b importing
+// internal/a.
+func gb1Index(t *testing.T, dir string) {
+	t.Helper()
+	rev, s := graph.RevCommit("c1"), graph.NewStore()
+	edge := func(src graph.ID, p graph.Pred, dst graph.ID) {
+		s.AssertEdge(graph.Edge{Src: src, Pred: p, Dst: dst, Tier: graph.Algorithmic, Conf: 1, Status: graph.Asserted, Rev: rev})
+	}
+	for _, u := range []string{"internal/a", "internal/b"} {
+		unit, file := graph.UnitID("go", u), graph.FileID(u+"/x.go")
+		s.AssertNode(graph.Node{ID: unit, Kind: "unit", Tier: graph.Algorithmic, Conf: 1, Status: graph.Asserted, Rev: rev})
+		s.AssertNode(graph.Node{ID: file, Kind: "file", Tier: graph.Algorithmic, Conf: 1, Status: graph.Asserted, Rev: rev})
+		edge(unit, graph.Contains, file)
+	}
+	edge(graph.FileID("internal/b/x.go"), graph.Imports, graph.UnitID("go", "internal/a"))
+	if err := graph.SaveFile(dir, s, graph.Header{Repo: "r", Rev: graph.HeaderRev{Commit: "c1"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint: a
+// green run of part of the gate, or of the gate without a flag it declares,
+// is a scoped pass: the Stop never says verified and the checkpoint keeps no
+// green of record, with how far the run reached in fixed words. A run that
+// covers every unit the edits reach is verified. No scenario leaves a word of
+// a run's arguments in records.ndjson, at either record scope.
+// Break: record a partial run as green, take a run of the edited package
+// alone for its dependents' too, or write a run's flags, paths or selector.
+func TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint(t *testing.T) {
+	const race = `["go", "test", "./...", "-race"]`
+	run := func(t *testing.T, scope, argv, edit, command string, index bool) (line string, cp, gate map[string]any, raw string) {
+		t.Helper()
+		e := newSteerEnv(t)
+		if scope != "" {
+			e.lrAppend(9, scope)
+		}
+		dir, path := dghProject(t, gb1Spec([4]string{"unit", "test", argv, ""}))
+		e.trust(path)
+		if index {
+			gb1Index(t, dir)
+		}
+		e.dghCall(dir, "toolu_e", "Edit", map[string]any{"file_path": filepath.Join(dir, filepath.FromSlash(edit)), "old_string": "a", "new_string": "b"})
+		e.dghCall(dir, "toolu_g", "Bash", map[string]any{"command": command})
+		line = e.dghStop(dir)
+		t.Logf("Stop line: %q", line)
+		all := recordsOfType(e.records(testSession), "verify")
+		if len(all) == 0 {
+			t.Fatal("the Stop kept no checkpoint")
+		}
+		cp = all[len(all)-1].fields
+		gates, _ := cp["gates"].([]any)
+		for _, g := range gates {
+			if m, _ := g.(map[string]any); m["gate"] == "spec:unit" {
+				gate = m
+			}
+		}
+		if gate == nil {
+			t.Fatalf("checkpoint gates %v, want spec:unit among them", gates)
+		}
+		b, err := os.ReadFile(e.recordsPath(testSession))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return line, cp, gate, string(b)
+	}
+	for _, c := range []struct {
+		name, argv, edit, run string
+		index                 bool
+		scope                 string
+		flags                 any    // required_flags_ok; nil for not known
+		rider                 string // "" for the verified line
+	}{
+		{"one folder", `["go", "test", "./..."]`, "internal/one/x.go", "go test ./internal/one", false, "partial", true, "awaits human"},
+		{"-race left out", race, "internal/one/x.go", "go test ./...", false, "partial", false, "required gate flags omitted; awaits human or full suite."},
+		{"the edited package, a dependent untested", race, "internal/a/x.go", "go test -race ./internal/a", true, "partial", true, "untested impacted units (1/2): 'internal/b'."},
+		{"a leaf package", race, "internal/b/x.go", "go test -race ./internal/b", true, "blast_complete", true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			line, cp, gate, _ := run(t, "", c.argv, c.edit, c.run, c.index)
+			if gate["scope"] != c.scope || gate["required_flags_ok"] != c.flags {
+				t.Errorf("checkpoint gate %v, want scope %s and required_flags_ok %v", gate, c.scope, c.flags)
+			}
+			if green := c.rider == ""; cp["record_green"] != green {
+				t.Errorf("record_green %v, want %v", cp["record_green"], green)
+			}
+			if c.rider != "" {
+				gb1Scoped(t, line)
+				if !strings.Contains(line, c.rider) {
+					t.Errorf("Stop line %q, want it to contain %q", line, c.rider)
+				}
+				return
+			}
+			if want := "verified - 'unit' ran with other arguments and passed."; !strings.Contains(line, want) || strings.Contains(line, "scoped pass") {
+				t.Errorf("Stop line %q, want %q and no scoped pass", line, want)
+			}
+			gb1Columns(t, line)
+		})
+	}
+	for _, scope := range []string{consent.RecordScopeV4, consent.RecordScopeV5} {
+		t.Run("no argument is recorded at "+scope, func(t *testing.T) {
+			line, cp, _, raw := run(t, scope, race, "internal/a/x.go", "go test -race -run TestCanarySecretFilter991 ./canary_pkg_991", true)
+			// v4 keeps no project path, so no run binds the gate there and the
+			// Stop has no scoped pass to say.
+			if scope == consent.RecordScopeV5 {
+				gb1Scoped(t, line)
+			}
+			if cp["record_green"] != false || strings.Contains(line, "verified") {
+				t.Errorf("record_green %v, Stop line %q; want false and never verified", cp["record_green"], line)
+			}
+			for _, canary := range []string{"TestCanarySecretFilter991", "canary_pkg_991", "-race"} {
+				if n := strings.Count(raw, canary); n != 0 {
+					t.Errorf("records.ndjson holds %q %d times, want none", canary, n)
+				}
+			}
+		})
+	}
 }
 
 // TestGB1d_A2316StringFailureIsAFailedForegroundRun: pin (R48), Claude

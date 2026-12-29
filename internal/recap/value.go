@@ -170,7 +170,8 @@ func untrustedOnly(v verify.StopView) bool {
 // snapshot's takes the longest text of its ladder (pathForms) with which the
 // whole line fits, else its shortest, and the line prints whole (send-41 item
 // 7's fit, accepted in ruling 183 item 5): names drop only where even the
-// shortest path leaves the line over.
+// shortest path leaves the line over. The scoped-pass row after the line's own
+// prefix wraps instead and keeps every name (scopedFit).
 func fitted(v verify.StopView, lead string) string {
 	s := laddered(v, lead, maxGateNames, false)
 	for k := maxGateNames - 1; k >= 1 && columns(lead+s+".") > lineColumns; k-- {
@@ -180,6 +181,9 @@ func fitted(v verify.StopView, lead string) string {
 		if short := laddered(v, lead, 1, true); columns(short) < columns(s) {
 			s = short
 		}
+	}
+	if v.Summary.Row == verify.RowScopedPass && lead == prefix && s != "" {
+		return wrapScopedFit(lead, s) + scopedRider(v)
 	}
 	return s
 }
@@ -272,20 +276,6 @@ func sentenceAt(v verify.StopView, k int, short bool, step int) string {
 	return s
 }
 
-// alsoUncheckedAt is, where verify gives the row a repository the turn also
-// wrote in with no check counting there (Summary.AlsoUnchecked), that
-// repository in S1's words at the path ladder's rung step, last on the line,
-// after every clause about the row's own checks, so none of them reads as
-// said of it: a row that leads with a check of its own never leaves an edit
-// elsewhere unspoken (the owner's items (dd) and (s); row T91, rulings 199
-// item 4 and 201 item 2). A line that prints nothing stays silent.
-func alsoUncheckedAt(v verify.StopView, short bool, step int) string {
-	t := turnGates(v)
-	t.short = short
-	t.step = step
-	return t.alsoUncheckedClause(v)
-}
-
 // narrowedSentence is the line where a turn gate's green last run did not run
 // what its last failing run ran (item 7 R4; the PM's frame, adopted 10:28 PM):
 // what the turn edited, the gate, both calls, and what the green run lost in
@@ -362,19 +352,6 @@ func narrowedSentence(v verify.StopView, n *verify.Narrowed, short bool) string 
 		}
 	}
 	return files + "; " + name + " failed (call " + red + "), then " + passed + after + " (call " + green + ")" + with
-}
-
-// testFiles is n test files and what was done to them: "edited" by an edit
-// tool, "changed" where a shell call wrote one.
-func testFiles(n int, shell bool) string {
-	s := "1 test file"
-	if n != 1 {
-		s = strconv.Itoa(n) + " test files"
-	}
-	if shell {
-		return s + " changed"
-	}
-	return s + " edited"
 }
 
 // rowSentence fills the row's template. <gate> is the first turn gate in the
@@ -464,6 +441,8 @@ func rowSentence(v verify.StopView, k int, short bool, step int) string {
 		// another repository names it, after the start repository's (T13's
 		// words; 9(g), ruling 197 item 7).
 		return "verified - " + t.passedWhere(v, k, " after the last edit", false) + t.fromOutput()
+	case verify.RowScopedPass:
+		return t.scopedPass(v, k)
 	case verify.RowFindings:
 		return files + "; " + t.passedWhere(v, k, " after the last edit", true) + t.fromOutput() + "; " + v.Summary.Sentence
 	}
@@ -772,36 +751,4 @@ func (t gateSet) when(v verify.StopView, g *verify.GateState) (where string, sin
 		return " after the last edit", false
 	}
 	return " in this turn", false
-}
-
-// elsewhere is when for a gate whose repository is not the snapshot's, p its
-// text (ruling 183 (c), ruling 131 (a)): the phrase names it and reads that
-// repository's last edit, never the turn's, in send-41 item 7's words (ruling
-// 183 item 5): a run before a write the gate counts after it (LastWrite, fail
-// closed) is "before the last edit in p" (S2); else one before the turn's
-// first seq is "in p in an earlier turn" (S3); else a run after the last edit
-// the record places there (EditSeq, whichever turn made it) is "in p after
-// the last edit there" (S4-c), and with none "in p in this turn". LastWrite
-// alone cannot say S4-c: it counts only writes after the gate's green or last
-// run, so an edit and then a red there left it nil. since where the run came
-// before that edit or the turn.
-func elsewhere(v verify.StopView, g *verify.GateState, seq int64, p string) (string, bool) {
-	edit := g.EditSeq()
-	switch {
-	case g.LastWrite != nil && seq < g.LastWrite.Seq:
-		return " before the last edit in " + p, true
-	case seq < thisTurn(v):
-		return " in " + p + " in an earlier turn", true
-	case edit > 0 && edit <= seq:
-		return " in " + p + " after the last edit there", false
-	}
-	return " in " + p + " in this turn", false
-}
-
-// filesEdited is the count slot with its noun in number (D88).
-func filesEdited(n int) string {
-	if n == 1 {
-		return "1 file edited"
-	}
-	return strconv.Itoa(n) + " files edited"
 }

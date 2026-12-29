@@ -51,12 +51,17 @@ const (
 // the inferred gate's row, pending or not, says whether a pass at the point
 // was its own (ownGreen). delegate marks a gate whose argv, matched at its
 // runner, names a delegate (make test, npm test): it has no program, and a
-// failing test run in another call is a doubt of it (doubtedBy).
+// failing test run in another call is a doubt of it (doubtedBy). dir is the
+// gate's Dir, primaryArgv its first argv and runnerName that argv's runner
+// row: what a run with other arguments is compared with (evaluateGateScopes),
+// in memory only.
 type declaredGate struct {
 	id, kind, source, trust        string
 	required, pending, delegate    bool
 	runners, words, written, lines map[string]bool
 	location, program              string
+	dir, runnerName                string
+	primaryArgv                    []string
 }
 
 // addWords puts now, the runner digest of one of the gate's lines, in words,
@@ -107,7 +112,7 @@ func declaredGates(sp *spec.Compiled, key []byte, root string) []declaredGate {
 		}
 		g := declaredGate{id: d.ID, kind: d.Gate.Kind, source: sourceDeclared, trust: string(tr),
 			required: d.Gate.Required == nil || *d.Gate.Required, runners: map[string]bool{}, words: map[string]bool{}, written: map[string]bool{},
-			lines: map[string]bool{}}
+			lines: map[string]bool{}, dir: d.Gate.Dir}
 		if strings.HasPrefix(d.ID, "ci:") {
 			g.source = sourceCICommands
 		}
@@ -119,6 +124,9 @@ func declaredGates(sp *spec.Compiled, key []byte, root string) []declaredGate {
 				continue
 			}
 			s, was := gateShape(argv, key)
+			if g.primaryArgv == nil {
+				g.primaryArgv, g.runnerName = argv, nameOf(s.RunnerName)
+			}
 			if k, ok := shape.RunnerKey(nameOf(s.RunnerName), s.RunnerDigest); d.Gate.Match != "exact" && ok {
 				g.addWords(s.RunnerDigest, was)
 				// A line whose test row is read whole, not at its front
@@ -185,7 +193,8 @@ func inferredGate(inf *InferredGate, key []byte, root string) (g declaredGate, n
 	} else {
 		g.lines[s.Digest] = true
 	}
-	return g, nameOf(s.RunnerName), true
+	g.dir, g.primaryArgv, g.runnerName = inf.Dir, inf.Argv, nameOf(s.RunnerName)
+	return g, g.runnerName, true
 }
 
 // InferredName is the name a note to the model gives inf: its runner's row,
