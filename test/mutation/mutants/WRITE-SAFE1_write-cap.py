@@ -12,8 +12,8 @@ P = "internal/graph/persist.go"
 K = "internal/graph/knowledge/schema.go"
 R = "internal/rootio/rootio.go"
 m("WRITE-SAFE1 SaveFile writes an index a byte past MaxGraphFileBytes", P,
-  "0o600, MaxGraphFileBytes, func(w io.Writer) error { return Save(w, s, h) })\n",
-  "0o600, MaxGraphFileBytes+1, func(w io.Writer) error { return Save(w, s, h) })\n",
+  "cap: ridxWriteCap,",
+  "cap: ridxWriteCap+1,",
   "TestWS1_WC1_")
 m("WRITE-SAFE1 WriteFile writes a row file a byte past MaxKnowledgeFileBytes", K,
   "rootio.ReplaceFile(r, rel, 0o644, MaxKnowledgeFileBytes, func(w io.Writer) error {\n",

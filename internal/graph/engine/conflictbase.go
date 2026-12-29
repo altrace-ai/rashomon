@@ -57,7 +57,7 @@ type ConflictBase struct {
 // ConflictBaseOf is the slice of g at rev for rules. Cost: one pass over the
 // edges at rev when a boundary rule is present, one over the nodes when a
 // path rule names a pattern, and nothing else.
-func ConflictBaseOf(g *graph.Store, rev graph.Rev, rules []spec.Rule) ConflictBase {
+func ConflictBaseOf(g graph.View, rev graph.Rev, rules []spec.Rule) ConflictBase {
 	var bounds, paths []spec.Rule
 	for _, r := range rules {
 		switch {
@@ -179,7 +179,7 @@ func crossesAny(g Reader, rev graph.Rev, e graph.Edge, rules []spec.Rule) bool {
 }
 
 // reachedFiles is the files rules reach at rev, each once, in rule order.
-func reachedFiles(g *graph.Store, rev graph.Rev, rules []spec.Rule) []graph.ID {
+func reachedFiles(g graph.View, rev graph.Rev, rules []spec.Rule) []graph.ID {
 	var out []graph.ID
 	seen := map[graph.ID]bool{}
 	add := func(id graph.ID) {

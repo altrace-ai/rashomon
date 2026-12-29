@@ -2,6 +2,7 @@ package graph
 
 import (
 	"bufio"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +15,12 @@ import (
 )
 
 // Schema is the store file's format this package writes and reads.
-const Schema = 1
+// SchemaRidx is written in graph.jsonl when the JSONL records exceed
+// MaxGraphFileBytes, turning graph.jsonl into a header-only pointer to graph.ridx.
+const (
+	Schema     = 1
+	SchemaRidx = 2
+)
 
 // Header is the store file's first line (PLAN B6); one Record per line
 // follows (JSONL), nodes before edges, overlays never (they are session
@@ -29,6 +35,9 @@ type Header struct {
 	Rev       HeaderRev         `json:"rev"`
 	Producers map[string]string `json:"producers"`
 	Records   int               `json:"records"`
+	// Ridx is the hex SHA-256 content digest of the sibling .ridx file when
+	// written by a two-file commit; omitted when empty.
+	Ridx string `json:"ridx,omitempty"`
 	// Refused is how many files a producer was handed and refused, and
 	// RefusedFiles the first MaxRefusedNamed of them by path: the index
 	// holds none of their records, so a name one of them declares reads
@@ -105,18 +114,22 @@ type HeaderRev struct {
 // the index was looked for and what writes one.
 var ErrNoGraph = errors.New("graph: no index at " + GraphFile + "; run rashomon graph index at the repository root")
 
-// GraphFile is where a repository's index lives, under its root.
-const GraphFile = ".rashomon/graph.jsonl"
+// GraphFile is where a repository's JSONL index lives, under its root.
+// RidxFile is the companion memory-mapped binary CSR index beside it.
+const (
+	GraphFile = ".rashomon/graph.jsonl"
+	RidxFile  = ".rashomon/graph.ridx"
+)
 
-// MaxGraphFileBytes caps GraphFile: 64 MiB. Its one home is here. LoadFile
-// refuses a file over it and SaveFile refuses to write one, each by this
-// name and pinned by its test (card WRITE-SAFE1), so that what is written
-// can be read. Every prompt decodes the whole index, so the cap bounds the
-// memory and the time of a hook. The cap does not grow with the
-// repository: an index over it is refused until a read path exists that
-// does not decode the whole file. Not verify.MaxIndexBytes, which caps
-// another file, the project index of verify.
-const MaxGraphFileBytes = 64 << 20
+// MaxGraphFileBytes caps GraphFile: 64 MiB. Above it, SaveFile writes a
+// schema-2 header-only GraphFile pointing to RidxFile.
+// MaxRidxFileBytes caps RidxFile: 256 MiB.
+const (
+	MaxGraphFileBytes = 64 << 20
+	MaxRidxFileBytes  = 256 << 20
+)
+
+var ridxWriteCap int64 = MaxRidxFileBytes
 
 // Save writes the store's records at h's commit to w under h, with the
 // schema and the record count filled here. A header naming no repository
@@ -149,6 +162,45 @@ func Save(w io.Writer, s *Store, h Header) error {
 	return bw.Flush()
 }
 
+// SavePointer writes a schema-2 header-only pointer line to w.
+func SavePointer(w io.Writer, s *Store, h Header) error {
+	if h.Rev.Commit == "" || h.Repo == "" {
+		return errors.New("graph: the header needs a repo and a rev commit")
+	}
+	rev := RevCommit(h.Rev.Commit)
+	h.Schema, h.Records = SchemaRidx, s.CountRecords(rev)
+	if h.Producers == nil {
+		h.Producers = map[string]string{}
+	}
+	return json.NewEncoder(w).Encode(h)
+}
+
+var errJSONOverCap = errors.New("graph: jsonl over cap")
+
+type capCheckWriter struct {
+	n, max int64
+}
+
+func (c *capCheckWriter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	if c.n > c.max {
+		return 0, errJSONOverCap
+	}
+	return len(p), nil
+}
+
+func jsonFitsInCap(s *Store, h Header, maxBytes int64) (bool, error) {
+	cw := capCheckWriter{max: maxBytes}
+	err := Save(&cw, s, h)
+	if errors.Is(err, errJSONOverCap) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Load reads a store from r: the header, then every record. A file under
 // another schema, or one written before the schema line, is an error.
 func Load(r io.Reader) (*Store, Header, error) {
@@ -160,6 +212,10 @@ func Load(r io.Reader) (*Store, Header, error) {
 	if h.Schema != Schema {
 		return nil, h, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
 	}
+	return loadRecords(h, dec)
+}
+
+func loadRecords(h Header, dec *json.Decoder) (*Store, Header, error) {
 	s := NewStore()
 	for {
 		var rec Record
@@ -179,14 +235,19 @@ func Load(r io.Reader) (*Store, Header, error) {
 	return s, h, nil
 }
 
-// SaveFile writes the index under root, under h (Save), through a root
-// opened at root, so a link on the index's path cannot carry the write out
-// of the repository; a link at the index file itself is replaced. The file
-// is created with mode 0600, as the temporary file it replaces was. An
-// index over MaxGraphFileBytes is refused with an error matching
-// regfile.ErrOverCap, and the index already there is left as it was. Before
-// the save, .rashomon/.gitignore is created where nothing is at that name
-// (EnsureIgnoreBeside); where it cannot be, nothing is saved.
+func storeFromView(v View, rev Rev) *Store {
+	s := NewStore()
+	v.ForEachNode(rev, func(n Node) { s.AssertNode(n) })
+	for _, e := range v.Edges(rev) {
+		s.AssertEdge(e)
+	}
+	return s
+}
+
+// SaveFile writes graph.ridx and graph.jsonl under root through a single
+// root-confined ReplaceFile loop (TRU-23). When the JSONL representation fits
+// within MaxGraphFileBytes it writes schema 1; otherwise it writes a schema-2
+// header-only pointer carrying the ridx digest.
 func SaveFile(root string, s *Store, h Header) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -196,16 +257,90 @@ func SaveFile(root string, s *Store, h Header) error {
 	if err := EnsureIgnoreBeside(r); err != nil {
 		return err
 	}
-	return rootio.ReplaceFile(r, filepath.FromSlash(GraphFile), 0o600, MaxGraphFileBytes, func(w io.Writer) error { return Save(w, s, h) })
+	var ridxDigest [32]byte
+	// Measure JSONL size including the 64-hex Ridx digest field.
+	probe := h
+	probe.Ridx = "0000000000000000000000000000000000000000000000000000000000000000"
+	fits, err := jsonFitsInCap(s, probe, MaxGraphFileBytes)
+	if err != nil {
+		return err
+	}
+	targets := [2]struct {
+		rel string
+		cap int64
+		fn  func(io.Writer) error
+	}{
+		{
+			rel: filepath.FromSlash(RidxFile),
+			cap: ridxWriteCap,
+			fn: func(w io.Writer) error {
+				var werr error
+				ridxDigest, werr = WriteRidxDigest(w, s, h, DefaultNodeStratum)
+				return werr
+			},
+		},
+		{
+			rel: filepath.FromSlash(GraphFile),
+			cap: MaxGraphFileBytes,
+			fn: func(w io.Writer) error {
+				h2 := h
+				h2.Ridx = hex.EncodeToString(ridxDigest[:])
+				if fits {
+					return Save(w, s, h2)
+				}
+				return SavePointer(w, s, h2)
+			},
+		},
+	}
+	for _, t := range targets {
+		if err := rootio.ReplaceFile(r, t.rel, 0o600, t.cap, t.fn); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// LoadFile reads the index under root; ErrNoGraph when there is none. The
-// file is opened by regfile.OpenCapped, so a named pipe or a device at the
-// name is refused at once and never waited on, and an index over
-// MaxGraphFileBytes, by its size at the open or grown past it while it is
-// read, is refused with a line that names its size, the cap and the act
-// that writes it again (overCap); the error still matches
-// regfile.ErrOverCap.
+// LoadView opens the index under root as a View, preferring zero-copy mmap of
+// graph.ridx when its digest matches graph.jsonl's header, and falling back to
+// JSONL on schema-1 files when .ridx is absent or mismatched.
+func LoadView(root string) (View, Header, error) {
+	rc, err := regfile.OpenCapped(filepath.Join(root, filepath.FromSlash(GraphFile)), MaxGraphFileBytes)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, Header{}, ErrNoGraph
+		}
+		return nil, Header{}, overCap(err)
+	}
+	defer rc.Close() //nolint:errcheck // read only
+	dec := json.NewDecoder(bufio.NewReaderSize(rc, 1<<16))
+	var h Header
+	if err := dec.Decode(&h); err != nil {
+		return nil, h, overCap(err)
+	}
+	if h.Schema != Schema && h.Schema != SchemaRidx {
+		return nil, h, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
+	}
+	if h.Ridx != "" {
+		ridx, rerr := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+		if rerr == nil {
+			if ridx.HeaderDigest() == h.Ridx && ridx.Header().Rev.Commit == h.Rev.Commit {
+				return ridx, h, nil
+			}
+			_ = ridx.Close()
+			rerr = fmt.Errorf("graph: ridx digest mismatch")
+		}
+		if h.Schema == SchemaRidx {
+			return nil, h, overCap(rerr)
+		}
+	} else if h.Schema == SchemaRidx {
+		return nil, h, errors.New("graph: schema 2 index missing ridx digest")
+	}
+	s, h, err := loadRecords(h, dec)
+	return s, h, overCap(err)
+}
+
+// LoadFile reads the index under root into an in-memory *Store; ErrNoGraph when
+// there is none. Schema-2 pointer indexes are materialized from graph.ridx.
 func LoadFile(root string) (*Store, Header, error) {
 	rc, err := regfile.OpenCapped(filepath.Join(root, filepath.FromSlash(GraphFile)), MaxGraphFileBytes)
 	if err != nil {
@@ -215,7 +350,29 @@ func LoadFile(root string) (*Store, Header, error) {
 		return nil, Header{}, overCap(err)
 	}
 	defer rc.Close() //nolint:errcheck // read only
-	s, h, err := Load(rc)
+	dec := json.NewDecoder(bufio.NewReaderSize(rc, 1<<16))
+	var h Header
+	if err := dec.Decode(&h); err != nil {
+		return nil, h, overCap(err)
+	}
+	if h.Schema == SchemaRidx {
+		if h.Ridx == "" {
+			return nil, h, errors.New("graph: schema 2 index missing ridx digest")
+		}
+		ridx, rerr := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+		if rerr != nil {
+			return nil, h, overCap(rerr)
+		}
+		defer ridx.Close() //nolint:errcheck // read only
+		if ridx.HeaderDigest() != h.Ridx || ridx.Header().Rev.Commit != h.Rev.Commit {
+			return nil, h, errors.New("graph: ridx digest mismatch")
+		}
+		return storeFromView(ridx, RevCommit(h.Rev.Commit)), h, nil
+	}
+	if Schema != h.Schema {
+		return nil, h, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
+	}
+	s, h, err := loadRecords(h, dec)
 	return s, h, overCap(err)
 }
 

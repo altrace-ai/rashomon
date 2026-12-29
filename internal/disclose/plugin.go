@@ -26,8 +26,8 @@ const PluginDescription = "Records each Claude Code tool call on this machine, i
 	"imports, and the names of the code's packages and functions, of the functions they call or are called by and of the types " +
 	"they embed, imported ones included, with the SHA-256 of each of the code's files, go to .pgraph/ there (git-ignored; delete it to " +
 	"forget them). In a Git repository holding a Go module or a Python project, a hook also writes a .rashomon folder there " +
-	"at session start and each time Claude finishes a reply: graph.json, written once for you to review and commit; graph.jsonl, " +
-	"built again when HEAD moves, and removed where graph.json is gone; and a .gitignore naming graph.jsonl, knowledge/ and the " +
+	"at session start and each time Claude finishes a reply: graph.json, written once for you to review and commit; graph.jsonl and graph.ridx, " +
+	"built again when HEAD moves, and removed where graph.json is gone; and a .gitignore naming graph.jsonl, graph.ridx, knowledge/ and the " +
 	"temporary files a write cut short leaves. In a repository indexed with rashomon graph index, it also keeps what each edit of a file in a language its index reads " +
 	"declares (names and their lines, doc lines, calls and imports) in its store until purged. Adds short factual notes " +
 	"to the agent's context, such as a test that passed earlier and fails now; you see each one, and they go " +

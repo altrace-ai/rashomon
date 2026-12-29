@@ -257,6 +257,19 @@ func (c *overlayCollector) take(r Record) bool {
 // tool call exists, and a landed group with no records of its own applies its
 // declared group's records at the landed seq.
 func ReplayOverlays(s *Store, groups []OverlayGroup, session, commit string) int {
+	return replayOverlays(s, s, groups, session, commit)
+}
+
+// ReplayOverlaysLayered applies this session's groups at commit to l.Overlay
+// while reading base records from l.Base through l.
+func ReplayOverlaysLayered(l *Layered, groups []OverlayGroup, session, commit string) int {
+	if l.Overlay == nil {
+		l.Overlay = NewStore()
+	}
+	return replayOverlays(l, l.Overlay, groups, session, commit)
+}
+
+func replayOverlays(r View, target *Store, groups []OverlayGroup, session, commit string) int {
 	var mine []OverlayGroup
 	landed := map[string]bool{}
 	declared := map[int64]OverlayGroup{}
@@ -275,7 +288,7 @@ func ReplayOverlays(s *Store, groups []OverlayGroup, session, commit string) int
 	applied := 0
 	for _, g := range mine {
 		recs := g.Recs
-		if g.Kind == OverlayDeclared && (landed[g.ToolUseID] && g.ToolUseID != "" || callFailed(s, session, g.ToolUseID, commit)) {
+		if g.Kind == OverlayDeclared && (landed[g.ToolUseID] && g.ToolUseID != "" || callFailed(r, session, g.ToolUseID, commit)) {
 			continue
 		}
 		if g.Kind == OverlayLanded && len(recs) == 0 {
@@ -288,16 +301,16 @@ func ReplayOverlays(s *Store, groups []OverlayGroup, session, commit string) int
 		if len(recs) == 0 {
 			continue
 		}
-		s.ApplyOverlayDigest(g.File, g.Digest, recs, RevOverlay(commit, g.Seq), g.Carried)
+		applyOverlayDigest(r, target, g.File, g.Digest, recs, RevOverlay(commit, g.Seq), g.Carried)
 		applied++
 	}
 	return applied
 }
 
-// callFailed reports whether the session's call for toolUseID is in s with a
+// callFailed reports whether the session's call for toolUseID is in r with a
 // non-zero exit status. An absent call, or one with no status, is not failed.
-func callFailed(s *Store, session, toolUseID, commit string) bool {
-	n, ok := s.Node(CallNodeID(session, toolUseID), RevCommit(commit))
+func callFailed(r View, session, toolUseID, commit string) bool {
+	n, ok := r.Node(CallNodeID(session, toolUseID), RevCommit(commit))
 	if !ok {
 		return false
 	}

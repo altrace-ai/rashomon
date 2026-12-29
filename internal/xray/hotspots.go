@@ -84,7 +84,7 @@ func edits(ss []Session, d graphview.Deps) (map[string]int, map[string]map[strin
 
 // FindHotspots ranks units by how much depends on them times how often the
 // agent edited them. With no index the rank is edits alone.
-func FindHotspots(g *graph.Store, rev graph.Rev, ss []Session) []Hotspot {
+func FindHotspots(g graph.View, rev graph.Rev, ss []Session) []Hotspot {
 	d := graphview.DepsOf(g, rev)
 	count, in := edits(ss, d)
 	all := map[string]bool{}

@@ -228,7 +228,7 @@ type readGraph struct {
 // graphAt reads the graph of the project dir is in. It writes nothing.
 func graphAt(dir string) (readGraph, error) {
 	if root := graph.FindIndex(dir); root != "" {
-		s, h, err := graph.LoadFile(root)
+		s, h, err := graph.LoadView(root)
 		if err != nil {
 			return readGraph{}, err
 		}
@@ -269,6 +269,7 @@ func graphImpact(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(g.s) //nolint:errcheck // read only
 	b, err := g.impact(args[0])
 	var refused *engine.NameRefused
 	if errors.As(err, &refused) {

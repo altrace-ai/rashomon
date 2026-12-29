@@ -29,7 +29,7 @@ const (
 // is every session, for the order of work.
 type Input struct {
 	Name    string
-	Store   *graph.Store
+	Store   graph.View
 	Rev     graph.Rev
 	Rows    []knowledge.Row
 	From    string

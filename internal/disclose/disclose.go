@@ -198,8 +198,12 @@ import (
 // that reads it (#469), the weights and intercept `rashomon learn brief-fit`
 // writes in the repository (#474) and the modification time marks.json keeps
 // (#477).
+// 23 adds the memory-mapped .rashomon/graph.ridx binary CSR index beside
+// .rashomon/graph.jsonl (and schema-2 header-only pointer above 64 MiB),
+// updating .rashomon/.gitignore to four lines and removing both files when
+// graph.json is gone.
 // Pinned by TRU-8.
-const ScopeVersion = 22
+const ScopeVersion = 23
 
 // ErrNotImplemented is returned by stubs that a later PR fills.
 var ErrNotImplemented = errors.New("disclose: not implemented in this build")

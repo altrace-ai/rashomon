@@ -151,6 +151,7 @@ func graphOff(root, rec string) error {
 	} else if err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(root, filepath.FromSlash(graph.RidxFile)))
 	err := os.Remove(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -177,6 +178,11 @@ func indexHeader(root string) (graph.Header, error) {
 	if fi.Size() > graph.MaxGraphFileBytes {
 		return graph.Header{}, &fs.PathError{Op: "stat", Path: idx,
 			Err: &regfile.OverCapError{Size: fi.Size(), Max: graph.MaxGraphFileBytes}}
+	}
+	ridx := filepath.Join(root, filepath.FromSlash(graph.RidxFile))
+	if rfi, rerr := os.Stat(ridx); rerr == nil && rfi.Size() > graph.MaxRidxFileBytes {
+		return graph.Header{}, &fs.PathError{Op: "stat", Path: ridx,
+			Err: &regfile.OverCapError{Size: rfi.Size(), Max: graph.MaxRidxFileBytes}}
 	}
 	return graph.ReadIndexHeader(idx)
 }

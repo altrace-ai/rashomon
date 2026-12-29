@@ -179,7 +179,7 @@ func vrT77Type(t *testing.T, repo string) {
 func vrT77Stray(changes []string) []string {
 	var out []string
 	for _, c := range changes {
-		if !vrUnder(vrChangedPath(c), ".rashomon") || c == "removed "+graph.GraphFile {
+		if !vrUnder(vrChangedPath(c), ".rashomon") || c == "removed "+graph.GraphFile || c == "removed "+graph.RidxFile {
 			continue
 		}
 		out = append(out, c)

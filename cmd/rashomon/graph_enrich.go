@@ -78,10 +78,11 @@ func graphEnrich(args []string, stdout io.Writer) error {
 	if root == "" {
 		return graph.ErrNoGraph
 	}
-	s, h, err := graph.LoadFile(root)
+	s, h, err := graph.LoadView(root)
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	rev := graph.RevCommit(h.Rev.Commit)
 	if a.answer == "" {
 		return writeRequest(a, s, rev, stdout)
@@ -91,7 +92,7 @@ func graphEnrich(args []string, stdout io.Writer) error {
 
 // writeRequest writes a new file and never over one: a request an answer is
 // on its way to is what that answer is checked against.
-func writeRequest(a enrichAsk, s *graph.Store, rev graph.Rev, stdout io.Writer) (err error) {
+func writeRequest(a enrichAsk, s graph.View, rev graph.Rev, stdout io.Writer) (err error) {
 	r := enrich.NewRequest(s, rev, a.opt)
 	if len(r.Items) == 0 {
 		return errors.New("the index holds no symbol or file to ask about; nothing was written")
@@ -121,7 +122,7 @@ func writeRequest(a enrichAsk, s *graph.Store, rev graph.Rev, stdout io.Writer) 
 // readAnswer writes the rows of the answer that hold in the place of the
 // lexicon there was, and names every row that does not. With none that holds
 // the file is left as it is.
-func readAnswer(a enrichAsk, root string, s *graph.Store, rev graph.Rev, stdout io.Writer) error {
+func readAnswer(a enrichAsk, root string, s graph.View, rev graph.Rev, stdout io.Writer) error {
 	req, err := enrich.ReadRequest(a.request)
 	if err != nil {
 		return err

@@ -530,10 +530,11 @@ func ScopeEdges(root string) (base string, edges [][3]string, whole bool) {
 	if base = graph.FindIndex(root); base == "" {
 		return "", nil, false
 	}
-	s, h, err := graph.LoadFile(base)
+	s, h, err := graph.LoadView(base)
 	if err != nil {
 		return base, nil, false
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	for _, e := range s.Edges(graph.RevCommit(h.Rev.Commit)) {
 		if e.Status != graph.Retracted && e.Tier != graph.Inferred {
 			edges = append(edges, [3]string{string(e.Src), string(e.Pred), string(e.Dst)})

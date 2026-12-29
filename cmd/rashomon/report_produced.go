@@ -46,12 +46,13 @@ func producedAtReplay(storeRoot, root string, run *store.Run, at int64) []verify
 	if bindings == nil {
 		return nil
 	}
-	s, h, err := graph.LoadFile(idxRoot)
+	s, h, err := graph.LoadView(idxRoot)
 	if err != nil {
 		return nil
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	rev := graph.RevCommit(h.Rev.Commit)
-	kh := hook.HoldKnowledge(s, rev, func() string { return baseline.Key(idxRoot) }, func() []knowledge.Row { return rows }, func() *hook.KnowBindings { return bindings })
+	_, kh := heldView(s, rev, func() string { return baseline.Key(idxRoot) }, func() []knowledge.Row { return rows }, func() *hook.KnowBindings { return bindings })
 	reqs := filterRequirements(kh.Rows)
 	if len(reqs) == 0 {
 		return nil

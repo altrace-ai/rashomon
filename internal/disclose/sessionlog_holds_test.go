@@ -100,6 +100,7 @@ var slHolds = map[string]string{
 	"rev.commit":             "the graph's commit",
 	"producers":              "its writer's name and version",
 	"records":                "",
+	"ridx":                   "",
 	"refused":                "",
 	"refused_files.path":     "",
 	"refused_files.line":     "",
@@ -152,7 +153,7 @@ var slHolds = map[string]string{
 // left out and its files no reader claims (an overlay walks none).
 var slEmpty = []string{"Edge.Certain", "Edge.Prov", "Node.Attrs.sig", "Node.Prov", "left_out",
 	"left_out_dirs.path", "left_out_dirs.why", "records", "refused", "refused_files.line", "refused_files.path",
-	"refused_files.reason", "unclaimed.ext", "unclaimed.files"}
+	"refused_files.reason", "ridx", "unclaimed.ext", "unclaimed.files"}
 
 // slRow is the session log's inventory row.
 func slRow(t *testing.T) FileRule {

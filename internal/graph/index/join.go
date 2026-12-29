@@ -190,15 +190,17 @@ func (j *joiner) node(e end) {
 // a node this one has an end at, where one of the two provides it; its
 // answer is why its index was not read, "" when it was.
 func (j *joiner) sibling(rid, at string) string {
-	from, h, err := graph.LoadFile(at)
+	from, h, err := graph.LoadView(at)
 	switch {
 	case errors.Is(err, graph.ErrNoGraph):
 		return "it has no index; run rashomon graph index there"
 	case err != nil:
 		return err.Error()
 	case j.w.known(h.Repo) != rid:
+		_ = graph.CloseView(from)
 		return "its index is of " + h.Repo + ", and the workspace says " + rid
 	}
+	defer graph.CloseView(from) //nolint:errcheck // read only
 	rev := graph.RevCommit(h.Rev.Commit)
 	for _, e := range endsOf(from, rev, j.w, rid) {
 		m := meeting{e.scope, e.to}
@@ -237,7 +239,7 @@ func declaredBy(scope string) string { return WorkspaceFile + "#" + scope }
 
 // endsOf is the ends the repository rid has in s, its own store at rev, in
 // the store's order; one another repository has there is not among them.
-func endsOf(s *graph.Store, rev graph.Rev, w *Workspace, rid string) []end {
+func endsOf(s graph.View, rev graph.Rev, w *Workspace, rid string) []end {
 	var out []end
 	for _, e := range s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates) {
 		if _, _, foreign := graph.SplitGlobal(e.Src); foreign {
@@ -305,7 +307,7 @@ func contractParts(id graph.ID) (ckind, canonical string) {
 
 // foreignAttrs is what a node of another repository says of itself: s is
 // that repository's store at rev, id its own id there.
-func foreignAttrs(s *graph.Store, rev graph.Rev, rid string, id graph.ID) map[string]string {
+func foreignAttrs(s graph.View, rev graph.Rev, rid string, id graph.ID) map[string]string {
 	attrs := map[string]string{"repo": rid, "name": string(id[strings.LastIndex(string(id), ":")+1:])}
 	if p, ok := strings.CutPrefix(string(id), "file:"); ok {
 		attrs["file"] = p
