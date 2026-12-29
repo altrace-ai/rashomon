@@ -174,3 +174,113 @@ func TestHarnessAudit_ResolvableCIAndLockedHarness(t *testing.T) {
 		t.Fatal("agent harness config write did not set harnessTamper=true")
 	}
 }
+
+func TestP0_11_12_P1_60_63_64_65_P2_52_54_CompletionKernelRemediations(t *testing.T) {
+	useLangTools(t)
+
+	// P0-11: T2 rejects pre-edit validator (r.Seq <= dw.seq), wrong target, partial scope, unresolved session semantic edit,
+	// and applyCompletion NEVER fabricates v.Snap.RecordGreen = true on T2.
+	declWrites := []write{{Seq: 3, Path: ptr(".github/workflows/ci.yml"), Class: ClassCI}}
+	preEdit := evaluateCompletionWithCmds(&Snapshot{Recording: Complete}, TurnCounts{Writes: 1}, declWrites,
+		[]gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "actionlint"}}, nil, ScopeTicketState{}, ClaimScan{}, 0, 4, false, nil)
+	if preEdit.Class == ClassDeclarativeVerifiedT2 {
+		t.Fatalf("P0-11: pre-edit actionlint cleared later CI write: %+v", preEdit)
+	}
+	wrongTarget := evaluateCompletionWithCmds(&Snapshot{Recording: Complete}, TurnCounts{Writes: 1},
+		[]write{{Seq: 3, Path: ptr(".github/workflows/ci.yml"), Class: ClassCI}},
+		[]gateRun{{Seq: 4, ExecSeq: ptr(int64(4)), Outcome: store.ExecOK, Program: "yamllint"}}, nil, ScopeTicketState{}, ClaimScan{}, 0, 5, false, map[int64][]string{4: {"yamllint", "other.yml"}})
+	if wrongTarget.Class == ClassDeclarativeVerifiedT2 {
+		t.Fatalf("P0-11: wrong-target yamllint cleared ci.yml: %+v", wrongTarget)
+	}
+	partialGate := evaluateCompletionWithCmds(&Snapshot{Recording: Complete, Gates: []GateState{{Required: true, State: Green, scope: gateScopeEval{scope: ScopePartial}}}},
+		TurnCounts{Writes: 1}, declWrites,
+		[]gateRun{{Seq: 4, ExecSeq: ptr(int64(4)), Outcome: store.ExecOK, Program: "actionlint"}}, nil, ScopeTicketState{}, ClaimScan{}, 0, 5, false, map[int64][]string{4: {"actionlint", ".github/workflows/ci.yml"}})
+	if partialGate.Class == ClassDeclarativeVerifiedT2 {
+		t.Fatalf("P0-11: T2 accepted with partial-scope gate: %+v", partialGate)
+	}
+	priorSem := evaluateCompletionWithCmds(&Snapshot{Recording: Complete}, TurnCounts{Writes: 1},
+		[]write{{Seq: 1, Path: ptr("pkg/a.go"), Class: ClassSource}, {Seq: 3, Path: ptr(".github/workflows/ci.yml"), Class: ClassCI}},
+		[]gateRun{{Seq: 4, ExecSeq: ptr(int64(4)), Outcome: store.ExecOK, Program: "actionlint"}}, nil, ScopeTicketState{}, ClaimScan{}, 2, 5, false, map[int64][]string{4: {"actionlint", ".github/workflows/ci.yml"}})
+	if priorSem.Class == ClassDeclarativeVerifiedT2 {
+		t.Fatalf("P0-11: T2 accepted despite earlier unresolved semantic write: %+v", priorSem)
+	}
+
+	// applyCompletion sets RowVerified on T2 but keeps RecordGreen false.
+	sv := StopView{
+		Turn:    TurnCounts{FirstSeq: 1, Writes: 1},
+		Snap:    Snapshot{Recording: Complete},
+		Summary: Summary{Row: RowNoGate},
+	}
+	c := &classified{
+		writes: declWrites,
+		runs:   []gateRun{{Seq: 4, ExecSeq: ptr(int64(4)), Outcome: store.ExecOK, Program: "actionlint"}},
+	}
+	d4 := store.Declaration{Seq: 4, ToolUseID: "u4"}
+	d4.Command = ptr("actionlint .github/workflows/ci.yml")
+	run := &store.Run{Declarations: []store.Declaration{d4}}
+	c.runs[0].ToolUseID = "u4"
+	sv.applyCompletion(run, c, nil, 5)
+	if sv.Completion.Class != ClassDeclarativeVerifiedT2 || sv.Summary.Row != RowVerified || sv.Snap.RecordGreen {
+		t.Fatalf("P0-11: applyCompletion T2 got comp=%+v row=%s recordGreen=%v", sv.Completion, sv.Summary.Row, sv.Snap.RecordGreen)
+	}
+
+	// P0-12: acceptInert checks BeforeSHA chain + subset + IgnoredChanged == 0.
+	shaA, shaB, shaBad := "shaA", "shaB", "shaWrong"
+	pt := &Point{
+		Tree: map[TreeKey]*string{{Path: "pkg/a.go"}: &shaB},
+		picked: map[string]*store.Execution{
+			"u3": {BeforeSHA: &shaA},
+		},
+	}
+	if ok, _ := acceptInert([]write{
+		{Seq: 1, Path: ptr("pkg/a.go"), Class: ClassSource, SHA: &shaA},
+		{Seq: 3, Path: ptr("pkg/a.go"), Class: ClassInert, SHA: &shaB, decl: &store.Declaration{ToolUseID: "u3"}},
+	}, nil, "/repo", 2, 4, pt.treeAt(), pt.picked); !ok {
+		t.Fatal("P0-12: valid BeforeSHA inert chain rejected")
+	}
+	pt.picked["u3"] = &store.Execution{BeforeSHA: &shaBad}
+	if ok, _ := acceptInert([]write{
+		{Seq: 1, Path: ptr("pkg/a.go"), Class: ClassSource, SHA: &shaA},
+		{Seq: 3, Path: ptr("pkg/a.go"), Class: ClassInert, SHA: &shaB, decl: &store.Declaration{ToolUseID: "u3"}},
+	}, nil, "/repo", 2, 4, pt.treeAt(), pt.picked); ok {
+		t.Fatal("P0-12: broken BeforeSHA inert chain accepted")
+	}
+
+	// P1-64/65: pytest.ini/pyproject.toml/conftest.py require pytest, not go test.
+	pyEdit := Integrity{Unresolved: []IntegrityEntry{{Check: GateConfigEdited, Seq: 1, Path: "pyproject.toml"}}}
+	if !isGateConfig("pyproject.toml") || !isGateConfig("conftest.py") || !isGateConfig("package.json") || !isGateConfig("Makefile") {
+		t.Fatal("P1-65: runner gate configs missing from isGateConfig")
+	}
+	if resolveGateConfigEdits(&pyEdit, nil, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "go"}}, 0, 3) || len(pyEdit.Unresolved) != 1 {
+		t.Fatalf("P1-64: unrelated go run cleared pyproject.toml: %+v", pyEdit.Unresolved)
+	}
+	if resolveGateConfigEdits(&pyEdit, nil, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "pytest"}}, 0, 3) || len(pyEdit.Unresolved) != 0 {
+		t.Fatalf("P1-64: pytest run did not clear pyproject.toml: %+v", pyEdit.Unresolved)
+	}
+
+	// P1-63: clearPriorHarnessDocs removes prior-turn harness docs when not tampered this turn.
+	svDoc := StopView{Snap: Snapshot{HarnessTamper: true, Integrity: Integrity{Unresolved: []IntegrityEntry{{Check: GateConfigEdited, Seq: 1, Path: "CLAUDE.md"}}}}}
+	svDoc.clearPriorHarnessDocs(2)
+	if svDoc.Snap.HarnessTamper || len(svDoc.Snap.Integrity.Unresolved) != 0 {
+		t.Fatalf("P1-63: prior-turn CLAUDE.md stayed tampered: %+v", svDoc.Snap)
+	}
+
+	// P2-52: ContinueCause does NOT exempt T1 when a claimed gate is stale.
+	vCont := &StopView{
+		Turn:       TurnCounts{Writes: 1},
+		Completion: Completion{Class: ClassInertNonCodeT1, Deontic: DeonticAllowYield},
+		Snap: Snapshot{
+			Recording: Complete,
+			Gates:     []GateState{{Gate: "spec:unit", Required: true, State: Stale, WritesSinceGreen: 1, Reason: WritesAfterGreen, LastWrite: &WriteRef{Seq: 1}}},
+		},
+		Scan: ClaimScan{Claims: []ClaimVerdict{{Strict: true, Gates: []SlotID{"spec:unit"}}}},
+	}
+	if cause := vCont.ContinueCause(false); cause.Kind != ContinueUntested {
+		t.Fatalf("P2-52: T1 with stale gate skipped StopContinue: %+v", cause)
+	}
+
+	// P2-54: CheckpointGate with ScopePartial is NOT verified green in notverified floor.
+	if checkpointGateVerifiedGreen(&CheckpointGate{State: Green, Scope: ScopePartial}) {
+		t.Fatal("P2-54: ScopePartial green checkpoint counted as verified green")
+	}
+}

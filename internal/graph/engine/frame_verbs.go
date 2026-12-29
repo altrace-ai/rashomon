@@ -12,9 +12,9 @@ func (f Frame) HasMutatingTarget() bool {
 }
 
 // ReadOnly reports whether every extracted verb is an inspection or show verb,
-// with zero mutating/verify/doc verbs or additions.
+// with zero mutating/verify/doc/unmapped clauses or additions.
 func (f Frame) ReadOnly() bool {
-	if len(f.rawVerbs) == 0 || len(f.Additions) > 0 {
+	if f.hasUnmappedClause || len(f.rawVerbs) == 0 || len(f.Additions) > 0 {
 		return false
 	}
 	for _, v := range f.rawVerbs {

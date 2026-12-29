@@ -851,12 +851,20 @@ func (v *StopView) applyCompletion(run *store.Run, c *classified, promptID *stri
 	if v.Snap.Recording != Complete {
 		return
 	}
+	turnFrom := v.Turn.FirstSeq - 1
+	if turnFrom > 0 && v.Snap.HarnessTamper {
+		v.clearPriorHarnessDocs(turnFrom)
+	}
 	tamper := v.Snap.HarnessTamper || slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
 		return e.Check == StoreTouched || e.Check == GateWeakened
 	})
 	ticket := promptScopeTicket(run, promptID, at)
-	v.Completion = evaluateCompletion(&v.Snap, v.Turn, c.writes, c.runs, c.unnamed, ticket, v.Scan, v.Turn.FirstSeq-1, at, tamper)
+	cmdArgvs := extractRunCmdArgvs(run, c.runs)
+	v.Completion = evaluateCompletionWithCmds(&v.Snap, v.Turn, c.writes, c.runs, c.unnamed, ticket, v.Scan, turnFrom, at, tamper, cmdArgvs)
 	switch {
+	case v.Completion.Class == ClassHarnessTamper:
+		v.Summary.Row = RowHarnessTamper
+		v.Snap.RecordGreen = false
 	case v.Completion.Class == ClassInertNonCodeT1 && !v.Snap.RecordGreen && v.Summary.Row == RowNoGate:
 		v.Summary.Row = RowNothingOwed
 	case v.Completion.Class == ClassScopedDeferredT3:
@@ -865,7 +873,6 @@ func (v *StopView) applyCompletion(run *store.Run, c *classified, promptID *stri
 		v.Summary.Row = RowUncoveredProd
 	case v.Completion.Class == ClassDeclarativeVerifiedT2:
 		v.Summary.Row = RowVerified
-		v.Snap.RecordGreen = true
 	case v.Completion.Class == ClassScopedPassT5 && v.Summary.Row == RowVerified:
 		v.Summary.Row = RowScopedPass
 		v.Snap.RecordGreen = false

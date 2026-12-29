@@ -132,7 +132,7 @@ func (s *goLex) scanLineComment() bool {
 	}
 	line := s.src[start:end]
 	s.i = end
-	if !s.seenPkg || s.hasCgo || isGoSemanticLineComment(line) {
+	if !s.seenPkg || s.hasCgo || isGoSemanticLineComment(line) || (s.isTest && isGoWantComment(line)) {
 		s.h.Put(lang.TokDirective, line)
 		s.inOutput = false
 		return true
@@ -175,14 +175,40 @@ func isGoSemanticLineComment(line []byte) bool {
 	return bytes.HasPrefix(line, []byte("//go:")) ||
 		bytes.HasPrefix(line, []byte("// +build")) ||
 		bytes.HasPrefix(line, []byte("//+build")) ||
+		bytes.HasPrefix(line, []byte("// +kubebuilder:")) ||
+		bytes.HasPrefix(line, []byte("//+kubebuilder:")) ||
+		bytes.HasPrefix(line, []byte("// +k8s:")) ||
+		bytes.HasPrefix(line, []byte("//+k8s:")) ||
+		bytes.HasPrefix(line, []byte("// @")) ||
 		bytes.HasPrefix(line, []byte("//export ")) ||
 		bytes.HasPrefix(line, []byte("//line ")) ||
 		bytes.HasPrefix(line, []byte("//nolint"))
 }
 
+func isGoWantComment(line []byte) bool {
+	rest := bytes.TrimSpace(line[2:])
+	return bytes.HasPrefix(rest, []byte("want ")) || bytes.HasPrefix(rest, []byte("want\t"))
+}
+
 func isGoOutputHeader(line []byte) bool {
 	rest := bytes.TrimSpace(line[2:])
-	return bytes.HasPrefix(rest, []byte("Output:")) || bytes.HasPrefix(rest, []byte("Unordered output:"))
+	return hasFoldPrefix(rest, "output:") || hasFoldPrefix(rest, "unordered output:")
+}
+
+func hasFoldPrefix(b []byte, lowerPrefix string) bool {
+	if len(b) < len(lowerPrefix) {
+		return false
+	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := b[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *goLex) scanBlockComment() bool {

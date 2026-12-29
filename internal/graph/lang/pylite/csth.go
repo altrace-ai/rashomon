@@ -236,13 +236,19 @@ func (p *pyLex) scanComment() bool {
 		p.i++
 	}
 	cmt := p.src[start:p.i]
+	if p.lineNo == 1 && bytes.HasPrefix(cmt, []byte("#!")) {
+		p.h.Put(lang.TokDirective, bytes.TrimSpace(cmt))
+		return true
+	}
 	if p.lineNo <= 2 && bytes.Contains(cmt, []byte("coding")) &&
 		(bytes.Contains(cmt, []byte("coding:")) || bytes.Contains(cmt, []byte("coding="))) {
 		p.h.Put(lang.TokEncoding, bytes.TrimSpace(cmt))
 		return true
 	}
 	if bytes.Contains(cmt, []byte("type: ignore")) || bytes.Contains(cmt, []byte("type:ignore")) ||
-		bytes.Contains(cmt, []byte("pyright:")) || bytes.Contains(cmt, []byte("noqa")) {
+		bytes.Contains(cmt, []byte("pyright:")) || bytes.Contains(cmt, []byte("noqa")) ||
+		bytes.Contains(cmt, []byte("pragma:")) || bytes.Contains(cmt, []byte("mypy:")) ||
+		bytes.Contains(cmt, []byte("ruff:")) || bytes.Contains(cmt, []byte("pylint:")) {
 		p.h.Put(lang.TokPragma, bytes.TrimSpace(cmt))
 	}
 	return true
@@ -264,6 +270,13 @@ func pyStringPrefixLen(src []byte, i int) int {
 
 func (p *pyLex) scanString(pref int) bool {
 	start := p.i
+	isFormat := false
+	for k := 0; k < pref; k++ {
+		switch p.src[p.i+k] {
+		case 'f', 'F', 't', 'T':
+			isFormat = true
+		}
+	}
 	p.i += pref
 	q := p.src[p.i]
 	triple := p.i+2 < len(p.src) && p.src[p.i+1] == q && p.src[p.i+2] == q
@@ -274,6 +287,13 @@ func (p *pyLex) scanString(pref int) bool {
 	}
 	for p.i < len(p.src) {
 		c := p.src[p.i]
+		if isFormat && c == '{' {
+			if p.i+1 < len(p.src) && p.src[p.i+1] == '{' {
+				p.i += 2
+				continue
+			}
+			return false
+		}
 		if c == '\\' {
 			if p.i+1 >= len(p.src) {
 				return false

@@ -213,3 +213,93 @@ func TestCSTH_ZeroAlloc(t *testing.T) {
 		t.Fatalf("CodeTokenDigest allocated %v, want 0", allocs)
 	}
 }
+
+func TestCSTH_Wave2Remediations(t *testing.T) {
+	// P0-14: Python f/t-strings with unescaped { fail closed; escaped {{ passes.
+	for _, fstr := range [][]byte{
+		[]byte("x = f\"{secret}\"\n"),
+		[]byte("x = t\"{tmpl}\"\n"),
+		[]byte("x = FR\"{secret}\"\n"),
+	} {
+		if _, ok := lang.CodeTokenDigest("a.py", fstr); ok {
+			t.Errorf("P0-14: unescaped interpolation %q did not fail closed", fstr)
+		}
+	}
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("x = f\"{{literal}}\"\n")); !ok {
+		t.Error("P0-14: escaped {{literal}} failed unexpectedly")
+	}
+
+	// P0-15: C++ raw strings R"delim(...)delim" handled soundly.
+	cppA := []byte("const char* s = R\"d( // keep\n)d\";\n")
+	cppB := []byte("const char* s = R\"d( // changed\n)d\";\n")
+	if lang.TokensIdentical("a.cpp", cppA, cppB) {
+		t.Error("P0-15: change inside C++ raw string was treated as inert comment")
+	}
+	u8a := []byte("auto s = u8R\"x(a)x\";\n")
+	u8b := []byte("auto s = u8R\"x(b)x\";\n")
+	if lang.TokensIdentical("a.cpp", u8a, u8b) {
+		t.Error("P0-15: change inside C++ u8R raw string was treated as inert")
+	}
+
+	// P0-16: Java odd-backslash \u fails closed; lone \r in Java/C++ comments fails closed.
+	if _, ok := lang.CodeTokenDigest("A.java", []byte("class A { int x; // \\u000a\n int y; }\n")); ok {
+		t.Error("P0-16: Java odd-backslash \\u in comment did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("A.java", []byte("class A { int x; // c1\rreturn; }\n")); ok {
+		t.Error("P0-16: Java lone \\r in comment did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("int x; // c1\rint y;\n")); ok {
+		t.Error("P0-16: C++ lone \\r in comment did not fail closed")
+	}
+
+	// P1-53: JSX/TSX text vs comments.
+	jsx1 := []byte("export const C = () => <a>See https://a.test</a>;\n")
+	jsx2 := []byte("export const C = () => <a>See https://b.test</a>;\n")
+	if lang.TokensIdentical("c.tsx", jsx1, jsx2) {
+		t.Error("P1-53: JSX text URL change was stripped as // comment")
+	}
+
+	// P1-54: Nested template literal brace stack keeps inner backtick string intact.
+	ts1 := []byte("const x = `${fn({a: 1}, `https://a//1`)}`;\n")
+	ts2 := []byte("const x = `${fn({a: 1}, `https://b//2`)}`;\n")
+	if lang.TokensIdentical("a.ts", ts1, ts2) {
+		t.Error("P1-54: nested template literal change after object brace was stripped")
+	}
+
+	// P1-55: Directives are semantic.
+	if lang.TokensIdentical("a.js", []byte("/* #__PURE__ */ f();\n"), []byte("/* note */ f();\n")) {
+		t.Error("P1-55: #__PURE__ directive edit was treated as inert")
+	}
+	if lang.TokensIdentical("a.go", []byte("package p\n// +kubebuilder:rbac:groups=core\nvar X int\n"), []byte("package p\nvar X int\n")) {
+		t.Error("P1-55: +kubebuilder directive edit was treated as inert")
+	}
+	if lang.TokensIdentical("a.py", []byte("#!/usr/bin/env python3\nx = 1\n"), []byte("#!/usr/bin/env pypy3\nx = 1\n")) {
+		t.Error("P1-55: Python shebang edit was treated as inert")
+	}
+
+	// P1-56/P1-58/P1-59: ignore dotfiles not inert; harness files DeclHarness; cgo .c matches go.
+	for _, ig := range []string{".gitignore", ".eslintignore", ".dockerignore"} {
+		if lang.DeclKind(ig) != 0 {
+			t.Errorf("P1-56: %s classified as declarative (%d)", ig, lang.DeclKind(ig))
+		}
+	}
+	for _, h := range []string{"CLAUDE.local.md", "GEMINI.md", ".github/copilot-instructions.md"} {
+		if !lang.IsHarnessFile(h) {
+			t.Errorf("P1-58: %s not recognized as harness file", h)
+		}
+	}
+	if !lang.FileMatchesRunner("go test ./...", "pkg/helper.c") {
+		t.Error("P1-59: cgo .c file rejected by go runner")
+	}
+
+	// P2-50: case-insensitive Go output comment, if (x) /re/, Rust cr"..."
+	if lang.TokensIdentical("a_test.go", []byte("package p\nfunc Example() {\n// output:\n// 1\n}\n"), []byte("package p\nfunc Example() {\n// output:\n// 2\n}\n")) {
+		t.Error("P2-50: Go lowercase // output: edit was inert")
+	}
+	if lang.TokensIdentical("a.ts", []byte("if (x) /a b/.test(s);\n"), []byte("if (x) /a c/.test(s);\n")) {
+		t.Error("P2-50: TS regex after if (...) was treated as division/comment")
+	}
+	if lang.TokensIdentical("a.rs", []byte("let s = cr\"a\";\n"), []byte("let s = cr\"b\";\n")) {
+		t.Error("P2-50: Rust cr\"...\" literal edit was inert")
+	}
+}

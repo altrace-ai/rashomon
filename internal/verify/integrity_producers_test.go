@@ -17,11 +17,21 @@ func weakened(r *store.Run, i int, id string) {
 // TestGP1_AGateConfigPathIsNamed: the closed list, at the root, below a
 // directory and in any case, and the names beside it that are no gate's.
 func TestGP1_AGateConfigPathIsNamed(t *testing.T) {
+	oldExtra := scopeTools.IsExtraGateConfig
+	defer func() { scopeTools.IsExtraGateConfig = oldExtra }()
+	scopeTools.IsExtraGateConfig = func(p string) bool {
+		switch normalise(p).base {
+		case "pyproject.toml", "setup.cfg", "conftest.py", "package.json":
+			return true
+		}
+		return false
+	}
 	for _, p := range []string{
 		".github/workflows/ci.yml", ".github/workflows/ci.yaml", "/repo/.github/workflows/ci.yml", ".gitlab-ci.yml", ".circleci/config.yml",
 		"pytest.ini", "tox.ini", "noxfile.py", "jest.config.js", "jest.config.ts", "vitest.config.mts", "phpunit.xml", "phpunit.xml.dist",
 		".mocharc", ".mocharc.json", ".golangci.yml", ".golangci.yaml", "ruff.toml", ".ruff.toml", "mypy.ini", ".pre-commit-config.yaml",
 		"sub/pytest.ini", `sub\tox.ini`, "PyTest.ini",
+		"pyproject.toml", "setup.cfg", "conftest.py", "package.json", "Makefile",
 	} {
 		if !isGateConfig(p) {
 			t.Errorf("%s is not read as a gate's configuration", p)
@@ -29,7 +39,7 @@ func TestGP1_AGateConfigPathIsNamed(t *testing.T) {
 	}
 	for _, p := range []string{
 		"", "pkg/a.go", ".github/dependabot.yml", ".github/workflows/README.md", ".github/workflows/sub/x.yml", "x.github/workflows/ci.yml",
-		"config.yml", "circleci/config.yml", ".circleci/other.yml", "docs/pytest.ini.md", "jest.setup.js", "package.json", "ci.yml", "pytest.ini/x",
+		"config.yml", "circleci/config.yml", ".circleci/other.yml", "docs/pytest.ini.md", "jest.setup.js", "ci.yml", "pytest.ini/x",
 	} {
 		if isGateConfig(p) {
 			t.Errorf("%s is read as a gate's configuration", p)

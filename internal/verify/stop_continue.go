@@ -76,8 +76,11 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 	}
 	if !v.Scan.LastIsQuestion {
 		claimed := v.strictlyClaimed()
-		if !(v.Completion.Deontic == DeonticAllowYield && (v.Completion.Class == ClassScopedDeferredT3 ||
-			v.Completion.Class == ClassInertNonCodeT1 || v.Completion.Class == ClassUncoveredBuildVerifiedT4)) {
+		exemptT1T3T4 := v.Completion.Deontic == DeonticAllowYield &&
+			(v.Completion.Class == ClassScopedDeferredT3 ||
+				v.Completion.Class == ClassUncoveredBuildVerifiedT4 ||
+				(v.Completion.Class == ClassInertNonCodeT1 && !hasStaleOrRedGate(v.Snap.Gates)))
+		if !exemptT1T3T4 {
 			for _, read := range [...]func(*GateState) (ContinueCause, bool){v.failedCause, v.untestedCause} {
 				for i := range v.Snap.Gates {
 					g := &v.Snap.Gates[i]
@@ -108,6 +111,12 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 		return ContinueCause{Kind: ContinueUntested, State: Stale}
 	}
 	return causeOf(open)
+}
+
+func hasStaleOrRedGate(gates []GateState) bool {
+	return slices.ContainsFunc(gates, func(g GateState) bool {
+		return g.Required && (g.State == Stale || g.State == Red || (g.State == Absent && g.WritesSinceGreen > 0))
+	})
 }
 
 // strictlyClaimed is each gate a strict claim of the final message answers

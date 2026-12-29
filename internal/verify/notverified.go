@@ -74,12 +74,19 @@ func (n NotVerified) Count() (int, bool) {
 // taken and the repositories the rows name are all there; with none kept, a
 // row that is not green, and a repository only it named, may be gone. The
 // same predicate as the gates' own floor in receipt (NotGreenAtLeast).
+func checkpointGateVerifiedGreen(g *CheckpointGate) bool {
+	return g.State == Green && g.Scope != ScopePartial && g.Scope != ScopeDisjoint
+}
+
 func gatesCutPastGreens(cp *Checkpoint) bool {
 	if cp.GatesOmitted <= 0 {
 		return false
 	}
 	for i := range cp.Gates {
 		if cp.Gates[i].State == Green {
+			if cp.Gates[i].Scope == ScopePartial || cp.Gates[i].Scope == ScopeDisjoint {
+				continue
+			}
 			return false
 		}
 	}
@@ -117,7 +124,7 @@ func NotVerifiedOf(cp *Checkpoint) NotVerified {
 	for i := range cp.Gates {
 		g := &cp.Gates[i]
 		root := g.RootIn(cp.ProjectRoot)
-		if g.State == Green || storedOwesNothing(g) || !role(g, owedAt(owed, root)).counts() {
+		if checkpointGateVerifiedGreen(g) || storedOwesNothing(g) || !role(g, owedAt(owed, root)).counts() {
 			continue
 		}
 		k := len(n.Repos)

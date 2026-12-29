@@ -329,3 +329,36 @@ func TestContractDelta_ClickIntraUnitSiblingTypesPySurfaced_And_V4(t *testing.T)
 		})
 	}
 }
+
+func TestSilenceAndContractDelta_P1_62_67_68(t *testing.T) {
+	// P1-62 & P1-67: mixed query+fix or unmapped/mutating actions must NOT be treated as read-only.
+	for _, prompt := range []string{
+		"Review internal/verify/stop.go and fix the stale bug",
+		"Explain how auth validates tokens and return 404 on invalid input",
+		"Please frobnicate the token cache",
+	} {
+		if isReadOnlyPrompt([]byte(prompt), false) {
+			t.Errorf("P1-62/67: %q treated as read-only", prompt)
+		}
+	}
+	if !isReadOnlyPrompt([]byte("Explain how StopView computes TurnSummary"), false) {
+		t.Error("pure read-only prompt rejected")
+	}
+
+	// P1-68: variadic & default-param callers within [WantArityMin, WantArity] are not flagged as arity mismatches.
+	dVar := engine.ContractDelta{
+		Kind:         engine.DeltaSigArity,
+		Symbol:       "Call",
+		WasSig:       "func(x int)",
+		NowSig:       "func(x int, opts ...Opt)",
+		WantArity:    -1,
+		WantArityMin: 1,
+		Variadic:     true,
+		Sites: []engine.CallerSite{
+			{File: "a.go", Line: 10, CallerSym: "main", PassArity: 2, WantArity: -1},
+		},
+	}
+	if _, ok := renderArityMismatch(dVar, slot.Ident("Call"), slot.SigDelta("a"), slot.SigDelta("b")); ok {
+		t.Fatal("P1-68: valid variadic caller with 2 >= min 1 flagged as arity mismatch")
+	}
+}

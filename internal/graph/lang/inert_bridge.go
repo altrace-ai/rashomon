@@ -8,12 +8,13 @@ import (
 
 // TokenHasher is a zero-allocation 128-bit prefix-framed lexical stream sponge.
 // Injective over (tag, lexeme) sequences: tag in [1..254], length-framed before
-// bytes, fed in 16-byte lanes through 64x64->128-bit wymix.
+// bytes, fed in 16-byte lanes through a 256-bit ARX permutation with no
+// zero-multiply cancellation.
 type TokenHasher struct {
-	s0, s1 uint64
-	n      uint64
-	buf    [256]byte
-	used   int
+	s0, s1, s2, s3 uint64
+	n              uint64
+	buf            [256]byte
+	used           int
 }
 
 const (
@@ -44,14 +45,27 @@ const (
 	TokRegex     byte = 17
 )
 
-func wymix(a, b uint64) (uint64, uint64) {
-	hi, lo := bits.Mul64(a^wy0, b^wy1)
-	return lo ^ hi, hi ^ (a * wy2)
+func sipRound(v0, v1, v2, v3 uint64) (uint64, uint64, uint64, uint64) {
+	v0 += v1
+	v1 = bits.RotateLeft64(v1, 13) ^ v0
+	v0 = bits.RotateLeft64(v0, 32)
+	v2 += v3
+	v3 = bits.RotateLeft64(v3, 16) ^ v2
+	v0 += v3
+	v3 = bits.RotateLeft64(v3, 21) ^ v0
+	v2 += v1
+	v1 = bits.RotateLeft64(v1, 17) ^ v2
+	v2 = bits.RotateLeft64(v2, 32)
+	return v0, v1, v2, v3
 }
 
 // Init resets the sponge with a per-language domain seed.
 func (h *TokenHasher) Init(langSeed uint64) {
-	h.s0, h.s1, h.n, h.used = wy0^langSeed, wy1^(langSeed*wy2), 0, 0
+	h.s0 = wy0 ^ langSeed
+	h.s1 = wy1 ^ bits.RotateLeft64(langSeed, 17)
+	h.s2 = wy2 ^ (langSeed | 1)
+	h.s3 = wy3 ^ bits.RotateLeft64(langSeed, 41)
+	h.n, h.used = 0, 0
 }
 
 // Put writes one typed token slice into the prefix-framed sponge.
@@ -87,11 +101,18 @@ func (h *TokenHasher) write(p []byte) {
 	}
 }
 
+func (h *TokenHasher) absorbLane(lo, hi uint64) {
+	h.s0 ^= lo
+	h.s1 ^= hi
+	h.s0, h.s1, h.s2, h.s3 = sipRound(h.s0, h.s1, h.s2, h.s3)
+	h.s0, h.s1, h.s2, h.s3 = sipRound(h.s0, h.s1, h.s2, h.s3)
+}
+
 func (h *TokenHasher) flushFull() {
 	for i := 0; i < len(h.buf); i += 16 {
 		lo := le64(h.buf[i : i+8])
 		hi := le64(h.buf[i+8 : i+16])
-		h.s0, h.s1 = wymix(h.s0^lo, h.s1^hi)
+		h.absorbLane(lo, hi)
 	}
 	h.n += uint64(len(h.buf))
 	h.used = 0
@@ -110,11 +131,16 @@ func (h *TokenHasher) Sum128() [16]byte {
 		for i := 0; i < h.used; i += 16 {
 			lo := le64(h.buf[i : i+8])
 			hi := le64(h.buf[i+8 : i+16])
-			h.s0, h.s1 = wymix(h.s0^lo, h.s1^hi)
+			h.absorbLane(lo, hi)
 		}
 		h.used = 0
 	}
-	f0, f1 := wymix(h.s0^h.n, h.s1^wy3)
+	h.s2 ^= 0xff
+	h.s0 ^= h.n
+	for range 4 {
+		h.s0, h.s1, h.s2, h.s3 = sipRound(h.s0, h.s1, h.s2, h.s3)
+	}
+	f0, f1 := h.s0^h.s2, h.s1^h.s3
 	var out [16]byte
 	for i := range 8 {
 		out[i], out[8+i] = byte(f0>>(8*i)), byte(f1>>(8*i))

@@ -137,8 +137,9 @@ var (
 		// whole; and how many files the call deleted. Null below record scope
 		// v5 with the content fields (store.GateExecution).
 		"landed", "landed_complete", "landed_deleted",
-		// v14 (T0..T5). Lexical edit semantics class (0..4).
+		// v14 (T0..T5). Lexical edit semantics class (0..4) and pre-edit sha256.
 		"edit_semantics",
+		"before_sha256",
 	}
 	// gateOutputKeys are a gate run's gate_output keys (card GATEOUT-WIRE1):
 	// three closed words -- the result kind, the parser's program name and,

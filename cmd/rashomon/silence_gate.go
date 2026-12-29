@@ -23,7 +23,13 @@ func suppressGraphPreflight(in promptSilenceIn) bool {
 	if in.OwedOrRed {
 		return false
 	}
-	if in.Verb == intent.VerbDocument || in.Verb == intent.VerbQuery || in.Frame.ReadOnly() {
+	if in.Verb == intent.VerbDocument || in.Verb == intent.VerbQuery {
+		if len(in.Frame.Verbs) == 0 || in.Frame.ReadOnly() {
+			return !in.HasRules
+		}
+		return false
+	}
+	if in.Verb == "" && in.Frame.ReadOnly() {
 		return !in.HasRules
 	}
 	if in.Brief.Empty() {
@@ -86,8 +92,8 @@ func unitBriefHasProdBlast(b engine.Brief, whole bool) bool {
 // isReadOnlyPrompt reports whether prompt parses as pure document/inspect/show.
 func isReadOnlyPrompt(prompt []byte, cut bool) bool {
 	in := intent.Resolve(prompt, cut, intent.Project{})
-	if in.Verb == intent.VerbDocument || in.Verb == intent.VerbQuery {
-		return true
+	if in.Verb != "" && in.Verb != intent.VerbDocument && in.Verb != intent.VerbQuery && in.Verb != intent.VerbOther {
+		return false
 	}
 	return engine.Parse(string(prompt)).ReadOnly()
 }

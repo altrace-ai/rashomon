@@ -40,8 +40,12 @@ func CodeTokenDigest(rel string, src []byte) ([16]byte, bool) {
 	if len(src) == 0 || !utf8.Valid(src) || bytes.IndexByte(src, 0) >= 0 {
 		return [16]byte{}, false
 	}
-	mode := modeForExt(strings.ToLower(path.Ext(rel)))
+	ext := strings.ToLower(path.Ext(rel))
+	mode := modeForExt(ext)
 	if mode == 0 {
+		return [16]byte{}, false
+	}
+	if mode == modeJava && hasOddBackslashU(src) {
 		return [16]byte{}, false
 	}
 	var h lang.TokenHasher
@@ -50,6 +54,7 @@ func CodeTokenDigest(rel string, src []byte) ([16]byte, bool) {
 		src:      src,
 		h:        &h,
 		mode:     mode,
+		isJSX:    ext == ".jsx" || ext == ".tsx",
 		canRegex: true,
 	}
 	if !l.scan() {
@@ -72,16 +77,33 @@ func modeForExt(ext string) csthMode {
 	return 0
 }
 
+const maxCSTHNestDepth = 128
+
+type nestKind uint8
+
+const (
+	nestBrace nestKind = iota + 1
+	nestTpl
+	nestJSXExpr
+	nestJSXElem
+	nestJSXAttrExpr
+)
+
 type csthLex struct {
 	src        []byte
 	i          int
 	h          *lang.TokenHasher
 	mode       csthMode
+	isJSX      bool
 	canRegex   bool
 	maybeAmbig bool // true right after '}' in JS/TS where '/' can be regex or div
 	asiSemi    bool
 	strictNL   bool // true after JS/TS return/throw/break/continue/yield/++/--
-	tplDepth   int
+	lastCtrl   bool // true right after if/while/for/with in JS/TS
+	nest       [maxCSTHNestDepth]nestKind
+	nestTop    int
+	parenCtrl  [maxCSTHNestDepth]bool
+	parenTop   int
 }
 
 func (l *csthLex) onNewline() {
@@ -105,8 +127,8 @@ func (l *csthLex) scan() bool {
 			continue
 		}
 		if c == '\r' {
-			if l.mode == modeTS && (l.i+1 >= len(l.src) || l.src[l.i+1] != '\n') {
-				return false // lone \r in JS/TS is a line terminator
+			if (l.mode == modeTS || l.mode == modeJava) && (l.i+1 >= len(l.src) || l.src[l.i+1] != '\n') {
+				return false // lone \r in JS/TS or Java is a line terminator
 			}
 			l.i++
 			continue
@@ -155,7 +177,7 @@ func (l *csthLex) scan() bool {
 			return false
 		}
 	}
-	return true
+	return l.nestTop == 0 && l.parenTop == 0
 }
 
 func (l *csthLex) scanToken(c byte) bool {
@@ -166,10 +188,24 @@ func (l *csthLex) scanToken(c byte) bool {
 			return true
 		}
 	}
+	if l.mode == modeCpp {
+		if ok, done := l.scanCppSpecial(c); !ok {
+			return false
+		} else if done {
+			return true
+		}
+	}
+	if l.isJSX && c == '<' && l.canRegex {
+		if ok, done := l.tryJSXOpen(); !ok {
+			return false
+		} else if done {
+			return true
+		}
+	}
 	if l.mode == modeTS && c == '`' {
 		return l.scanJSTemplate()
 	}
-	if (l.mode == modeJava || l.mode == modeTS) && c == '"' && l.mode == modeJava && l.i+2 < len(l.src) && l.src[l.i+1] == '"' && l.src[l.i+2] == '"' {
+	if l.mode == modeJava && c == '"' && l.i+2 < len(l.src) && l.src[l.i+1] == '"' && l.src[l.i+2] == '"' {
 		return l.scanJavaTextBlock()
 	}
 	if c == '"' || c == '\'' {
@@ -213,7 +249,7 @@ func (l *csthLex) scanNumber() {
 		break
 	}
 	l.h.Put(lang.TokNum, l.src[start:l.i])
-	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = false, false, true, false
+	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, true, false, false
 }
 
 func (l *csthLex) scanIdent() {
@@ -236,16 +272,28 @@ func (l *csthLex) scanIdent() {
 	lit := l.src[start:l.i]
 	l.h.Put(lang.TokIdent, lit)
 	l.maybeAmbig = false
+	l.lastCtrl = false
 	if l.mode == modeTS {
 		switch string(lit) {
 		case "return", "throw", "break", "continue", "yield":
 			l.canRegex, l.asiSemi, l.strictNL = true, true, true
 		case "case", "in", "of", "typeof", "void", "delete", "await", "new", "else", "do", "export":
 			l.canRegex, l.asiSemi, l.strictNL = true, false, false
+		case "if", "while", "for", "with":
+			l.canRegex, l.asiSemi, l.strictNL, l.lastCtrl = false, false, false, true
 		default:
 			l.canRegex, l.asiSemi, l.strictNL = false, true, false
 		}
 	}
+}
+
+func (l *csthLex) pushNest(k nestKind) bool {
+	if l.nestTop >= maxCSTHNestDepth {
+		return false
+	}
+	l.nest[l.nestTop] = k
+	l.nestTop++
+	return true
 }
 
 func (l *csthLex) scanPunctOrOp() bool {
@@ -256,7 +304,7 @@ func (l *csthLex) scanPunctOrOp() bool {
 			bytes.Equal(tri, []byte("<<=")) || bytes.Equal(tri, []byte(">>=")) || bytes.Equal(tri, []byte("...")) {
 			l.h.Put(lang.TokOp, tri)
 			l.i += 3
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = true, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
 			return true
 		}
 	}
@@ -266,29 +314,75 @@ func (l *csthLex) scanPunctOrOp() bool {
 		case "++", "--":
 			l.h.Put(lang.TokOp, two)
 			l.i += 2
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = false, false, true, true
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, true, true, false
 			return true
 		case "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "=>", "::", "->", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**":
 			l.h.Put(lang.TokOp, two)
 			l.i += 2
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = true, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
 			return true
 		}
 	}
 	switch c {
-	case ')', ']':
-		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = false, false, true, false
-	case '}':
-		if l.tplDepth > 0 && l.mode == modeTS {
-			return l.continueJSTemplate()
+	case '(':
+		if l.mode == modeTS {
+			if l.parenTop >= maxCSTHNestDepth {
+				return false
+			}
+			l.parenCtrl[l.parenTop] = l.lastCtrl
+			l.parenTop++
 		}
-		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = false, true, true, false
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
+	case ')':
+		isCtrl := false
+		if l.mode == modeTS {
+			if l.parenTop == 0 {
+				return false
+			}
+			l.parenTop--
+			isCtrl = l.parenCtrl[l.parenTop]
+		}
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = isCtrl, false, true, false, false
+	case ']':
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, true, false, false
+	case '{':
+		if l.mode == modeTS {
+			if !l.pushNest(nestBrace) {
+				return false
+			}
+		}
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
+	case '}':
+		if l.mode == modeTS && l.nestTop > 0 {
+			l.nestTop--
+			switch l.nest[l.nestTop] {
+			case nestTpl:
+				return l.continueJSTemplate()
+			case nestJSXExpr:
+				l.h.Put(lang.TokPunct, []byte{c})
+				l.i++
+				return l.scanJSXChildren()
+			case nestJSXAttrExpr:
+				l.h.Put(lang.TokPunct, []byte{c})
+				l.i++
+				if !l.scanJSXOpenTagRest() {
+					return false
+				}
+				if l.nestTop > 0 && l.nest[l.nestTop-1] == nestJSXElem {
+					return l.scanJSXChildren()
+				}
+				return true
+			}
+		} else if l.mode == modeTS {
+			return false
+		}
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, true, true, false, false
 	case ';':
-		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = true, false, false, false
-	case '(', '[', '{', ',', ':', '=', '?', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '!', '~', '@', '#':
-		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = true, false, false, false
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
+	case '[', ',', ':', '=', '?', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '!', '~', '@', '#':
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
 	case '.':
-		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = false, false, false, false
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, false, false, false
 	default:
 		return false
 	}

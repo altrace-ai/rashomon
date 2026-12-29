@@ -226,6 +226,21 @@ func IsRepoWide(runnerName string, argv []string) bool {
 	return t.Known && t.RepoWide && !t.NarrowedFilter
 }
 
+// IsKnownNarrowed reports whether argv is known to be a narrowed (non-repo-wide)
+// invocation of runnerName. Unknown CI/inferred commands (such as zig test or
+// bare make test) return false so they can verify on one honest run (P1-71).
+func IsKnownNarrowed(runnerName string, argv []string) bool {
+	t := ClassifyRunnerArgv(runnerName, argv)
+	if t.Known {
+		return !t.RepoWide || t.NarrowedFilter
+	}
+	if runnerName == "" {
+		return false
+	}
+	def := DefaultGateArgv(runnerName)
+	return len(def) > 0 && len(argv) > len(def)
+}
+
 // FileMatchesRunner reports whether rel is compatible with runnerName: non-code
 // files (configs, manifests like go.mod) are neutral (true), while source/test
 // files of another language family return false so polyglot edits are never
@@ -238,13 +253,15 @@ func FileMatchesRunner(runnerName, rel string) bool {
 	switch strings.ToLower(path.Ext(rel)) {
 	case ".go":
 		return family == famGo
+	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".s":
+		return family == famGo
 	case ".py":
 		return family == famPytest
 	case ".rs":
 		return family == famCargo
 	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
 		return oneOf(family, famNpm+" "+famPnpm+" "+famYarn+" "+famJest+" "+famVitest)
-	case ".java", ".rb", ".php", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".scala", ".kt", ".kts":
+	case ".java", ".rb", ".php", ".scala", ".kt", ".kts":
 		return false
 	}
 	return true
@@ -261,4 +278,51 @@ func DefaultGateArgv(runnerName string) []string {
 		return append(slices.Clone(fields), repoTree)
 	}
 	return fields
+}
+
+// IsExtraGateConfig reports whether p names a project/runner config file that
+// defines test/lint gate behavior beyond the core CI/lint config list.
+func IsExtraGateConfig(p string) bool {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(p, `\`, "/")))
+	switch base {
+	case "pyproject.toml", "setup.cfg", "conftest.py", "package.json":
+		return true
+	}
+	return false
+}
+
+// GateConfigRunners returns the expected validator/runner names for a gate
+// config file path so edits to a runner's config must be validated by that
+// runner (or an explicit CI validator) rather than an unrelated check.
+func GateConfigRunners(rel string) []string {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(rel, `\`, "/")))
+	switch {
+	case base == "pytest.ini" || base == "pyproject.toml" || base == "setup.cfg" || base == "conftest.py":
+		return []string{"pytest"}
+	case base == "tox.ini":
+		return []string{"tox", "pytest"}
+	case strings.HasPrefix(base, "noxfile."):
+		return []string{"nox", "pytest"}
+	case strings.HasPrefix(base, "jest.config."):
+		return []string{"jest", "npm", "pnpm", "yarn"}
+	case strings.HasPrefix(base, "vitest.config."):
+		return []string{"vitest", "npm", "pnpm", "yarn"}
+	case strings.HasPrefix(base, ".mocharc"):
+		return []string{"mocha", "npm", "pnpm", "yarn"}
+	case base == "package.json":
+		return []string{"npm", "pnpm", "yarn", "jest", "vitest", "mocha", "tsc"}
+	case base == "makefile":
+		return []string{"make"}
+	case base == ".golangci.yml" || base == ".golangci.yaml":
+		return []string{"golangci-lint"}
+	case base == "ruff.toml" || base == ".ruff.toml":
+		return []string{"ruff"}
+	case base == "mypy.ini":
+		return []string{"mypy"}
+	case strings.HasPrefix(base, "phpunit.xml"):
+		return []string{"phpunit"}
+	case base == ".pre-commit-config.yaml":
+		return []string{"pre-commit"}
+	}
+	return nil
 }

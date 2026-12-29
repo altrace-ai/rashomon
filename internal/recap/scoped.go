@@ -23,13 +23,15 @@ func init() {
 	verify.UseScopeTools(verify.ScopeTools{
 		Edges: lang.ScopeEdges, EdgesWithOverlay: lang.ScopeEdgesWithOverlay, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
 		GlobalConfig: lang.GlobalConfig, RequiresFlags: lang.GateRequiresFlags, RequiredRunFlags: lang.RequiredRunFlags,
-		IsRepoWide: lang.IsRepoWide, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
+		IsRepoWide: lang.IsRepoWide, IsKnownNarrowed: lang.IsKnownNarrowed, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
 		Whole: lang.RepoWideEquivArgvs, WholeBare: lang.RepoWideOmittedFlagsArgvs, Narrow: lang.CommonNarrowProbeArgvs,
 		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs,
 		Compare: compareTargets, CompareWithReqs: compareTargetsWithReqs,
 		DeclKind: lang.DeclKind, IsHarnessFile: lang.IsHarnessFile,
-		MatchesDeclCheck: lang.MatchesDeclarativeCheck, MatchesProdBuild: lang.MatchesProdBuild,
-		CoveringTests: lang.CoveringTests,
+		IsExtraGateConfig: lang.IsExtraGateConfig, GateConfigRunners: lang.GateConfigRunners,
+		MatchesDeclCheck: lang.MatchesDeclarativeCheck, MatchesDeclFileCheck: lang.MatchesDeclarativeFileCheck,
+		MatchesProdBuild: lang.MatchesProdBuild,
+		CoveringTests:    lang.CoveringTests,
 	})
 }
 
