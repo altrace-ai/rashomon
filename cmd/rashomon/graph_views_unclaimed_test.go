@@ -1,7 +1,6 @@
 package main
 
 import (
-	"io"
 	"strings"
 	"testing"
 
@@ -44,9 +43,11 @@ func TestGraphImpact_AnUnindexedPeerIsNeverAZero(t *testing.T) {
 	putFiles(t, dir, map[string]string{"sql/core/src/main/scala/Exec.scala": "object Exec { UnsafeRow.createFromByteArray(1) }\n"})
 	has(t, impactOf(t, "createFromByteArray", dir), "used directly by: unknown proven, unknown with possible uses\n",
 		"  1 file with unindexed extension .scala (calls)\n")
-	if err := graphIndex([]string{dir}, io.Discard); err != nil {
+	var indexed strings.Builder
+	if err := graphIndex([]string{dir}, &indexed); err != nil {
 		t.Fatal(err)
 	}
+	has(t, indexed.String(), "warning: 1 .scala file(s) not indexed: no reader\n")
 	s, h, err := graph.LoadFile(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +74,20 @@ func TestGraphImpact_AnUnindexedPeerIsNeverAZero(t *testing.T) {
 
 	has(t, impactOf(t, "width", dir), "used directly by: unknown proven, at least 2 with possible uses\n",
 		"  6825 files with unindexed extension .scala (calls)\n")
+}
+
+// TestUnclaimedLines_OneForEachExtension: graph index says each extension it
+// has no reader for, in the header's order, one of no file not at all, and one
+// that is not plain text quoted.
+func TestUnclaimedLines_OneForEachExtension(t *testing.T) {
+	var got strings.Builder
+	unclaimedLines(&got, []graph.UnclaimedLang{{Ext: ".scala", Files: 6825}, {Ext: ".lua"}, {Ext: ".kt", Files: 1}, {Ext: ".a\nb", Files: 2}})
+	want := "warning: 6825 .scala file(s) not indexed: no reader\n" +
+		"warning: 1 .kt file(s) not indexed: no reader\n" +
+		"warning: 2 \".a\\nb\" file(s) not indexed: no reader\n"
+	if got.String() != want {
+		t.Errorf("printed %q, want %q", got.String(), want)
+	}
 }
 
 func TestGapWords_AnUnindexedExtension(t *testing.T) {

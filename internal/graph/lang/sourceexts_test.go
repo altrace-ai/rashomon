@@ -37,7 +37,7 @@ func TestPeerUnclaimedExts_OnlyWhatBuildsTogether(t *testing.T) {
 		"java":   append([]string{".scala", ".kt", ".kts"}, jvm...),
 		"scala":  append([]string{".java", ".kt", ".kts"}, jvm...),
 		"kotlin": append([]string{".java", ".scala"}, jvm...),
-		"cpp":    {".zig"},
+		"cpp":    {".zig", ".swift", ".cs", ".dart", ".kt", ".lua", ".hs", ".jl"},
 		"go":     nil, "py": nil, "ts": nil, "rust": nil, "": nil,
 	} {
 		if got := PeerUnclaimedExts(of); !slices.Equal(got, want) {

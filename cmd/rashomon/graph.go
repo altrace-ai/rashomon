@@ -188,6 +188,7 @@ func graphIndex(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "warning: %d more dir(s) not indexed\n", n)
 	}
 	skippedLines(stdout, r.Skipped)
+	unclaimedLines(stdout, r.Header.Unclaimed)
 	for _, k := range cfg.Knowledge {
 		switch err := slot.Approved(k.Clause).Validate(); {
 		case k.Clause == "":

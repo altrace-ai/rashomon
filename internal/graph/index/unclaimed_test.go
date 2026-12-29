@@ -75,12 +75,13 @@ func TestBuild_CountsTheFilesNoReaderClaims(t *testing.T) {
 	}
 }
 
-// TestBuild_AGradleBuildScriptIsNotUnclaimed: a Gradle build script is no
+// TestBuild_ABuildScriptIsNotUnclaimed: a Gradle or Zig build script is no
 // source of the program, so it is not counted, in any case of its name; a
-// Kotlin script beside it is.
-func TestBuild_AGradleBuildScriptIsNotUnclaimed(t *testing.T) {
-	root, c := mixedRepo(t, "build.gradle.kts", "settings.gradle.kts", "app/Deps.Gradle.KTS", "app/src/Foo.kts")
-	want := []graph.UnclaimedLang{{Ext: ".kts", Files: 1}}
+// Kotlin script and a Zig source beside it are.
+func TestBuild_ABuildScriptIsNotUnclaimed(t *testing.T) {
+	root, c := mixedRepo(t, "build.gradle.kts", "settings.gradle.kts", "app/Deps.Gradle.KTS", "app/src/Foo.kts",
+		"build.zig", "app/Build.Zig", "app/src/main.zig")
+	want := []graph.UnclaimedLang{{Ext: ".kts", Files: 1}, {Ext: ".zig", Files: 1}}
 	for name, build := range builds(c) {
 		r, err := build(root)
 		if err != nil {

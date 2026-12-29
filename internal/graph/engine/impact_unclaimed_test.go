@@ -114,16 +114,62 @@ func TestCallGaps_AnUnclaimedPeer(t *testing.T) {
 	}
 }
 
-// TestUnclaimedGaps_OnlyOfCallsAndReferences: a contract's users are of every
-// language and an import is no use counted, so neither has such a gap.
-func TestUnclaimedGaps_OnlyOfCallsAndReferences(t *testing.T) {
-	h := graph.Header{Unclaimed: []graph.UnclaimedLang{{Ext: ".kt", Files: 1}}}
+// TestUnclaimedGaps_OfWhichNeeds: a call or a reference is missed in the peer
+// extensions of its language alone, and a use of a contract or a table in
+// every extension that has files. An import is no use counted, and a call is
+// of one language, so neither has a gap in every language.
+func TestUnclaimedGaps_OfWhichNeeds(t *testing.T) {
+	h := graph.Header{Unclaimed: []graph.UnclaimedLang{{Ext: ".kt", Files: 1}, {Ext: ".lua", Files: 2}, {Ext: ".dart"}}}
 	for n, want := range map[need]int{
-		{"java", graph.Calls}: 1, {"java", graph.MayCall}: 1, {"java", graph.References}: 1,
-		{"java", graph.Imports}: 0, {"", graph.Consumes}: 0, {"", graph.Calls}: 0,
+		{"java", graph.Calls}: 1, {"java", graph.MayCall}: 1, {"java", graph.References}: 1, {"java", graph.Imports}: 0,
+		{"", graph.Consumes}: 2, {"", graph.Subscribes}: 2, {"", graph.Reads}: 2, {"", graph.Writes}: 2,
+		{"", graph.Exposes}: 2, {"", graph.Publishes}: 2, {"", graph.Migrates}: 2,
+		{"", graph.Calls}: 0, {"", graph.Imports}: 0,
 	} {
 		if got := unclaimedGaps(h, n); len(got) != want {
 			t.Errorf("unclaimedGaps(%+v) = %+v, want %d", n, got, want)
 		}
+		if got := unclaimedGaps(graph.Header{}, n); got != nil {
+			t.Errorf("unclaimedGaps(%+v) with none unclaimed = %+v, want nil", n, got)
+		}
+	}
+}
+
+// TestImpact_AnUnclaimedFileCanUseAContractOrATable: with files no reader
+// claims, of whatever language, no user found of a contract or a table is
+// unknown, one found is the least there are, and so it is for the function
+// behind it.
+func TestImpact_AnUnclaimedFileCanUseAContractOrATable(t *testing.T) {
+	unclaimed := []graph.UnclaimedLang{{Ext: ".swift", Files: 3}, {Ext: ".dart", Files: 2}}
+	for _, c := range []struct {
+		id             graph.ID
+		name           string
+		provides, uses graph.Pred
+	}{
+		{"contract:http:comp:core:GET:/items", "GET:/items", graph.Exposes, graph.Consumes},
+		{"tbl:orders", "tbl:orders", graph.Writes, graph.Reads},
+	} {
+		b := newImpactGraph(t)
+		b.h.Unclaimed = unclaimed
+		provider := b.file("app/core/h.x", "types", "provider")
+		user := b.file("app/core/c.x", "types", "user")
+		b.node(c.id, "joint")
+
+		none := b.impact(c.name)
+		wantFigure(t, c.name+": FanIn with no user", none.FanIn, figure.Figure{})
+		wantFigure(t, c.name+": Reach with no user", none.Reach, figure.Figure{})
+		want := []Gap{
+			{Pred: c.uses, Why: Unclaimed, Files: 2, Named: []string{".dart"}},
+			{Pred: c.uses, Why: Unclaimed, Files: 3, Named: []string{".swift"}},
+		}
+		if !reflect.DeepEqual(none.Gaps, want) {
+			t.Errorf("%s: Gaps = %+v, want %+v", c.name, none.Gaps, want)
+		}
+
+		b.edge(provider, c.provides, c.id, graph.Algorithmic)
+		wantFigure(t, c.name+": FanIn of its provider with no user", b.impact("provider").FanIn, figure.Figure{ProvenKnown: true})
+		b.edge(user, c.uses, c.id, graph.Algorithmic)
+		wantFigure(t, c.name+": FanIn", b.impact(c.name).FanIn, figure.Figure{Inclusive: 2, InclusiveKnown: true, Truncated: true})
+		wantFigure(t, c.name+": FanIn of its provider", b.impact("provider").FanIn, atLeast(0, 1))
 	}
 }

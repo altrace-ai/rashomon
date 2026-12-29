@@ -41,11 +41,11 @@ func IsTrackableUnclaimedExt(ext string) bool {
 
 // IsTrackableUnclaimedPath reports whether the file at rel, a slash path, is
 // counted where no reader claims it: one of a tracked extension that is not a
-// Gradle build script, which configures a build and is no part of the program
-// the build makes. One can still call the build's own code (buildSrc); such a
-// call is not told of.
+// Gradle or Zig build script, which configures a build and is no part of the
+// program the build makes. One can still call the build's own code (buildSrc);
+// such a call is not told of.
 func IsTrackableUnclaimedPath(rel string) bool {
-	if strings.HasSuffix(strings.ToLower(path.Base(rel)), ".gradle.kts") {
+	if base := strings.ToLower(path.Base(rel)); base == "build.zig" || strings.HasSuffix(base, ".gradle.kts") {
 		return false
 	}
 	return IsTrackableUnclaimedExt(path.Ext(rel))
@@ -63,9 +63,10 @@ func CanonicalSourceExt(ext string) string {
 
 // PeerUnclaimedExts is the extensions of the files that can call or refer to
 // a symbol of the language lang though they are of another, because both
-// build into one program: with such files unread, no caller found is no
-// proof of none. nil for a language with no such peer, so a stray file of an
-// unrelated one makes no count unknown.
+// build into one program or, for C and C++, because the other calls into it
+// through its foreign function interface: with such files unread, no caller
+// found is no proof of none. nil for a language with no such peer, so a stray
+// file of an unrelated one makes no count unknown.
 func PeerUnclaimedExts(lang string) []string {
 	switch lang {
 	case "java":
@@ -75,7 +76,7 @@ func PeerUnclaimedExts(lang string) []string {
 	case "kotlin":
 		return []string{".java", ".scala", ".groovy", ".clj"}
 	case "cpp":
-		return []string{".zig"}
+		return []string{".zig", ".swift", ".cs", ".dart", ".kt", ".lua", ".hs", ".jl"}
 	}
 	return nil
 }
