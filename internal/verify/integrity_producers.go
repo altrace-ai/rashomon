@@ -90,8 +90,11 @@ func isGateConfig(p string) bool {
 	switch {
 	case inSet(n.base, gateConfigBasenames), hasAnyPrefix(n.base, gateConfigPrefixes):
 		return true
+	case inSet(n.base, extraCIBasenames):
+		return true
 	case n.ext == ".yml" || n.ext == ".yaml":
-		return underDir(n.dir, ".github/workflows/") || n.base == "config.yml" && underDir(n.dir, ".circleci/")
+		return underDir(n.dir, ".github/workflows/") || underDir(n.dir, ".github/actions/") ||
+			underDir(n.dir, ".buildkite/") || n.base == "config.yml" && underDir(n.dir, ".circleci/")
 	}
 	return false
 }

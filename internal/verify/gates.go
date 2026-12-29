@@ -131,7 +131,8 @@ type fam struct {
 	bound   treeBind // the last run's tree against the point's, where it is green
 	// state is the check by file state's reading of the green last run's
 	// listed files at the point, nil where it has none (item 10).
-	state *StateVerdict
+	state        *StateVerdict
+	inertChanged int
 }
 
 // gateRow is one line of the table: when it matches, the state and its reason.
@@ -178,7 +179,7 @@ func lastFailed(f *fam) bool          { return failed(f.last) }
 func lastOutcomeNotKnown(f *fam) bool { return outcomeNotKnown(f.last) }
 func lastOrderNotKnown(f *fam) bool   { return orderNotKnown(f.last) }
 func writtenSince(f *fam) bool        { return len(f.counted) > 0 }
-func stateMoved(f *fam) bool          { return f.state != nil && !f.state.Same() }
+func stateMoved(f *fam) bool          { return f.state != nil && !f.state.Same() && f.inertChanged == 0 }
 func treeMovedOwn(f *fam) bool        { return f.bound == boundOwn }
 func treeMovedForeign(f *fam) bool    { return f.bound == boundForeign }
 
@@ -495,8 +496,15 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 	}
 	f.ref = cmp.Or(f.green, f.last)
 	var edit int64 // GateState.editSeq: before the run too, project known
+	runnerName := ""
+	if f.ref != nil {
+		runnerName = RunnerWord(f.ref.RunnerID).String()
+	}
 	for _, w := range writes {
 		if w.Path == nil || !Relevant(w.Class) || w.Seq > at || !covers(root, &w) {
+			continue
+		}
+		if !owesGate(&w, kind, runnerName, root) {
 			continue
 		}
 		if w.Seq > f.ref.Seq {
@@ -519,6 +527,15 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 		// A replay from a Stop's pins reads the Stop's reading in place of
 		// the one above, which read no file there (card RC-8).
 		unpinned = pt.pinned() && !pt.pinTo(&f, root, unnamed, at, &vc)
+		if !unpinned {
+			if n, ok := inertStateCleared(&f, writes, unnamed, root, at, pt); ok {
+				f.bound = boundMet
+				f.inertChanged = n
+			} else if ok, n := acceptInert(writes, unnamed, root, f.green.Seq, at, pt.treeAt()); ok && n > 0 && f.bound == boundForeign {
+				f.bound = boundMet
+				f.inertChanged = n
+			}
+		}
 	}
 	g := GateState{
 		Gate:             learnedGateID(kind, k),
@@ -535,6 +552,7 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 		vouch:            vc,
 		root:             root,
 		editSeq:          edit,
+		InertChanged:     f.inertChanged,
 	}
 	if f.green == f.last {
 		pairOf(&g, fr, f.green, pt)

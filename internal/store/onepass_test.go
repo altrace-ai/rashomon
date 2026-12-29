@@ -110,6 +110,11 @@ func readTwoPass(run *Run, line []byte) {
 		if err = json.Unmarshal(line, &rec); err == nil {
 			run.Instructions = append(run.Instructions, rec)
 		}
+	case TypeDirective:
+		var rec DirectiveRecord
+		if err = json.Unmarshal(line, &rec); err == nil {
+			run.Directives = append(run.Directives, rec)
+		}
 	default:
 		var rec EventHeader
 		err = json.Unmarshal(line, &rec)
@@ -172,6 +177,10 @@ func writerRecord(kind string, version int) any {
 		path := "/work/repo/CLAUDE.md"
 		e := NewInstructions(onePassSession, at)
 		e.SchemaVersion, e.Seq, e.FilePath, e.LoadReason = version, &seq, &path, LoadSessionStart
+		return *e
+	case TypeDirective:
+		e := NewDirectiveRecord(onePassSession, nil, []DirectiveItem{}, at)
+		e.SchemaVersion, e.Seq = version, &seq
 		return *e
 	}
 	return EventHeader{Type: kind, SchemaVersion: version, Seq: &seq, RecordedAtMS: at, SessionID: onePassSession}

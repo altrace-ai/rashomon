@@ -687,7 +687,7 @@ func appendWrites(writes []write, unnamed []int64, d *store.Declaration, x *stor
 			seq = at
 		}
 		i++
-		writes = append(writes, write{Seq: seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName})
+		writes = append(writes, write{Seq: seq, decl: d, Path: &rel, Class: refineWriteClass(rel, ClassOf(rel), x), Tool: d.ToolName})
 	}
 	blind := func() {
 		writes = append(writes, write{Seq: d.Seq, decl: d, Tool: d.ToolName})
@@ -705,7 +705,7 @@ func appendWrites(writes []write, unnamed []int64, d *store.Declaration, x *stor
 	case d.ToolName == "Bash" && ar == nil && x != nil && x.LandedComplete != nil:
 		for _, lw := range x.Landed {
 			rel := path.Clean(slashed(lw.Path))
-			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName, SHA: lw.ContentSHA256})
+			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: refineWriteClass(rel, ClassOf(rel), x), Tool: d.ToolName, SHA: lw.ContentSHA256})
 		}
 		for _, p := range shell {
 			if rel := relativise(p, d.Project, d.CWD); strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {

@@ -367,6 +367,9 @@ func (p *Post) staleWrite() (key string, took, indexless bool) {
 	if p.landedSeq == 0 || p.event != string(steer.EventPostToolUse) || !(w.writeVerb || w.mayWrite) {
 		return "", false, false
 	}
+	if p.editSemantics == store.EditSemInert || p.editSemantics == store.EditSemDoc {
+		return "", false, false
+	}
 	if armed, _ := p.st.StaleArmed(p.sessionID); !armed {
 		return "", false, false
 	}

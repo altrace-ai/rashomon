@@ -31,7 +31,7 @@ func TestDirectiveRecord_KeysAreFrozen(t *testing.T) {
 		reflect.TypeOf(DirectiveItem{}): {
 			"fact_id string", "op string", "kind string", "polarity string", "said_digest string", "said_bytes int",
 			"replaces_fact_ids []string", "scope_paths []string", "scope_path_digests []string", "programs []string",
-			"scope_paths_withheld *string"},
+			"scope_paths_withheld *string", "scope_mode uint8", "scope_flags uint16"},
 		reflect.TypeOf(DirectiveRecord{}): withHeader("prompt_id *string", "items []store.DirectiveItem", "prompt_id_withheld *string"),
 	}
 	for typ, want := range lists {
@@ -55,7 +55,7 @@ func TestDirectiveRecord_KeysAreFrozen(t *testing.T) {
 	}
 	want := `{"type":"directive","schema_version":5,"critical":false,"seq":null,"recorded_at_unix_ms":5,"session_id":"s1","prompt_id":null,` +
 		`"items":[{"fact_id":"","op":"","kind":"","polarity":"","said_digest":"","said_bytes":0,"replaces_fact_ids":[],` +
-		`"scope_paths":null,"scope_path_digests":[],"programs":[],"scope_paths_withheld":null}],"prompt_id_withheld":null}`
+		`"scope_paths":null,"scope_path_digests":[],"programs":[],"scope_paths_withheld":null,"scope_mode":0,"scope_flags":0}],"prompt_id_withheld":null}`
 	if string(b) != want {
 		t.Errorf("line\n got %s\nwant %s", b, want)
 	}

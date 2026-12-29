@@ -328,6 +328,12 @@ type Declaration struct {
 	// no such key and reads false, as a call that did not name the root.
 	StoreNamed bool `json:"store_named"`
 
+	// GateConfigNamed is one bit (v14, FV-2.7.1): whether the call's input
+	// named a CI, gate, or harness configuration file, kept at every record
+	// scope so scope v4 still detects gate/harness configuration edits.
+	// Omitted when false.
+	GateConfigNamed bool `json:"gate_config_named,omitempty"`
+
 	// LocationUnread is one bit (v9, 5.14b): the line's leading cd steps were
 	// ones hook.Locate does not read (a variable, quoting, `-`, an option, a
 	// `cd DIR;` the shell does not guard), so CWDDigest is the unread fold's
@@ -581,6 +587,11 @@ type Execution struct {
 	Landed         []LandedWrite `json:"landed"`
 	LandedComplete *bool         `json:"landed_complete"`
 	LandedDeleted  *int          `json:"landed_deleted"`
+
+	// EditSemantics classifies what an edit changed (v14, T0..T5 completion
+	// kernel): 0 = unknown/code (default), 1 = inert_tokens, 2 = doc_only,
+	// 3 = declarative, 4 = harness_control.
+	EditSemantics uint8 `json:"edit_semantics"`
 
 	// ExecutionV5 is the execution's v5 keys (record_v5.go).
 	ExecutionV5

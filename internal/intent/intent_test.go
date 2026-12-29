@@ -431,7 +431,7 @@ func TestPF1g_NoteFitsTheBriefingCap(t *testing.T) {
 // order, the first class word in the request decides, and a request with no
 // class word is "other", which never fails.
 func TestPF1h_VerbClassTableIsClosed(t *testing.T) {
-	want := []intent.Verb{"add", "fix", "refactor", "test", "migrate", "deploy", "document", "other"}
+	want := []intent.Verb{"add", "fix", "refactor", "test", "migrate", "deploy", "document", "query", "other"}
 	if got := intent.Verbs(); !slices.Equal(got, want) {
 		t.Fatalf("Verbs() = %q, want %q", got, want)
 	}

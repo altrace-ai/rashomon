@@ -75,15 +75,28 @@ func ClassifyPrompt(prompt string, projectRoot string, installKey []byte, sessio
 			stated[c.said] = true
 		}
 	}
+	t := intent.ParseScopeTicket([]byte(prompt))
+	stampScope := func(items []store.DirectiveItem) []store.DirectiveItem {
+		if t.Mode == intent.ScopeFullVerify {
+			return items
+		}
+		if len(items) == 0 {
+			it := p.item("", KindIntent, polarityNone)
+			it.ScopeMode, it.ScopeFlags = t.Mode, t.Flags
+			return []store.DirectiveItem{it}
+		}
+		items[0].ScopeMode, items[0].ScopeFlags = t.Mode, t.Flags
+		return items
+	}
 	if !includeIntent {
-		return p.items
+		return stampScope(p.items)
 	}
 	said := opening(prompt)
 	covered := func(c clause) bool { return stated[c.said] }
 	if cs := clauses(said); len(cs) == 0 || !slices.ContainsFunc(cs, func(c clause) bool { return !covered(c) }) {
-		return p.items
+		return stampScope(p.items)
 	}
-	return slices.Insert(p.items, 0, p.item(said, KindIntent, polarityNone))
+	return stampScope(slices.Insert(p.items, 0, p.item(said, KindIntent, polarityNone)))
 }
 
 // ClassifyQueuedPrompts classifies each queued prompt row separately in order,

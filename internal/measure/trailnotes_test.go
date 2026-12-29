@@ -32,7 +32,7 @@ func TestCheck_WindowPassedByTheRouter(t *testing.T) {
 			of(pattern.DeclaredFact, steer.KindFailedAgain, 11), of(pattern.SubtaskGate, "pr", 12),
 			given("p1", pattern.RegressionLocation, 13)}, true},
 		{"a plain loop note does not pass", append(three(), of(pattern.DeclaredFact, steer.KindFailedLoop, 13)), true},
-		{"a commit's note does not pass", append(three(), of(pattern.SubtaskGate, "commit", 13)), true},
+		{"a commit's note passes", append(three(), of(pattern.SubtaskGate, "commit", 13)), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Side{SessionID: "s"}

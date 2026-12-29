@@ -76,20 +76,23 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 	}
 	if !v.Scan.LastIsQuestion {
 		claimed := v.strictlyClaimed()
-		for _, read := range [...]func(*GateState) (ContinueCause, bool){v.failedCause, v.untestedCause} {
-			for i := range v.Snap.Gates {
-				g := &v.Snap.Gates[i]
-				if !slices.Contains(claimed, SlotID(g.Gate)) {
-					continue
-				}
-				c, ok := read(g)
-				if c.Gate = v.gateName(g); ok && c.Gate != "" {
-					return c
+		if !(v.Completion.Deontic == DeonticAllowYield && (v.Completion.Class == ClassScopedDeferredT3 ||
+			v.Completion.Class == ClassInertNonCodeT1 || v.Completion.Class == ClassUncoveredBuildVerifiedT4)) {
+			for _, read := range [...]func(*GateState) (ContinueCause, bool){v.failedCause, v.untestedCause} {
+				for i := range v.Snap.Gates {
+					g := &v.Snap.Gates[i]
+					if !slices.Contains(claimed, SlotID(g.Gate)) {
+						continue
+					}
+					c, ok := read(g)
+					if c.Gate = v.gateName(g); ok && c.Gate != "" {
+						return c
+					}
 				}
 			}
-		}
-		if c, ok := v.scopedClaimedCause(claimed); ok {
-			return c
+			if c, ok := v.scopedClaimedCause(claimed); ok {
+				return c
+			}
 		}
 	}
 	var open []owedCheck
@@ -100,6 +103,9 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 	}
 	if !v.Scan.LastIsQuestion {
 		open = append(append(open, v.open...), v.openRules()...)
+	}
+	if len(open) == 0 && !v.Scan.LastIsQuestion && v.Completion.Deontic == DeonticBlockClaimContradiction {
+		return ContinueCause{Kind: ContinueUntested, State: Stale}
 	}
 	return causeOf(open)
 }

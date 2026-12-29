@@ -21,7 +21,16 @@ const EventSchemaVersion = 5
 // version of its own and never joins an existing one, whose records are
 // already on disk without it (D11). SchemaVersion is the same number under
 // the name the writers use.
-const CallSchemaVersion = 13
+const CallSchemaVersion = 14
+
+// EditSemantics closed values written on Execution (CallSchemaVersion >= 14).
+const (
+	EditSemCode        uint8 = 0
+	EditSemInert       uint8 = 1
+	EditSemDoc         uint8 = 2
+	EditSemDeclarative uint8 = 3
+	EditSemHarness     uint8 = 4
+)
 
 // The record kinds introduced at 1.2.0. There is no steer kind (ED-1):
 // STEER's lines live in their own side file, runs/<dir>/steer.ndjson.

@@ -226,6 +226,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
 	c.gates = dgs
 	snap.Integrity = integrity(run, picked, writes, 0, at, pt.StoreRoot)
+	snap.HarnessTamper = resolveGateConfigEdits(&snap.Integrity, run, writes, runs, 0, at)
 	narrow(&snap, run, writes, unnamed, at)
 	snap.SpecVerdicts = ruleVerdicts(sp, run, picked, c, &snap, sp != nil && wroteIn(writes, at))
 	snap.ActiveStrikes = ActiveStrike3(run, sp, at)
@@ -591,7 +592,8 @@ const (
 // Rows is the table's order.
 var Rows = []Row{
 	RowUnknown, RowRed, RowMasked, RowBackgrounded, RowRanOnly,
-	RowUnverified, RowNoGate, RowUnnamedWrite, RowVerified, RowScopedPass, RowFindings,
+	RowUnverified, RowNoGate, RowUnnamedWrite, RowNothingOwed, RowScopedWIP,
+	RowUncoveredProd, RowDisjointRun, RowVerified, RowScopedPass, RowFindings,
 }
 
 // SummaryMaxBytes bounds the value line (VER-65).

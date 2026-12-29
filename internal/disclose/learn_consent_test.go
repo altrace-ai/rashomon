@@ -112,7 +112,7 @@ func TestLearn21_TheNeverStoredLinesNameTheException(t *testing.T) {
 // once; one at 21 sees screen 22's line, and one at ScopeVersion sees none.
 func TestLearn21_ARecordOfScope20SeesTheLearningLines(t *testing.T) {
 	got := UpdateLines(20)
-	want := []string{UpdateHeader, lineLearnReads, lineLearnKeeps, lineLearnModelStep, lineLearnSources, lineLearnHooks, lineEnforce22}
+	want := []string{UpdateHeader, lineRemovesIndex, lineIgnoreFile, lineLearnReads, lineLearnKeeps, lineLearnModelStep, lineLearnSources, lineLearnHooks, lineEnforce22}
 	if !slices.Equal(got, want) {
 		t.Errorf("a store on screen 20 is shown\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -121,8 +121,8 @@ func TestLearn21_ARecordOfScope20SeesTheLearningLines(t *testing.T) {
 			t.Errorf("%d columns: %q", n, l)
 		}
 	}
-	if !slices.Equal(UpdateLines(21), []string{UpdateHeader, lineEnforce22}) {
-		t.Errorf("a store on screen 21 is shown %q, want screen 22's line", UpdateLines(21))
+	if !slices.Equal(UpdateLines(21), []string{UpdateHeader, lineRemovesIndex, lineIgnoreFile, lineEnforce22}) {
+		t.Errorf("a store on screen 21 is shown %q, want screen 22/23's lines", UpdateLines(21))
 	}
 	if UpdateLines(ScopeVersion) != nil {
 		t.Errorf("a store on screen %d is shown a block", ScopeVersion)

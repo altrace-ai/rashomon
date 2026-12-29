@@ -24,6 +24,8 @@ type DirectiveItem struct {
 	ScopePathDigests   []string `json:"scope_path_digests"`   // 64-hex HMAC path digests, kept at v4 and v5
 	Programs           []string `json:"programs"`             // closed program and runner tokens; [] when none
 	ScopePathsWithheld *string  `json:"scope_paths_withheld"` // no_consent | oversize | switched_off
+	ScopeMode          uint8    `json:"scope_mode"`           // T3 closed ScopeTicket mode (0..3)
+	ScopeFlags         uint16   `json:"scope_flags"`
 }
 
 // DirectiveRecord is the directives of one prompt, in the order stated.

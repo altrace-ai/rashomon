@@ -355,8 +355,9 @@ type GateState struct {
 	// and TreeGone counts those gone, where that reading made the gate
 	// stale (TreeChangedReason). In memory only: the recap's line names them
 	// and the checkpoint keeps the reason alone.
-	TreeChanged []string `json:"-"`
-	TreeGone    int      `json:"-"`
+	TreeChanged  []string `json:"-"`
+	TreeGone     int      `json:"-"`
+	InertChanged int      `json:"-"`
 	// TreeIgnored names the git-ignored files that the check by file state
 	// reads as new or changed since the green last run ended, in path order,
 	// and TreeIgnoredGone counts those removed (StateVerdict.IgnoredChanged
@@ -796,6 +797,7 @@ type Snapshot struct {
 	Claims           []ClaimVerdict `json:"claims"`
 	SpecVerdicts     []RuleVerdict  `json:"spec_verdicts"`
 	Integrity        Integrity      `json:"integrity"`
+	HarnessTamper    bool           `json:"-"`
 	ActiveStrike3    bool           `json:"-"`
 	Practice         *Practice      `json:"practice"`
 	RecordGreen      bool           `json:"record_green"`

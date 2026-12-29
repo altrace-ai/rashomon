@@ -245,6 +245,8 @@ type StopView struct {
 	// in it, so recap names how to declare it. 0 for none, and on any other
 	// row, whose gate names the call it may have run in (RunRef.Wrapped).
 	Launched int64
+	// Completion holds the single T0..T5 completion kernel verdict for the turn.
+	Completion Completion
 }
 
 // AllMet is LedgerAllMet over the view's own snapshot and ledger.
@@ -368,6 +370,7 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	if snap.Recording == Complete {
 		v.Snap.Claims = recorded
 	}
+	v.applyCompletion(run, &c, &in.PromptID, pt.Seq)
 	// What the line rests on besides the record, for the checkpoint (card
 	// RC-8): after Observe, as the no-gate row's sentence reads the index.
 	v.Snap.stop = &StopPins{Row: string(v.Summary.Row), Inferred: inferredPin(in.Key, in.Inferred),
@@ -843,3 +846,28 @@ func (c *Checkpoint) Kind() (string, int) { return c.Type, c.SchemaVersion }
 
 // SetSeq is the seq the store allocated the checkpoint under the run's lock.
 func (c *Checkpoint) SetSeq(seq *int64) { c.Seq = seq }
+
+func (v *StopView) applyCompletion(run *store.Run, c *classified, promptID *string, at int64) {
+	if v.Snap.Recording != Complete {
+		return
+	}
+	tamper := v.Snap.HarnessTamper || slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
+		return e.Check == StoreTouched || e.Check == GateWeakened
+	})
+	ticket := promptScopeTicket(run, promptID, at)
+	v.Completion = evaluateCompletion(&v.Snap, v.Turn, c.writes, c.runs, c.unnamed, ticket, v.Scan, v.Turn.FirstSeq-1, at, tamper)
+	switch {
+	case v.Completion.Class == ClassInertNonCodeT1 && !v.Snap.RecordGreen && v.Summary.Row == RowNoGate:
+		v.Summary.Row = RowNothingOwed
+	case v.Completion.Class == ClassScopedDeferredT3:
+		v.Summary.Row = RowScopedWIP
+	case v.Completion.Class == ClassUncoveredBuildVerifiedT4:
+		v.Summary.Row = RowUncoveredProd
+	case v.Completion.Class == ClassDeclarativeVerifiedT2:
+		v.Summary.Row = RowVerified
+		v.Snap.RecordGreen = true
+	case v.Completion.Class == ClassScopedPassT5 && v.Summary.Row == RowVerified:
+		v.Summary.Row = RowScopedPass
+		v.Snap.RecordGreen = false
+	}
+}

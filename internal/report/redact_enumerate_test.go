@@ -96,6 +96,12 @@ var hostBearing = map[string]bool{
 	// closed words; the claim's gates are held as seqs, never by name.
 	"autosteer.strict_claims_not_green[].class":   false,
 	"autosteer.strict_claims_not_green[].verdict": false,
+	"autosteer.telemetry.prevented[].mechanism":   false,
+	"autosteer.telemetry.prevented[].note_id":     false,
+	"autosteer.telemetry.verdicts[].id":           false,
+	"autosteer.telemetry.verdicts[].kind":         false,
+	"autosteer.telemetry.verdicts[].outcome":      false,
+	"autosteer.telemetry.verdicts[].pattern":      false,
 	// The knowledge block (REPORT1b): the project root and each bound spec's
 	// path are the two names it holds (true, above). The rest are session
 	// ids, gate names, lesson ids and tiers, trust words, digests, the

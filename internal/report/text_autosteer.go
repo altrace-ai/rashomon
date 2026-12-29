@@ -165,6 +165,9 @@ func writeAutosteer(b *bytes.Buffer, a *Autosteer) {
 	if a.Mistakes != nil {
 		fmt.Fprintf(b, "    mistakes against intent: %s\n", mistakesText(a.Mistakes))
 	}
+	if a.Telemetry != nil {
+		fmt.Fprintf(b, "    adherence: %s\n", adherenceText(a.Telemetry))
+	}
 	fmt.Fprintf(b, "    checks: %s\n", checksText(a.Checks))
 	fmt.Fprintf(b, "    lessons: %s\n", lessonsText(a))
 	fmt.Fprintf(b, "    unknown: %s\n", unknownText(a.Unknown))
@@ -436,6 +439,15 @@ func mistakeSeqs(ms []AutosteerMistake) string {
 		parts[i] = "#" + strconv.FormatInt(m.Seq, 10)
 	}
 	return " (at " + strings.Join(parts, ", ") + ")"
+}
+
+func adherenceText(t *AutosteerTelemetry) string {
+	pct := "n/a"
+	if t.AdherencePct != nil {
+		pct = strconv.Itoa(*t.AdherencePct) + "%"
+	}
+	return fmt.Sprintf("%d/%d actionable notes followed (%s, %d unobservable); %d prevented round-trips across %d witnessed interventions",
+		t.Adhered, t.Adhered+t.Ignored, pct, t.Unobservable, t.PreventedRoundTrips, len(t.Prevented))
 }
 
 // checksText is each expected evidence row with its state and the seq or the
