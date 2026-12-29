@@ -1,0 +1,280 @@
+package spotlight
+
+import (
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
+)
+
+func (a *demuxArena) recordMatch(lineNum int64, tIdx int, lineSev Severity, aIdx int, line []byte) {
+	a.seq++
+	ca := &a.anchors[aIdx]
+	sev := lineSev
+	if ca.sev > sev {
+		sev = ca.sev
+	}
+	ts := &a.threads[tIdx]
+	ts.lastSeq = a.seq
+	ts.lastLine = lineNum
+	ts.hitCount++
+	if sev >= SevError {
+		ts.errCount++
+	}
+	if sev > ts.maxSev {
+		ts.maxSev = sev
+	}
+	appendThreadStep(ts, uint16(aIdx), uint8(sev))
+	a.updateFlow(ts, uint16(aIdx), sev, lineNum, line)
+}
+
+func appendThreadStep(ts *threadSlot, aIdx uint16, sev uint8) {
+	if ts.recentLen > 0 && ts.recent[ts.recentLen-1] == aIdx {
+		if sev > ts.recentSev[ts.recentLen-1] {
+			ts.recentSev[ts.recentLen-1] = sev
+		}
+		return
+	}
+	if ts.recentLen < maxFlowSteps {
+		ts.recent[ts.recentLen] = aIdx
+		ts.recentSev[ts.recentLen] = sev
+		ts.recentLen++
+		return
+	}
+	copy(ts.recent[:], ts.recent[1:])
+	copy(ts.recentSev[:], ts.recentSev[1:])
+	ts.recent[maxFlowSteps-1] = aIdx
+	ts.recentSev[maxFlowSteps-1] = sev
+}
+
+func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineNum int64, line []byte) {
+	rootIdx := ts.recent[0]
+	fIdx := a.findOrAllocFlow(ts.hash, rootIdx, sev)
+	fl := &a.flows[fIdx]
+	if !fl.used {
+		*fl = flowSlot{
+			threadHash: ts.hash,
+			firstLine:  ts.firstLine,
+			lastLine:   lineNum,
+			rootAnchor: rootIdx,
+			threadLen:  ts.idLen,
+			used:       true,
+		}
+		copy(fl.threadID[:], ts.threadIDBytes())
+		for i := uint8(0); i < ts.recentLen; i++ {
+			fl.stepAnchors[i] = ts.recent[i]
+			fl.stepSev[i] = ts.recentSev[i]
+			fl.stepCounts[i] = 1
+			if Severity(ts.recentSev[i]) > fl.maxSev {
+				fl.maxSev = Severity(ts.recentSev[i])
+			}
+		}
+		fl.stepCount = ts.recentLen
+	}
+	fl.lastLine = lineNum
+	fl.hitCount++
+	if sev >= SevError {
+		fl.errCount++
+	}
+	if sev >= fl.maxSev {
+		fl.maxSev = sev
+		n := min(len(line), maxSampleLen)
+		copy(fl.sample[:], line[:n])
+		fl.sampleLen = uint8(n)
+	}
+	mergeFlowStep(fl, aIdx, sev)
+}
+
+func (ts *threadSlot) threadIDBytes() []byte {
+	return ts.id[:ts.idLen]
+}
+
+func mergeFlowStep(fl *flowSlot, aIdx uint16, sev Severity) {
+	for i := uint8(0); i < fl.stepCount; i++ {
+		if fl.stepAnchors[i] == aIdx {
+			fl.stepCounts[i]++
+			if uint8(sev) > fl.stepSev[i] {
+				fl.stepSev[i] = uint8(sev)
+			}
+			return
+		}
+	}
+	if fl.stepCount < maxFlowSteps {
+		i := fl.stepCount
+		fl.stepAnchors[i] = aIdx
+		fl.stepSev[i] = uint8(sev)
+		fl.stepCounts[i] = 1
+		fl.stepCount++
+	}
+}
+
+func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity) int {
+	empty := -1
+	weakest := 0
+	weakScore := math.MaxFloat64
+	for i := range a.flows {
+		fl := &a.flows[i]
+		if !fl.used {
+			if empty < 0 {
+				empty = i
+			}
+			continue
+		}
+		if fl.threadHash == thash && fl.rootAnchor == rootIdx {
+			return i
+		}
+		sc := flowScore(fl)
+		if sc < weakScore {
+			weakScore = sc
+			weakest = i
+		}
+	}
+	if empty >= 0 {
+		return empty
+	}
+	if float64(sev)*300 > weakScore {
+		a.flows[weakest] = flowSlot{}
+		return weakest
+	}
+	return weakest
+}
+
+func flowScore(fl *flowSlot) float64 {
+	sevW := 1.0
+	switch fl.maxSev {
+	case SevFatal:
+		sevW = 1000
+	case SevError:
+		sevW = 300
+	case SevWarn:
+		sevW = 50
+	case SevInfo:
+		sevW = 10
+	}
+	return sevW + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
+}
+
+func (a *demuxArena) finalizeCards(anchors []Anchor) []FlowCard {
+	type cand struct {
+		slot  *flowSlot
+		score float64
+		root  Anchor
+	}
+	var cands []cand
+	for i := range a.flows {
+		fl := &a.flows[i]
+		if !fl.used {
+			continue
+		}
+		ca := a.anchors[fl.rootAnchor]
+		root := anchors[ca.origIdx]
+		cands = append(cands, cand{slot: fl, score: flowScore(fl), root: root})
+	}
+	slices.SortFunc(cands, func(x, y cand) int {
+		if x.score != y.score {
+			if x.score > y.score {
+				return -1
+			}
+			return 1
+		}
+		if x.slot.errCount != y.slot.errCount {
+			if x.slot.errCount > y.slot.errCount {
+				return -1
+			}
+			return 1
+		}
+		if x.slot.firstLine != y.slot.firstLine {
+			if x.slot.firstLine < y.slot.firstLine {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.root.ID, y.root.ID)
+	})
+	var cards []FlowCard
+	seenRoot := make(map[string]bool, MaxFlowCards)
+	usedCand := make([]bool, len(cands))
+	for i, c := range cands {
+		if len(cards) >= MaxFlowCards {
+			break
+		}
+		if seenRoot[c.root.ID] {
+			continue
+		}
+		seenRoot[c.root.ID] = true
+		usedCand[i] = true
+		cards = append(cards, a.buildCard(len(cards)+1, c.slot, c.score, c.root, anchors))
+	}
+	for i, c := range cands {
+		if len(cards) >= MaxFlowCards {
+			break
+		}
+		if usedCand[i] {
+			continue
+		}
+		cards = append(cards, a.buildCard(len(cards)+1, c.slot, c.score, c.root, anchors))
+	}
+	return cards
+}
+
+func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Anchor, anchors []Anchor) FlowCard {
+	steps := make([]FlowStep, 0, fl.stepCount)
+	for i := uint8(0); i < fl.stepCount; i++ {
+		ca := a.anchors[fl.stepAnchors[i]]
+		anc := anchors[ca.origIdx]
+		steps = append(steps, FlowStep{
+			AnchorID: anc.ID,
+			File:     anc.File,
+			Line:     anc.Line,
+			Func:     anc.Func,
+			Template: anc.Template,
+			Severity: Severity(fl.stepSev[i]),
+			Count:    int(fl.stepCounts[i]),
+		})
+	}
+	redactedSample, _ := secretshape.Redact(string(fl.sample[:fl.sampleLen]))
+	tid := string(fl.threadID[:fl.threadLen])
+	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
+		fl.maxSev.String(), root.Template, root.File, root.Line, fl.hitCount, fl.errCount)
+	return FlowCard{
+		Rank:         rank,
+		ThreadID:     tid,
+		RootAnchorID: root.ID,
+		RootFile:     root.File,
+		RootLine:     root.Line,
+		Severity:     fl.maxSev,
+		Score:        score,
+		HitCount:     int(fl.hitCount),
+		ErrorCount:   int(fl.errCount),
+		FirstLine:    fl.firstLine,
+		LastLine:     fl.lastLine,
+		Summary:      summary,
+		SampleLine:   redactedSample,
+		Steps:        steps,
+	}
+}
+
+// FormatFlowCards writes a compact Studio 2.0 / CLI representation of res.
+func FormatFlowCards(w io.Writer, res DemuxResult) error {
+	if _, err := fmt.Fprintf(w, "spotlight: %d lines (%d bytes), %d matched, %d threads, arena %d/%d B, %d flow cards\n",
+		res.Stats.LinesProcessed, res.Stats.BytesProcessed, res.Stats.MatchedLines,
+		res.Stats.ThreadsObserved, res.Stats.ArenaBytesUsed, res.Stats.ArenaCapBytes, len(res.Cards)); err != nil {
+		return err
+	}
+	for _, c := range res.Cards {
+		if _, err := fmt.Fprintf(w, "  #%d [tid=%s] %s (%s) score=%.1f lines=%d..%d\n",
+			c.Rank, c.ThreadID, c.RootAnchorID, c.Summary, c.Score, c.FirstLine, c.LastLine); err != nil {
+			return err
+		}
+		for _, s := range c.Steps {
+			if _, err := fmt.Fprintf(w, "      -> %s %s:%d (%s) x%d\n",
+				s.AnchorID, s.File, s.Line, s.Severity.String(), s.Count); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

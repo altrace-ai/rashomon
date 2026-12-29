@@ -125,6 +125,9 @@ type MineResult struct {
 	// was asked for (MineOptions.Mode): each keeps its own, and the run says
 	// so. A run asked for no mode counts none.
 	ModeKept int
+	// N1Drafts holds N=1 anti-unified advisory rule drafts synthesized from
+	// single correction episodes without the 3-session x 2-day cold-start wait.
+	N1Drafts []N1Draft `json:"n1_drafts,omitempty"`
 }
 
 // mark is how far one transcript was read. The time is in whole seconds: a
@@ -204,6 +207,7 @@ func Mine(l *Ledger, sources []MineSource, o MineOptions) (MineResult, error) {
 	// No room for the marks under the learner caps: the old ones stand, what
 	// was read is read again and known by its ids, and the run still proposes.
 	m.res.OverCap = m.res.OverCap || err != nil
+	m.res.N1Drafts = CompileN1FromRows(m.rows)
 	return m.res, propose(l, m.rows, &m.res, m.now(), m.o.Mode)
 }
 
