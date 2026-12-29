@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -44,6 +43,10 @@ type Brief struct {
 	// Expanded is the words Options.Lexicon added to the request's own for
 	// Seeds and Rows; Tokens, Weights and Roles hold none of them.
 	Expanded []Expansion
+	// Unclaimed is Options.Unclaimed, sorted, and UnclaimedNote the line the
+	// tables print of it (unclaimedNote), "" when there is nothing to say.
+	Unclaimed     []string
+	UnclaimedNote string
 }
 
 // Options selects the scorer and the path form. IDF weights each prompt
@@ -83,6 +86,12 @@ type Options struct {
 	// caller read it; nil ranks by the shipped sum. They order the related
 	// lines and settle no role.
 	RankWeights *RankWeights
+	// Unclaimed is the kinds of source file no reader of the index claimed,
+	// each as its header labels it (".ext (12 files)"), so the tables say
+	// what the index does not hold. UnclaimedNote, when set, is the caller's
+	// own words for them, printed in their place.
+	Unclaimed     []string
+	UnclaimedNote string
 }
 
 func (o Options) band() bandFunc {
@@ -112,7 +121,9 @@ func (o Options) rel() func(string) string {
 // withheld ones, binds each line's facts into its slot, and renders the
 // brief, dropping the last line until the message fits the briefing cap.
 // A harness notice is read off the prompt first, and a request that
-// carries no task (notask.go) is sent no brief.
+// carries no task (notask.go) is sent no brief. A file the request names by
+// its path seeds the walk and keeps a line (brief_paths.go); where the unit
+// is not known, a line on an incidental word is taken out (brief_floor.go).
 func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	if opt.Lessons {
 		return buildLessons(g, rev, prompt, opt)
@@ -120,6 +131,7 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	start := time.Now()
 	req, held := notice(prompt, opt.PromptCut)
 	b := Brief{Rev: rev, Prompt: prompt, Tokens: uniq(Tokens(req)), Scorer: "tf", Refused: opt.Refused}
+	b.Unclaimed, b.UnclaimedNote = unclaimedNote(opt)
 	if opt.IDF {
 		b.Scorer = "idf"
 	}
@@ -133,6 +145,8 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	outside := Outside(g, rev, rel)
 	b.Roles = FindRoles(g, c, b.Rows, b.Weights, Parse(req), Names(g, c, req, b.Tokens, b.Weights), b.Tokens, outside)
 	b.Roles.Unnamed = opt.unit()(c, b.Roles, req)
+	pinned := c.pinned(req, b.Roles.Frame)
+	yielded := b.Roles.enterByPinned(g, c, b.Rows, b.Weights, pinned, outside)
 	if rule, why := noTask(b.Roles, b.Tokens); rule != "" {
 		return b.unsent(rule, why, start)
 	}
@@ -140,23 +154,7 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	if b.Expanded = c.expand(b.Tokens, opt.Lexicon); len(b.Expanded) > 0 {
 		b.Seeds, b.Rows = c.widen(b.Tokens, b.Weights, b.Expanded)
 	}
-	// What the request names seeds the walk before what its words scored,
-	// and the two together are at most MaxSeeds: a named target is never the
-	// one the cap leaves out.
-	var ids []graph.ID
-	if b.Roles.Basis == BasisNamed {
-		for _, id := range b.Roles.Targets {
-			if len(ids) < MaxSeeds && !slices.Contains(ids, id) {
-				ids = append(ids, id)
-			}
-		}
-	}
-	for _, s := range b.Seeds {
-		if len(ids) < MaxSeeds && !slices.Contains(ids, s.ID) {
-			ids = append(ids, s.ID)
-		}
-	}
-	nb := Traverse(g, ids, Depth, rev)
+	nb := Traverse(g, b.walkFrom(pinned), Depth, rev)
 	b.Neighborhood = len(nb.Distance)
 	b.Candidates = Rank(g, nb, b.Rows, outside, opt.RankWeights)
 	related, decisions := Select(g, rev, b.Candidates)
@@ -165,6 +163,9 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 		byID[c.ID] = c
 	}
 	b.Lines, b.Decisions = merge(g, rev, b.Roles, related, decisions, byID, opt.band())
+	b.Decisions = append(b.Decisions, yielded...)
+	b.keepPinned(g, pinned)
+	b.floor(c, req, pinned, byID)
 	if held {
 		b.Decisions = append([]Decision{{Why: noticeRead}}, b.Decisions...)
 	}
@@ -353,62 +354,6 @@ func namedWords(n Named, refused int) string {
 	return strings.Join(out, "; ")
 }
 
-// absentWhys is the closed table of the fragments by which a reason says
-// the index holds no such thing: a named word that resolves to nothing,
-// a target or head no unit names, a pronoun no clause names. Over an index
-// that refused a file such a reason is not proven, since the refused file
-// may hold the thing, so the tables print withheld in its place. A
-// fragment is matched anywhere in the reason, so a refusal that wraps a
-// named word's reason ("named 'w': ...") is caught too. Limit: the table
-// fails open; an absence reason the engine builds later is printed as
-// before until its fragment is added here.
-var absentWhys = []string{
-	" is not in the index", " is in no unit", " is not declared in ", " is declared in none of the ",
-	"no one unit has the segment ", "no unit is named", "' names no unit", "no unit names the target",
-	"no unit names the head '", "' stands for a thing no clause names",
-}
-
-// absent is whether reason s holds a fragment of absentWhys.
-func absent(s string) bool {
-	for _, f := range absentWhys {
-		if strings.Contains(s, f) {
-			return true
-		}
-	}
-	return false
-}
-
-// withheld is what the tables print in place of an absence over an index
-// that refused n files: a count, and no word of the request or the index,
-// so the evidence file may keep it.
-func withheld(n int) string { return fmt.Sprintf("withheld: the index refused %d file(s)", n) }
-
-// why is a reason as the tables print it: withheld when it is an absence
-// and the index refused files, its class when hits is unset (whyClass),
-// and the reason itself otherwise.
-func (b Brief) why(s string, hits bool) string {
-	switch {
-	case b.Refused > 0 && absent(s):
-		return withheld(b.Refused)
-	case !hits:
-		return whyClass(s)
-	}
-	return s
-}
-
-// derivedWords is the S2 readings for Explain, token>name, in order.
-func derivedWords(d map[string]string) string {
-	keys := make([]string, 0, len(d))
-	for k := range d {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for i, k := range keys {
-		keys[i] = k + ">" + d[k]
-	}
-	return strings.Join(keys, " ")
-}
-
 func phrases(ps []Phrase) string {
 	if len(ps) == 0 {
 		return "none"
@@ -455,6 +400,9 @@ func (b Brief) tables(hits bool) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "rev: %s  elapsed: %s\n", b.Rev, b.Elapsed)
 	sb.WriteString(b.lexicon(hits))
+	if b.UnclaimedNote != "" {
+		sb.WriteString(b.UnclaimedNote + "\n")
+	}
 	fmt.Fprintf(&sb, "\nscope (%d scored, %d seeds; floor %.2f, max %d):\n", len(b.Rows), len(b.Seeds), SeedFloor, MaxSeeds)
 	for _, r := range b.Rows {
 		mark := " "
