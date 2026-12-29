@@ -183,7 +183,7 @@ func refusesRun(runner string, before, args []token) bool {
 			return true
 		}
 	}
-	if runner == "go" && hasBeforePrefix(before, "GOFLAGS=") || onList(runner, []string{"pytest", "python", "python3"}) && hasBeforePrefix(before, "PYTEST_ADDOPTS=") {
+	if runner == "go" && hasBeforePrefix(before, "GOFLAGS=") || onList(runner, []string{"pytest", "python", "python3"}) && hasBeforePrefix(before, "PYTEST_ADDOPTS=") || len(before) > 0 && envNarrowsRunner(before) {
 		return true
 	}
 	return false

@@ -215,6 +215,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 		}
 		if len(dgs) > 0 {
 			snap.Gates = withDeclared(snap.Gates, dgs, cands, runs, writes, unnamed, snap.ProjectRoot, at, &pt)
+			evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
 			yieldInferred(snap.Gates, dgs, idx)
 			evaluateGateScopes(snap.Gates, dgs, cands, key, snap.ProjectRoot, at, c)
 		}
@@ -222,10 +223,12 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	if !learned {
 		retractPrior(&snap)
 	}
+	evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
 	c.gates = dgs
 	snap.Integrity = integrity(run, picked, writes, 0, at, pt.StoreRoot)
 	narrow(&snap, run, writes, unnamed, at)
 	snap.SpecVerdicts = ruleVerdicts(sp, run, picked, c, &snap, sp != nil && wroteIn(writes, at))
+	snap.ActiveStrike3 = len(ActiveStrike3(run, sp, at)) > 0
 	settle(&snap, run, c, nil, false)
 	return snap
 }

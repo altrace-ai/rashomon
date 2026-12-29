@@ -46,6 +46,7 @@ var passListPins = map[int]string{
 	36: "59f8b278949ee9da2257c5ca139381bc0ea341c29f05278f39a7f0e1a354cab1", // shape.RulesVersion 36 adds dotnet test's row to gateout's table (dotnet); it repeats the digest of version 35
 	37: "59f8b278949ee9da2257c5ca139381bc0ea341c29f05278f39a7f0e1a354cab1", // shape.RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "59f8b278949ee9da2257c5ca139381bc0ea341c29f05278f39a7f0e1a354cab1", // shape.RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
+	39: "59f8b278949ee9da2257c5ca139381bc0ea341c29f05278f39a7f0e1a354cab1", // shape.RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
 }
 
 // TestRulesVersion_PassList: the pass words cannot change without a

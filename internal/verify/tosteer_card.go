@@ -92,6 +92,8 @@ func cardCeiling(id pattern.ID, kind steer.Kind, event string, task bool) (ceili
 			return flag, true
 		case "red", "backgrounded", "silent-failure", "stale", "absent":
 			return ceiling{steer.LevelStop, steer.StopFormStopContinue}, true
+		case "unknown":
+			return ceiling{steer.LevelStop, steer.StopFormStopContinue}, true
 		}
 		return nudge, true
 	case id == pattern.SubtaskGate && event == post:

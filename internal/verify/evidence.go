@@ -122,11 +122,16 @@ func runRow(snap Snapshot, in evidenceIn, kind string) Expected {
 // no run and no write, which the table reads as Absent: open.
 func gateAfterWrite(snap Snapshot, id string) ObligationState {
 	state := Absent
+	partial := false
 	for i := range snap.Gates {
 		if snap.Gates[i].Gate == id {
 			state = snap.Gates[i].State
+			partial = state == Green && snap.Gates[i].PartialScope()
 			break
 		}
+	}
+	if partial {
+		return ObligationOpen
 	}
 	for _, r := range gateAfterWriteTable {
 		if r.in == state {

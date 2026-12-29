@@ -97,8 +97,8 @@ func TestMO1_RulesVersionIsEleven(t *testing.T) {
 // GOFLAGS= ahead of it, and moves no pin. The name keeps fourteen: the C8
 // mutant row selects the test by it.
 func TestMO1_RulesVersionIsFourteen(t *testing.T) {
-	if RulesVersion != 38 {
-		t.Errorf("RulesVersion = %d, want 38 (GOFLAGS= ahead of a go line names no runner)", RulesVersion)
+	if RulesVersion != 39 {
+		t.Errorf("RulesVersion = %d, want 39 (cross-runner env narrowers)", RulesVersion)
 	}
 	if VerdictFlagsRulesVersion != 28 || RulesVersion < VerdictFlagsRulesVersion {
 		t.Errorf("VerdictFlagsRulesVersion = %d, RulesVersion = %d, want 28 and at least 28: records at 27 or earlier are read by their words as written",

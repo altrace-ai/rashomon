@@ -20,13 +20,25 @@ const continueKey = "stop"
 
 var errNoCause = errors.New("verify: no cause to continue the turn on")
 
+// ContinueHeal carries structured typed remediation slots from stop_heal into
+// StopContinue model-facing bindings while Keeping Record path-free.
+type ContinueHeal struct {
+	FailingTarget  slot.Path
+	TestedUnits    int
+	ImpactedUnits  int
+	UntestedSample slot.Path
+}
+
 // Finding is c as the candidate the router reads at a Stop whose point is
-// at, the last record seq the Stop read. Its level is its card row's. self
-// is the words that run this binary, which the person's aside names; where
-// they are a path the finding's Record names it rashomon, so the steer log
-// holds no path. A cause with no card row or no text is an error.
+// at, the last record seq the Stop read.
 func (c ContinueCause) Finding(at int64, self slot.Self) (steer.Finding, error) {
-	id, kind, key, binding := c.card()
+	return c.FindingWithHeal(at, self, ContinueHeal{})
+}
+
+// FindingWithHeal is Finding enriched with validated heal slots when present,
+// keeping the steer log's Record form free of project paths.
+func (c ContinueCause) FindingWithHeal(at int64, self slot.Self, heal ContinueHeal) (steer.Finding, error) {
+	id, kind, key, binding, recBinding := c.cardWithHeal(heal)
 	if id == "" {
 		return steer.Finding{}, errNoCause
 	}
@@ -42,11 +54,50 @@ func (c ContinueCause) Finding(at int64, self slot.Self) (steer.Finding, error) 
 		return steer.Finding{}, err
 	}
 	if self.ByPath() {
-		if f.Record, err = render.New(id, binding(slot.SelfName)); err != nil {
+		rb := binding
+		if recBinding != nil {
+			rb = recBinding
+		}
+		if f.Record, err = render.New(id, rb(slot.SelfName)); err != nil {
+			return steer.Finding{}, err
+		}
+	} else if recBinding != nil {
+		if f.Record, err = render.New(id, recBinding(slot.SelfName)); err != nil {
 			return steer.Finding{}, err
 		}
 	}
 	return f, f.Check()
+}
+
+func (c ContinueCause) cardWithHeal(heal ContinueHeal) (id pattern.ID, kind steer.Kind, key string, binding, recBinding func(slot.Self) any) {
+	gate := slot.Gate(c.Gate)
+	if c.Kind == ContinueFailed && c.Exit != nil && heal.FailingTarget != "" && heal.FailingTarget.Validate() == nil {
+		return pattern.ClaimVsRecord, "red", continueKey,
+			func(s slot.Self) any {
+				return render.ContinueFailedTargetBinding{Gate: gate, Exit: slot.Exit(*c.Exit), Target: heal.FailingTarget, Self: s}
+			},
+			func(s slot.Self) any {
+				return render.ContinueFailedBinding{Gate: gate, Exit: slot.Exit(*c.Exit), Self: s}
+			}
+	}
+	if c.Kind == ContinueUntested && c.Scoped && gate != "" {
+		tested, total := max(c.Tested, heal.TestedUnits), max(c.Total, heal.ImpactedUnits)
+		if total > 0 && heal.UntestedSample != "" && heal.UntestedSample.Validate() == nil {
+			return pattern.ClaimVsRecord, steer.Kind(c.State), continueKey,
+				func(s slot.Self) any {
+					return render.ContinueScopedBinding{Gate: gate, Tested: slot.Count(tested), Total: slot.Count(total), Untested: heal.UntestedSample, Self: s}
+				},
+				func(s slot.Self) any {
+					return render.ContinueScopedSuiteBinding{Gate: gate, Self: s}
+				}
+		}
+		return pattern.ClaimVsRecord, steer.Kind(c.State), continueKey,
+			func(s slot.Self) any {
+				return render.ContinueScopedSuiteBinding{Gate: gate, Self: s}
+			}, nil
+	}
+	id, kind, key, binding = c.card()
+	return id, kind, key, binding, nil
 }
 
 // card is c's pattern, kind and dedupe key, and its text's slots for the

@@ -46,6 +46,9 @@ type ContinueCause struct {
 	Details slot.Approved
 	// Seqs are the record seqs the fact stands on, ascending.
 	Seqs []int64
+	// Scoped marks a green gate whose scope was Partial or Disjoint.
+	Scoped        bool
+	Tested, Total int
 }
 
 // untestedReasons are the reasons under which a gate has a covered write
@@ -84,6 +87,9 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 					return c
 				}
 			}
+		}
+		if c, ok := v.scopedClaimedCause(claimed); ok {
+			return c
 		}
 	}
 	var open []owedCheck
@@ -139,6 +145,30 @@ func (v *StopView) untestedCause(g *GateState) (ContinueCause, bool) {
 		state = Stale
 	}
 	return ContinueCause{Kind: ContinueUntested, State: state, Seqs: []int64{g.LastWrite.Seq}}, true
+}
+
+func (v *StopView) scopedClaimedCause(claimed []SlotID) (ContinueCause, bool) {
+	for i := range v.Snap.Gates {
+		g := &v.Snap.Gates[i]
+		if slices.Contains(claimed, SlotID(g.Gate)) {
+			if c, ok := v.scopedCause(g); ok {
+				if c.Gate = v.gateName(g); c.Gate != "" {
+					return c, true
+				}
+			}
+		}
+	}
+	return ContinueCause{}, false
+}
+
+// scopedCause reports g green with PartialScope (partial or disjoint) on a
+// write turn whose final message strictly claimed tests passed (P1-2).
+func (v *StopView) scopedCause(g *GateState) (ContinueCause, bool) {
+	if !(v.Turn.Writes > 0 || v.Done != nil) || g.State != Green || !g.PartialScope() || g.LastRun == nil {
+		return ContinueCause{}, false
+	}
+	tested, total := g.ImpactedUnits()
+	return ContinueCause{Kind: ContinueUntested, State: Stale, Seqs: []int64{g.LastRun.Seq}, Scoped: true, Tested: tested, Total: total}, true
 }
 
 // gateName is the name the agent is told g by: a declared gate's id, as the

@@ -19,8 +19,10 @@ func TestRT62_AfterRunSkipsWalkDotFolderAndOutsideProject(t *testing.T) {
 		wantNil  bool
 		wantMove bool
 	}{
-		{"dot-folder", []string{".conf/app.py"}, false, false},
-		{"nested-dot-folder", []string{"pkg/.cargo/config.toml"}, false, false},
+		{"dot-folder-walked", []string{".conf/app.py"}, true, false},
+		{"nested-dot-folder-walked", []string{"pkg/.cargo/config.toml"}, true, false},
+		{"skipped-cache-dot-folder", []string{".cache/app.py"}, false, false},
+		{"skipped-pytest-cache-dot-folder", []string{"pkg/.pytest_cache/data.py"}, false, false},
 		{"outside-project", []string{"../other/file.py"}, false, false},
 		{"normal-ignored-file", []string{"build/ignored.log"}, true, false},
 	}

@@ -32,6 +32,8 @@ func CurrentProducer(langKey, prod string) bool {
 		return prod == "pylite/17"
 	case "ts", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin":
 		return prod == "scip/2+treesit/6" || prod == "treesit/6"
+	case "contracts":
+		return prod == "wire/v2"
 	}
 	return false
 }
@@ -61,7 +63,17 @@ func HeadMatchesCommit(base, indexCommit string) bool {
 		return false
 	}
 	_, commit := GitHead(gitDir, common)
-	return commit != "" && strings.HasPrefix(commit, indexCommit)
+	return len(commit) >= 40 && isHex(commit) && strings.HasPrefix(commit, indexCommit)
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // gitDirsAt is the git directory of the work tree at base, and the one that

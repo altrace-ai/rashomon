@@ -73,6 +73,9 @@ func (g *GateState) neverRan() bool {
 func nativeGreen(gates []GateState, root string) *GateState {
 	for i := range gates {
 		g := &gates[i]
+		if g.PartialScope() {
+			continue
+		}
 		if g.Source == sourceLearned && g.Kind == kindTest && g.State == Green && g.root == root && g.LastRun != nil &&
 			gateout.Runner(gateout.ProgramFor("", g.LastRun.RunnerName.String())) {
 			return g

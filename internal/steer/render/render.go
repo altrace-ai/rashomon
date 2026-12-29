@@ -499,7 +499,7 @@ func templates() map[templateKey]template {
 		for _, rows := range [...]func() map[templateKey]template{
 			templatesLater, templatesRide, templatesWrapped, templatesInterrupted, templatesSymbols, templatesInterference,
 			templatesGraph, templatesUnitBrief, templatesPlanCheck, templatesConflict, templatesContinuity,
-			templatesBlastCallers, templatesContinue, templatesChecks, templatesTrail, templatesGuardrails,
+			templatesBlastCallers, templatesContinue, templatesChecks, templatesTrail, templatesGuardrails, templatesStrike,
 		} {
 			maps.Copy(templatesOnce.v, rows())
 		}

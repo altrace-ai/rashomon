@@ -32,6 +32,10 @@ const (
 	firstRunText = "graph: rashomon wrote .rashomon/graph.json for this repository from the files it found; review it, then commit it."
 )
 
+func init() {
+	lang.UseWireRegistry(index.Wire)
+}
+
 // cmdGraphSync is the plugin's async hook at session start and at the end
 // of each reply, `rashomon graph sync -hook` (FIRSTRUN1). No one waits for
 // it, so it prints nothing and exits 0 on any failure.

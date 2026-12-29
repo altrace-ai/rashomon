@@ -89,7 +89,7 @@ func takesValue(family, f string) bool {
 			"-covermode -coverpkg -coverprofile -cpuprofile -memprofile -blockprofile -mutexprofile -trace -outputdir "+
 			"-mod -modfile -overlay -p -vet -fuzz -fuzztime -ldflags -gcflags -C")
 	case famPytest:
-		return oneOf(f, "-k --keyword -m --markexpr -c -o -p -n -r --tb --color --capture --basetemp --rootdir "+
+		return oneOf(f, "-k --keyword -m --markexpr -c --config-file -o --override-ini -p -n -r --tb --color --capture --basetemp --rootdir "+
 			"--confcutdir --maxfail --durations --cov-report --cov-config --junitxml --log-cli-level --ignore "+
 			"--ignore-glob --deselect -W")
 	case famCargo:
@@ -107,7 +107,7 @@ func narrows(family, f string) bool {
 	case famGo:
 		return oneOf(f, "-run -skip -short -c -list -n -fuzz -C")
 	case famPytest:
-		return oneOf(f, "-k --keyword -m --markexpr --lf --last-failed --sw --stepwise --nf --new-first --co "+
+		return oneOf(f, "-k --keyword -m --markexpr -c --config-file -o --override-ini --lf --last-failed --sw --stepwise --nf --new-first --co "+
 			"--collect-only --setup-only --setup-plan --ignore --ignore-glob --deselect --rootdir") ||
 			!strings.HasPrefix(f, "--") && len(f) > 2 && (f[1] == 'k' || f[1] == 'm') // -kNAME
 	case famCargo:

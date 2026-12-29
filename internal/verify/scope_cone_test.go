@@ -23,12 +23,16 @@ func useLangTools(t *testing.T) {
 	was := scopeTools
 	t.Cleanup(func() { scopeTools = was })
 	UseScopeTools(ScopeTools{
-		Edges: lang.ScopeEdges, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
-		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags,
+		Edges: lang.ScopeEdges, EdgesWithOverlay: lang.ScopeEdgesWithOverlay, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
+		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags, RequiredRunFlags: lang.RequiredRunFlags,
+		IsRepoWide: lang.IsRepoWide, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
 		Whole: lang.RepoWideEquivArgvs, WholeBare: lang.RepoWideOmittedFlagsArgvs, Narrow: lang.CommonNarrowProbeArgvs,
 		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs,
 		Compare: func(gr string, g []string, r string, run, units []string, whole bool) TargetVerdict {
 			return TargetVerdict(lang.CompareGateTargets(gr, g, r, run, units, whole))
+		},
+		CompareWithReqs: func(gr string, g []string, r string, run, units []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict {
+			return TargetVerdict(lang.CompareGateTargetsWithReqs(gr, g, r, run, units, whole, extraReqFlags, foreignUnits))
 		},
 	})
 }
@@ -345,7 +349,7 @@ func TestScope_APartialGreenBacksNoClaimAndNoBoundary(t *testing.T) {
 			scopeIndex(t, root, graph.Header{})
 			steps := []string{"edit pkgA/x.go", c.run}
 			v, g := scopeStop(t, root, nil, steps...)
-			state, evidence, open := Unknown, triMaybe, 1
+			state, evidence, open := Unknown, triNo, 1
 			if c.backs {
 				state, evidence, open = Green, triYes, 0
 			}

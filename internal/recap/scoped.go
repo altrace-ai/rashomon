@@ -21,15 +21,21 @@ import (
 // package. Without it each run with other arguments reads partial.
 func init() {
 	verify.UseScopeTools(verify.ScopeTools{
-		Edges: lang.ScopeEdges, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
-		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags,
+		Edges: lang.ScopeEdges, EdgesWithOverlay: lang.ScopeEdgesWithOverlay, UnitRel: lang.UnitRelFromID, RunsUnit: lang.RunnerTestsUnit,
+		GlobalConfig: lang.IsGlobalGateConfig, RequiresFlags: lang.GateRequiresFlags, RequiredRunFlags: lang.RequiredRunFlags,
+		IsRepoWide: lang.IsRepoWide, FileMatchesRunner: lang.FileMatchesRunner, DefaultGateArgv: lang.DefaultGateArgv,
 		Whole: lang.RepoWideEquivArgvs, WholeBare: lang.RepoWideOmittedFlagsArgvs, Narrow: lang.CommonNarrowProbeArgvs,
-		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs, Compare: compareTargets,
+		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs,
+		Compare: compareTargets, CompareWithReqs: compareTargetsWithReqs,
 	})
 }
 
 func compareTargets(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) verify.TargetVerdict {
 	return verify.TargetVerdict(lang.CompareGateTargets(gateRunner, gate, runner, run, impacted, whole))
+}
+
+func compareTargetsWithReqs(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) verify.TargetVerdict {
+	return verify.TargetVerdict(lang.CompareGateTargetsWithReqs(gateRunner, gate, runner, run, impacted, whole, extraReqFlags, foreignUnits))
 }
 
 // scopedPass is the scoped-pass row's sentence: the verified row's words

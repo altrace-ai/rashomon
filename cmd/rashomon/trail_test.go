@@ -169,11 +169,10 @@ func nothingOf(t *testing.T, at, got string, words ...string) {
 }
 
 // TestFailFix_TheCountsACheckIsToldAt: ten failures of one check, each after
-// an edit, are told at the second, the third, the fifth and the ninth, the
-// last past a window earlier notes have filled. A subagent's are told no
-// count.
+// an edit, are told at the second and the third ([2, 3] breaker), with
+// subagent parity; passive 5/9 counts are abolished.
 func TestFailFix_TheCountsACheckIsToldAt(t *testing.T) {
-	want := map[int]string{2: "the same check failed again", 3: "has failed 3 times", 5: "has failed 5 times", 9: "has failed 9 times"}
+	want := map[int]string{2: "the same check failed again", 3: "has failed 3 times"}
 	for _, scope := range []string{store.RecordScopeV4, store.RecordScopeV5} {
 		t.Run(scope, func(t *testing.T) {
 			s := newTrailSession(t, scope)
@@ -182,9 +181,8 @@ func TestFailFix_TheCountsACheckIsToldAt(t *testing.T) {
 				if (got != "") != told || !strings.Contains(got, w) {
 					t.Errorf("failure %d was told %q, want %q", i+1, got, w)
 				}
-				if i+1 == 9 {
-					says(t, "the ninth", got, "'"+trailScript+"' has failed 9 times with no passing run between them, at calls ",
-						"; a file was written before each re-run.")
+				if i+1 == 3 {
+					says(t, "the third", got, "'"+trailScript+"' has failed 3 times with no passing run between them, at calls ")
 				}
 			}
 			prNothingKept(t, s.root)
@@ -192,7 +190,8 @@ func TestFailFix_TheCountsACheckIsToldAt(t *testing.T) {
 	}
 	s := newTrailSession(t, store.RecordScopeV5)
 	s.agent = "sub-1"
-	nothingOf(t, "a subagent", strings.Join(s.steps(prCheck, "fefefef"), " "), "has failed")
+	got := strings.Join(s.steps(prCheck, "fefef"), " ")
+	says(t, "a subagent third strike", got, "has failed 3 times")
 }
 
 // TestFailFix_ARerunWithNoEditIsNoNewFailure: the count is of the states of

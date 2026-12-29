@@ -47,6 +47,9 @@ type openCheck struct {
 	gate    slot.Gate
 	program slot.Program
 	script  string
+	partial bool
+	tested  int
+	total   int
 }
 
 // AtBoundary is the one note before b: the check the record holds open that
@@ -110,7 +113,12 @@ func openGates(gates []GateState, claims bool) (failed, owed []openCheck) {
 			failed = append(failed, openCheck{seq: g.LastRun.Seq, gate: name})
 		case (g.State == Stale || g.State == Absent || g.State == Green && g.PartialScope()) && !owesNothing(g) &&
 			(g.Required || claims && g.LastGreen != nil):
-			owed = append(owed, openCheck{gate: name})
+			oc := openCheck{gate: name}
+			if g.State == Green && g.PartialScope() {
+				oc.partial = true
+				oc.tested, oc.total = g.ImpactedUnits()
+			}
+			owed = append(owed, oc)
 		}
 	}
 	latestFirst(failed)
@@ -171,6 +179,14 @@ func (c openCheck) render(b slot.Enum, open slot.Count) (note, record render.Mes
 	case c.gate != "" && c.seq > 0:
 		note = firstForm(pattern.SubtaskGate, []any{render.BoundaryGateBinding{Boundary: b, Gate: c.gate, Seq: slot.Count(c.seq), Open: open}})
 		return note, note
+	case c.gate != "" && c.partial && c.total > 0:
+		note = firstForm(pattern.SubtaskGate, []any{render.BoundaryPartialBinding{
+			Boundary: b, Gate: c.gate, Tested: slot.Count(c.tested), Total: slot.Count(c.total), Open: open}})
+		return note, note
+	case c.gate != "" && c.partial:
+		note = firstForm(pattern.SubtaskGate, []any{render.BoundaryPartialSuiteBinding{
+			Boundary: b, Gate: c.gate, Open: open}})
+		return note, note
 	case c.gate != "":
 		note = firstForm(pattern.SubtaskGate, []any{render.BoundaryOwedBinding{Boundary: b, Gate: c.gate, Open: open}})
 		return note, note
@@ -202,7 +218,7 @@ func claimsPassed(text, key []byte, gates []GateState, wrote bool) bool {
 	}
 	for _, c := range scan.Claims {
 		switch State(c.Verdict) {
-		case Red, Stale, Absent:
+		case Red, Stale, Absent, Unknown:
 			return true
 		}
 	}
