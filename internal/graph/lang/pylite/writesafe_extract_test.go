@@ -62,8 +62,8 @@ func TestWS1_J12_ExtractRefusesASourceOverTheBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := r.Extract(root, []string{"app/big.py"}, graph.RevCommit("C1"))
-	if err == nil || !strings.Contains(err.Error(), "big.py") || !strings.Contains(err.Error(), "1048576") {
-		t.Errorf("Extract of a source one byte over the bound = %v; want an error naming app/big.py and 1048576", err)
+	if err == nil || !strings.Contains(err.Error(), "big.py") || !strings.Contains(err.Error(), "4194304") {
+		t.Errorf("Extract of a source one byte over the bound = %v; want an error naming app/big.py and 4194304", err)
 	}
 	if _, err := r.Extract(root, []string{"app/at.py"}, graph.RevCommit("C1")); err != nil {
 		t.Errorf("control, a source exactly at the bound: Extract = %v; want it parsed", err)

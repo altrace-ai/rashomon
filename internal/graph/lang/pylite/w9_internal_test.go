@@ -28,11 +28,12 @@ func w9Overlay(t *testing.T, src string) ([]graph.Record, error) {
 	return recs, err
 }
 
-// calls counts the call edges of recs.
+// calls counts the call edges of recs to non-class symbols (functions and
+// methods), so constructor calls do not obscure the method/function counts.
 func calls(recs []graph.Record) int {
 	n := 0
 	for _, r := range recs {
-		if r.Edge != nil && r.Edge.Pred == graph.Calls {
+		if r.Edge != nil && r.Edge.Pred == graph.Calls && !strings.Contains(string(r.Edge.Dst), ":class:") {
 			n++
 		}
 	}

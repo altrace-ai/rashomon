@@ -147,8 +147,8 @@ def close():
 // TestLANGREG1_AMethodIsKeyedByItsClass: a def in a class body is a method,
 // keyed by its class path: symkind method, qualified name the module, the
 // classes and its own name, so it shares no id with a module def of its
-// name. The file declares each method. A class is no node yet: no node of
-// kind class is written, the limit a card of class nodes turns. Break: key
+// name. The file declares each method, and each class, a nested one by its
+// path, as a node of symkind class. Break: key
 // a method as a module def (func ids for load, make and size, one id for
 // the method get and the module get), or end a class at the close of bases
 // that span lines.
@@ -175,9 +175,12 @@ func TestLANGREG1_AMethodIsKeyedByItsClass(t *testing.T) {
 			t.Errorf("%s is a node; want none, %s is a method", id, name)
 		}
 	}
-	for _, r := range recs {
-		if r.Node != nil && r.Node.Attrs["symkind"] == "class" {
-			t.Errorf("%s is a node of kind class; want none, a class is no node yet", r.Node.ID)
+	for _, name := range []string{"Store", "Store.Entry"} {
+		id := symID("class", "auth.store."+name)
+		n, ok := nodeOf(recs, id)
+		declared := hasEdge(recs, graph.FileID(rel), graph.Declares, id)
+		if !ok || n.Attrs["symkind"] != "class" || !declared {
+			t.Errorf("%s: node %v, symkind %q, declared %v; want a class the file declares", id, ok, n.Attrs["symkind"], declared)
 		}
 	}
 }

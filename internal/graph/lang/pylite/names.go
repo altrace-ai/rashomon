@@ -53,6 +53,11 @@ func symbols(defs []def, unit, mod string) (local, byKey map[string]graph.ID) {
 // from what a def says it returns, or bound by a with statement (boundTo).
 // In a def nested in the caller, x is the innermost def's that binds it
 // (holder).
+//
+// A call of a class the table holds is that class's, and Class.m() is method m
+// by its order (resolveClassOrMethodCall), before callee guesses by the
+// name's case. A name the module gives to a def as well as to a class is the
+// def's, and so is what is called on it: Foo.m() then reaches no class.
 func (r Resolver) calleeOf(from Unit, c call, local, byKey map[string]graph.ID, imports map[string]importRef, x *reach) ([]graph.ID, bool) {
 	if dot := strings.LastIndex(c.caller, "."); dot >= 0 {
 		cls := c.caller[:dot]
@@ -89,6 +94,10 @@ func (r Resolver) calleeOf(from Unit, c call, local, byKey map[string]graph.ID, 
 		if x.shadows(c.caller, c.lexScope, head) {
 			return nil, false
 		}
+	}
+	head, _, _ := strings.Cut(c.name, ".")
+	if ids, unsure, _, ok := resolveClassOrMethodCall(c, x); ok && local[head] == "" {
+		return ids, unsure
 	}
 	if id, ok := r.callee(from, c.name, local, imports); ok {
 		return []graph.ID{id}, false

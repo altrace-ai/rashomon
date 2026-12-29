@@ -234,7 +234,7 @@ func TestW11M15_ANameIsWholeInAnyScript(t *testing.T) {
 		{"both", defs + "def f():\n    parer(préparer())\n", "app.main.f app.main.parer, app.main.f app.main.préparer"},
 		{"an attribute", "from app import handlers\ndef f():\n    handlers.préparer()\n", "app.main.f app.handlers.préparer"},
 		{"a local hides it", defs + "def f(x):\n    préparer = x\n    préparer()\n    parer()\n", "app.main.f app.main.parer"},
-		{"a local of a class", "class Café:\n    def ouvrir(self):\n        pass\ndef f():\n    é = Café()\n    é.ouvrir()\n", "app.main.f app.main.Café.ouvrir"},
+		{"a local of a class", "class Café:\n    def ouvrir(self):\n        pass\ndef f():\n    é = Café()\n    é.ouvrir()\n", "app.main.f app.main.Café, app.main.f app.main.Café.ouvrir"},
 		{"an annotation", "class Café:\n    def ouvrir(self):\n        pass\ndef f(é: Café):\n    é.ouvrir()\n", "app.main.f app.main.Café.ouvrir"},
 	})
 }
