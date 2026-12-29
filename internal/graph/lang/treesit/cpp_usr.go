@@ -236,7 +236,7 @@ func (r Resolver) prepareCpp(sp *spec, files []scanned, x *symIndex) *cppIndex {
 // position (struct/vtable/command-table initializers, callbacks, &Cls::Method).
 func (c *callerCpp) refCpp(i int) {
 	name := c.text(i)
-	if c.named[i] || keywordCpp(name) || slices.Contains(builtinCpp, name) || c.is(i+1, "::") {
+	if c.named[i] || keywordCpp(name) || isKernelAttrCpp(name) || slices.Contains(builtinCpp, name) || c.is(i+1, "::") {
 		return
 	}
 	after := i + 1

@@ -42,8 +42,13 @@ func callsCpp(r *reader) {
 	c.sortLocals()
 	for i := 0; i < len(c.t); i++ {
 		c.reach(i)
+		if next, ok := c.callSyscallCpp(i); ok {
+			i = next
+			continue
+		}
 		switch {
-		case c.in(i, "__attribute__", "__declspec") && c.is(i+1, "("):
+		case c.in(i, "__attribute__", "__declspec") && c.is(i+1, "("),
+			c.isKernelAttrCallCpp(i):
 			i = c.t[i+1].pair
 		case c.is(i, "[") && c.is(i+1, "["):
 			i = c.t[i].pair
@@ -62,6 +67,10 @@ func (c *callerCpp) scopesCpp() {
 	for i := 0; i < len(c.t); i++ {
 		if c.skip[i] > i {
 			i = c.skip[i] - 1 // template arguments bind nothing
+			continue
+		}
+		if next, ok := c.bindSyscallCpp(i); ok {
+			i = next
 			continue
 		}
 		l := c.top()
@@ -116,7 +125,7 @@ func (c *callerCpp) wordCpp(l *level, i int) {
 	switch {
 	case c.is(i, "friend"):
 		c.friend = true
-	case keywordCpp(c.text(i)):
+	case keywordCpp(c.text(i)), isKernelAttrCpp(c.text(i)), c.isKernelAttrCallCpp(i):
 	case l.names && c.in(i-1, "[", ","):
 		c.localCpp(l, i)
 	case c.is(i-1, "*") && c.is(i-2, "(") && c.is(i+1, ")") && c.is(i+2, "("): // a pointer to a function
@@ -126,9 +135,10 @@ func (c *callerCpp) wordCpp(l *level, i int) {
 			c.localCpp(l, i)
 		}
 	case c.is(i+1, "{") && c.in(i-2, "class", "struct", "union"): // a macro before a type's name
-	case c.in(i+1, "=", ";", ",", ")", "[", "{", ":") && c.typedCpp(i):
+	case c.in(c.afterKernelAttrsCpp(i+1, len(c.t)), "=", ";", ",", ")", "[", "{", ":") && c.typedCpp(i):
 		c.localCpp(l, i)
-		l.declares = l.params == 0 && c.in(i+1, "=", ",", "[", "{")
+		after := c.afterKernelAttrsCpp(i+1, len(c.t))
+		l.declares = l.params == 0 && c.in(after, "=", ",", "[", "{")
 	}
 }
 
@@ -149,7 +159,7 @@ func (c *callerCpp) typeEndCpp(k int) bool {
 // is a variable all the same.
 func (c *callerCpp) typedCpp(i int) bool {
 	k := i - 1
-	for c.in(k, "*", "&", "&&", "const", "volatile", "restrict", "__restrict", "...") {
+	for c.in(k, "*", "&", "&&", "const", "volatile", "restrict", "__restrict", "...") || isKernelAttrCpp(c.text(k)) {
 		k--
 	}
 	return c.typeEndCpp(k)

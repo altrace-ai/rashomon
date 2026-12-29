@@ -32,11 +32,14 @@ func (r *reader) declarationCpp(from, end int, scope, class string) int {
 	for r.is(i, "template") {
 		i = max(i+1, r.angle(i+1))
 	}
-	i = r.after(i, "inline", "export")
+	i = r.afterModsCpp(i, end)
 	if i >= end {
 		return end
 	}
 	x := extent{from: r.t[from].at, name: i + 1}
+	if next, ok := r.syscallCpp(x, i, end, scope, class); ok {
+		return next
+	}
 	switch r.text(i) {
 	case ";", "}":
 		return i + 1
@@ -131,7 +134,8 @@ func (r *reader) aloneCpp(i, end int) int {
 // rather than a bare identifier or return type.
 func (r *reader) leadsDeclCpp(k int) bool {
 	return r.in(k, "class", "enum", "export", "extern", "friend", "inline", "namespace",
-		"public", "private", "protected", "static_assert", "struct", "template", "typedef", "union", "using")
+		"public", "private", "protected", "static_assert", "struct", "template", "typedef", "union", "using") ||
+		isSyscallDefineCpp(r.text(k))
 }
 
 // isMacroWordCpp reports whether s is an all-uppercase C/C++ macro identifier
@@ -191,10 +195,13 @@ func (r *reader) typeCpp(x extent, i, end int, scope string) int {
 	}
 	for k < end && !r.in(k, "{", ":", ";") {
 		switch {
+		case r.isKernelAttrCallCpp(k):
+			k = r.past(k + 1)
+			continue
 		case r.is(k, "["), r.is(k, "(") && (r.in(k-1, "alignas", "__attribute__", "__declspec") || isMacroWordCpp(r.text(k-1))):
 			k = r.past(k) // an attribute or export macro
 			continue
-		case r.isWord(k) && !r.in(k, "final", "alignas", "__attribute__", "__declspec"):
+		case r.isWord(k) && !r.in(k, "final", "alignas", "__attribute__", "__declspec") && !isKernelAttrCpp(r.text(k)):
 			name = k
 		case r.angle(k) > k:
 			k = r.angle(k)
@@ -241,7 +248,11 @@ func (r *reader) typedefCpp(x extent, i, end int, scope string) int {
 	next := r.through(i, end)
 	name := -1
 	for k := i + 1; k < next-1; k = r.past(k) {
-		if r.isWord(k) {
+		if r.isKernelAttrCallCpp(k) {
+			k++
+			continue
+		}
+		if r.isWord(k) && !isKernelAttrCpp(r.text(k)) {
 			name = k
 		}
 		if r.is(k, "(") && r.is(k+1, "*") && r.isWord(k+2) {
@@ -268,8 +279,12 @@ func (r *reader) declaredCpp(x extent, i, end int, scope, class string) int {
 		switch {
 		case r.is(i, "operator"):
 			return r.operatorCpp(x, start, i, end, scope)
-		case r.in(i, "decltype", "alignas", "__attribute__", "__declspec", "noexcept", "explicit") && r.is(i+1, "("):
+		case r.in(i, "decltype", "alignas", "__attribute__", "__declspec", "noexcept", "explicit") && r.is(i+1, "("),
+			r.isKernelAttrCallCpp(i):
 			i = r.past(i + 1)
+			continue
+		case isKernelAttrCpp(r.text(i)):
+			i++
 			continue
 		case r.in(i, "public", "private", "protected") && r.is(i+1, ":"):
 			return i // a macro's use with no end stood before it
@@ -278,7 +293,7 @@ func (r *reader) declaredCpp(x extent, i, end int, scope, class string) int {
 			constant = constant || r.in(i, "const", "constexpr", "constinit")
 		// The name stands before the parenthesis, or before the arguments a
 		// specialization names its template by: parse<int>(.
-		case r.is(i, "(") && name >= 0 && (name == i-1 || r.angle(name+1) == i) && !r.in(i+1, "*", "&"):
+		case r.is(i, "(") && name >= 0 && (name == i-1 || r.angle(name+1) == i || r.attrsOnlyCpp(name+1, i)) && !r.in(i+1, "*", "&"):
 			return r.functionCpp(x, start, name, i, end, scope, class)
 		case r.in(i, "=", ";", "{", ",", "(", ":"):
 			next := r.through(i, end)
@@ -528,6 +543,13 @@ func (r *reader) paramCpp(lo, hi int) param {
 	typed := false
 	for i := lo; i < hi; {
 		switch {
+		case r.in(i, "__attribute__", "__declspec", "alignas") && r.is(i+1, "("),
+			r.isKernelAttrCallCpp(i):
+			i = r.past(i + 1)
+			continue
+		case isKernelAttrCpp(r.text(i)):
+			i++
+			continue
 		case r.is(i, "="):
 			p.opt = true
 			return p
