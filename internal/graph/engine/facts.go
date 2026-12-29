@@ -95,7 +95,9 @@ func codeFact(g Reader, rev graph.Rev, l Line, byID map[graph.ID]Candidate, rel 
 			case graph.Reads:
 				f.Reads = appendTable(f.Reads, e)
 			case graph.References:
-				f.Imports = appendIdent(f.Imports, module(e.Dst))
+				if strings.HasPrefix(string(e.Dst), "sym:") { // a model class's table is no import
+					f.Imports = appendIdent(f.Imports, module(e.Dst))
+				}
 			}
 		}
 		f.Lessons = appendKnowledge(f.Lessons, c.Knowledge)

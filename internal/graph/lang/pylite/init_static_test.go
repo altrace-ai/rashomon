@@ -1,6 +1,7 @@
 package pylite
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -8,13 +9,23 @@ import (
 
 // sqlKeywords is a sorted slice that tableName searches (RES-2: a map literal
 // is built at every start of the binary). These tests ask that it holds the
-// words of the map it replaced, no more and no fewer, as init_static_oracle_test.go
-// copies that map from 47c38977.
+// words of the map it replaced, as init_static_oracle_test.go copies that map
+// from 47c38977, and the words of the statements 2.1 reads (added), no more and
+// no fewer.
 
-// A word of the map is found, the list holds nothing else, and a word that is
-// no key of the map (a lower-case word, a near miss, a longer word, the empty
-// string) is not found and is no keyword to tableName.
+// A word of the two is found, the list holds nothing else, and any other word
+// (a near miss, a longer word, the empty string) is not found and is no keyword
+// to tableName. A keyword in lower case is not in the list, and is one to
+// tableName since 2.1 reads SQL in lower case.
 func TestInitStatic_SQLKeywordsAreTheWordsOfTheOldMap(t *testing.T) {
+	added := []string{"ALTER", "CREATE", "DROP", "MERGE", "RECURSIVE", "TEMP", "TEMPORARY", "TRUNCATE"}
+	sqlKeywordsOracle := maps.Clone(sqlKeywordsOracle)
+	for _, w := range added {
+		if sqlKeywordsOracle[w] {
+			t.Errorf("%q is a word of the 47c38977 map and not an added one", w)
+		}
+		sqlKeywordsOracle[w] = true
+	}
 	member := func(w string) bool {
 		_, ok := slices.BinarySearch(sqlKeywords, w)
 		return ok
@@ -42,9 +53,14 @@ func TestInitStatic_SQLKeywordsAreTheWordsOfTheOldMap(t *testing.T) {
 		t.Error(`the list holds ""`)
 	}
 	for k := range sqlKeywordsOracle {
-		// A case variant, a longer word and a near miss are plain names that
-		// are no keyword: tableName keeps each of them.
-		for _, w := range []string{strings.ToLower(k), k + "X", "X" + k, k[:len(k)-1]} {
+		for _, w := range []string{strings.ToLower(k), k[:1] + strings.ToLower(k[1:])} {
+			if member(w) || tableName(w) {
+				t.Errorf("%q: in the list %v, a table's name %v; want neither", w, member(w), tableName(w))
+			}
+		}
+		// A longer word and a near miss are plain names that are no keyword:
+		// tableName keeps each of them.
+		for _, w := range []string{k + "X", "X" + k, k[:len(k)-1]} {
 			if sqlKeywordsOracle[w] {
 				continue // a variant that is a keyword itself
 			}

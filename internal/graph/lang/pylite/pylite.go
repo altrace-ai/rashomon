@@ -408,7 +408,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		case !ok:
 			continue
 		}
-		s.contracts, s.tables = contracts(string(b)), sqlTables(string(b))
+		s.contracts, s.tables = contracts(string(b)), append(sqlTables(string(b)), ormTables(string(b))...)
 		kept = append(kept, s)
 	}
 	// The second pass: every file read is in the table before any file's
@@ -494,18 +494,21 @@ func (e refusedError) Unwrap() []error { return e.causes }
 // cross-file resolution happened), and an uncertain call (calleeOf) 0.4.
 // Its table holds the classes of the file alone, so a call is followed to
 // no class another file declares, and it reads no constructor call into a
-// parameter of __init__ (inject): those calls may be in any file.
+// parameter of __init__ (inject): those calls may be in any file. A model
+// class's link to its table (ormLinks) is written again at the calls'
+// confidence, since it is a references edge and Overlay carries those.
 func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
 	s, ok, err := r.read(rel, content)
 	if err != nil || !ok {
 		return nil, err
 	}
+	s.tables = ormTables(string(content))
 	return r.write(s, newTable(r, []scanned{s}), graph.RevOverlay(base.Commit, seq), 0.9, 0.7, 0.4, false), nil
 }
 
 // OverlayCarried is exactly the predicates Overlay emits: declarations,
-// imports, calls and the references of from-imports. Contains is
-// index-time structure and is not among them.
+// imports, calls and the references of from-imports and of model classes to
+// their tables. Contains is index-time structure and is not among them.
 func (Resolver) OverlayCarried() graph.Carried {
 	return graph.Carried{graph.Declares, graph.Imports, graph.Calls, graph.References}
 }
@@ -513,7 +516,7 @@ func (Resolver) OverlayCarried() graph.Carried {
 // Uses is what this reader says of uses: the calls it can name, none of
 // them proven, and the tables. A call names no callee where the callee is a
 // value's method, so a count is of the calls it can name. The references it
-// writes are those of an import alone and are not stated, and neither are the
+// writes are an import's or a model class's and are not stated, and neither are the
 // contracts, whose clients and routers it knows by name alone: with some
 // unread, a count of a route's callers is no count. An edited file's
 // calls are read again and its tables are not.
@@ -625,8 +628,8 @@ func (r Resolver) read(rel string, content []byte) (scanned, bool, error) {
 // contains edge) is index-time structure an edit cannot change, so only a
 // committed write writes it; an overlay that re-wrote it would turn a
 // certain edge uncertain. The tables the file's SQL strings name are
-// written by a committed write alone too (tableRecords): Overlay carries no
-// table, so an edit leaves the index's reads and writes edges standing.
+// written by a committed write alone too (tableRecords): Overlay carries none
+// of their predicates, so an edit leaves the index's edges of them standing.
 func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, reachConf float64, committed bool) []graph.Record {
 	u, mod, f := s.u, s.mod, s.f
 	file := graph.FileID(s.rel)
@@ -686,6 +689,8 @@ func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, r
 	}
 	if committed {
 		recs = append(recs, tableRecords(s.tables, f.defs, byKey, file, rev, callConf, algo)...)
+	} else {
+		recs = append(recs, ormLinks(s.tables, file, rev, callConf, algo)...)
 	}
 	return recs
 }

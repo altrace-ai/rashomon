@@ -40,6 +40,8 @@ func TestScan_Contracts(t *testing.T) {
 		{"a.ts", `bus.publish("order.created", o); bus.subscribe("order.created", f)`, "publishes event order.created; subscribes event order.created"},
 		{"a.ts", `db.query("SELECT a FROM users u JOIN orders o ON 1=1"); db.query("DELETE FROM carts")`,
 			"reads table users; reads table orders; writes table carts"},
+		{"a.ts", `db.query("create table orders (id int)"); db.query("ALTER TABLE carts ADD n int"); db.query("insert into users values (1)")`,
+			"migrates table orders; migrates table carts; writes table users"},
 		{"a.py", "@app.get(\"/u/{id}\")\ndef a(id): pass\n", "exposes http GET /u/{id}"},
 		{"a.py", "@bp.route('/u', methods=['POST', 'PUT'])\ndef a(): pass\n", "exposes http POST /u; exposes http PUT /u"},
 		{"a.py", "requests.post(f\"{AUTH_URL}/u/{x['id']}\")\n", "consumes http POST /u/{} from AUTH_URL"},

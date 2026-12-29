@@ -75,6 +75,21 @@ func TestGS6_EachLineIsASlotRenderedByTheGraphTemplate(t *testing.T) {
 	}
 }
 
+// TestGS6_AModelsTableIsNoImport: of a file's references edges, one to a symbol
+// gives the symbol's module among the line's imports and one to a table, which
+// a model class is bound to, gives none. Break: take the module of any edge.
+func TestGS6_AModelsTableIsNoImport(t *testing.T) {
+	g, rev, file := graph.NewStore(), graph.RevCommit("c1"), graph.FileID("app/models.py")
+	g.AssertNode(graph.Node{ID: file, Kind: "file", Tier: graph.Algorithmic, Conf: 1.0, Rev: rev})
+	for _, dst := range []graph.ID{graph.TableID("orders"), graph.TableID("public.orders"), graph.SymID("py", "app", "class", "app.base.Base")} {
+		g.AssertEdge(graph.Edge{Src: file, Pred: graph.References, Dst: dst, Tier: graph.Algorithmic, Conf: 1.0, Rev: rev})
+	}
+	f := codeFact(g, rev, Line{Key: file, Members: []graph.ID{file}}, nil, func(p string) string { return p })
+	if len(f.Imports) != 1 || f.Imports[0] != "app.base" {
+		t.Errorf("imports %q; want app.base alone", f.Imports)
+	}
+}
+
 // TestGS6_ALineTheSlotRefusesIsDroppedWithADecision: a file whose path a
 // check refuses (a secret-shaped segment) is left out of the brief, and
 // the decision names the refusal; the other lines render.

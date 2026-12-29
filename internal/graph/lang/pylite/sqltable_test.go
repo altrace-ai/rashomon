@@ -93,9 +93,13 @@ d = "SELECT a FROM t WHERE id IN (WITH w AS (SELECT 1) SELECT id FROM t4 )"`, "t
 	{"a group's first word is read in any case and may open inside a word", `a = "SELECT a FROM t WHERE x IN (select b FROM u WHERE y = 1)"
 b = "SELECT a FROM t WHERE x IN(SELECT b FROM u WHERE y = 1)"`, "t r 1, u r 1, t r 2, u r 2"},
 	{"a closing parenthesis with no group open pops nothing", `q = "SELECT f(a)) FROM t WHERE x = 1"`, "t r 1"},
-	{"cost: lowercase SQL is not read", `q = "select id from users"`, ""},
+	// Until 2.1 a cost: lowercase SQL was not read.
+	{"lowercase SQL is read", `q = "select id from users"`, "users r 1"},
 	{"cost: a name joined to its column list is refused", `q = "INSERT INTO users(id) VALUES (?)"`, ""},
-	{"cost: a statement that opens with WITH is not read", `q = "WITH t AS (SELECT 1) SELECT * FROM t"`, ""},
+	// Until 2.1 a cost: a statement that opens with WITH was not read. Now it
+	// is, and t is its query's name and no table.
+	{"a WITH's query is no table, and a table beside it is read", `a = "WITH t AS (SELECT 1) SELECT * FROM t"
+b = "WITH t AS (SELECT 1) SELECT * FROM t JOIN users ON 1 = 1"`, "users r 2"},
 	{"cost: a subquery's name joined to its closing parenthesis is refused", `q = "SELECT a FROM t WHERE id IN (SELECT a FROM t1)"`, "t r 1"},
 }
 
@@ -115,7 +119,7 @@ func tlRefs(src string) string {
 
 // TestTABLELINKS_TheReaderKeepsTheseNames: of each tlCases source, the
 // tables sqlTables keeps are exactly the row's, with their verbs and lines,
-// and no tlcanary word leaves it. Break: read a lowercase, prose, docstring
+// and no tlcanary word leaves it. Break: read a prose, docstring
 // or returned string, trim a name, keep a placeholder, a quoted name or a
 // field, take a name past a comment or a comma, count a line from the
 // string and not from the file, read a FROM after DISTINCT or inside a
