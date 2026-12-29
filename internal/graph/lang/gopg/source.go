@@ -77,6 +77,7 @@ func (r Resolver) ExtractInProcess(root string, files []string, rev graph.Rev) (
 // and the contracts its functions hold. Nothing of its syntax is kept.
 type srcFile struct {
 	rel, digest string
+	mayContract bool
 	pkg         *srcPkg
 	specs       []srcImport
 	imports     map[string]*srcPkg
@@ -209,7 +210,7 @@ func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 			refused = append(refused, unread(rel, err))
 			continue
 		}
-		s.addParsedWith(l, fset, syntax, rel, graph.ContentDigest(b))
+		s.addParsedBytes(l, fset, syntax, rel, graph.ContentDigest(b), mayHoldContract(b))
 		if parsedBytes += len(b); parsedBytes >= parseByteBatch {
 			parsedBytes = 0
 			runtime.GC()
@@ -247,7 +248,11 @@ func (s *source) addParsed(fset *token.FileSet, syntax *ast.File, rel, digest st
 }
 
 func (s *source) addParsedWith(l *lowering, fset *token.FileSet, syntax *ast.File, rel, digest string) *srcFile {
-	f := &srcFile{rel: rel, digest: digest}
+	return s.addParsedBytes(l, fset, syntax, rel, digest, true)
+}
+
+func (s *source) addParsedBytes(l *lowering, fset *token.FileSet, syntax *ast.File, rel, digest string, mayContract bool) *srcFile {
+	f := &srcFile{rel: rel, digest: digest, mayContract: mayContract}
 	f.contracts = pass1{source: s, fset: fset}.contracts(parsed{srcFile: f, syntax: syntax})
 	for _, spec := range syntax.Imports {
 		p, err := strconv.Unquote(spec.Path.Value)
@@ -305,6 +310,9 @@ type parsed struct {
 // that declares no function holds none and is not walked for them. The line
 // that reads them is the one the sweep's VD-1 mutant of the source takes out.
 func (s pass1) contracts(f parsed) []graph.Record {
+	if !f.mayContract {
+		return nil
+	}
 	var out []graph.Record
 	for _, d := range f.syntax.Decls {
 		if _, ok := d.(*ast.FuncDecl); ok {
