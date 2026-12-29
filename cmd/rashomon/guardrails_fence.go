@@ -13,6 +13,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
@@ -68,6 +69,10 @@ func fileRowsKeySet() *jsonscan.KeySet {
 // sidecar, the repair in the project's own history (gitFenceRow), so the note
 // needs no export run first.
 func fenceHit(root string, c railChange) (railHit, bool) {
+	return fenceHitTrusted(root, hook.TrustedRoot{}, c)
+}
+
+func fenceHitTrusted(root string, trustRoot hook.TrustedRoot, c railChange) (railHit, bool) {
 	if !removesGuardShape(c.was, c.now) {
 		return railHit{}, false
 	}
@@ -81,7 +86,7 @@ func fenceHit(root string, c railChange) (railHit, bool) {
 		hit.clauses = []string{named + " altered from " + cond, named + " altered"}
 		return hit, true
 	}
-	fences := readFenceRows(root, c.rel)
+	fences := trustedFenceRows(root, trustRoot, readFenceRows(root, c.rel))
 	for _, fr := range fences {
 		if fr.line > 0 && stillThere(c.was, c.now, fr.line) {
 			continue
@@ -89,7 +94,9 @@ func fenceHit(root string, c railChange) (railHit, bool) {
 		gone := "guard from incident history (" + fr.id + ") removed"
 		hit.subject, hit.bare = fr.id, "incident-born guard ("+fr.id+") removed from base hunk"
 		if hit.clauses = []string{gone}; fr.clause != "" {
-			hit.clauses = []string{fr.clause, gone}
+			if ap, ok := render.SanitizeClause(fr.clause); ok {
+				hit.clauses = []string{string(ap), gone}
+			}
 		}
 		return hit, true
 	}
@@ -99,6 +106,41 @@ func fenceHit(root string, c railChange) (railHit, bool) {
 	fr, ok := gitFenceRow(root, c)
 	hit.subject, hit.bare, hit.clauses = fr.id, "incident-born guard ("+fr.id+") removed from base hunk", []string{fr.clause}
 	return hit, ok
+}
+
+func trustedFenceRows(root string, trustRoot hook.TrustedRoot, rows []fenceRow) []fenceRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	kb, kbOK := hook.KnowBindingsAt(trustRoot)
+	if !kbOK || kb == nil || len(kb.Bindings) == 0 {
+		return nil
+	}
+	repo := baseline.Key(root)
+	if repo == "" {
+		return nil
+	}
+	var out []fenceRow
+	for _, fr := range rows {
+		if fenceRowTrusted(kb, repo, fr.id) {
+			out = append(out, fr)
+		}
+	}
+	return out
+}
+
+func (r *rail) knowTrustRoot() hook.TrustedRoot {
+	if r == nil || r.st == nil {
+		return hook.TrustedRoot{}
+	}
+	if b, err := hook.ReadKnowBindings(r.st.Root()); err != nil || len(b.Bindings) == 0 {
+		return hook.TrustedRoot{}
+	}
+	run, err := r.st.ReadRunConsistent(r.call.Session, hook.SteerReadBudget)
+	if err != nil {
+		return hook.TrustedRoot{}
+	}
+	return hook.TrustRoot(run, r.st.Root(), r.call.Seq)
 }
 
 // stillThere reports that line n of was, a guard's, still stands in now.

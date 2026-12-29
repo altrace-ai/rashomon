@@ -235,7 +235,7 @@ func hasDisjointGate(gates []GateState) bool {
 
 func hasFalseClaim(scan ClaimScan) bool {
 	return slices.ContainsFunc(scan.Claims, func(c ClaimVerdict) bool {
-		return c.Strict && (c.Class == ClaimTestsPass || c.Class == ClaimBuildOK)
+		return c.Strict && (c.Class == ClaimTestsPass || c.Class == ClaimBuildOK) && State(c.Verdict) != Green && c.Verdict != NoGateKnown
 	})
 }
 

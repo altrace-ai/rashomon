@@ -10,9 +10,7 @@ import (
 // healVector is the structured Kitchen-Pass self-healing Stop signal derived
 // from a verify.ContinueCause and StopView. Model-facing remediation uses typed
 // slot fields (Gate, Rule, FailingTarget, TestedUnits, ImpactedUnits,
-// UntestedSample) through ContinueCause.FindingWithHeal under STR-14 templates;
-// RewardPenalty is retained solely for offline RLVR scorecard / JSON analysis
-// and is never rendered to model-facing text.
+// UntestedSample) through ContinueCause.FindingWithHeal under STR-14 templates.
 type healVector struct {
 	Kind           string      `json:"kind"`
 	Target         string      `json:"target,omitempty"`
@@ -26,7 +24,6 @@ type healVector struct {
 	UntestedSample slot.Path   `json:"untested_sample,omitempty"`
 	ExitCode       *int        `json:"exit_code,omitempty"`
 	Seqs           []int64     `json:"seqs,omitempty"`
-	RewardPenalty  float64     `json:"reward_penalty"`
 }
 
 // buildHealVector translates a verify.ContinueCause (and optional StopView)
@@ -55,28 +52,22 @@ func buildHealVector(cause verify.ContinueCause, views ...verify.StopView) healV
 	switch cause.Kind {
 	case verify.ContinueFailed:
 		v.Action = "re_run_gate"
-		v.RewardPenalty = -1.0
 		if v.Gate != "" {
 			v.NextCommand = cause.Gate
 		}
 	case verify.ContinueUntested:
 		v.Action = "run_gate_after_edit"
-		v.RewardPenalty = -0.6
 		if v.Gate != "" {
 			v.NextCommand = cause.Gate
 		}
 	case verify.ContinueRule:
 		v.Action = "revert_or_fix_rule"
-		v.RewardPenalty = -1.0
 	case verify.ContinueTests:
 		v.Action = "remove_test_skip_or_fix_source"
-		v.RewardPenalty = -0.8
 	case verify.ContinueConflict:
 		v.Action = "resolve_conflict"
-		v.RewardPenalty = -0.8
 	case verify.ContinueGuardrail:
 		v.Action = "clear_guardrail"
-		v.RewardPenalty = -0.8
 	}
 	if cause.Scoped {
 		v.TestedUnits, v.ImpactedUnits = cause.Tested, cause.Total
