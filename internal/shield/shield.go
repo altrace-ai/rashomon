@@ -44,7 +44,9 @@ type Reader func(path string) ([]byte, bool)
 
 // Hint is the first look at every call, over the payload's raw tool name and
 // input: whether Command or Edit could find anything. It allocates nothing.
-func Hint(tool, input []byte) bool { return lang.ShieldHint(tool, input) }
+func Hint(tool, input []byte) bool {
+	return lang.ShieldHint(tool, input) || lang.BoundaryHint(tool, input)
+}
 
 // maxNested is how deep a shell inside a shell (`sh -c '...'`) is read.
 const maxNested = 2
@@ -72,10 +74,13 @@ func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
 			continue
 		}
 		r, ok := lang.CommandRuling(c.Words, line)
-		if !ok {
+		if ok {
+			if f, found := judge(r, line, dir, root, read); found {
+				return f, true
+			}
 			continue
 		}
-		if f, found := judge(r, line, dir, root, read); found {
+		if f, found := boundaryCommand(c.Words, line); found {
 			return f, true
 		}
 	}
@@ -140,5 +145,5 @@ func Edit(rel string, before, after []string) (Finding, bool) {
 	if how, ok := lang.BoundarySilenced(rel, before, after); ok {
 		return Finding{RuleBoundary, "this edit " + how}, true
 	}
-	return Finding{}, false
+	return boundaryEdit(rel, before, after)
 }
