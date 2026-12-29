@@ -459,38 +459,6 @@ func readDef(lines []string, i int, name string, open int) (def, int, error) {
 	return d, colon, nil
 }
 
-// header is the index of the line a def's header ends on, with the column
-// there of the colon that ends it: the first colon outside every bracket
-// after its parameters close at lines[end][closeAt], on the logical line they close on. That line goes on
-// past its physical line while a bracket is open, or when its code ends in
-// a backslash (code), as importLine joins an import, so a return annotation
-// may span lines; every bracket kind counts alike, as in group. The lines
-// are read after blank (blank.go), so no colon or bracket of a string or a
-// comment is seen here. It is false when the logical line ends with no such
-// colon, the file's last line included.
-func header(lines []string, end, closeAt int) (line, col int, ok bool) {
-	depth := 0
-	for j, from := end, closeAt+1; j < len(lines); j, from = j+1, 0 {
-		line := lines[j]
-		for k := from; k < len(line); k++ {
-			switch line[k] {
-			case '(', '[', '{':
-				depth++
-			case ')', ']', '}':
-				depth--
-			case ':':
-				if depth == 0 {
-					return j, k, true
-				}
-			}
-		}
-		if depth <= 0 && !strings.HasSuffix(code(line), `\`) {
-			return 0, 0, false
-		}
-	}
-	return 0, 0, false
-}
-
 // paramName is one parameter's name as a def writes it: the text before the
 // first colon or equals sign, so neither an annotation nor a default reaches
 // a signature.

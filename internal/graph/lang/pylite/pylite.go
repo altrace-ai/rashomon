@@ -357,11 +357,11 @@ func (r Resolver) unit(rel string) (Unit, bool) {
 	return best, found
 }
 
-// maxSourceBytes bounds one source file Extract reads: eight times the
-// largest tracked Python file in the repositories indexed on the reference
-// machine when it was set (73294 bytes), rounded up to a power of two. A file over it is refused,
-// not parsed.
-const maxSourceBytes = 1 << 20
+// maxSourceBytes bounds one source file Extract reads, at 4 MiB: a large
+// module people do write and import, as Spark's
+// pyspark/sql/functions/builtin.py at some 1.14 MiB, is read with room to
+// grow. A file over it is refused, not parsed.
+const maxSourceBytes = 4 << 20
 
 // Extract reads each file under root and parses it at rev with the
 // committed confidences: definitions and imports 1.0, calls 0.9, and an
@@ -660,6 +660,7 @@ func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, r
 				Attrs: map[string]string{"symkind": "const", "line": strconv.Itoa(c.line)}}},
 			graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Declares, Dst: id, Tier: graph.Algorithmic, Conf: defConf, Rev: rev, Prov: algo}})
 	}
+	recs = append(recs, emitClasses(f.classes, u.Path, mod, file, rev, defConf, algo)...)
 	for _, m := range r.imported(u, f) {
 		if up, known := r.owner(u, m); known {
 			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Imports, Dst: graph.SymID(Lang, up, "mod", m),
@@ -667,14 +668,18 @@ func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, r
 		}
 	}
 	recs = append(recs, r.extras(u, f, file, rev, defConf, algo)...)
+	x.classRefs(recs)
 	for _, c := range f.calls {
-		callees, unsure := r.calleeOf(u, c, local, byKey, f.imports, x)
+		callees, unsure, noArgc := r.calleeWithArgc(u, c, local, byKey, f.imports, x)
 		conf := callConf
 		if unsure {
 			conf = reachConf
 		}
 		for _, callee := range callees {
 			attrs := map[string]string{"argc": strconv.Itoa(c.argc), "line": strconv.Itoa(c.line)}
+			if noArgc {
+				delete(attrs, "argc")
+			}
 			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: byKey[c.caller], Pred: graph.Calls, Dst: callee,
 				Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo, Attrs: attrs}})
 		}
@@ -800,8 +805,9 @@ func balanced(src string) error {
 // references edge from the file, a file of unit from, to every name a
 // from-import brings in from the unit the import resolves to (owner): a
 // const when the name is upper case, a class when it is CapWords, a
-// function otherwise, the lite extractor's one guess. Nothing inside a
-// string literal becomes a record.
+// function otherwise, the lite extractor's one guess, which write corrects for
+// an upper-case class it read (classRefs). Nothing inside a string literal
+// becomes a record.
 func (r Resolver) extras(from Unit, f fileScan, file graph.ID, rev graph.Rev, conf float64, algo graph.Prov) []graph.Record {
 	var recs []graph.Record
 	for _, im := range f.imports {

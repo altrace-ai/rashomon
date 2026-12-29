@@ -95,6 +95,7 @@ func TestPYN_TheReaderWritesOnlyTheseAttributeKeys(t *testing.T) {
 	}
 	want := map[string]string{
 		"node file":       "digest,lang,module",
+		"node sym class":  "line,symkind",
 		"node sym const":  "line,symkind",
 		"node sym func":   "arity_max,arity_min,end,line,sig,symkind",
 		"node sym method": "arity_max,arity_min,end,line,sig,symkind",
