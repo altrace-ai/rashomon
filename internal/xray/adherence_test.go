@@ -38,6 +38,12 @@ func TestXray_MeasureNoteTelemetryDay0AndMultiSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// P1-48: empty session list must NOT match unrelated runs in a populated store (Day-0 stays Measured=false).
+	empty := MeasureNoteTelemetry(nil, root)
+	if empty.Measured || empty.AdherenceScore != -1 {
+		t.Fatalf("empty session list matched populated store: %+v", empty)
+	}
+
 	tel := MeasureNoteTelemetry([]Session{{Path: "/tmp/sess-alpha.jsonl"}}, root)
 	if !tel.Measured || tel.Delivered != 1 || tel.Adhered != 1 || tel.AdherenceScore != 100 || tel.WitnessedPrevented != 2 {
 		t.Fatalf("MeasureNoteTelemetry = %+v, want Measured=true Delivered=1 Adhered=1 Score=100 Prevented=2", tel)

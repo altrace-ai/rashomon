@@ -602,6 +602,9 @@ func (g *declaredGate) notOwnFull(r *gateRun) bool {
 // pass writes the inferred gate's passed file, pending or made required by the
 // index (F-614-3 (b), card ROW7-A).
 func (g *declaredGate) ownGreen(fr []gateRun) bool {
+	if (g.source == sourceCICommands || g.source == SourceInferred) && isKnownNarrowed(*g) {
+		return false
+	}
 	return slices.ContainsFunc(fr, func(r gateRun) bool { return green(&r) && !g.notOwnFull(&r) })
 }
 

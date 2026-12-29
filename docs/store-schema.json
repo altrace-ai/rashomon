@@ -1596,6 +1596,13 @@
         "edit_semantics": {
           "description": "Schema 14 (T0..T5). Closed integer semantics class of a landed edit: 0 = code/unknown (default), 1 = inert_tokens, 2 = doc_only, 3 = declarative, 4 = harness_control.",
           "type": "integer"
+        },
+        "before_sha256": {
+          "description": "Schema 14 (P0-12). The lowercase 64-hex SHA-256 of the regular file's bytes up to 1 MiB before an Edit/MultiEdit call; null when unavailable or below record_scope v5.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "allOf": [
@@ -2129,7 +2136,8 @@
               "landed",
               "landed_complete",
               "landed_deleted",
-              "edit_semantics"
+              "edit_semantics",
+              "before_sha256"
             ]
           }
         }

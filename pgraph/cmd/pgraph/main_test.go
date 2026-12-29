@@ -243,3 +243,51 @@ func TestPLW1z_WhatItPrintsFitsAndNamesNoAbsolutePath(t *testing.T) {
 		t.Errorf("a word longer than a line: %q", got)
 	}
 }
+
+func TestPgraph_GoWorkPreservesSiblingModuleAndBrokenLeafWarning(t *testing.T) {
+	// P1-36: go.work with `use .` must preserve non-workspace sibling tools/go.mod.
+	ws := module(t, map[string]string{
+		"go.work":       "go 1.25.0\n\nuse .\n",
+		"go.mod":        "module example.com/root\n\ngo 1.25.0\n",
+		"app/app.go":    "package app\n\nfunc Run() int { return 1 }\n",
+		"tools/go.mod":  "module example.com/tools\n\ngo 1.25.0\n",
+		"tools/tool.go": "package tools\n\nfunc Tool() int { return 2 }\n",
+	})
+	code, out, errs := sync(ws)
+	if code != 0 || errs != "" {
+		t.Fatalf("go.work sync failed: exit=%d out=%q err=%q", code, out, errs)
+	}
+	if !strings.Contains(out, "in 2 modules") {
+		t.Errorf("expected 2 modules in output, got %q", out)
+	}
+	l, err := pgraph.DecodeLog(read(t, filepath.Join(ws, ".pgraph", "pgraph.log")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasRoot, hasTools := false, false
+	for _, f := range l.Live() {
+		if f.Triple().Subject == "pkg:example.com/root/app" {
+			hasRoot = true
+		}
+		if f.Triple().Subject == "pkg:example.com/tools" {
+			hasTools = true
+		}
+	}
+	if !hasRoot || !hasTools {
+		t.Errorf("missing module facts: hasRoot=%v hasTools=%v", hasRoot, hasTools)
+	}
+
+	// P1-34: Broken leaf package must warn on stderr instead of silent retraction.
+	broken := module(t, map[string]string{
+		"go.mod":              "module example.com/leaf\n\ngo 1.25.0\n",
+		"okpkg/ok.go":         "package okpkg\n\nfunc OK() int { return 1 }\n",
+		"brokenpkg/broken.go": "package brokenpkg\n\nfunc Bad() { _ = undefinedSymbol }\n",
+	})
+	code, _, errs = sync(broken)
+	if code != 0 {
+		t.Fatalf("broken leaf sync exit=%d err=%q", code, errs)
+	}
+	if !strings.Contains(errs, "warning:") || !strings.Contains(errs, "brokenpkg") {
+		t.Errorf("expected broken-leaf warning naming brokenpkg on stderr, got %q", errs)
+	}
+}

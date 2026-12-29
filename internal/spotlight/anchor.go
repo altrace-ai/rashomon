@@ -25,11 +25,6 @@ const AnchorPrefix = "contract:log:"
 // MaxSourceFileBytes bounds a single source file read during static AST extraction.
 const MaxSourceFileBytes = 2 << 20
 
-// minAnchorAlnum requires at least 6 static letters/digits across a template's
-// literal segments so near-empty templates (e.g. `": "`) cannot match unrelated
-// log lines and distort severity/card counts.
-const minAnchorAlnum = 6
-
 // Severity represents a normalized log severity level.
 type Severity uint8
 
@@ -99,8 +94,7 @@ func ExtractAnchors(file string, src []byte) []Anchor {
 	return anchors
 }
 
-// ExtractDir walks root read-only and extracts static log anchors from source files,
-// skipping test files, documentation, binaries, and non-regular files.
+// ExtractDir walks root read-only and extracts static log anchors from source files.
 func ExtractDir(root string) ([]Anchor, error) {
 	var all []Anchor
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -109,12 +103,12 @@ func ExtractDir(root string) ([]Anchor, error) {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if isSkippedDir(name, path != root) {
+			if name == ".git" || name == "vendor" || name == "node_modules" || strings.HasPrefix(name, ".") && path != root {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || isSkippedSourceFile(name) {
+		if !d.Type().IsRegular() || isBinaryPath(name) {
 			return nil
 		}
 		b, err := regfile.ReadCapped(path, MaxSourceFileBytes)
@@ -131,46 +125,13 @@ func ExtractDir(root string) ([]Anchor, error) {
 	return all, err
 }
 
-func isSkippedDir(name string, notRoot bool) bool {
-	if notRoot && strings.HasPrefix(name, ".") {
-		return true
-	}
-	switch name {
-	case ".git", "vendor", "node_modules", "testdata", "__tests__", "docs", "doc":
-		return true
-	}
-	return false
-}
-
-func isSkippedSourceFile(name string) bool {
-	if isBinaryOrDocPath(name) {
-		return true
-	}
-	return isTestFileName(name)
-}
-
-func isBinaryOrDocPath(name string) bool {
+func isBinaryPath(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
 	switch ext {
-	case ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".tar", ".wasm", ".bin", ".exe", ".so", ".dylib", ".a", ".o",
-		".md", ".markdown", ".txt", ".rst", ".adoc", ".org", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".htm",
-		".css", ".scss", ".svg", ".csv", ".tsv", ".lock", ".log", ".snap":
+	case ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".tar", ".wasm", ".bin", ".exe", ".so", ".dylib", ".a", ".o":
 		return true
 	}
 	return false
-}
-
-// isTestFileName identifies test source files by language-agnostic naming
-// conventions without referencing any source extension (LANG-0).
-func isTestFileName(name string) bool {
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	low := strings.ToLower(stem)
-	if strings.HasSuffix(low, "_test") || strings.HasSuffix(low, ".test") ||
-		strings.HasSuffix(low, "_spec") || strings.HasSuffix(low, ".spec") ||
-		strings.HasPrefix(low, "test_") {
-		return true
-	}
-	return strings.HasSuffix(stem, "Test") || strings.HasSuffix(stem, "Tests") || strings.HasSuffix(stem, "Spec")
 }
 
 func extractGoAST(file string, src []byte) []Anchor {
@@ -232,12 +193,13 @@ func anchorFromCallExpr(fset *token.FileSet, file, curFunc string, call *ast.Cal
 	if !ok {
 		return Anchor{}, false
 	}
-	argIdx, raw, levelSev, ok := resolveMessageArg(call.Args, meth)
+	argIdx := 0
+	if isContextArg(call.Args[0], meth) && len(call.Args) > 1 {
+		argIdx = 1
+	}
+	raw, ok := evalStringExpr(call.Args[argIdx])
 	if !ok || strings.TrimSpace(raw) == "" {
 		return Anchor{}, false
-	}
-	if levelSev != SevUnknown {
-		sev = levelSev
 	}
 	var fields []string
 	for i := argIdx + 1; i+1 < len(call.Args); i += 2 {
@@ -246,66 +208,7 @@ func anchorFromCallExpr(fset *token.FileSet, file, curFunc string, call *ast.Cal
 		}
 	}
 	pos := fset.Position(call.Pos())
-	return buildAnchor(file, pos.Line, curFunc, callee, raw, sev, fields)
-}
-
-func resolveMessageArg(args []ast.Expr, meth string) (idx int, raw string, levelSev Severity, ok bool) {
-	low := strings.ToLower(meth)
-	// slog.Log(ctx, level, "msg", ...) / slog.LogAttrs(ctx, level, "msg", ...)
-	if (low == "log" || low == "logattrs") && len(args) >= 3 && isContextArg(args[0], meth) {
-		if s, sok := evalStringExpr(args[2]); sok {
-			return 2, s, levelFromExpr(args[1]), true
-		}
-	}
-	if isContextArg(args[0], meth) && len(args) > 1 {
-		if s, sok := evalStringExpr(args[1]); sok {
-			return 1, s, SevUnknown, true
-		}
-	}
-	if s, sok := evalStringExpr(args[0]); sok {
-		return 0, s, SevUnknown, true
-	}
-	// logr / controller-runtime style: log.Error(err, "msg", "k", v...)
-	if len(args) >= 2 && isLeadingErrArg(args[0], low, len(args)) {
-		if s, sok := evalStringExpr(args[1]); sok {
-			return 1, s, SevUnknown, true
-		}
-	}
-	return 0, "", SevUnknown, false
-}
-
-func isLeadingErrArg(expr ast.Expr, lowMeth string, nArgs int) bool {
-	if id, ok := expr.(*ast.Ident); ok {
-		low := strings.ToLower(id.Name)
-		if low == "err" || low == "error" || strings.HasSuffix(low, "err") {
-			return true
-		}
-	}
-	return (lowMeth == "error" || lowMeth == "warn" || lowMeth == "warning") && (nArgs-2)%2 == 0
-}
-
-func levelFromExpr(expr ast.Expr) Severity {
-	var name string
-	switch e := expr.(type) {
-	case *ast.Ident:
-		name = e.Name
-	case *ast.SelectorExpr:
-		name = e.Sel.Name
-	}
-	low := strings.ToLower(name)
-	switch {
-	case strings.Contains(low, "fatal") || strings.Contains(low, "crit") || strings.Contains(low, "panic"):
-		return SevFatal
-	case strings.Contains(low, "err"):
-		return SevError
-	case strings.Contains(low, "warn"):
-		return SevWarn
-	case strings.Contains(low, "info"):
-		return SevInfo
-	case strings.Contains(low, "debug") || strings.Contains(low, "trace"):
-		return SevDebug
-	}
-	return SevUnknown
+	return buildAnchor(file, pos.Line, curFunc, callee, raw, sev, fields), true
 }
 
 func calleeParts(expr ast.Expr) (full, recv, meth string) {
@@ -387,13 +290,9 @@ func isFieldKey(s string) bool {
 	return true
 }
 
-// buildAnchor creates a deterministic contract:log:<template_hash> Anchor,
-// returning false if the normalized template lacks sufficient static text.
-func buildAnchor(file string, line int, fn, logger, raw string, sev Severity, fields []string) (Anchor, bool) {
+// buildAnchor creates a deterministic contract:log:<template_hash> Anchor.
+func buildAnchor(file string, line int, fn, logger, raw string, sev Severity, fields []string) Anchor {
 	tmpl, segs := NormalizeTemplate(raw)
-	if staticAlnumCount(segs) < minAnchorAlnum {
-		return Anchor{}, false
-	}
 	sum := sha256.Sum256([]byte(tmpl))
 	hash := hex.EncodeToString(sum[:8])
 	return Anchor{
@@ -408,5 +307,170 @@ func buildAnchor(file string, line int, fn, logger, raw string, sev Severity, fi
 		LevelHint: sev,
 		Segments:  segs,
 		Fields:    fields,
-	}, true
+	}
+}
+
+// NormalizeTemplate normalizes format verbs and interpolation placeholders into <*>
+// and returns the static literal segments between placeholders.
+func NormalizeTemplate(raw string) (string, []string) {
+	var tmpl strings.Builder
+	var segs []string
+	var cur strings.Builder
+	flushSeg := func() {
+		if cur.Len() > 0 {
+			segs = append(segs, cur.String())
+			cur.Reset()
+		}
+	}
+	emitWild := func() {
+		flushSeg()
+		tmpl.WriteString("<*>")
+	}
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		if c == '%' && i+1 < len(raw) {
+			if raw[i+1] == '%' {
+				tmpl.WriteByte('%')
+				cur.WriteByte('%')
+				i += 2
+				continue
+			}
+			if next := consumePrintfVerb(raw, i); next > i {
+				emitWild()
+				i = next
+				continue
+			}
+		}
+		if (c == '$' || c == '#') && i+1 < len(raw) && raw[i+1] == '{' {
+			if end := strings.IndexByte(raw[i+2:], '}'); end >= 0 && end < 64 {
+				emitWild()
+				i += 3 + end
+				continue
+			}
+		}
+		if c == '{' {
+			if end := strings.IndexByte(raw[i+1:], '}'); end >= 0 && end < 48 {
+				inner := raw[i+1 : i+1+end]
+				if isPlaceholderBody(inner) {
+					emitWild()
+					i += 2 + end
+					continue
+				}
+			}
+		}
+		tmpl.WriteByte(c)
+		cur.WriteByte(c)
+		i++
+	}
+	flushSeg()
+	return tmpl.String(), segs
+}
+
+func consumePrintfVerb(s string, i int) int {
+	j := i + 1
+	if j < len(s) && s[j] == '(' {
+		end := strings.IndexByte(s[j+1:], ')')
+		if end < 0 || end > 32 {
+			return i
+		}
+		j += end + 2
+	}
+	sawSpace, sawOther := false, false
+	for j < len(s) && strings.ContainsRune("+-#0 *.0123456789", rune(s[j])) {
+		if s[j] == ' ' {
+			sawSpace = true
+		} else {
+			sawOther = true
+		}
+		j++
+	}
+	if j >= len(s) {
+		return i
+	}
+	onlySpace := sawSpace && !sawOther
+	if s[j] == 'q' {
+		if onlySpace {
+			return i
+		}
+		return j + 1
+	}
+	if s[j] == 't' {
+		if j+1 < len(s) && strings.ContainsRune("diuoxX", rune(s[j+1])) {
+			return j + 2
+		}
+		if onlySpace {
+			return i
+		}
+		return j + 1
+	}
+	for j < len(s) && strings.ContainsRune("hlLzj", rune(s[j])) {
+		j++
+	}
+	if j >= len(s) {
+		return i
+	}
+	if onlySpace && !strings.ContainsRune("diuoxXeEfFgGoO", rune(s[j])) {
+		return i
+	}
+	if strings.ContainsRune("vTtbcdoOqxXUeEfFgGspwriu", rune(s[j])) {
+		return j + 1
+	}
+	return i
+}
+
+// isSpecificAnchor reports whether segs has enough static literal content
+// (at least 6 static bytes and 3 ASCII alphanumeric bytes) to avoid matching
+// arbitrary log lines via punctuation alone.
+func isSpecificAnchor(segs []string) bool {
+	totalBytes, alnum := 0, 0
+	for _, seg := range segs {
+		totalBytes += len(seg)
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+				alnum++
+			}
+		}
+	}
+	return totalBytes >= 6 && alnum >= 3
+}
+
+func isPlaceholderBody(s string) bool {
+	if s == "" {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '{' || c == '}' || c == '\n' {
+			return false
+		}
+	}
+	return true
+}
+
+func classifyLogger(recv, meth string) (Severity, bool) {
+	m := strings.ToLower(meth)
+	r := strings.ToLower(recv)
+	switch m {
+	case "fatal", "fatalf", "fatalln", "panic", "panicf", "panicln", "critical":
+		return SevFatal, true
+	case "error", "errorf", "errorln", "err", "errorcontext":
+		return SevError, true
+	case "warn", "warnf", "warnln", "warning", "warncontext":
+		return SevWarn, true
+	case "info", "infof", "infoln", "infocontext":
+		return SevInfo, true
+	case "debug", "debugf", "debugln", "trace", "tracef", "debugcontext":
+		return SevDebug, true
+	}
+	isLogSink := strings.Contains(r, "log") || strings.Contains(r, "zap") ||
+		strings.Contains(r, "console") || strings.Contains(r, "tracing") ||
+		strings.Contains(r, "klog") || r == "fmt" || r == "errors"
+	if isLogSink && (strings.HasPrefix(m, "print") || strings.HasPrefix(m, "log") || m == "msg" || m == "msgf" || m == "new") {
+		return SevInfo, true
+	}
+	if r == "" && (m == "println" || m == "printf" || m == "eprintf" || m == "log" || m == "logf") {
+		return SevInfo, true
+	}
+	return SevUnknown, false
 }

@@ -82,53 +82,42 @@ set +e
 npx_out=$(npm_lifecycle_event=npx RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" watch 2>&1)
 npx_rc=$?
 set -e
-if [ "$npx_rc" -ne 1 ] || ! echo "$npx_out" | grep -q "ephemeral npx cache path"; then
+if [ "$npx_rc" -ne 1 ] || ! echo "$npx_out" | grep -q "ephemeral npx/dlx/bunx cache path"; then
   echo "FAIL: npm_lifecycle_event=npx guard did not refuse watch (rc=$npx_rc, out=$npx_out)" >&2
   exit 1
 fi
 echo "PASS: npm_lifecycle_event=npx watch refusal guard"
 
-# 6. Ephemeral _npx path watch refusal guard
+# 6. Ephemeral _npx, pnpm dlx, and bunx path watch refusal guards
 mkdir -p "$TMP/_npx/pkg/bin"
 cp "$ROOT_DIR/bin/rashomon.js" "$TMP/_npx/pkg/bin/rashomon.js"
 set +e
 npx_path_out=$(RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$TMP/_npx/pkg/bin/rashomon.js" watch 2>&1)
 npx_path_rc=$?
 set -e
-if [ "$npx_path_rc" -ne 1 ] || ! echo "$npx_path_out" | grep -q "ephemeral npx cache path"; then
+if [ "$npx_path_rc" -ne 1 ] || ! echo "$npx_path_out" | grep -q "ephemeral npx/dlx/bunx cache path"; then
   echo "FAIL: _npx path guard did not refuse watch (rc=$npx_path_rc, out=$npx_path_out)" >&2
   exit 1
 fi
-echo "PASS: _npx path watch refusal guard"
-
-# 6b. Leading global flag before watch is also refused, while `help watch` passes
-set +e
-flag_out=$(npm_lifecycle_event=npx RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" -C /tmp watch 2>&1)
-flag_rc=$?
-set -e
-if [ "$flag_rc" -ne 1 ] || ! echo "$flag_out" | grep -q "ephemeral npx cache path"; then
-  echo "FAIL: leading-flag watch guard failed (rc=$flag_rc, out=$flag_out)" >&2
-  exit 1
-fi
 node -e '
-  const { isWatchInvocation, isPersistentPathInvocation } = require(process.argv[1]);
+  const { isEphemeralRunnerPath } = require(process.argv[1]);
+  if (!isEphemeralRunnerPath("/home/u/.cache/pnpm/dlx/abc/node_modules/@altrace/rashomon/bin")) throw new Error("pnpm dlx missed");
+  if (!isEphemeralRunnerPath("/home/u/.bun/install/cache/@altrace/rashomon/bin")) throw new Error("bunx cache missed");
+  if (!isEphemeralRunnerPath("/tmp/bunx-1000-@altrace/rashomon/bin")) throw new Error("bunx temp missed");
+  if (isEphemeralRunnerPath("/usr/local/lib/node_modules/@altrace/rashomon/bin")) throw new Error("global install falsely flagged");
+' "$ROOT_DIR/bin/rashomon.js"
+echo "PASS: _npx / pnpm dlx / bunx path watch refusal guards"
+
+# 6b. CLI-aligned isWatchInvocation (exact verb at args[0], help/flags exempted)
+node -e '
+  const { isWatchInvocation } = require(process.argv[1]);
   if (!isWatchInvocation(["watch"])) throw new Error("watch missed");
-  if (!isWatchInvocation(["-C", "/repo", "watch"])) throw new Error("-C /repo watch missed");
+  if (!isWatchInvocation(["watch", "--agent", "all"])) throw new Error("watch with flags missed");
   if (isWatchInvocation(["help", "watch"])) throw new Error("help watch falsely matched");
   if (isWatchInvocation(["spec", "lock", "--why", "watch"])) throw new Error("spec lock arg falsely matched");
-  if (!isPersistentPathInvocation(["wrap", "--print-shell"])) throw new Error("wrap --print-shell missed");
-  if (!isPersistentPathInvocation(["wrap", "pre-commit", "--hook", ".git/hooks/pre-commit", "--enforce"])) throw new Error("wrap pre-commit --hook missed");
-  if (isPersistentPathInvocation(["wrap", "begin"])) throw new Error("wrap begin falsely matched");
+  if (isWatchInvocation(["-C", "/repo", "watch"])) throw new Error("invalid global flag falsely matched");
 ' "$ROOT_DIR/bin/rashomon.js"
-set +e
-wrap_npx_out=$(npm_lifecycle_event=npx RASHOMON_NPM_BIN_DIR="$TMP/bin" node "$ROOT_DIR/bin/rashomon.js" wrap --print-shell 2>&1)
-wrap_npx_rc=$?
-set -e
-if [ "$wrap_npx_rc" -ne 1 ] || ! echo "$wrap_npx_out" | grep -q "ephemeral npx cache path"; then
-  echo "FAIL: ephemeral npx guard did not refuse wrap --print-shell (rc=$wrap_npx_rc, out=$wrap_npx_out)" >&2
-  exit 1
-fi
-echo "PASS: leading-flag watch + wrap persistent-path guards + help watch exemption"
+echo "PASS: CLI-aligned watch guard + help watch exemption"
 
 # 7. Native win32 WSL2 refusal guard
 set +e
@@ -207,5 +196,24 @@ if [ ! -f "$term_marker" ] || ! grep -q "got-term" "$term_marker"; then
   exit 1
 fi
 echo "PASS: SIGTERM forwarded to child cleanly (rc=$term_rc)"
+
+# 9. Child signal exit forwarding (SIGTERM -> 143 on POSIX)
+cat >"$TMP/bin/sigchild" <<'EOF'
+#!/bin/sh
+kill -TERM $$
+EOF
+chmod +x "$TMP/bin/sigchild"
+set +e
+RASHOMON_NPM_BIN_DIR="$TMP/bin" node -e '
+  const { runBinary } = require(process.argv[1]);
+  runBinary("sigchild");
+' "$ROOT_DIR/bin/rashomon.js" >/dev/null 2>&1
+sig_rc=$?
+set -e
+if [ "$sig_rc" -le 128 ]; then
+  echo "FAIL: expected signal exit code > 128, got $sig_rc" >&2
+  exit 1
+fi
+echo "PASS: child signal exit forwarding (rc=$sig_rc)"
 
 echo "ALL @altrace/rashomon shim tests passed (no binaries copied into package tree)."

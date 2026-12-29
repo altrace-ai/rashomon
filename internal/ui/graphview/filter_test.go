@@ -11,6 +11,7 @@ func TestADirectoryOfTestsIsMatchedWhole(t *testing.T) {
 	for unit, want := range map[string]bool{
 		"test/acceptance": true, "web/__tests__": true, "api/testdata/x": true, "examples/demo": true, "fixtures": true, "e2e": true,
 		"internal/contest": false, "latest": false, "internal/spectrum": false, "internal/testkit": false, ".": false,
+		"internal/spec": false, "internal/spec/compile": false, "pkg/test": false, "pkg/examples": false,
 	} {
 		if got := IsTest(unit); got != want {
 			t.Errorf("IsTest(%q) = %v, want %v", unit, got, want)

@@ -116,7 +116,7 @@ func templatesContractDelta() map[templateKey]template {
 		},
 		{pattern.DeclaredFact, reflect.TypeOf(ContractDeltaCallersBinding{})}: {
 			id:     "contract-delta-callers/v1",
-			format: "rashomon record: this edit changed {symbol} from {was} to {now}; unedited callers in the graph: {sites}.",
+			format: "rashomon record: this edit changed {symbol} from {was} to {now}; callers in the graph: {sites}.",
 		},
 		{pattern.DeclaredFact, reflect.TypeOf(ContractDeltaRemovedBinding{})}: {
 			id:     "contract-delta-removed/v1",

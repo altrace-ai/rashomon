@@ -38,8 +38,17 @@ const boundaryTextMax = 64 << 10
 // decode and no allocation: whether it may be a commit, a push or a pull
 // request.
 func atBoundary(p *hookio.Payload) bool {
-	return p != nil && (bytes.Contains(p.Raw, []byte("gh pr ")) || bytes.Contains(p.Raw, []byte("pull_request")) ||
-		bytes.Contains(p.Raw, []byte("git")) && (bytes.Contains(p.Raw, []byte(" push")) || bytes.Contains(p.Raw, []byte(" commit"))))
+	if p == nil {
+		return false
+	}
+	raw := p.Raw
+	if bytes.Contains(raw, []byte("pull_request")) {
+		return true
+	}
+	if bytes.Contains(raw, []byte("gh")) && (bytes.Contains(raw, []byte("pr")) || bytes.Contains(raw, []byte("pulls"))) {
+		return true
+	}
+	return bytes.Contains(raw, []byte("git")) && (bytes.Contains(raw, []byte("push")) || bytes.Contains(raw, []byte("commit")))
 }
 
 // printBoundary writes what is said before a call runs: the refusal of a
@@ -126,27 +135,28 @@ func boundaryCall(tool string, input json.RawMessage, cwd string) (verify.Bounda
 	if strings.HasPrefix(tool, "mcp__") {
 		return mcpBoundary(tool, input)
 	}
-	line, ok := shape.CommandLine(tool, input, store.MaxCommandBytes)
+	line, ok := shape.CommandLine(tool, input, max(len(input)*3, store.MaxCommandBytes))
 	if !ok {
 		return verify.Boundary{}, false
 	}
-	cmds, whole := shape.Commands(line)
+	cmds, whole := shape.CommandsEvery(line)
 	commit := false
 	for _, c := range cmds {
-		commit = commit || gitCommit(c.Words)
-		if gitPush(c.Words) {
+		bPush, bCommit, bPR, prText := inspectBoundaryCmd(c, line, cwd, 0)
+		commit = commit || bCommit
+		if bPush {
 			return verify.Boundary{}, true
 		}
-		if ghPullRequest(c.Words) {
-			return verify.Boundary{PullRequest: true, Text: pullRequestText(c, line, cwd)}, true
+		if bPR {
+			return verify.Boundary{PullRequest: true, Text: prText}, true
 		}
 	}
 	if whole {
 		return verify.Boundary{Commit: commit}, commit
 	}
 	// A line the reader stops in, as at the `$(cat <<'EOF'` a pull request's
-	// body is often written with: the words at the start of a command.
-	for _, words := range []string{"gh pr create", "gh pr edit"} {
+	// body is often written with: check command-start positions across the line.
+	for _, words := range []string{"gh pr create", "gh pr edit", "gh pr merge"} {
 		if startsCommand(line, words) {
 			return verify.Boundary{PullRequest: true, Text: unquoted(line)}, true
 		}
@@ -213,16 +223,10 @@ func gitCommit(words []string) bool {
 	return true
 }
 
-// ghPullRequest reports `gh pr create` and `gh pr edit`.
-func ghPullRequest(words []string) bool {
-	return len(words) > 2 && path.Base(words[0]) == "gh" && words[1] == "pr" && (words[2] == "create" || words[2] == "edit")
-}
-
-// pullRequestText is the title and body c's options carry, the body's file
-// read where one is named. A value the shell expands is read from the line.
-func pullRequestText(c shape.Command, line, cwd string) []byte {
+// pullRequestTextAt is the title and body c's options carry, starting at start.
+func pullRequestTextAt(c shape.Command, start int, line, cwd string) []byte {
 	var text []string
-	for i := 3; i < len(c.Words); i++ {
+	for i := start; i < len(c.Words); i++ {
 		option, value, joined := strings.Cut(c.Words[i], "=")
 		at := i
 		if !joined {

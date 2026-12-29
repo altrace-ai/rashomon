@@ -297,3 +297,37 @@ func TestHeadTailBuffer_ConcurrentSafety(t *testing.T) {
 	}
 	b.Clear()
 }
+
+func TestClassifyStream_TruncatedMiddleNeverEmitsSummaryPass(t *testing.T) {
+	pad := strings.Repeat("    verbose log line that fills head and tail buffers cleanly...\n", 10000) // ~650 KiB > MaxScanBytes/2
+	open := "=== RUN   TestPassA\n--- PASS: TestPassA (0.01s)\n" + pad
+	middle := "--- FAIL: TestHiddenInMiddle (0.01s)\nFAIL\texample.com/mod/mid\t0.10s\n" + pad
+	tail := "ok  \texample.com/mod/pkg\t0.123s\nPASS\n"
+
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte(open))
+		_, _ = pw.Write([]byte(middle))
+		_, _ = pw.Write([]byte(tail))
+		_ = pw.Close()
+	}()
+	got, err := ClassifyStream("test", "go", pr)
+	if err != nil {
+		t.Fatalf("ClassifyStream error: %v", err)
+	}
+	if got.Kind == "summary_pass" || got.Kind == KindPrintedPass {
+		t.Fatalf("truncated stream emitted pass despite dropped middle: %+v", got)
+	}
+	if got.Kind != "unread" || got.Reason == nil || *got.Reason != ReasonTooLarge {
+		t.Errorf("got %+v, want unread/%s", got, ReasonTooLarge)
+	}
+}
+
+func TestHeadTailBuffer_UTF8BoundaryPreserved(t *testing.T) {
+	b := NewHeadTailBuffer(16)
+	_, _ = b.WriteString(strings.Repeat("€", 10)) // 30 bytes, no newlines
+	got := b.Bytes()
+	if !utf8.Valid(got) {
+		t.Errorf("Bytes() split UTF-8 rune: %x", got)
+	}
+}

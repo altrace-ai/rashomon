@@ -499,3 +499,40 @@ func TestCleanCutsBetweenWords(t *testing.T) {
 		}
 	}
 }
+
+func TestFill_ExemptsRouteIDsFromHomeScrubbing(t *testing.T) {
+	t.Setenv("HOME", "/Users/ada")
+	payload := struct {
+		Routes    []string `json:"routes"`
+		Kind      string   `json:"kind"`
+		Name      string   `json:"name"`
+		Cmd       string   `json:"cmd"`
+		RouteVerb string   `json:"routeVerb"`
+	}{
+		Routes:    []string{"/home/feed", "/home/about"},
+		Kind:      "route",
+		Name:      "/home/feed",
+		Cmd:       "cat /home/bob/notes.txt",
+		RouteVerb: "GET /home/feed",
+	}
+	b, err := Fill(DataMark, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Routes    []string `json:"routes"`
+		Kind      string   `json:"kind"`
+		Name      string   `json:"name"`
+		Cmd       string   `json:"cmd"`
+		RouteVerb string   `json:"routeVerb"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Routes[0] != "/home/feed" || got.Name != "/home/feed" || got.RouteVerb != "GET /home/feed" {
+		t.Errorf("route IDs falsely scrubbed: %+v", got)
+	}
+	if got.Cmd != "cat ~/notes.txt" {
+		t.Errorf("real home path not scrubbed: %q", got.Cmd)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/episode"
@@ -207,9 +208,7 @@ func Mine(l *Ledger, sources []MineSource, o MineOptions) (MineResult, error) {
 	// No room for the marks under the learner caps: the old ones stand, what
 	// was read is read again and known by its ids, and the run still proposes.
 	m.res.OverCap = m.res.OverCap || err != nil
-	if len(m.freshN1) > 0 {
-		m.res.N1Drafts = CompileN1FromRows(m.freshN1)
-	}
+	m.res.N1Drafts = evaluateN1Drafts(CompileN1FromRows(m.rows), m.rows)
 	return m.res, propose(l, m.rows, &m.res, m.now(), m.o.Mode)
 }
 
@@ -255,7 +254,6 @@ type miner struct {
 	// next are the marks to write. spent is set when the episode file is
 	// full, started once a chunk has been read.
 	next           []mark
-	freshN1        []episodeRow
 	spent, started bool
 }
 
@@ -362,6 +360,11 @@ func fileRows(src MineSource, steps []trace.Step, pre int, o episode.Options) []
 				session = src.Session
 			}
 			r := newEpisodeRow(session, e)
+			if e.Key.Kind == episode.Correction && e.Key.Act.Class == trace.ActExec && e.Key.Act.Program != "" && e.From >= 0 && e.From < len(run.Steps) {
+				if c := run.Steps[e.From].Call; c != nil && c.Command != "" {
+					r.Flags = correctionFlags(c.Command)
+				}
+			}
 			found[r.ID]++
 			r.ID = nthID(r.ID, found[r.ID])
 			if e.To < run.Pre && e.Resolution == nil {
@@ -588,8 +591,28 @@ func (r MineResult) Write(w io.Writer) error {
 	if r.Proposed > 0 {
 		fmt.Fprintln(bw, "`rashomon learn` lists them; `rashomon learn approve ID` approves one")
 	}
-	if len(r.N1Drafts) > 0 {
-		fmt.Fprintf(bw, "%d N=1 advisory rule drafts synthesized from corrections\n", len(r.N1Drafts))
+	if n := len(r.N1Drafts); n > 0 {
+		fmt.Fprintf(bw, "%d N=1 draft rule(s) synthesized (advisory; --json inspects)\n", n)
 	}
 	return bw.Flush()
+}
+
+func correctionFlags(cmd string) []string {
+	var flags []string
+	for _, w := range strings.Fields(cmd) {
+		if strings.HasPrefix(w, "-") && !slices.Contains(flags, w) {
+			flags = append(flags, w)
+		}
+	}
+	if len(flags) == 0 {
+		return nil
+	}
+	_, masked := keptDiff(nil, flags)
+	var out []string
+	for _, w := range masked {
+		if w != "" && w != hiddenWord && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
 }

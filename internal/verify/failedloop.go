@@ -84,10 +84,40 @@ func (c checkRun) masked() bool {
 	return c.x.MaskedBy != nil || shape.StatusHidden(c.x.StatusMasked) || shape.StatusHidden(c.d.Shape.StatusMasked)
 }
 
-// unmaskedPass reports a run that ended ok and whose ok is the check's: the ok
-// of a backgrounded command is its launch's.
+// unmaskedPass reports a run that ended ok and whose ok is the check's: either
+// unmasked, or a piped pass whose output summary/printed status proves the
+// runner passed (matching gates.go readsOutput/readsPrinted).
 func (c checkRun) unmaskedPass() bool {
-	return !c.pipedFailed() && c.x.Outcome == store.ExecOK && !c.x.Backgrounded && !c.masked()
+	if c.pipedFailed() || c.x.Outcome != store.ExecOK || c.x.Backgrounded {
+		return false
+	}
+	if !c.masked() {
+		return true
+	}
+	return c.pipedPassed()
+}
+
+func (c checkRun) pipedPassed() bool {
+	if c.x.GateOutput == nil {
+		return false
+	}
+	prog := nameOf(c.d.Shape.Program)
+	switch c.x.GateOutput.Kind {
+	case outSummaryPass:
+		if c.x.MaskedBy == nil || !shape.MaskedByKeeps(*c.x.MaskedBy) {
+			return false
+		}
+		if gateout.Delegated(prog) {
+			return false
+		}
+		if gateout.PerUnit(prog) && *c.x.MaskedBy == "tail" && !gateout.WholeRun(prog) {
+			return false
+		}
+		return true
+	case outPrintedPass:
+		return true
+	}
+	return false
 }
 
 // sameCommand reports two calls of one command line in one directory: the same

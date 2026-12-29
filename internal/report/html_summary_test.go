@@ -152,4 +152,30 @@ func TestSummaryOf_Rem0659OrderingDatesParensAndAuxFields(t *testing.T) {
 		item.Evidence[0] != "Ev (redacted)" || item.Note != "Note redacted" {
 		t.Errorf("summaryItemOf did not clean auxiliary fields: %+v", item)
 	}
+
+	// P2-46: unredacted 8-hex tokens (e.g. 20261229) stay intact, and gate counts
+	// + ovReadNow are not clipped by a long lead sentence.
+	unred := &Session{
+		SessionID: "sess-unred",
+		Autosteer: &Autosteer{
+			Stop: &AutosteerStop{
+				Seq:      5,
+				From:     StopFromStop,
+				Row:      "verified",
+				Sentence: "Verified release 20261229 across " + strings.Repeat("word ", 40) + "done.",
+				ReadNow:  "Now verified.",
+			},
+			Gates: []AutosteerGate{{Name: "go", Kind: "test", State: "green", LastRunSeq: &seq}},
+		},
+	}
+	unredSum := SummaryOf(unred)
+	if !strings.Contains(unredSum.Stop.Body, "20261229") {
+		t.Errorf("unredacted 8-hex token masked: %q", unredSum.Stop.Body)
+	}
+	if !strings.Contains(unredSum.Stop.Body, "1 gate checked (1 green).") {
+		t.Errorf("gate count clipped from Stop.Body: %q", unredSum.Stop.Body)
+	}
+	if words := len(strings.Fields(unredSum.Stop.Body)); words > maxHTMLSummaryWords {
+		t.Errorf("Stop.Body exceeded %d words (%d): %q", maxHTMLSummaryWords, words, unredSum.Stop.Body)
+	}
 }

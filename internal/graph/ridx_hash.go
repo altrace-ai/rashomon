@@ -169,6 +169,9 @@ func tryCHD(keys []string, seed uint64, numBuckets, n, maxDisp uint32) ([]uint32
 			maxLen = len(bk)
 		}
 	}
+	if maxLen > 64 {
+		return nil, nil, false
+	}
 	byLen := make([][]uint32, maxLen+1)
 	for b := uint32(0); b < numBuckets; b++ {
 		byLen[len(buckets[b])] = append(byLen[len(buckets[b])], b)

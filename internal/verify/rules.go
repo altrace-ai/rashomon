@@ -324,22 +324,30 @@ func commandMatch(m *spec.CommandMatch, c shape.Command) tri {
 }
 
 // conditions is the rule's condition over the words after its argv: true
-// when it has none; otherwise any of flags, flag_values and require_flags
-// holding, sql undecided.
+// when it has none; otherwise positive conditions (flags, flag_values, sql)
+// and require_flags must both hold when both are present.
 func conditions(m *spec.CommandMatch, rest []string, exp []bool) tri {
 	if len(m.Flags) == 0 && len(m.FlagValues) == 0 && len(m.RequireFlags) == 0 && len(m.SQL) == 0 {
 		return triYes
 	}
 	opaque := slices.Contains(exp, true)
-	t := triOf(false, len(m.SQL) > 0)
-	if len(m.Flags) > 0 {
-		t = max(t, triOf(anyFlag(m.Flags, rest, exp), opaque))
+	t := triYes
+	if len(m.Flags) > 0 || len(m.FlagValues) > 0 || len(m.SQL) > 0 {
+		pos := triOf(false, len(m.SQL) > 0)
+		if len(m.Flags) > 0 {
+			pos = max(pos, triOf(anyFlag(m.Flags, rest, exp), opaque))
+		}
+		if len(m.FlagValues) > 0 {
+			pos = max(pos, flagValue(m.FlagValues, rest, exp, opaque))
+		}
+		t = min(t, pos)
 	}
-	if len(m.FlagValues) > 0 {
-		t = max(t, flagValue(m.FlagValues, rest, exp, opaque))
-	}
-	if len(m.RequireFlags) > 0 && !anyFlag(m.RequireFlags, rest, exp) {
-		t = max(t, triOf(!opaque, true))
+	if len(m.RequireFlags) > 0 {
+		req := triNo
+		if !anyFlag(m.RequireFlags, rest, exp) {
+			req = triOf(!opaque, true)
+		}
+		t = min(t, req)
 	}
 	return t
 }

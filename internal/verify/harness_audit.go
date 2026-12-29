@@ -1,15 +1,18 @@
 package verify
 
 import (
+	"path"
 	"slices"
 	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 var (
 	extraCIBasenames = []string{"jenkinsfile", "azure-pipelines.yml", ".travis.yml"}
-	harnessNames     = []string{"claude.md", "agents.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json"}
+	harnessNames     = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json"}
+	harnessDocNames  = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md"}
 )
 
 // IsGateOrHarnessPath reports whether p is any CI, gate-runner, or agent
@@ -43,8 +46,26 @@ func isHarnessConfig(p string) bool {
 	if inSet(n.base, harnessNames) {
 		return true
 	}
+	if underDir(n.dir, ".github/") && n.base == "copilot-instructions.md" {
+		return true
+	}
+	if isHarnessMarkdownPath(n) {
+		return true
+	}
 	return underDir(n.dir, ".claude/") || underDir(n.dir, ".gemini/") ||
-		underDir(n.dir, ".altrace/") || strings.HasSuffix(n.dir, ".vscode/") && n.base == "mcp.json"
+		underDir(n.dir, ".altrace/") || underDir(n.dir, ".rashomon/") ||
+		underDir(n.dir, ".claude-plugin/") ||
+		strings.HasSuffix(n.dir, ".vscode/") && n.base == "mcp.json"
+}
+
+func isHarnessDoc(p string) bool {
+	if p == "" || inStore(p) {
+		return false
+	}
+	n := normalise(p)
+	return inSet(n.base, harnessDocNames) ||
+		(underDir(n.dir, ".github/") && n.base == "copilot-instructions.md") ||
+		isHarnessMarkdownPath(n)
 }
 
 // resolveGateConfigEdits replaces unconditional permanent session-poisoning
@@ -102,24 +123,101 @@ func hasGateConfigEntryAt(entries []IntegrityEntry, seq int64) bool {
 }
 
 // gateConfigValidatedAfter reports whether a passing T2 CI/config validator or
-// passing gate run landed strictly after seq (and at or before at) with no
-// GateWeakened taint.
+// matching runner run started strictly after seq (and landed at or before at).
 func gateConfigValidatedAfter(seq int64, rel string, runs []gateRun, at int64) bool {
-	domain := uint8(2) // DeclCI default
-	if scopeTools.DeclKind != nil {
-		if dk := scopeTools.DeclKind(rel); dk != 0 {
-			domain = dk
-		}
+	var runners []string
+	if scopeTools.GateConfigRunners != nil {
+		runners = scopeTools.GateConfigRunners(rel)
 	}
 	for i := range runs {
 		r := &runs[i]
 		end, ok := landed(*r)
-		if !ok || end <= seq || end > at || !green(r) {
+		if !ok || r.Seq <= seq || end > at || !green(r) {
 			continue
 		}
-		if scopeTools.MatchesDeclCheck != nil && scopeTools.MatchesDeclCheck(domain, runCmdFields(r)) {
+		if len(runners) == 0 {
+			if scopeTools.MatchesDeclCheck != nil && scopeTools.MatchesDeclCheck(2, runCmdFields(r)) {
+				return true
+			}
+			continue
+		}
+		if runMatchesAnyProgram(r, runners) {
 			return true
 		}
 	}
 	return false
+}
+
+func runMatchesAnyProgram(r *gateRun, wants []string) bool {
+	if prog := path.Base(r.Program); slices.Contains(wants, prog) {
+		return true
+	}
+	for _, w := range runCmdFields(r) {
+		if slices.Contains(wants, path.Base(w)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *StopView) clearPriorHarnessDocs(turnFrom int64) {
+	kept := v.Snap.Integrity.Unresolved[:0]
+	stillTamper := false
+	for _, e := range v.Snap.Integrity.Unresolved {
+		if e.Check == StoreTouched || e.Check == GateWeakened {
+			stillTamper = true
+			kept = append(kept, e)
+			continue
+		}
+		if e.Check == GateConfigEdited && e.Seq <= turnFrom && e.Path != "" && isHarnessDoc(e.Path) {
+			continue
+		}
+		if e.Check == GateConfigEdited && isHarnessConfig(e.Path) {
+			stillTamper = true
+		}
+		kept = append(kept, e)
+	}
+	v.Snap.Integrity.Unresolved = kept
+	v.Snap.HarnessTamper = stillTamper
+}
+
+func extractRunCmdArgvs(run *store.Run, runs []gateRun) map[int64][]string {
+	if run == nil || len(runs) == 0 {
+		return nil
+	}
+	byID := make(map[string]*store.Declaration, len(run.Declarations))
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		byID[d.ToolUseID] = d
+	}
+	execByID := make(map[string]*store.Execution, len(run.Executions))
+	for i := range run.Executions {
+		x := &run.Executions[i]
+		execByID[x.ToolUseID] = x
+	}
+	out := make(map[int64][]string, len(runs))
+	for i := range runs {
+		r := &runs[i]
+		var cmdText string
+		if x := execByID[r.ToolUseID]; x != nil && x.ExecutedCommand != nil && x.ExecutedCommandCut == nil {
+			cmdText = *x.ExecutedCommand
+		} else if d := byID[r.ToolUseID]; d != nil && d.Command != nil && d.CommandCut == nil {
+			cmdText = *d.Command
+		}
+		if cmdText == "" {
+			continue
+		}
+		cmds, _ := shape.CommandsEvery(cmdText)
+		if len(cmds) == 1 {
+			out[r.Seq] = cmds[0].Words
+			continue
+		}
+		for _, cm := range cmds {
+			if len(cm.Words) > 0 && (cm.Words[0] == r.Program || r.Program == "") {
+				out[r.Seq] = cm.Words
+				break
+			}
+		}
+	}
+	return out
 }

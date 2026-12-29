@@ -1,10 +1,13 @@
 package graph
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -216,4 +219,142 @@ func TestLayeredAndFilteredView(t *testing.T) {
 	if len(fr.EdgesByPred(seq3, AppliesTo)) != 0 {
 		t.Error("FilteredReader.EdgesByPred leaked Dropped edge")
 	}
+}
+
+func buildTestRidxBlob(t *testing.T, fn func(p *ridxPrepared)) []byte {
+	t.Helper()
+	s := NewStore()
+	rev := RevCommit("C1")
+	s.AssertNode(Node{ID: "file:a.go", Kind: "file", Tier: Algorithmic, Conf: 1, Rev: rev})
+	s.AssertNode(Node{ID: "file:b.go", Kind: "file", Tier: Algorithmic, Conf: 1, Rev: rev})
+	s.AssertEdge(Edge{Src: "file:a.go", Pred: Calls, Dst: "file:b.go", Tier: Algorithmic, Conf: 1, Rev: rev,
+		Prov: Prov{Extractor: "t", Version: "1", Evidence: []string{"ev"}}})
+	p, err := prepareRidx(s, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}, DefaultNodeStratum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fn != nil {
+		fn(p)
+	}
+	var buf []byte
+	w := &byteBufWriter{b: &buf}
+	if _, err := writePreparedRidx(w, p); err != nil {
+		t.Fatal(err)
+	}
+	return buf
+}
+
+type byteBufWriter struct{ b *[]byte }
+
+func (w *byteBufWriter) Write(p []byte) (int, error) {
+	*w.b = append(*w.b, p...)
+	return len(p), nil
+}
+
+func TestRidxSecurityAndInvariants_P0_1_And_P1(t *testing.T) {
+	// 1. P0-1: Oversized meta string must be rejected by OpenRidx.
+	bigMetaPath := filepath.Join(t.TempDir(), "bigmeta.ridx")
+	blob := buildTestRidxBlob(t, func(p *ridxPrepared) {
+		p.tbl.strs.strs[p.tbl.edgeMetas[0].ext] = strings.Repeat("x", int(ridxMaxMetaStr)+1)
+	})
+	if err := os.WriteFile(bigMetaPath, blob, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := OpenRidx(bigMetaPath, MaxRidxFileBytes); err == nil {
+		_ = r.Close()
+		t.Fatal("OpenRidx accepted oversized meta string (> ridxMaxMetaStr)")
+	}
+
+	// 2. P0-1: Duplicate / unsorted edges must be rejected by OpenRidx.
+	dupEdgePath := filepath.Join(t.TempDir(), "dupedge.ridx")
+	blobDup := buildTestRidxBlob(t, func(p *ridxPrepared) {
+		// Duplicate the single edge under node 0 in outCSR and inCSR.
+		p.outHead = []uint32{0, 2, 2}
+		p.inHead = []uint32{0, 0, 2}
+		p.edgeSrc = []uint32{0, 0}
+		p.edgeDst = []uint32{1, 1}
+		p.edgePred = []uint8{0, 0}
+		p.edgeMeta = []uint32{0, 0}
+		p.edgeAttr = []uint32{0, 0, 0}
+		p.inOrd = []uint32{0, 1}
+	})
+	if err := os.WriteFile(dupEdgePath, blobDup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := OpenRidx(dupEdgePath, MaxRidxFileBytes); err == nil {
+		_ = r.Close()
+		t.Fatal("OpenRidx accepted duplicate edge")
+	}
+
+	// 3. P1-3: Non-empty index with xorBlock == 0 or chdBkt == 0 must be rejected.
+	zeroHashPath := filepath.Join(t.TempDir(), "zerohash.ridx")
+	blobZero := buildTestRidxBlob(t, func(p *ridxPrepared) {
+		p.xorBlock = 0
+		p.xorFps = nil
+	})
+	if err := os.WriteFile(zeroHashPath, blobZero, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := OpenRidx(zeroHashPath, MaxRidxFileBytes); err == nil {
+		_ = r.Close()
+		t.Fatal("OpenRidx accepted n>0 with xorBlock==0")
+	}
+
+	// 4. P1-1: Callback panic in ForEachNode and NodeIDs must propagate outside safe.Guard.
+	validPath := filepath.Join(t.TempDir(), "valid.ridx")
+	if err := os.WriteFile(validPath, buildTestRidxBlob(t, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rv, err := OpenRidx(validPath, MaxRidxFileBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rv.Close()
+
+	checkPanics := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s swallowed caller callback panic", name)
+			}
+		}()
+		fn()
+	}
+	checkPanics("ForEachNode", func() {
+		rv.ForEachNode(RevCommit("C1"), func(Node) { panic("boom") })
+	})
+	checkPanics("NodeIDs", func() {
+		rv.NodeIDs(func(Node) bool { panic("boom") })
+	})
+
+	// 5. P0-1: Interned metas ensure EdgesByPred does not re-allocate meta/evidence strings per edge.
+	s := NewStore()
+	rev := RevCommit("C1")
+	ev := []string{strings.Repeat("e", 2048), strings.Repeat("f", 2048)}
+	for i := range 200 {
+		dst := ID("file:n" + string(rune('a'+i/26)) + string(rune('a'+i%26)) + ".go")
+		s.AssertEdge(Edge{Src: "file:hub.go", Pred: Calls, Dst: dst, Tier: Algorithmic, Conf: 1, Rev: rev,
+			Prov: Prov{Extractor: strings.Repeat("x", 1024), Version: "1", Evidence: ev}})
+	}
+	root := t.TempDir()
+	if err := SaveFile(root, s, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}); err != nil {
+		t.Fatal(err)
+	}
+	rx, err := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rx.Close()
+	allocs := testing.AllocsPerRun(5, func() {
+		es := rx.EdgesByPred(rev, Calls)
+		if len(es) != 200 {
+			t.Fatalf("got %d edges", len(es))
+		}
+	})
+	// With interned metas/preds/evidence, each edge only builds the Edge struct in the output slice (no per-edge string/slice allocs).
+	if allocs > 50 {
+		t.Errorf("EdgesByPred(200 edges) allocs = %.0f, expected <= 50 with interned metas", allocs)
+	}
+	_ = sha256.Size
+	_ = binary.LittleEndian
 }

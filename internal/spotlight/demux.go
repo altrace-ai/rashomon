@@ -3,7 +3,7 @@ package spotlight
 import (
 	"bytes"
 	"io"
-	"math"
+	"slices"
 	"unsafe"
 )
 
@@ -13,18 +13,16 @@ const (
 	// MaxFlowCards is the maximum number of ranked causal flow cards surfaced.
 	MaxFlowCards = 3
 
-	arenaReadCap        = 32 << 10
-	arenaLineCap        = 8 << 10
-	arenaSegCap         = 32 << 10
-	maxAnchors          = 512
-	maxSegsPerAnch      = 8
-	maxThreadSlots      = 128
-	maxFlowSlots        = 64
-	maxFlowSteps        = 4
-	maxThreadIDLen      = 64
-	maxSampleLen        = 512
-	maxDisplaySampleLen = 160
-	maxEmptyReads       = 100
+	arenaReadCap   = 32 << 10
+	arenaLineCap   = 8 << 10
+	arenaSegCap    = 32 << 10
+	maxAnchors     = 512
+	maxSegsPerAnch = 8
+	maxThreadSlots = 128
+	maxFlowSlots   = 64
+	maxFlowSteps   = 4
+	maxThreadIDLen = 32
+	maxSampleLen   = 160
 )
 
 // FlowStep is one anchor step in a ranked causal flow card.
@@ -62,10 +60,9 @@ type DemuxStats struct {
 	BytesProcessed  int64 `json:"bytes_processed"`
 	MatchedLines    int64 `json:"matched_lines"`
 	ThreadsObserved int   `json:"threads_observed"`
-	AnchorsLoaded   int   `json:"anchors_loaded"`
-	AnchorsDropped  int   `json:"anchors_dropped,omitempty"`
 	ArenaBytesUsed  int   `json:"arena_bytes_used"`
 	ArenaCapBytes   int   `json:"arena_cap_bytes"`
+	DroppedAnchors  int   `json:"dropped_anchors,omitempty"`
 }
 
 // DemuxResult is the bounded causal output of DemuxLog.
@@ -111,10 +108,10 @@ type flowSlot struct {
 	stepAnchors [maxFlowSteps]uint16
 	stepSev     [maxFlowSteps]uint8
 	rootAnchor  uint16
-	sampleLen   uint16
 	stepCount   uint8
 	maxSev      Severity
 	threadLen   uint8
+	sampleLen   uint8
 	used        bool
 	threadID    [maxThreadIDLen]byte
 	sample      [maxSampleLen]byte
@@ -129,7 +126,7 @@ type demuxArena struct {
 	threads        [maxThreadSlots]threadSlot
 	flows          [maxFlowSlots]flowSlot
 	anchorLen      int
-	anchorsDropped int
+	droppedAnchors int
 	segUsed        int
 	threadsObs     int
 	seq            uint64
@@ -153,8 +150,6 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 	var stats DemuxStats
 	stats.ArenaBytesUsed = ArenaSizeBytes()
 	stats.ArenaCapBytes = MaxArenaBytes
-	stats.AnchorsLoaded = a.anchorLen
-	stats.AnchorsDropped = a.anchorsDropped
 
 	var tidScratch [maxThreadIDLen]byte
 	readStart, readEnd := 0, 0
@@ -181,6 +176,7 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 		}
 	}
 	stats.ThreadsObserved = a.threadsObs
+	stats.DroppedAnchors = a.droppedAnchors
 	return DemuxResult{
 		Cards: a.finalizeCards(anchors),
 		Stats: stats,
@@ -188,27 +184,55 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 }
 
 func (a *demuxArena) compileAnchors(anchors []Anchor) {
-	for i := 0; i < len(anchors); i++ {
-		src := anchors[i]
-		if len(src.Segments) == 0 || staticAlnumCount(src.Segments) < minAnchorAlnum {
+	type cand struct {
+		idx       int
+		sev       Severity
+		staticLen int
+	}
+	var cands []cand
+	for i := range anchors {
+		if !isSpecificAnchor(anchors[i].Segments) {
 			continue
 		}
+		slen := 0
+		for _, s := range anchors[i].Segments {
+			slen += len(s)
+		}
+		cands = append(cands, cand{idx: i, sev: anchors[i].LevelHint, staticLen: slen})
+	}
+	if len(cands) > maxAnchors {
+		slices.SortStableFunc(cands, func(x, y cand) int {
+			if x.sev != y.sev {
+				if x.sev > y.sev {
+					return -1
+				}
+				return 1
+			}
+			if x.staticLen != y.staticLen {
+				if x.staticLen > y.staticLen {
+					return -1
+				}
+				return 1
+			}
+			return x.idx - y.idx
+		})
+	}
+	for _, c := range cands {
 		if a.anchorLen >= maxAnchors {
-			a.anchorsDropped++
+			a.droppedAnchors++
 			continue
 		}
+		i := c.idx
+		src := anchors[i]
 		var ca compiledAnchor
 		ca.origIdx = uint16(i)
 		ca.sev = src.LevelHint
 		var bestLen int
-		segStart := a.segUsed
 		for _, seg := range src.Segments {
 			if len(seg) == 0 || ca.segCount >= maxSegsPerAnch {
 				continue
 			}
 			if a.segUsed+len(seg) > len(a.segSlab) {
-				ca.segCount = 0
-				a.segUsed = segStart
 				break
 			}
 			off := a.segUsed
@@ -225,7 +249,7 @@ func (a *demuxArena) compileAnchors(anchors []Anchor) {
 			ca.segCount++
 		}
 		if ca.segCount == 0 {
-			a.anchorsDropped++
+			a.droppedAnchors++
 			continue
 		}
 		bOff := int(ca.segOff[ca.bestSeg])
@@ -291,7 +315,7 @@ func (a *demuxArena) nextLine(r io.Reader, start, end *int, eof *bool) ([]byte, 
 			return nil, totalRead, err
 		}
 		emptyReads++
-		if emptyReads >= maxEmptyReads {
+		if emptyReads >= 100 {
 			return nil, totalRead, io.ErrNoProgress
 		}
 	}
@@ -302,216 +326,4 @@ func trimCR(b []byte) []byte {
 		return b[:len(b)-1]
 	}
 	return b
-}
-
-func scanLineFeatures(line []byte) (Severity, uint64) {
-	var mask uint64
-	for i := 0; i+1 < len(line); i++ {
-		mask |= 1 << ((line[i] ^ line[i+1]) & 63)
-	}
-	return detectSeverity(line), mask
-}
-
-func detectSeverity(line []byte) Severity {
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if c != 'F' && c != 'P' && c != 'C' && c != 'E' && c != 'W' && c != 'I' && c != 'D' && c != 'T' &&
-			c != 'f' && c != 'p' && c != 'c' && c != 'e' && c != 'w' && c != 'i' && c != 'd' && c != 't' {
-			continue
-		}
-		if i > 0 && isTokenWord(line[i-1]) {
-			continue
-		}
-		rem := line[i:]
-		switch {
-		case matchWordCI(rem, "FATAL") || matchWordCI(rem, "PANIC") || matchWordCI(rem, "CRITICAL"):
-			return SevFatal
-		case matchWordCI(rem, "ERROR") || matchWordCI(rem, "ERR"):
-			return SevError
-		case matchWordCI(rem, "WARN") || matchWordCI(rem, "WARNING"):
-			return SevWarn
-		case matchWordCI(rem, "INFO"):
-			return SevInfo
-		case matchWordCI(rem, "DEBUG") || matchWordCI(rem, "TRACE"):
-			return SevDebug
-		}
-	}
-	return SevUnknown
-}
-
-func matchWordCI(b []byte, upper string) bool {
-	if len(b) < len(upper) {
-		return false
-	}
-	for i := 0; i < len(upper); i++ {
-		c := b[i]
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		if c != upper[i] {
-			return false
-		}
-	}
-	return len(b) == len(upper) || !isTokenWord(b[len(upper)])
-}
-
-func isTokenWord(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-}
-
-func extractThreadID(line, dst []byte) int {
-	if n := matchThreadKey(line, "tid=", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, "thread=", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, "worker=", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, "goroutine ", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, `"tid":"`, dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, `"thread":"`, dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, `"worker":"`, dst); n > 0 {
-		return n
-	}
-	def := "main"
-	copy(dst, def)
-	return len(def)
-}
-
-func matchThreadKey(line []byte, key string, dst []byte) int {
-	idx := indexStringBytes(line, key)
-	if idx < 0 {
-		return 0
-	}
-	val := line[idx+len(key):]
-	n := 0
-	for n < len(val) && n < len(dst) {
-		c := val[n]
-		if c == ' ' || c == '\t' || c == ']' || c == ')' || c == ',' || c == '"' || c == ';' {
-			break
-		}
-		dst[n] = c
-		n++
-	}
-	return n
-}
-
-func indexStringBytes(haystack []byte, needle string) int {
-	if len(needle) == 0 {
-		return 0
-	}
-	if len(haystack) < len(needle) {
-		return -1
-	}
-	first := needle[0]
-	limit := len(haystack) - len(needle)
-	for i := 0; i <= limit; i++ {
-		if haystack[i] != first {
-			continue
-		}
-		match := true
-		for j := 1; j < len(needle); j++ {
-			if haystack[i+j] != needle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
-}
-
-func (a *demuxArena) matchAnchor(line []byte, lineMask uint64) (int, bool) {
-	bestIdx := -1
-	bestWeight := uint16(0)
-	for i := 0; i < a.anchorLen; i++ {
-		ca := &a.anchors[i]
-		if ca.segMask != 0 && (ca.segMask&lineMask) != ca.segMask {
-			continue
-		}
-		if ca.totalStatic <= bestWeight {
-			continue
-		}
-		if a.matchesSegments(line, ca) {
-			bestIdx = i
-			bestWeight = ca.totalStatic
-		}
-	}
-	return bestIdx, bestIdx >= 0
-}
-
-func (a *demuxArena) matchesSegments(line []byte, ca *compiledAnchor) bool {
-	pos := 0
-	for s := uint8(0); s < ca.segCount; s++ {
-		off := int(ca.segOff[s])
-		ln := int(ca.segLen[s])
-		seg := a.segSlab[off : off+ln]
-		found := bytes.Index(line[pos:], seg)
-		if found < 0 {
-			return false
-		}
-		pos += found + ln
-	}
-	return true
-}
-
-func fnv1a64(b []byte) uint64 {
-	const (
-		offset64 = 14695981039346656037
-		prime64  = 1099511628211
-	)
-	var h uint64 = offset64
-	for _, c := range b {
-		h ^= uint64(c)
-		h *= prime64
-	}
-	return h
-}
-
-func (a *demuxArena) upsertThread(tid []byte, lineNum int64) int {
-	h := fnv1a64(tid)
-	emptyIdx := -1
-	evictIdx := 0
-	oldestSeq := uint64(math.MaxUint64)
-	for i := range a.threads {
-		ts := &a.threads[i]
-		if !ts.used {
-			if emptyIdx < 0 {
-				emptyIdx = i
-			}
-			continue
-		}
-		if ts.hash == h && int(ts.idLen) == len(tid) && bytes.Equal(ts.id[:ts.idLen], tid) {
-			return i
-		}
-		if ts.lastSeq < oldestSeq {
-			oldestSeq = ts.lastSeq
-			evictIdx = i
-		}
-	}
-	a.threadsObs++
-	slotIdx := emptyIdx
-	if slotIdx < 0 {
-		slotIdx = evictIdx
-	}
-	ts := &a.threads[slotIdx]
-	*ts = threadSlot{
-		hash:      h,
-		firstLine: lineNum,
-		lastLine:  lineNum,
-		idLen:     uint8(len(tid)),
-		used:      true,
-	}
-	copy(ts.id[:], tid)
-	return slotIdx
 }

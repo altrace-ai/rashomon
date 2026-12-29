@@ -2,21 +2,22 @@ package toolchain
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/binary"
-	"errors"
 	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 const abixMaxWhlMetaBytes, abixMaxSharedLibSize, abixMaxSharedLibs = 2 << 20, 16 << 20, 128
 
 type WhlTarget struct {
-	GLIBC, Python                    Version
-	Arch, Libc, Source, PythonSource string
+	GLIBC, Python      Version
+	Arch, Libc, Source string
 }
 
 type WhlPlatformTag struct {
@@ -26,6 +27,8 @@ type WhlPlatformTag struct {
 
 type WhlMismatch struct{ Kind, Entry, Required, Target, Source string }
 
+type WhlUnverified struct{ Entry, Reason string }
+
 type WhlReport struct {
 	Package, Version, RequiresPython string
 	FilenameTags, WheelTags          []string
@@ -33,6 +36,7 @@ type WhlReport struct {
 	TagGLIBC, MaxELFGLIBC            Version
 	SharedLibs                       int
 	Mismatches                       []WhlMismatch
+	Unverified                       []WhlUnverified
 }
 
 func ParseWhlFilename(name string) (pkg, ver string, tags []string, ok bool) {
@@ -46,13 +50,9 @@ func ParseWhlFilename(name string) (pkg, ver string, tags []string, ok bool) {
 	if pkg == "" || ver == "" || py == "" || abi == "" || plat == "" {
 		return "", "", nil, false
 	}
-	for _, pyi := range strings.Split(py, ".") {
-		for _, abii := range strings.Split(abi, ".") {
-			for _, p := range strings.Split(plat, ".") {
-				if pyi != "" && abii != "" && p != "" {
-					tags = append(tags, pyi+"-"+abii+"-"+p)
-				}
-			}
+	for _, p := range strings.Split(plat, ".") {
+		if p != "" {
+			tags = append(tags, py+"-"+abi+"-"+p)
 		}
 	}
 	return pkg, ver, tags, len(tags) > 0
@@ -101,11 +101,11 @@ func splitTagVerArch(s string) (maj, min int, arch string, ok bool) {
 
 func normWhlArch(arch string) string {
 	switch a := strings.ToLower(strings.TrimSpace(arch)); a {
-	case "amd64", "x86_64", "x86-64", "x64":
+	case "amd64", "x86_64", "x86-64":
 		return "x86_64"
 	case "arm64", "aarch64":
 		return "aarch64"
-	case "win32", "i386", "i686":
+	case "win32":
 		return "i686"
 	default:
 		return a
@@ -116,13 +116,13 @@ func normWhlArch(arch string) string {
 func WhlTargetFromTree(t Tree, dir string) (WhlTarget, bool) {
 	var target WhlTarget
 	if f, ok := ReadPins(t, Python, at(dir, "x.py")).EffectiveFloor(); ok {
-		target.Python, target.PythonSource, target.Source = f.Version, f.Source, f.Source
+		target.Python, target.Source = f.Version, f.Source
 	}
-	for _, df := range [...]string{"Dockerfile", "Containerfile"} {
-		if body, ok := t.Read(at(dir, df)); ok {
+	for i := 0; i < 2; i++ {
+		if body, ok := t.Read(at(dir, []string{"Dockerfile", "Containerfile"}[i])); ok {
 			if imgs := dockerImages(string(body)); len(imgs) > 0 {
 				if libc, glibc, ok := imageLibc(imgs[len(imgs)-1]); ok {
-					target.Libc, target.GLIBC, target.Source = libc, glibc, at(dir, df)
+					target.Libc, target.GLIBC, target.Source = libc, glibc, at(dir, []string{"Dockerfile", "Containerfile"}[i])
 					return target, true
 				}
 			}
@@ -132,10 +132,13 @@ func WhlTargetFromTree(t Tree, dir string) (WhlTarget, bool) {
 }
 
 func imageLibc(img string) (string, Version, bool) {
-	ref, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(img)), "@")
-	base, tag := ref, ""
-	if colon := strings.LastIndexByte(ref, ':'); colon > strings.LastIndexByte(ref, '/') {
-		base, tag = ref[:colon], ref[colon+1:]
+	lower := strings.ToLower(img)
+	lower, _, _ = strings.Cut(lower, "@")
+	slash := strings.LastIndexByte(lower, '/')
+	colon := strings.LastIndexByte(lower, ':')
+	base, tag := lower, ""
+	if colon > slash {
+		base, tag = lower[:colon], lower[colon+1:]
 	}
 	b := path.Base(base)
 	if strings.Contains(tag, "alpine") || b == "alpine" {
@@ -182,14 +185,6 @@ func VerifyWhl(t Tree, whlRel string) (WhlReport, error) {
 	return VerifyWhlBytes(raw, whlRel, target)
 }
 
-func isRootDistInfo(name, file string) bool {
-	if strings.HasPrefix(name, "/") || strings.Count(name, "/") != 1 {
-		return false
-	}
-	dir, base, ok := strings.Cut(name, "/")
-	return ok && strings.HasSuffix(dir, ".dist-info") && base == file
-}
-
 func verifyWhlZip(src abixZipSource, filename string, target WhlTarget) (WhlReport, error) {
 	entries, err := abixReadZipDir(src)
 	if err != nil {
@@ -199,54 +194,26 @@ func verifyWhlZip(src abixZipSource, filename string, target WhlTarget) (WhlRepo
 	if pkg, ver, tags, ok := ParseWhlFilename(filename); ok {
 		rep.Package, rep.Version, rep.FilenameTags = pkg, ver, tags
 	}
-	budget := newAbixZipBudget()
+	budget := newABIXZipBudget()
 	var soEntries []abixZipEntry
-	wheelCount, metaCount := 0, 0
 	for _, e := range entries {
-		if isRootDistInfo(e.name, "WHEEL") {
-			wheelCount++
-			if wheelCount > 1 {
-				rep.Mismatches = append(rep.Mismatches, WhlMismatch{"duplicate-metadata", e.name, "single WHEEL", "duplicate", filename})
-				continue
-			}
-			if err := readWhlHeader(src, e, &budget, true, &rep); err != nil {
-				return rep, err
-			}
-		} else if isRootDistInfo(e.name, "METADATA") {
-			metaCount++
-			if metaCount > 1 {
-				rep.Mismatches = append(rep.Mismatches, WhlMismatch{"duplicate-metadata", e.name, "single METADATA", "duplicate", filename})
-				continue
-			}
-			if err := readWhlHeader(src, e, &budget, false, &rep); err != nil {
+		if isTopWhlDistInfo(e.name, ".dist-info/WHEEL") || isTopWhlDistInfo(e.name, ".dist-info/METADATA") {
+			if err := readWhlHeader(src, e, &budget, strings.HasSuffix(e.name, "WHEEL"), &rep); err != nil {
 				return rep, err
 			}
 		} else if base := path.Base(e.name); strings.HasSuffix(base, ".so") || strings.Contains(base, ".so.") {
 			soEntries = append(soEntries, e)
 		}
 	}
-	checkWhlFilenameVsWheelTags(&rep, filename)
 	checkWhlTags(&rep, target)
-	pySrc := cmp.Or(target.PythonSource, target.Source)
 	if rep.RequiresPython != "" && target.Python.Parts > 0 && !admits(Python, rep.RequiresPython, target.Python) {
-		rep.Mismatches = append(rep.Mismatches, WhlMismatch{"requires-python", "METADATA", rep.RequiresPython, target.Python.String(), pySrc})
+		rep.Mismatches = append(rep.Mismatches, WhlMismatch{"requires-python", "METADATA", rep.RequiresPython, target.Python.String(), target.Source})
 	}
 	return rep, checkWhlSharedLibs(src, soEntries, &budget, &rep, target)
 }
 
-func checkWhlFilenameVsWheelTags(rep *WhlReport, filename string) {
-	if len(rep.FilenameTags) == 0 || len(rep.WheelTags) == 0 {
-		return
-	}
-	for _, ft := range rep.FilenameTags {
-		if !slices.Contains(rep.WheelTags, ft) {
-			rep.Mismatches = append(rep.Mismatches, WhlMismatch{
-				Kind: "tag-filename-mismatch", Entry: filename,
-				Required: strings.Join(rep.WheelTags, ","), Target: ft, Source: "WHEEL",
-			})
-			return
-		}
-	}
+func isTopWhlDistInfo(name, suffix string) bool {
+	return strings.Count(name, "/") == 1 && !strings.HasPrefix(name, "/") && strings.HasSuffix(name, suffix)
 }
 
 func readWhlHeader(src abixZipSource, e abixZipEntry, budget *abixZipBudget, isWheel bool, rep *WhlReport) error {
@@ -279,7 +246,6 @@ func checkWhlTags(rep *WhlReport, target WhlTarget) {
 	if len(tags) == 0 {
 		tags = rep.FilenameTags
 	}
-	checkWhlPythonTags(rep, tags, target)
 	for _, t := range tags {
 		if parts := strings.SplitN(t, "-", 3); len(parts) == 3 {
 			if pt, ok := ParseWhlPlatformTag(parts[2]); ok {
@@ -294,19 +260,11 @@ func checkWhlTags(rep *WhlReport, target WhlTarget) {
 	if wantLibc == "" && target.GLIBC.Parts > 0 {
 		wantLibc = "glibc"
 	}
-	if wantLibc == "" && target.GLIBC.Parts == 0 && wantArch == "" {
-		return
-	}
-	if len(rep.PlatformTags) == 0 {
-		if len(tags) > 0 {
-			rep.Mismatches = append(rep.Mismatches, WhlMismatch{"tag-unknown", tags[0], tags[0], cmp.Or(wantLibc, wantArch), target.Source})
-		}
-		return
-	}
-	if slices.ContainsFunc(rep.PlatformTags, func(pt WhlPlatformTag) bool {
-		return pt.Libc == "any" || !((wantArch != "" && pt.Arch != "" && pt.Arch != wantArch) || (wantLibc != "" && pt.Libc != wantLibc)) &&
-			(wantLibc != "glibc" || target.GLIBC.Parts == 0 || pt.GLIBC.Parts == 0 || abixCompareVersion(pt.GLIBC, target.GLIBC) <= 0)
-	}) {
+	if len(rep.PlatformTags) == 0 || (wantLibc == "" && target.GLIBC.Parts == 0 && wantArch == "") ||
+		slices.ContainsFunc(rep.PlatformTags, func(pt WhlPlatformTag) bool {
+			return pt.Libc == "any" || !((wantArch != "" && pt.Arch != "" && pt.Arch != wantArch) || (wantLibc != "" && pt.Libc != wantLibc)) &&
+				(wantLibc != "glibc" || target.GLIBC.Parts == 0 || pt.GLIBC.Parts == 0 || abixCompareVersion(pt.GLIBC, target.GLIBC) <= 0)
+		}) {
 		return
 	}
 	pt := rep.PlatformTags[0]
@@ -321,112 +279,26 @@ func checkWhlTags(rep *WhlReport, target WhlTarget) {
 	rep.Mismatches = append(rep.Mismatches, WhlMismatch{"tag-glibc", pt.Raw, pt.GLIBC.String(), target.GLIBC.String(), target.Source})
 }
 
-func checkWhlPythonTags(rep *WhlReport, tags []string, target WhlTarget) {
-	if target.Python.Parts == 0 || len(tags) == 0 {
-		return
-	}
-	anyParsed := false
-	for _, t := range tags {
-		parts := strings.SplitN(t, "-", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		ok, parsed := whlPyTagCompatible(parts[0], parts[1], target.Python)
-		if parsed {
-			anyParsed = true
-			if ok {
-				return
-			}
-		}
-	}
-	if anyParsed {
-		parts := strings.SplitN(tags[0], "-", 3)
-		req := tags[0]
-		if len(parts) == 3 {
-			req = parts[0] + "-" + parts[1]
-		}
-		rep.Mismatches = append(rep.Mismatches, WhlMismatch{
-			Kind: "tag-python", Entry: tags[0], Required: req,
-			Target: target.Python.String(), Source: cmp.Or(target.PythonSource, target.Source),
-		})
-	}
-}
-
-func whlPyTagCompatible(pyTag, abiTag string, target Version) (compatible, parsed bool) {
-	py := strings.ToLower(strings.TrimSpace(pyTag))
-	abi := strings.ToLower(strings.TrimSpace(abiTag))
-	if rest, ok := strings.CutPrefix(py, "cp"); ok {
-		v, ok := parseCompactPyVer(rest)
-		if !ok {
-			return false, false
-		}
-		if abi == "abi3" || abi == "none" {
-			return target.Major == v.Major && (v.Parts < 2 || target.Parts < 2 || target.Minor >= v.Minor), true
-		}
-		return target.Major == v.Major && (v.Parts < 2 || target.Parts < 2 || target.Minor == v.Minor), true
-	}
-	if rest, ok := strings.CutPrefix(py, "py"); ok {
-		v, ok := parseCompactPyVer(rest)
-		if !ok {
-			return false, false
-		}
-		if v.Parts == 1 {
-			return target.Major == v.Major, true
-		}
-		return target.Major == v.Major && (target.Parts < 2 || target.Minor >= v.Minor), true
-	}
-	return false, false
-}
-
-func parseCompactPyVer(s string) (Version, bool) {
-	if len(s) == 0 || s[0] < '0' || s[0] > '9' {
-		return Version{}, false
-	}
-	maj := int(s[0] - '0')
-	if len(s) == 1 {
-		return V(maj), true
-	}
-	minor, err := strconv.Atoi(s[1:])
-	if err != nil || minor < 0 {
-		return Version{}, false
-	}
-	return V(maj, minor), true
-}
-
 func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *abixZipBudget, rep *WhlReport, target WhlTarget) error {
-	wantArch, wantLibc := normWhlArch(target.Arch), target.Libc
-	floorGLIBC, floorSrc := target.GLIBC, target.Source
-	if floorGLIBC.Parts == 0 && wantLibc != "musl" && rep.TagGLIBC.Parts > 0 {
+	wantArch, floorGLIBC, floorSrc := normWhlArch(target.Arch), target.GLIBC, target.Source
+	if floorGLIBC.Parts == 0 && rep.TagGLIBC.Parts > 0 {
 		floorGLIBC, floorSrc = rep.TagGLIBC, "WHEEL tag"
 	}
 	if len(entries) > abixMaxSharedLibs {
-		rep.Mismatches = append(rep.Mismatches, WhlMismatch{
-			Kind: "so-limit", Entry: "wheel", Required: strconv.Itoa(len(entries)),
-			Target: strconv.Itoa(abixMaxSharedLibs), Source: target.Source,
-		})
-		entries = entries[:abixMaxSharedLibs]
+		return ErrZipLimitExceeded
 	}
 	for _, e := range entries {
 		raw, err := abixReadZipEntry(src, e, abixMaxSharedLibSize, budget)
 		if err != nil {
-			if errors.Is(err, ErrZipLimitExceeded) {
-				rep.Mismatches = append(rep.Mismatches, WhlMismatch{
-					Kind: "so-oversized", Entry: e.name,
-					Required: strconv.FormatUint(uint64(e.uncompSize), 10),
-					Target:   strconv.Itoa(abixMaxSharedLibSize), Source: target.Source,
-				})
-				continue
-			}
 			return err
 		}
-		if !sniffWhlELF64(raw, e.name, wantLibc, wantArch, target.Source, rep) {
+		if reason, nonELF64 := sniffNonELF64(raw); nonELF64 {
+			rep.Unverified = append(rep.Unverified, WhlUnverified{Entry: e.name, Reason: reason})
 			continue
 		}
 		info, err := ParseELF64(raw)
 		if err != nil {
-			rep.Mismatches = append(rep.Mismatches, WhlMismatch{
-				Kind: "so-malformed", Entry: e.name, Required: err.Error(), Target: "elf64", Source: target.Source,
-			})
+			rep.Unverified = append(rep.Unverified, WhlUnverified{Entry: e.name, Reason: err.Error()})
 			continue
 		}
 		rep.SharedLibs++
@@ -436,9 +308,6 @@ func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *abixZ
 		if wantArch != "" && info.ArchName() != "" && info.ArchName() != wantArch {
 			rep.Mismatches = append(rep.Mismatches, WhlMismatch{"so-arch", e.name, info.ArchName(), wantArch, target.Source})
 		}
-		if wantLibc == "musl" && info.MaxGLIBC.Parts > 0 {
-			rep.Mismatches = append(rep.Mismatches, WhlMismatch{"so-libc", e.name, "GLIBC_" + info.MaxGLIBC.String(), "musl", target.Source})
-		}
 		if mm, bad := CheckELF64GLIBC(info, floorGLIBC); bad {
 			rep.Mismatches = append(rep.Mismatches, WhlMismatch{"so-verneed", e.name, "GLIBC_" + mm.Required.String(), "GLIBC_" + floorGLIBC.String(), floorSrc})
 		}
@@ -446,31 +315,113 @@ func checkWhlSharedLibs(src abixZipSource, entries []abixZipEntry, budget *abixZ
 	return nil
 }
 
-func sniffWhlELF64(raw []byte, entry, wantLibc, wantArch, src string, rep *WhlReport) bool {
-	if len(raw) >= 5 && bytes.Equal(raw[:4], []byte{0x7f, 'E', 'L', 'F'}) {
-		if raw[4] == elfClass64 {
-			return true
-		}
-		if raw[4] == 1 && (wantArch == "x86_64" || wantArch == "aarch64" || wantArch == "riscv64" || wantArch == "ppc64le" || wantArch == "s390x") {
-			rep.Mismatches = append(rep.Mismatches, WhlMismatch{"so-arch", entry, "elf32", wantArch, src})
-		}
-		return false
+func sniffNonELF64(raw []byte) (string, bool) {
+	if len(raw) < 4 {
+		return "unverified: truncated shared object", true
 	}
-	if len(raw) >= 4 {
-		magic := binary.BigEndian.Uint32(raw[:4])
-		if magic == 0xFEEDFACE || magic == 0xCEFAEDFE || magic == 0xFEEDFACF || magic == 0xCFFAEDFE ||
-			magic == 0xCAFEBABE || magic == 0xBEBAFECA {
-			if wantLibc == "glibc" || wantLibc == "musl" {
-				rep.Mismatches = append(rep.Mismatches, WhlMismatch{"so-format", entry, "mach-o", wantLibc, src})
-			}
-			return false
-		}
-		if raw[0] == 'M' && raw[1] == 'Z' {
-			if wantLibc == "glibc" || wantLibc == "musl" || wantLibc == "macosx" {
-				rep.Mismatches = append(rep.Mismatches, WhlMismatch{"so-format", entry, "pe", wantLibc, src})
-			}
-			return false
+	if !bytes.Equal(raw[0:4], []byte{0x7f, 'E', 'L', 'F'}) {
+		m := binary.BigEndian.Uint32(raw[0:4])
+		switch m {
+		case 0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca:
+			return "unverified: Mach-O binary", true
+		default:
+			return "unverified: non-ELF binary or linker script", true
 		}
 	}
-	return false
+	if len(raw) < 5 || raw[4] != elfClass64 {
+		if len(raw) >= 5 && raw[4] == 1 {
+			return "unverified: ELF32 binary", true
+		}
+		return "unverified: non-ELF64 binary", true
+	}
+	return "", false
+}
+
+type abixZipBudget struct {
+	comp, uncomp int
+}
+
+func newABIXZipBudget() abixZipBudget {
+	return abixZipBudget{comp: abixMaxArchiveBytes, uncomp: abixMaxZipTotalOut}
+}
+
+type abixZipSource struct {
+	buf []byte
+	f   *os.File
+	sz  int64
+}
+
+func (s abixZipSource) readAt(off int64, dst []byte) error {
+	if off < 0 || off+int64(len(dst)) > s.sz {
+		return ErrZipTruncated
+	}
+	if s.f == nil {
+		copy(dst, s.buf[off:off+int64(len(dst))])
+		return nil
+	}
+	_, err := s.f.ReadAt(dst, off)
+	return err
+}
+
+func abixOpenZipFile(filePath string) (*os.File, abixZipSource, error) {
+	f, err := regfile.Open(filePath)
+	if err != nil {
+		return nil, abixZipSource{}, err
+	}
+	if st, err := f.Stat(); err == nil && st.Size() <= abixMaxArchiveBytes {
+		return f, abixZipSource{f: f, sz: st.Size()}, nil
+	}
+	_ = f.Close()
+	return nil, abixZipSource{}, ErrZipLimitExceeded
+}
+
+func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *abixZipBudget) ([]byte, error) {
+	if int(e.uncompSize) > maxOut || int(e.uncompSize) > budget.uncomp || int(e.compSize) > abixMaxArchiveBytes || int(e.compSize) > budget.comp {
+		return nil, ErrZipLimitExceeded
+	}
+	var hdr [30]byte
+	if err := src.readAt(e.localOff, hdr[:]); err != nil || !bytes.Equal(hdr[0:4], []byte{0x50, 0x4b, 0x03, 0x04}) {
+		return nil, ErrZipTruncated
+	}
+	if binary.LittleEndian.Uint16(hdr[6:8])&0x0041 != 0 {
+		return nil, ErrEncryptedZip
+	}
+	dataOff := e.localOff + 30 + int64(binary.LittleEndian.Uint16(hdr[26:28])) + int64(binary.LittleEndian.Uint16(hdr[28:30]))
+	if dataOff+int64(e.compSize) > src.sz {
+		return nil, ErrZipTruncated
+	}
+	budget.comp -= int(e.compSize)
+	budget.uncomp -= int(e.uncompSize)
+	comp := make([]byte, e.compSize)
+	if err := src.readAt(dataOff, comp); err != nil {
+		return nil, err
+	}
+	switch e.method {
+	case 0:
+		if e.compSize != e.uncompSize {
+			return nil, ErrZipTruncated
+		}
+		return comp, nil
+	case 8:
+		x := surfInflater{in: comp, out: make([]byte, 0, e.uncompSize), most: int(e.uncompSize)}
+		for last := false; !last && !x.bad; {
+			last = x.bits(1) == 1
+			switch x.bits(2) {
+			case 0:
+				x.stored()
+			case 1:
+				x.fixed()
+			case 2:
+				x.dynamic()
+			default:
+				x.bad = true
+			}
+		}
+		if x.bad || len(x.out) != int(e.uncompSize) {
+			return nil, ErrZipTruncated
+		}
+		return x.out, nil
+	default:
+		return nil, fmt.Errorf("%w: %d", ErrUnsupportedMethod, e.method)
+	}
 }

@@ -105,12 +105,12 @@ func MeasureNoteTelemetry(ss []Session, storeRoot string) NoteTelemetry {
 }
 
 func sessionMatches(ss []Session, dirName string) bool {
-	if len(ss) == 0 {
-		return true
+	if len(ss) == 0 || dirName == "" {
+		return false
 	}
 	for i := range ss {
 		id := strings.TrimSuffix(filepath.Base(ss[i].Path), filepath.Ext(ss[i].Path))
-		if id == dirName || strings.HasPrefix(id, dirName) || strings.HasPrefix(dirName, id) && id != "" {
+		if id != "" && (id == dirName || strings.HasPrefix(id, dirName) || strings.HasPrefix(dirName, id)) {
 			return true
 		}
 	}

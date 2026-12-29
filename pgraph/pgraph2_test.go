@@ -438,3 +438,50 @@ func TestPgraph2_ExtractorVersionBumpedToV4(t *testing.T) {
 		t.Errorf("v3 log reused under v4: stats = %+v, want 0 cached and %d extracted", st, len(prog.pkgs))
 	}
 }
+
+func TestPgraph2_VersionsV4AndGenericClosureAndAbsGoWork(t *testing.T) {
+	if ExtractorVersion != "v4" || CHAVersion != "v4" {
+		t.Fatalf("ExtractorVersion=%q CHAVersion=%q, want v4", ExtractorVersion, CHAVersion)
+	}
+
+	// Generic closure calling type-param method (P2-42).
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.test/gclosure\n\ngo 1.25.0\n")
+	write("p.go", `package p
+
+type Checker interface{ Check() bool }
+type Impl struct{}
+func (Impl) Check() bool { return true }
+
+func RunClosure[T Checker](x T) func() bool {
+	return func() bool { return x.Check() }
+}
+
+func Use() bool { return RunClosure(Impl{})() }
+`)
+	prog := loadDepsT(t, dir)
+	disp := set(dispatchOf(t, prog))
+	if !disp[Triple{"func:example.test/gclosure.RunClosure", MayCall, "method:example.test/gclosure.Impl.Check"}] {
+		t.Errorf("missing generic closure MayCall edge: %v", disp)
+	}
+
+	// Absolute go.work use outside scan root must be refused (not silently skipped).
+	absDir := t.TempDir()
+	outDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(absDir, "go.work"), []byte("go 1.25.0\n\nuse "+outDir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(bounded(t), absDir, Config{}); err == nil {
+		t.Fatal("expected error for out-of-root absolute go.work use")
+	}
+}

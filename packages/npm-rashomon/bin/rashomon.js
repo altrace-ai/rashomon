@@ -49,13 +49,10 @@ function runBinary(binName) {
   }
 
   const args = process.argv.slice(2);
-  const isEphemeralNpx =
-    process.env.npm_lifecycle_event === "npx" ||
-    __dirname.includes(`${path.sep}_npx${path.sep}`);
-  if (binName === "rashomon" && isPersistentPathInvocation(args) && isEphemeralNpx) {
+  if (binName === "rashomon" && isPersistentPathInvocation(args) && isEphemeralRunnerPath(__dirname)) {
     console.error(
-      "rashomon: refusing to register an ephemeral npx cache path with `watch` or `wrap` (npm cache cleanup would break your saved hooks/scripts).\n" +
-        "Install durably first:\n" +
+      "rashomon: refusing to register an ephemeral npx/dlx/bunx cache path with `watch` or `wrap` (cache cleanup would break your hooks).\n" +
+        "Install durably and start watching in one command:\n" +
         "  npm i -g @altrace/rashomon && rashomon watch --agent all --index\n" +
         "  # or: brew install altrace-ai/rashomon/rashomon && rashomon watch --agent all --index"
     );
@@ -73,8 +70,6 @@ function runBinary(binName) {
   for (const sig of ["SIGTERM", "SIGHUP"]) {
     process.on(sig, () => forward(sig));
   }
-  // Terminal sends SIGINT directly to the foreground process group; keep the
-  // shim alive until the child exits so the child can clean up and report status.
   process.on("SIGINT", () => {});
 
   child.on("error", (err) => {
@@ -90,35 +85,36 @@ function runBinary(binName) {
   });
 }
 
-function leadingSubcommandIndex(args) {
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i];
-    if (a === "--") return i + 1 < args.length ? i + 1 : -1;
-    if (a === "-C" || a === "--store" || a === "--config") {
-      i += 1;
-      continue;
-    }
-    if (a.startsWith("-")) continue;
-    return i;
+function isEphemeralRunnerPath(dir) {
+  const norm = String(dir || "").replace(/\\/g, "/");
+  if (process.env.npm_lifecycle_event === "npx" && !isDurableGlobalInstall(norm)) {
+    return true;
   }
-  return -1;
+  return (
+    norm.includes("/_npx/") ||
+    norm.includes("/pnpm/dlx/") ||
+    norm.includes("/pnpm-dlx/") ||
+    /\/\.pnpm-store\/.*\/dlx\//.test(norm) ||
+    norm.includes("/.bun/install/cache/") ||
+    /\/bunx-[^/]+\//.test(norm)
+  );
+}
+
+function isDurableGlobalInstall(norm) {
+  return norm.includes("/lib/node_modules/@altrace/rashomon/") && !norm.includes("/_npx/");
 }
 
 function isWatchInvocation(args) {
-  const idx = leadingSubcommandIndex(args);
-  return idx >= 0 && args[idx] === "watch";
+  return Array.isArray(args) && args.length > 0 && args[0] === "watch";
 }
 
 function isPersistentPathInvocation(args) {
-  const idx = leadingSubcommandIndex(args);
-  if (idx < 0) return false;
-  const cmd = args[idx];
-  if (cmd === "watch") return true;
-  if (cmd !== "wrap") return false;
-  const sub = args[idx + 1];
-  if (sub === "--print-shell") return true;
-  if (sub === "pre-commit") {
-    for (let i = idx + 2; i < args.length; i += 1) {
+  if (!Array.isArray(args) || args.length === 0) return false;
+  if (args[0] === "watch") return true;
+  if (args[0] !== "wrap") return false;
+  if (args[1] === "--print-shell") return true;
+  if (args[1] === "pre-commit") {
+    for (let i = 2; i < args.length; i += 1) {
       if (args[i] === "--hook" || args[i].startsWith("--hook=")) {
         return true;
       }
@@ -131,4 +127,4 @@ if (require.main === module) {
   runBinary("rashomon");
 }
 
-module.exports = { PLATFORMS, isWatchInvocation, isPersistentPathInvocation, runBinary };
+module.exports = { PLATFORMS, isEphemeralRunnerPath, isWatchInvocation, isPersistentPathInvocation, runBinary };

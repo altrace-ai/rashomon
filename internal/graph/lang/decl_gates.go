@@ -26,7 +26,7 @@ const (
 
 var (
 	harnessBaseNames = []string{
-		"claude.md", "agents.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json",
+		"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json",
 	}
 	ciBaseNames = []string{
 		".gitlab-ci.yml", ".travis.yml", "azure-pipelines.yml", "jenkinsfile",
@@ -40,8 +40,7 @@ var (
 		".ruby-version", "rust-toolchain", "rust-toolchain.toml",
 	}
 	inertDotfileNames = []string{
-		".gitignore", ".dockerignore", ".editorconfig", ".gitattributes",
-		".prettierignore", ".eslintignore",
+		".editorconfig",
 	}
 )
 
@@ -52,13 +51,16 @@ func ClassifyDeclarative(rel string) DeclDomain {
 	base := path.Base(norm)
 	dir := path.Dir(norm)
 
-	if strings.Contains("/"+norm+"/", "/.claude/rashomon/") || hasDirSegment(norm, ".rashomon") {
+	if strings.Contains("/"+norm+"/", "/.claude/rashomon/") {
 		return DeclNone
 	}
 	if hasDirSegment(norm, ".claude") || hasDirSegment(norm, ".altrace") ||
-		hasDirSegment(norm, ".gemini") ||
+		hasDirSegment(norm, ".gemini") || hasDirSegment(norm, ".rashomon") ||
+		hasDirSegment(norm, ".claude-plugin") ||
 		slices.Contains(harnessBaseNames, base) ||
-		strings.HasSuffix(norm, "/.vscode/mcp.json") || norm == ".vscode/mcp.json" {
+		strings.HasSuffix(norm, "/.vscode/mcp.json") || norm == ".vscode/mcp.json" ||
+		strings.HasSuffix(norm, "/.github/copilot-instructions.md") || norm == ".github/copilot-instructions.md" ||
+		isHarnessMarkdownDir(dir, base) {
 		return DeclHarness
 	}
 	if hasDirSegment(dir, ".github") && (hasDirSegment(dir, "workflows") || hasDirSegment(dir, "actions")) ||
@@ -118,6 +120,14 @@ func isPythonDepsText(norm, base string) bool {
 		hasDirSegment(path.Dir(norm), "requirements")
 }
 
+func isHarnessMarkdownDir(dir, base string) bool {
+	if path.Ext(base) != ".md" || hasDirSegment(dir, "docs") || hasDirSegment(dir, "doc") {
+		return false
+	}
+	return dir == "commands" || dir == "agents" ||
+		strings.HasSuffix(dir, "/commands") || strings.HasSuffix(dir, "/agents")
+}
+
 func hasDirSegment(p, seg string) bool {
 	for _, s := range strings.Split(p, "/") {
 		if s == seg {
@@ -127,9 +137,43 @@ func hasDirSegment(p, seg string) bool {
 	return false
 }
 
+func unwrapDeclArgv(argv []string) []string {
+	for len(argv) > 1 {
+		b := path.Base(argv[0])
+		switch {
+		case b == "env":
+			i := 1
+			for i < len(argv) && (strings.Contains(argv[i], "=") || strings.HasPrefix(argv[i], "-")) {
+				i++
+			}
+			if i >= len(argv) {
+				return argv
+			}
+			argv = argv[i:]
+		case b == "npx" || b == "bunx" || b == "pnpx":
+			i := 1
+			for i < len(argv) && strings.HasPrefix(argv[i], "-") {
+				i++
+			}
+			if i >= len(argv) {
+				return argv
+			}
+			argv = argv[i:]
+		case (b == "pnpm" || b == "yarn") && len(argv) > 2 && argv[1] == "exec":
+			argv = argv[2:]
+		case (b == "uv" || b == "poetry") && len(argv) > 2 && argv[1] == "run":
+			argv = argv[2:]
+		default:
+			return argv
+		}
+	}
+	return argv
+}
+
 // MatchesDeclarativeCheck reports whether argv runs a recognized T2 validator
 // appropriate for domain.
 func MatchesDeclarativeCheck(domain uint8, argv []string) bool {
+	argv = unwrapDeclArgv(argv)
 	if len(argv) == 0 {
 		return false
 	}
@@ -138,18 +182,138 @@ func MatchesDeclarativeCheck(domain uint8, argv []string) bool {
 	case DeclCI:
 		return prog == "actionlint" || prog == "zizmor" || prog == "yamllint"
 	case DeclContainer:
-		return prog == "hadolint" || prog == "terraform" || prog == "tofu" ||
+		if prog == "terraform" || prog == "tofu" {
+			return len(argv) < 2 || argv[1] == "validate" || argv[1] == "plan"
+		}
+		return prog == "hadolint" ||
 			(prog == "docker" && len(argv) >= 2 && (argv[1] == "buildx" || argv[1] == "build" || argv[1] == "compose"))
 	case DeclBuildConfig:
-		return prog == "tsc" || prog == "yamllint" || prog == "go" || prog == "cargo" || prog == "pytest"
+		if prog == "go" {
+			return len(argv) < 2 || argv[1] == "build" || argv[1] == "vet" || argv[1] == "test" || argv[1] == "mod"
+		}
+		if prog == "cargo" {
+			return len(argv) < 2 || argv[1] == "check" || argv[1] == "build" || argv[1] == "test" || argv[1] == "clippy"
+		}
+		return prog == "tsc" || prog == "yamllint" || prog == "pytest"
 	case DeclWireSchema:
-		return prog == "buf" || prog == "protoc" || prog == "graphql-inspector"
+		if prog == "buf" {
+			return len(argv) < 2 || argv[1] == "lint" || argv[1] == "breaking" || argv[1] == "build" || argv[1] == "generate"
+		}
+		return prog == "protoc" || prog == "graphql-inspector"
 	case DeclSQL:
 		return prog == "sqlc" || prog == "sqruff" || prog == "sqlfluff"
 	case DeclWebAsset:
-		return prog == "stylelint" || prog == "lightningcss" || prog == "esbuild" || prog == "eslint" || prog == "prettier"
+		return prog == "stylelint" || prog == "lightningcss" || prog == "esbuild" ||
+			prog == "eslint" || prog == "prettier" || prog == "htmlhint" || prog == "tidy"
 	}
 	return false
+}
+
+// MatchesDeclarativeFileCheck reports whether argv validates rel in domain and
+// targets rel (or its extension/directory) rather than an unrelated subtree.
+func MatchesDeclarativeFileCheck(rel string, domain uint8, argv []string) bool {
+	argv = unwrapDeclArgv(argv)
+	if !MatchesDeclarativeCheck(domain, argv) {
+		return false
+	}
+	if !declToolMatchesFile(DeclDomain(domain), path.Base(argv[0]), rel) {
+		return false
+	}
+	targets := declCheckTargets(argv)
+	if len(targets) == 0 {
+		return true
+	}
+	cleanRel := path.Clean(strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./"))
+	base := path.Base(cleanRel)
+	for _, tgt := range targets {
+		cleanTgt := path.Clean(strings.TrimPrefix(strings.ReplaceAll(tgt, "\\", "/"), "./"))
+		if cleanTgt == "." || cleanTgt == "*" || cleanTgt == "**" || cleanTgt == "..." || cleanTgt == "./..." {
+			return true
+		}
+		if cleanTgt == cleanRel || strings.HasPrefix(cleanRel, cleanTgt+"/") || strings.HasSuffix(cleanRel, "/"+cleanTgt) {
+			return true
+		}
+		if strings.ContainsAny(cleanTgt, "*?[") {
+			if matched, err := path.Match(cleanTgt, cleanRel); err == nil && matched {
+				return true
+			}
+			if matched, err := path.Match(cleanTgt, base); err == nil && matched {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func declToolMatchesFile(dom DeclDomain, prog, rel string) bool {
+	ext := strings.ToLower(path.Ext(rel))
+	base := strings.ToLower(path.Base(rel))
+	switch dom {
+	case DeclWebAsset:
+		switch prog {
+		case "eslint":
+			return oneOf(ext, ".js .jsx .mjs .cjs .ts .tsx .mts .cts")
+		case "stylelint", "lightningcss":
+			return oneOf(ext, ".css .scss .sass .less")
+		case "htmlhint", "tidy":
+			return ext == ".html" || ext == ".htm"
+		case "esbuild":
+			return oneOf(ext, ".css .js .jsx .mjs .cjs .ts .tsx .mts .cts")
+		}
+	case DeclContainer:
+		switch prog {
+		case "terraform", "tofu":
+			return ext == ".tf" || ext == ".hcl"
+		case "hadolint", "docker":
+			return ext != ".tf" && ext != ".hcl"
+		}
+	case DeclBuildConfig:
+		switch prog {
+		case "tsc":
+			return strings.HasPrefix(base, "tsconfig") && ext == ".json"
+		case "go":
+			return strings.HasPrefix(base, "go.")
+		case "cargo":
+			return strings.HasPrefix(base, "cargo.")
+		case "yamllint":
+			return ext == ".yml" || ext == ".yaml"
+		}
+	case DeclWireSchema:
+		switch prog {
+		case "buf", "protoc":
+			return ext == ".proto"
+		case "graphql-inspector":
+			return ext == ".graphql" || ext == ".gql"
+		}
+	}
+	return true
+}
+
+func declCheckTargets(argv []string) []string {
+	if len(argv) <= 1 {
+		return nil
+	}
+	prog := path.Base(argv[0])
+	start := 1
+	if (prog == "docker" || prog == "terraform" || prog == "tofu" || prog == "go" || prog == "cargo" || prog == "buf" || prog == "sqlc" || prog == "sqlfluff") && len(argv) >= 2 && !strings.HasPrefix(argv[1], "-") {
+		start = 2
+	}
+	var targets []string
+	skipNext := false
+	for _, a := range argv[start:] {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			if !strings.Contains(a, "=") && (a == "-c" || a == "--config" || a == "-f" || a == "--file" || a == "-p" || a == "--project" || a == "--ext" || a == "-d" || a == "--dialect") {
+				skipNext = true
+			}
+			continue
+		}
+		targets = append(targets, a)
+	}
+	return targets
 }
 
 // MatchesProdBuild reports whether a recorded build/check run compiles or
@@ -166,7 +330,7 @@ func MatchesProdBuild(runner string, argv, unbuiltUnits []string) bool {
 		}
 		return allUnitsNamed(argv[2:], unbuiltUnits)
 	}
-	if prog == "tsc" || prog == "mypy" || prog == "pyright" || prog == "ruff" ||
+	if prog == "tsc" || prog == "mypy" || prog == "pyright" ||
 		strings.Contains(lowRun, "cargo check") || strings.Contains(lowRun, "cargo build") ||
 		strings.Contains(lowRun, "tsc") {
 		return true
@@ -283,9 +447,51 @@ func PyUnitHasTests(at, unitPath, projDir string) bool {
 }
 
 func unitImportedByTested(uid string, edges [][3]string, hasTest map[string]bool) bool {
+	up := map[string]string{}
+	rev := map[string][]string{}
+	children := map[string][]string{}
 	for _, e := range edges {
-		if e[1] == "imports" && e[2] == uid && hasTest[e[0]] {
+		switch e[1] {
+		case "contains", "declares":
+			up[e[2]] = e[0]
+			children[e[0]] = append(children[e[0]], e[2])
+		case "imports", "calls", "may_call", "references", "resolves_to", "may_resolve_to":
+			rev[e[2]] = append(rev[e[2]], e[0])
+		}
+	}
+	unitOf := func(id string) string {
+		cur := id
+		for step := 0; step < 8 && cur != ""; step++ {
+			if strings.HasPrefix(cur, "unit:") {
+				return cur
+			}
+			cur = up[cur]
+		}
+		return ""
+	}
+	queue := []string{uid}
+	for _, f := range children[uid] {
+		queue = append(queue, f)
+		queue = append(queue, children[f]...)
+	}
+	seen := map[string]bool{}
+	for len(queue) > 0 {
+		cur := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		if u := unitOf(cur); u != "" && u != uid && hasTest[u] {
 			return true
+		}
+		if strings.HasPrefix(cur, "file:") && isTestPath(strings.TrimPrefix(cur, "file:")) {
+			return true
+		}
+		for _, caller := range rev[cur] {
+			if !seen[caller] {
+				queue = append(queue, caller)
+			}
 		}
 	}
 	return false

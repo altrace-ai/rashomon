@@ -1,8 +1,8 @@
 package lang
 
 import (
-	"go/build/constraint"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -13,50 +13,38 @@ import (
 
 const (
 	maxBuildTagScanBytes = 64 * 1024
-	maxCargoTomlBytes    = 256 * 1024
 	maxCgoDirEntries     = 256
 )
 
 // RequiredRunFlags extracts build-tag and feature flags required to compile and
-// test the edited files in root (for example -tags=integration,
-// -tags-any=e2e|integration, or --features=foo). Files absent from disk or
-// non-regular files (FIFOs, devices, symlinks) are ignored safely.
+// test the edited files in root (for example -tags=integration or --features=foo).
+// Files absent from disk (such as synthetic test fixtures) are ignored.
 func RequiredRunFlags(root string, rels []string) []string {
 	if root == "" || len(rels) == 0 {
 		return nil
 	}
 	var flags []string
-	cargoCache := map[string]map[string]bool{}
 	for _, rel := range rels {
 		full := filepath.Join(root, filepath.FromSlash(rel))
-		data, err := readHeadCapped(full, maxBuildTagScanBytes)
+		data, err := os.ReadFile(full)
 		if err != nil {
 			continue
+		}
+		if len(data) > maxBuildTagScanBytes {
+			data = data[:maxBuildTagScanBytes]
 		}
 		switch path.Ext(rel) {
 		case ".go":
 			flags = appendGoBuildFlags(flags, string(data))
 		case ".rs":
-			defaults := cargoDefaultFeatures(root, filepath.Dir(full), cargoCache)
-			flags = appendRustFeatureFlags(flags, string(data), defaults)
+			flags = appendRustFeatureFlags(flags, string(data))
 		}
 	}
 	slices.Sort(flags)
 	return slices.Compact(flags)
 }
 
-func readHeadCapped(full string, maxBytes int64) ([]byte, error) {
-	f, err := regfile.Open(full)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close() //nolint:errcheck // read-only
-	return io.ReadAll(io.LimitReader(f, maxBytes))
-}
-
 func appendGoBuildFlags(dst []string, src string) []string {
-	var goBuildExpr constraint.Expr
-	var legacyExprs []constraint.Expr
 	for _, line := range strings.Split(src, "\n") {
 		trim := strings.TrimSpace(line)
 		if trim == "" {
@@ -65,290 +53,80 @@ func appendGoBuildFlags(dst []string, src string) []string {
 		if strings.HasPrefix(trim, "package ") {
 			break
 		}
-		if constraint.IsGoBuild(trim) {
-			if e, err := constraint.Parse(trim); err == nil {
-				goBuildExpr = e
-			}
+		if expr, ok := strings.CutPrefix(trim, "//go:build "); ok {
+			dst = appendGoBuildExpr(dst, expr)
 			continue
 		}
-		if constraint.IsPlusBuild(trim) {
-			if e, err := constraint.Parse(trim); err == nil {
-				legacyExprs = append(legacyExprs, e)
-			}
+		if expr, ok := strings.CutPrefix(trim, "// +build "); ok {
+			dst = appendGoLegacyBuildExpr(dst, expr)
 		}
-	}
-	if goBuildExpr != nil {
-		return appendGoConstraintFlags(dst, goBuildExpr)
-	}
-	for _, e := range legacyExprs {
-		dst = appendGoConstraintFlags(dst, e)
 	}
 	return dst
 }
 
-// goConstraintDefaultTrue reports whether e evaluates to true when only
-// implicit Go tags (GOOS/GOARCH/go1.x/cgo/gc/etc.) are active and no custom
-// -tags or -race flag is passed.
-func goConstraintDefaultTrue(e constraint.Expr) bool {
-	return e.Eval(isImplicitGoTag)
-}
-
-func appendGoConstraintFlags(dst []string, e constraint.Expr) []string {
-	if e == nil || goConstraintDefaultTrue(e) {
+func appendGoBuildExpr(dst []string, expr string) []string {
+	// Only enforce unambiguous positive top-level conjuncts (no OR branch ambiguity).
+	if strings.Contains(expr, "||") {
 		return dst
 	}
-	switch x := e.(type) {
-	case *constraint.AndExpr:
-		dst = appendGoConstraintFlags(dst, x.X)
-		return appendGoConstraintFlags(dst, x.Y)
-	case *constraint.OrExpr:
-		// Neither branch is satisfied by default tags; require at least one
-		// non-implicit positive tag from any disjunct.
-		var tags []string
-		collectPositiveGoTags(x, &tags)
-		slices.Sort(tags)
-		tags = slices.Compact(tags)
-		if len(tags) == 1 {
-			return appendGoTagFlag(dst, tags[0])
+	repl := strings.NewReplacer("&&", " ", "(", " ", ")", " ")
+	for _, tok := range strings.Fields(repl.Replace(expr)) {
+		if strings.HasPrefix(tok, "!") || isImplicitGoTag(tok) {
+			continue
 		}
-		if len(tags) > 1 {
-			return append(dst, "-tags-any="+strings.Join(tags, "|"))
+		if tok == "race" {
+			dst = append(dst, raceFlag)
+		} else {
+			dst = append(dst, "-tags="+tok)
 		}
-		return dst
-	case *constraint.TagExpr:
-		if !isImplicitGoTag(x.Tag) {
-			return appendGoTagFlag(dst, x.Tag)
-		}
-		return dst
-	case *constraint.NotExpr:
-		// If !X is false under default tags (e.g. !linux), no custom -tags flag
-		// can clear an implicit tag; emit nothing rather than requiring X.
-		return dst
 	}
 	return dst
 }
 
-func appendGoTagFlag(dst []string, tag string) []string {
-	if tag == "race" {
-		return append(dst, raceFlag)
+func appendGoLegacyBuildExpr(dst []string, expr string) []string {
+	fields := strings.Fields(expr)
+	if len(fields) == 0 {
+		return dst
 	}
-	return append(dst, "-tags="+tag)
-}
-
-func collectPositiveGoTags(e constraint.Expr, out *[]string) {
-	switch x := e.(type) {
-	case *constraint.TagExpr:
-		if !isImplicitGoTag(x.Tag) {
-			*out = append(*out, x.Tag)
+	for _, clause := range fields {
+		if strings.Contains(clause, ",") || strings.HasPrefix(clause, "!") || isImplicitGoTag(clause) {
+			continue
 		}
-	case *constraint.OrExpr:
-		collectPositiveGoTags(x.X, out)
-		collectPositiveGoTags(x.Y, out)
-	case *constraint.AndExpr:
-		collectPositiveGoTags(x.X, out)
-		collectPositiveGoTags(x.Y, out)
+		if clause == "race" {
+			dst = append(dst, raceFlag)
+		} else {
+			dst = append(dst, "-tags="+clause)
+		}
 	}
+	return dst
 }
 
 func isImplicitGoTag(tag string) bool {
-	if tag == "" || strings.HasPrefix(tag, "go1.") || strings.HasPrefix(tag, "goexperiment.") {
+	if tag == "" || strings.HasPrefix(tag, "go1.") {
 		return true
 	}
 	return oneOf(tag, "linux darwin windows freebsd openbsd netbsd dragonfly solaris illumos "+
 		"aix plan9 android ios js wasip1 unix amd64 arm64 386 arm riscv64 ppc64 ppc64le "+
-		"s390x mips mipsle mips64 mips64le sparc sparc64 loong64 wasm "+
-		"cgo gc gccgo purego ignore msan asan boringcrypto tools timetzdata netgo osusergo")
+		"s390x mips mips64 loong64 wasm cgo gc gccgo purego ignore")
 }
 
-// cargoDefaultFeatures finds the nearest Cargo.toml at or above dir (stopping
-// at root) and returns the set of feature names enabled by default.
-func cargoDefaultFeatures(root, dir string, cache map[string]map[string]bool) map[string]bool {
-	rootClean, cur := filepath.Clean(root), filepath.Clean(dir)
-	var visited []string
-	var defs map[string]bool
-	for {
-		if got, ok := cache[cur]; ok {
-			defs = got
-			break
-		}
-		visited = append(visited, cur)
-		if data, err := regfile.ReadCapped(filepath.Join(cur, "Cargo.toml"), maxCargoTomlBytes); err == nil {
-			defs = parseCargoDefaultFeatures(string(data))
-			break
-		}
-		parent := filepath.Dir(cur)
-		if cur == rootClean || parent == cur {
-			break
-		}
-		cur = parent
-	}
-	for _, v := range visited {
-		cache[v] = defs
-	}
-	return defs
-}
-
-func parseCargoDefaultFeatures(toml string) map[string]bool {
-	inFeatures := false
-	defs := map[string]bool{"default": true}
-	table := map[string][]string{}
-	for _, raw := range strings.Split(toml, "\n") {
-		if i := strings.IndexByte(raw, '#'); i >= 0 {
-			raw = raw[:i]
-		}
-		trim := strings.TrimSpace(raw)
-		if trim == "" {
-			continue
-		}
-		if trim[0] == '[' {
-			inFeatures = trim == "[features]"
-			continue
-		}
-		if k, v, ok := strings.Cut(trim, "="); inFeatures && ok {
-			table[strings.Trim(strings.TrimSpace(k), `"'`)] = extractQuotedStrings(v)
-		}
-	}
-	for q := append([]string(nil), table["default"]...); len(q) > 0; q = q[1:] {
-		if f := q[0]; f != "" && !strings.ContainsAny(f, "/?:") && !defs[f] {
-			defs[f] = true
-			q = append(q, table[f]...)
-		}
-	}
-	return defs
-}
-
-func extractQuotedStrings(s string) []string {
-	var out []string
-	for {
-		_, after, ok := strings.Cut(s, `"`)
-		if !ok {
-			return out
-		}
-		val, rest, ok := strings.Cut(after, `"`)
-		if !ok {
-			return out
-		}
-		out, s = append(out, val), rest
-	}
-}
-
-func appendRustFeatureFlags(dst []string, src string, defaults map[string]bool) []string {
+func appendRustFeatureFlags(dst []string, src string) []string {
 	for _, line := range strings.Split(src, "\n") {
 		trim := strings.TrimSpace(line)
-		if !strings.HasPrefix(trim, "#[") && !strings.HasPrefix(trim, "#![") {
-			continue
-		}
-		for _, prefix := range [...]string{"cfg(", "cfg_attr("} {
-			for rest := trim; ; {
-				idx := strings.Index(rest, prefix)
-				if idx < 0 {
-					break
-				}
-				inner, after, ok := balancedParens(rest[idx+len(prefix)-1:])
-				if !ok {
-					break
-				}
-				if prefix == "cfg_attr(" {
-					if args := splitCfgArgs(inner); len(args) > 0 {
-						inner = args[0]
-					}
-				}
-				dst, rest = appendRustCfgExpr(dst, inner, defaults), after
+		const key = `feature = "`
+		for len(trim) > 0 {
+			_, after, ok := strings.Cut(trim, key)
+			if !ok {
+				break
 			}
-		}
-	}
-	return dst
-}
-
-func balancedParens(s string) (inner, after string, ok bool) {
-	if len(s) == 0 || s[0] != '(' {
-		return "", "", false
-	}
-	depth, inStr := 0, false
-	for i := 0; i < len(s); i++ {
-		if s[i] == '"' && (i == 0 || s[i-1] != '\\') {
-			inStr = !inStr
-		} else if !inStr && s[i] == '(' {
-			depth++
-		} else if !inStr && s[i] == ')' {
-			if depth--; depth == 0 {
-				return s[1:i], s[i+1:], true
+			feat, rest, ok := strings.Cut(after, `"`)
+			if !ok {
+				break
 			}
-		}
-	}
-	return "", "", false
-}
-
-func splitCfgArgs(expr string) []string {
-	var parts []string
-	depth, start, inStr := 0, 0, false
-	for i := 0; i < len(expr); i++ {
-		if expr[i] == '"' && (i == 0 || expr[i-1] != '\\') {
-			inStr = !inStr
-		} else if !inStr {
-			switch expr[i] {
-			case '(':
-				depth++
-			case ')':
-				depth = max(0, depth-1)
-			case ',':
-				if depth == 0 {
-					parts, start = append(parts, strings.TrimSpace(expr[start:i])), i+1
-				}
+			if feat != "" {
+				dst = append(dst, "--features="+feat)
 			}
-		}
-	}
-	if tail := strings.TrimSpace(expr[start:]); tail != "" {
-		parts = append(parts, tail)
-	}
-	return parts
-}
-
-func parseRustFeatureLit(expr string) (string, bool) {
-	k, v, ok := strings.Cut(strings.TrimSpace(expr), "=")
-	if !ok || strings.TrimSpace(k) != "feature" {
-		return "", false
-	}
-	v = strings.TrimSpace(v)
-	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
-		return "", false
-	}
-	return v[1 : len(v)-1], true
-}
-
-func appendRustCfgExpr(dst []string, expr string, defaults map[string]bool) []string {
-	expr = strings.TrimSpace(expr)
-	switch {
-	case expr == "", strings.HasPrefix(expr, "not("):
-		return dst
-	case strings.HasPrefix(expr, "all("):
-		if inner, _, ok := balancedParens(expr[3:]); ok {
-			for _, arg := range splitCfgArgs(inner) {
-				dst = appendRustCfgExpr(dst, arg, defaults)
-			}
-		}
-	case strings.HasPrefix(expr, "any("):
-		if inner, _, ok := balancedParens(expr[3:]); ok {
-			var feats []string
-			for _, arg := range splitCfgArgs(inner) {
-				f, ok := parseRustFeatureLit(arg)
-				if !ok || defaults[f] {
-					return dst
-				}
-				if f != "" {
-					feats = append(feats, f)
-				}
-			}
-			slices.Sort(feats)
-			if feats = slices.Compact(feats); len(feats) == 1 {
-				return append(dst, "--features="+feats[0])
-			} else if len(feats) > 1 {
-				return append(dst, "--features-any="+strings.Join(feats, "|"))
-			}
-		}
-	default:
-		if f, ok := parseRustFeatureLit(expr); ok && f != "" && !defaults[f] {
-			return append(dst, "--features="+f)
+			trim = rest
 		}
 	}
 	return dst
@@ -401,9 +179,9 @@ func CompareGateTargetsWithReqs(
 func flagForRunner(family, req string) bool {
 	switch family {
 	case famGo:
-		return req == raceFlag || strings.HasPrefix(req, "-tags=") || strings.HasPrefix(req, "-tags-any=")
+		return req == raceFlag || strings.HasPrefix(req, "-tags=")
 	case famCargo:
-		return strings.HasPrefix(req, "--features=") || strings.HasPrefix(req, "--features-any=")
+		return strings.HasPrefix(req, "--features=")
 	}
 	return false
 }
@@ -412,38 +190,35 @@ func hasRequiredFlag(family string, have []string, req string) bool {
 	if slices.Contains(have, req) {
 		return true
 	}
-	switch family {
-	case famGo:
-		if alts, ok := strings.CutPrefix(req, "-tags-any="); ok {
-			return slices.ContainsFunc(strings.Split(alts, "|"), func(alt string) bool {
-				if alt == "race" {
-					return hasRequiredFlag(family, have, raceFlag)
-				}
-				return hasRequiredFlag(family, have, "-tags="+alt)
-			})
-		}
+	if family == famGo {
 		if tag, ok := strings.CutPrefix(req, "-tags="); ok {
-			return hasFlagItem(have, "-tags=", tag)
-		}
-	case famCargo:
-		if alts, ok := strings.CutPrefix(req, "--features-any="); ok {
-			return slices.ContainsFunc(strings.Split(alts, "|"), func(alt string) bool {
-				return hasRequiredFlag(family, have, "--features="+alt)
-			})
-		}
-		if feat, ok := strings.CutPrefix(req, "--features="); ok {
-			return slices.Contains(have, "--all-features") || hasFlagItem(have, "--features=", feat)
+			for _, f := range have {
+				val, has := strings.CutPrefix(f, "-tags=")
+				if !has {
+					continue
+				}
+				for _, part := range strings.FieldsFunc(val, func(r rune) bool { return r == ',' || r == ' ' }) {
+					if part == tag {
+						return true
+					}
+				}
+			}
 		}
 	}
-	return false
-}
-
-func hasFlagItem(have []string, prefix, want string) bool {
-	for _, f := range have {
-		if val, ok := strings.CutPrefix(f, prefix); ok {
-			for _, part := range strings.FieldsFunc(val, func(r rune) bool { return r == ',' || r == ' ' }) {
-				if part == want {
+	if family == famCargo {
+		if feat, ok := strings.CutPrefix(req, "--features="); ok {
+			for _, f := range have {
+				if f == "--all-features" {
 					return true
+				}
+				val, has := strings.CutPrefix(f, "--features=")
+				if !has {
+					continue
+				}
+				for _, part := range strings.FieldsFunc(val, func(r rune) bool { return r == ',' || r == ' ' }) {
+					if part == feat {
+						return true
+					}
 				}
 			}
 		}
@@ -457,16 +232,109 @@ func IsRepoWide(runnerName string, argv []string) bool {
 	return t.Known && t.RepoWide && !t.NarrowedFilter
 }
 
-// FileMatchesRunner reports whether rel is compatible with runnerName using a
-// strict per-family + neutral non-code allowlist so unlisted languages
-// (.swift, .cs, .dart, .ex, .sql, .proto, etc.) are never silently cleared.
-func FileMatchesRunner(runnerName, rel string) bool {
-	return FileMatchesRunnerAt("", runnerName, rel)
+// IsKnownNarrowed reports whether argv is known to be a narrowed (non-repo-wide)
+// invocation of runnerName. Unknown CI/inferred commands (such as zig test or
+// bare make test) return false so they can verify on one honest run (P1-71).
+func IsKnownNarrowed(runnerName string, argv []string) bool {
+	t := ClassifyRunnerArgv(runnerName, argv)
+	if t.Known {
+		return !t.RepoWide || t.NarrowedFilter
+	}
+	if runnerName == "" {
+		return false
+	}
+	def := DefaultGateArgv(runnerName)
+	return len(def) > 0 && len(argv) > len(def)
 }
 
-// FileMatchesRunnerAt extends FileMatchesRunner with root-aware cgo/assembly
-// package detection so .c/.h/.s files inside a Go/cgo directory are compatible
-// with go test while standalone C/C++ files remain foreign.
+// FileMatchesRunner reports whether rel is compatible with runnerName: non-code
+// files (configs, manifests like go.mod) are neutral (true), while source/test
+// files of another language family return false so polyglot edits are never
+// cleared by an unrelated runner (FV-2.1D).
+func FileMatchesRunner(runnerName, rel string) bool {
+	family, _ := runnerOf(strings.Fields(runnerName))
+	if family == "" {
+		return true
+	}
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".go":
+		return family == famGo
+	case ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".s":
+		return family == famGo
+	case ".py":
+		return family == famPytest
+	case ".rs":
+		return family == famCargo
+	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
+		return oneOf(family, famNpm+" "+famPnpm+" "+famYarn+" "+famJest+" "+famVitest)
+	case ".java", ".rb", ".php", ".scala", ".kt", ".kts":
+		return false
+	}
+	return true
+}
+
+// DefaultGateArgv returns the baseline repo-wide argv for runnerName when none was inferred.
+func DefaultGateArgv(runnerName string) []string {
+	fields := strings.Fields(runnerName)
+	family, _ := runnerOf(fields)
+	if family == "" {
+		return fields
+	}
+	if family == famGo {
+		return append(slices.Clone(fields), repoTree)
+	}
+	return fields
+}
+
+// IsExtraGateConfig reports whether p names a project/runner config file that
+// defines test/lint gate behavior beyond the core CI/lint config list.
+func IsExtraGateConfig(p string) bool {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(p, `\`, "/")))
+	switch base {
+	case "pyproject.toml", "setup.cfg", "conftest.py", "package.json":
+		return true
+	}
+	return false
+}
+
+// GateConfigRunners returns the expected validator/runner names for a gate
+// config file path so edits to a runner's config must be validated by that
+// runner (or an explicit CI validator) rather than an unrelated check.
+func GateConfigRunners(rel string) []string {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(rel, `\`, "/")))
+	switch {
+	case base == "pytest.ini" || base == "pyproject.toml" || base == "setup.cfg" || base == "conftest.py":
+		return []string{"pytest"}
+	case base == "tox.ini":
+		return []string{"tox", "pytest"}
+	case strings.HasPrefix(base, "noxfile."):
+		return []string{"nox", "pytest"}
+	case strings.HasPrefix(base, "jest.config."):
+		return []string{"jest", "npm", "pnpm", "yarn"}
+	case strings.HasPrefix(base, "vitest.config."):
+		return []string{"vitest", "npm", "pnpm", "yarn"}
+	case strings.HasPrefix(base, ".mocharc"):
+		return []string{"mocha", "npm", "pnpm", "yarn"}
+	case base == "package.json":
+		return []string{"npm", "pnpm", "yarn", "jest", "vitest", "mocha", "tsc"}
+	case base == "makefile":
+		return []string{"make"}
+	case base == ".golangci.yml" || base == ".golangci.yaml":
+		return []string{"golangci-lint"}
+	case base == "ruff.toml" || base == ".ruff.toml":
+		return []string{"ruff"}
+	case base == "mypy.ini":
+		return []string{"mypy"}
+	case strings.HasPrefix(base, "phpunit.xml"):
+		return []string{"phpunit"}
+	case base == ".pre-commit-config.yaml":
+		return []string{"pre-commit"}
+	}
+	return nil
+}
+
+// FileMatchesRunnerAt reports whether editing rel under root is covered by
+// runnerName, including cgo/assembly partner files in Go packages.
 func FileMatchesRunnerAt(root, runnerName, rel string) bool {
 	family, _ := runnerOf(strings.Fields(runnerName))
 	if family == "" {
@@ -527,7 +395,7 @@ func isGoNativePartnerDir(root, rel string, asmOnly bool) bool {
 		if asmOnly {
 			return true
 		}
-		data, err := readHeadCapped(filepath.Join(dir, e.Name()), maxBuildTagScanBytes)
+		data, err := regfile.ReadCapped(filepath.Join(dir, e.Name()), maxBuildTagScanBytes)
 		if err != nil {
 			continue
 		}
@@ -536,17 +404,4 @@ func isGoNativePartnerDir(root, rel string, asmOnly bool) bool {
 		}
 	}
 	return false
-}
-
-// DefaultGateArgv returns the baseline repo-wide argv for runnerName when none was inferred.
-func DefaultGateArgv(runnerName string) []string {
-	fields := strings.Fields(runnerName)
-	family, _ := runnerOf(fields)
-	if family == "" {
-		return fields
-	}
-	if family == famGo {
-		return append(slices.Clone(fields), repoTree)
-	}
-	return fields
 }

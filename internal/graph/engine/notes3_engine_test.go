@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
@@ -170,5 +171,42 @@ func TestContractDelta_DiffFileContractsAndSorting(t *testing.T) {
 	SortCallerSites(sites)
 	if sites[0].File != "caller.go" || sites[1].File != "sibling.go" || sites[2].File != "z_test.go" || sites[3].File != "edited.go" {
 		t.Fatalf("unexpected site order: %+v", sites)
+	}
+}
+
+func TestP1_67_68_FrameReadOnlyAndLongSigVariadicDelta(t *testing.T) {
+	// P1-67: unmapped verb / mutating response verb must not return ReadOnly() == true.
+	if Parse("frobnicate the token cache").ReadOnly() {
+		t.Fatal("P1-67: unmapped verb reported ReadOnly=true")
+	}
+	if Parse("explain auth and return 404 on invalid token").ReadOnly() {
+		t.Fatal("P1-67: return action reported ReadOnly=true")
+	}
+
+	// P1-68: >96B signatures detect diffs beyond byte 96 and preserve return suffix; variadic is tracked.
+	rev := graph.RevOverlay("HEAD", 1)
+	idFn := graph.SymID("go", "pkg/api", "func", "Handle")
+	longBefore := "func(ctx context.Context, cfg Config, store Store, logger Logger, metrics Metrics, tracer Tracer) (Response, error)"
+	longAfter := "func(ctx context.Context, cfg Config, store Store, logger Logger, metrics Metrics, tracer Tracer) (Result, error)"
+	deltas := DiffFileContracts(
+		[]graph.Record{{Node: &graph.Node{ID: idFn, Kind: "sym", Rev: rev, Attrs: map[string]string{"symkind": "func", "sig": longBefore}}}},
+		[]graph.Record{{Node: &graph.Node{ID: idFn, Kind: "sym", Rev: rev, Attrs: map[string]string{"symkind": "func", "sig": longAfter}}}},
+		false,
+	)
+	if len(deltas) != 1 || deltas[0].Kind != DeltaSigType {
+		t.Fatalf("P1-68: >96B signature return change missed: %+v", deltas)
+	}
+	if !strings.Contains(deltas[0].NowSig, "(Result, error)") {
+		t.Fatalf("P1-68: truncated NowSig lost return suffix: %q", deltas[0].NowSig)
+	}
+	varBefore := "func(x int)"
+	varAfter := "func(x int, opts ...Option)"
+	varDeltas := DiffFileContracts(
+		[]graph.Record{{Node: &graph.Node{ID: idFn, Kind: "sym", Rev: rev, Attrs: map[string]string{"symkind": "func", "sig": varBefore}}}},
+		[]graph.Record{{Node: &graph.Node{ID: idFn, Kind: "sym", Rev: rev, Attrs: map[string]string{"symkind": "func", "sig": varAfter}}}},
+		false,
+	)
+	if len(varDeltas) != 1 || !varDeltas[0].Variadic || varDeltas[0].WantArityMin != 1 {
+		t.Fatalf("P1-68: variadic signature metadata wrong: %+v", varDeltas)
 	}
 }

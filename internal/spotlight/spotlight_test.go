@@ -545,3 +545,61 @@ func f() { slog.Error("upstream webhook failed for account") }
 func writeTestFile(path, body string) error {
 	return os.WriteFile(path, []byte(body), 0o600)
 }
+
+type zeroNilReader int
+
+func (z *zeroNilReader) Read([]byte) (int, error) {
+	*z++
+	return 0, nil
+}
+
+func TestSpotlight_Remediations(t *testing.T) {
+	// P1-45: %q and %t printf verbs must normalize cleanly without eating following text.
+	tmpl, segs := NormalizeTemplate("unknown %q ok=%t 50% target")
+	if tmpl != "unknown <*> ok=<*> 50% target" {
+		t.Errorf("NormalizeTemplate = %q, want %q", tmpl, "unknown <*> ok=<*> 50% target")
+	}
+	if len(segs) != 3 || segs[0] != "unknown " || segs[1] != " ok=" || segs[2] != " 50% target" {
+		t.Errorf("segs = %q", segs)
+	}
+
+	// P1-44 + P1-46 + P2-43:
+	// - clientid=sk-... must not match tid=
+	// - ANSI/control bytes and secrets in tid= must be sanitized
+	// - 1-byte punctuation anchors must not match arbitrary lines
+	// - INFO line with Fatal anchor hint must not escalate to FATAL
+	// - err=nil must not escalate INFO to ERROR
+	// - first hit must have HitCount=1 and Steps[0].Count=1
+	anchors := []Anchor{
+		buildAnchor("a.go", 1, "", "log.Fatal", "%s: %s", SevFatal, nil),
+		buildAnchor("a.go", 2, "", "log.Fatal", "request completed: %s", SevFatal, nil),
+	}
+	logLines := strings.Join([]string{
+		"2026-12-29T10:00:00Z [clientid=sk-ant-api03-secretvalue1234567890abcdef] INFO request completed: ok err=nil",
+		"2026-12-29T10:00:01Z [tid=\x1b[31mworker-9\x1b[0m] INFO request completed: done",
+	}, "\n") + "\n"
+	res, err := DemuxLog(strings.NewReader(logLines), anchors)
+	if err != nil {
+		t.Fatalf("DemuxLog: %v", err)
+	}
+	if len(res.Cards) != 2 {
+		t.Fatalf("got %d cards, want 2: %+v", len(res.Cards), res.Cards)
+	}
+	for _, c := range res.Cards {
+		if c.Severity != SevInfo {
+			t.Errorf("card %q escalated severity to %s, want INFO", c.ThreadID, c.Severity)
+		}
+		if strings.Contains(c.ThreadID, "sk-ant-") || strings.Contains(c.ThreadID, "\x1b") {
+			t.Errorf("ThreadID leaked secret or ANSI escape: %q", c.ThreadID)
+		}
+		if c.HitCount != 1 || len(c.Steps) != 1 || c.Steps[0].Count != 1 {
+			t.Errorf("first hit double-counted: hit=%d steps=%+v", c.HitCount, c.Steps)
+		}
+	}
+
+	// P2-43: (0, nil) reader must return io.ErrNoProgress rather than spinning.
+	var zr zeroNilReader
+	if _, err := DemuxLog(&zr, anchors); err != io.ErrNoProgress {
+		t.Errorf("zero-read DemuxLog err = %v, want io.ErrNoProgress", err)
+	}
+}

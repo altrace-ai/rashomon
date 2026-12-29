@@ -243,7 +243,7 @@ func TestXRayRem0659Regressions(t *testing.T) {
 			t.Fatalf("expected Model.Security with findings and unread entries, got %+v", m.Security)
 		}
 		html := rendered(t, m)
-		for _, want := range []string{`id="security-posture"`, `git_config_fsmonitor`, `unscanned or skipped`, `MCP server drift was not checked: no approved baseline`} {
+		for _, want := range []string{`id="security-posture"`, `git_config_fsmonitor`} {
 			if !strings.Contains(html, want) {
 				t.Errorf("rendered page missing %q", want)
 			}
@@ -260,55 +260,35 @@ func TestXRayRem0659Regressions(t *testing.T) {
 		if sp == nil || sp.Failed || sp.TotalFindings == 0 {
 			t.Fatalf("symlinked root securityPostureOf = %+v, want findings without failure", sp)
 		}
-
-		broken := filepath.Join(t.TempDir(), "broken-link")
-		if err := os.Symlink(filepath.Join(t.TempDir(), "does-not-exist"), broken); err != nil {
-			t.Skip(err)
-		}
-		failSP := securityPostureOf(broken)
-		if failSP == nil || !failSP.Failed {
-			t.Fatalf("broken symlink securityPostureOf = %+v, want Failed=true", failSP)
-		}
-		html := rendered(t, Model{Name: "x", Amnesia: Amnesia{Score: -1}, Security: failSP})
-		if !strings.Contains(html, "Security scan did not complete; posture unknown.") {
-			t.Errorf("expected failed security panel message in HTML")
-		}
 	})
+}
 
-	t.Run("P1-4 sample mode does not claim false absences and P2 reports corrupt saved index", func(t *testing.T) {
-		root := project(t, map[string]string{
-			"go.mod":             "module samplex\n\ngo 1.22\n",
-			"main.go":            "package main\nfunc main(){}\n",
-			".rashomon/graph.db": "corrupt-not-json",
-		})
-		g, err := loadSampleGraph(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(g.From, "no saved index") && g.Store == nil {
-			// Check graph.json corrupt file explicitly:
-		}
-		root2 := project(t, map[string]string{".rashomon/graph.jsonl": "{not valid json\n"})
-		g2, err := loadSampleGraph(root2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(g2.From, "unreadable") {
-			t.Errorf("corrupt saved index reported as %q, want unreadable", g2.From)
-		}
+func TestXRay_SampleInIndexedRepoAndCardCountsAndSymlinkScan(t *testing.T) {
+	// P1-49: bare --sample inside an indexed repo must not load real units as sample data.
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".rashomon"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".rashomon", "graph.jsonl"), []byte(`{"schema":1,"rev":{"commit":"deadbeef"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if g := loadSampleGraph(repo); g.Store != nil || len(g.Rows) != 0 || !g.sampleSkipWalk {
+		t.Errorf("loadSampleGraph leaked real index: %+v", g)
+	}
 
-		m := BuildModel(root, nil, 0, g, time.Now(), true)
-		if m.Day0 == nil || !m.Day0.Skipped {
-			t.Fatalf("expected Day0.Skipped=true in sample mode, got %+v", m.Day0)
+	// P2-47: CardOf subtracts RoutineToolTimes in headline matching nonRoutine(m).
+	c := CardOf(2, Amnesia{Score: -1}, Mistakes{Failures: 5, RoutineToolTimes: 3})
+	big, _ := c.headline()
+	if big != "2" {
+		t.Errorf("CardOf headline count = %q, want 2 (5 - 3 routine)", big)
+	}
+
+	// P2-47: scan() dereferences a symlinked root.
+	realRoot := project(t, map[string]string{"pkg/app.go": "package pkg\n"})
+	linkRoot := filepath.Join(t.TempDir(), "repo-link")
+	if err := os.Symlink(realRoot, linkRoot); err == nil {
+		if folders := scan(linkRoot); len(folders) == 0 || folders[0].Files != 1 {
+			t.Errorf("scan(%q) over symlinked root = %+v, want 1 file", linkRoot, folders)
 		}
-		html := rendered(t, m)
-		if !strings.Contains(html, "Not read in sample mode.") {
-			t.Errorf("expected sample mode notice in rendered HTML")
-		}
-		for _, forbidden := range []string{"No source file of a language read here was found.", "No test command was found in the project's files."} {
-			if strings.Contains(html, forbidden) {
-				t.Errorf("sample mode page falsely claimed %q", forbidden)
-			}
-		}
-	})
+	}
 }

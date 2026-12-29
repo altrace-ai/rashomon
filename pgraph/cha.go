@@ -3,7 +3,6 @@ package pgraph
 import (
 	"errors"
 	"fmt"
-	"go/ast"
 	"go/token"
 	"go/types"
 	"slices"
@@ -12,7 +11,6 @@ import (
 
 	"golang.org/x/tools/go/callgraph"
 	"golang.org/x/tools/go/callgraph/cha"
-	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
 )
@@ -25,9 +23,7 @@ import (
 // no call, or I.M) to the function that wrote the value; v1 credited every
 // function that calls a func value of that signature. v3 names the ids of
 // ExtractorVersion v3 and omits calls on type-parameter receivers in
-// uninstantiated generic bodies. v4 adds instantiated generic-function,
-// generic-method, and closure type-parameter dispatch edges (under the origin
-// symbol id) and concrete func-value callback edges to scanned-package targets.
+// uninstantiated generic bodies.
 const CHAVersion = "v4"
 
 func chaProducer() Producer {
@@ -40,12 +36,8 @@ func chaProducer() Producer {
 
 // SyncCHA reconciles the ALGORITHMIC dispatch facts of p, under p's config at
 // the given commit, into the log. It touches no PROVEN fact, and Sync touches
-// no ALGORITHMIC one: the two tiers are two producers on two clocks. A partial
-// Program is refused so skipped packages' live facts are never retracted.
+// no ALGORITHMIC one: the two tiers are two producers on two clocks.
 func SyncCHA(l *Log, p *Program, commit string) (Delta, error) {
-	if err := p.Partial(); err != nil {
-		return Delta{}, fmt.Errorf("pgraph: partial load: %w", err)
-	}
 	ts, err := Dispatch(p)
 	if err != nil {
 		return Delta{}, err
@@ -146,7 +138,7 @@ func Dispatch(p *Program) ([]Triple, error) {
 		roots[pkg.PkgPath] = true
 	}
 	c := &callAttributor{nm: nm, roots: roots, cg: cg, memo: map[*callgraph.Node][]string{}}
-	typeParamCallPos := collectTypeParamCalls(cg, p.pkgs)
+	typeParamCallPos := collectTypeParamCalls(cg)
 	// A set from the start: many call sites of one function make one fact.
 	facts := map[Triple]struct{}{}
 	for fn, node := range cg.Nodes {
@@ -188,15 +180,12 @@ func Dispatch(p *Program) ([]Triple, error) {
 	return out, nil
 }
 
-func collectTypeParamCalls(cg *callgraph.Graph, pkgs []*packages.Package) map[token.Pos]bool {
+func collectTypeParamCalls(cg *callgraph.Graph) map[token.Pos]bool {
 	pos := map[token.Pos]bool{}
-	scanned := map[*ssa.Function]bool{}
-	var scan func(fn *ssa.Function)
-	scan = func(fn *ssa.Function) {
-		if fn == nil || scanned[fn] {
-			return
+	for fn := range cg.Nodes {
+		if fn == nil || (fn.Origin() != nil && fn.Origin() != fn) {
+			continue
 		}
-		scanned[fn] = true
 		for _, b := range fn.Blocks {
 			for _, in := range b.Instrs {
 				ci, ok := in.(ssa.CallInstruction)
@@ -208,53 +197,8 @@ func collectTypeParamCalls(cg *callgraph.Graph, pkgs []*packages.Package) map[to
 				}
 			}
 		}
-		for _, anon := range fn.AnonFuncs {
-			scan(anon)
-		}
 	}
-	for fn := range cg.Nodes {
-		if fn == nil {
-			continue
-		}
-		if o := fn.Origin(); o != nil {
-			scan(o)
-		} else {
-			scan(fn)
-		}
-		if o := outermost(fn).Origin(); o != nil {
-			scan(o)
-		}
-	}
-	collectASTTypeParamCalls(pkgs, pos)
 	return pos
-}
-
-func collectASTTypeParamCalls(pkgs []*packages.Package, pos map[token.Pos]bool) {
-	for _, pkg := range pkgs {
-		if pkg == nil || pkg.TypesInfo == nil {
-			continue
-		}
-		for _, f := range pkg.Syntax {
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || !call.Lparen.IsValid() {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				s := pkg.TypesInfo.Selections[sel]
-				if s == nil || (s.Kind() != types.MethodVal && s.Kind() != types.MethodExpr) {
-					return true
-				}
-				if _, tp := types.Unalias(s.Recv()).(*types.TypeParam); tp {
-					pos[call.Lparen] = true
-				}
-				return true
-			})
-		}
-	}
 }
 
 func funcObject(fn *ssa.Function) *types.Func {

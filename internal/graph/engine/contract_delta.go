@@ -37,16 +37,19 @@ type CallerSite struct {
 
 // ContractDelta is one structural contract change between pre- and post-edit overlays.
 type ContractDelta struct {
-	Kind       DeltaKind
-	SubjectID  graph.ID
-	Symbol     string
-	WasSig     string
-	NowSig     string
-	WantArity  int
-	Sites      []CallerSite
-	TotalSites int
-	EditedCnt  int
-	WholeGraph bool
+	Kind         DeltaKind
+	SubjectID    graph.ID
+	Symbol       string
+	WasSig       string
+	NowSig       string
+	WantArity    int
+	WantArityMin int
+	Variadic     bool
+	ArityGrew    bool
+	Sites        []CallerSite
+	TotalSites   int
+	EditedCnt    int
+	WholeGraph   bool
 }
 
 // Breaking reports whether k changes an external signature, symbol presence,
@@ -106,22 +109,32 @@ func DiffFileContracts(before, after []graph.Record, includeCollab bool) []Contr
 			})
 			continue
 		}
-		wasSig := normalizeSigForSlot(contractSigOf(bn))
-		nowSig := normalizeSigForSlot(contractSigOf(an))
-		if wasSig != nowSig || arityAttrsDiffer(bn, an) {
+		rawWas := contractSigOf(bn)
+		rawNow := contractSigOf(an)
+		if rawWas != rawNow || arityAttrsDiffer(bn, an) {
+			wasSig, nowSig := formatSigPair(rawWas, rawNow)
 			kind := DeltaSigType
 			want := -1
-			if arityChanged(bn, an, wasSig, nowSig) {
+			wantMin := -1
+			variadic := isVariadicNode(an, rawNow)
+			grew := false
+			if arityChanged(bn, an, rawWas, rawNow) {
 				kind = DeltaSigArity
-				want = paramCountOf(an, nowSig)
+				want = paramCountOf(an, rawNow)
+				wantMin = minArityOf(an, rawNow, want)
+				oldMax := paramCountOf(bn, rawWas)
+				grew = want > oldMax && oldMax >= 0
 			}
 			out = append(out, ContractDelta{
-				Kind:      kind,
-				SubjectID: id,
-				Symbol:    qualified(id),
-				WasSig:    wasSig,
-				NowSig:    nowSig,
-				WantArity: want,
+				Kind:         kind,
+				SubjectID:    id,
+				Symbol:       qualified(id),
+				WasSig:       wasSig,
+				NowSig:       nowSig,
+				WantArity:    want,
+				WantArityMin: wantMin,
+				Variadic:     variadic,
+				ArityGrew:    grew,
 			})
 		}
 	}
@@ -239,37 +252,83 @@ func contractSigOf(n graph.Node) string {
 	return n.Attrs["sig"]
 }
 
+func normalizeSigChars(s string) string {
+	s = strings.ReplaceAll(s, "->", ":")
+	s = strings.ReplaceAll(s, "<", "[")
+	s = strings.ReplaceAll(s, ">", "]")
+	return s
+}
+
 func normalizeSigForSlot(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = strings.ReplaceAll(s, "->", ":")
-	s = strings.ReplaceAll(s, "<", "[")
-	s = strings.ReplaceAll(s, ">", "]")
-	if len(s) > 96 {
-		s = s[:96]
+	s = normalizeSigChars(s)
+	if len(s) <= 96 {
+		return s
 	}
-	return s
+	if open := strings.IndexByte(s, '('); open >= 0 {
+		if close := matchingParen(s, open); close >= 0 {
+			tail := s[close:]
+			if len(tail) <= 64 {
+				prefixCap := 96 - len(tail) - 3
+				if prefixCap > open+1 {
+					return s[:prefixCap] + "..." + tail
+				}
+			}
+			if len(tail) > 96 {
+				return "..." + tail[len(tail)-93:]
+			}
+		}
+	}
+	return s[:93] + "..."
+}
+
+func formatSigPair(rawWas, rawNow string) (string, string) {
+	was := normalizeSigForSlot(rawWas)
+	now := normalizeSigForSlot(rawNow)
+	if was == now && rawWas != rawNow {
+		w := normalizeSigChars(rawWas)
+		n := normalizeSigChars(rawNow)
+		if len(w) > 96 {
+			w = "..." + w[len(w)-93:]
+		}
+		if len(n) > 96 {
+			n = "..." + n[len(n)-93:]
+		}
+		return w, n
+	}
+	return was, now
 }
 
 func arityAttrsDiffer(a, b graph.Node) bool {
 	return a.Attrs["arity_min"] != b.Attrs["arity_min"] || a.Attrs["arity_max"] != b.Attrs["arity_max"]
 }
 
+func isVariadicNode(n graph.Node, sig string) bool {
+	return n.Attrs["arity_max"] == "*" || strings.Contains(sig, "...") || strings.Contains(sig, "*args") || strings.Contains(sig, "**kwargs")
+}
+
 func arityChanged(bn, an graph.Node, wasSig, nowSig string) bool {
 	if arityAttrsDiffer(bn, an) {
 		return true
 	}
+	if isVariadicNode(bn, wasSig) != isVariadicNode(an, nowSig) {
+		return true
+	}
 	wb, okB := parseSigArity(wasSig)
 	wa, okA := parseSigArity(nowSig)
-	if okB && okA && (wb.params != wa.params || wb.rets != wa.rets) {
+	if okB && okA && wb.params != wa.params {
 		return true
 	}
 	return false
 }
 
 func paramCountOf(n graph.Node, sig string) int {
-	if maxAttr := n.Attrs["arity_max"]; maxAttr != "" && maxAttr != "*" {
+	if isVariadicNode(n, sig) {
+		return -1
+	}
+	if maxAttr := n.Attrs["arity_max"]; maxAttr != "" {
 		if v, err := strconv.Atoi(maxAttr); err == nil {
 			return v
 		}
@@ -278,6 +337,53 @@ func paramCountOf(n graph.Node, sig string) int {
 		return a.params
 	}
 	return -1
+}
+
+func minArityOf(n graph.Node, sig string, maxCount int) int {
+	if minAttr := n.Attrs["arity_min"]; minAttr != "" {
+		if v, err := strconv.Atoi(minAttr); err == nil {
+			return v
+		}
+	}
+	if open := strings.IndexByte(sig, '('); open >= 0 {
+		if close := matchingParen(sig, open); close >= 0 {
+			inner := strings.TrimSpace(sig[open+1 : close])
+			if inner == "" {
+				return 0
+			}
+			req := 0
+			for _, p := range splitTopParams(inner) {
+				p = strings.TrimSpace(p)
+				if p == "" || strings.Contains(p, "=") || strings.Contains(p, "...") || strings.HasPrefix(p, "*") {
+					continue
+				}
+				req++
+			}
+			return req
+		}
+	}
+	return maxCount
+}
+
+func splitTopParams(s string) []string {
+	var out []string
+	start, depth := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, s[start:])
 }
 
 type sigArity struct{ params, rets int }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
@@ -162,6 +163,35 @@ func judgeWholeOnly(dg *declaredGate, fr []gateRun, key []byte, root string, las
 	return gateScopeEval{}, false
 }
 
+func isKnownNarrowed(dg declaredGate) bool {
+	if scopeTools.IsKnownNarrowed != nil {
+		return scopeTools.IsKnownNarrowed(dg.runnerName, dg.primaryArgv)
+	}
+	return dg.runnerName != "" && scopeTools.IsRepoWide != nil && !scopeTools.IsRepoWide(dg.runnerName, dg.primaryArgv)
+}
+
+func learnedMatchedDefault(lr *gateRun, runnerName string, defArgv []string, key []byte) bool {
+	if lr == nil || lr.Wrapped || len(defArgv) == 0 || len(key) == 0 || lr.Runner == nil {
+		return false
+	}
+	s := scoper{digests: map[string][2]string{}, key: key}
+	if s.ran(lr, defArgv) {
+		return true
+	}
+	own := strings.Fields(runnerName)
+	if len(own) == 0 || len(defArgv) < len(own) {
+		return false
+	}
+	args := defArgv[len(own):]
+	for _, row := range shape.SameWorkRows(runnerName) {
+		cand := append(strings.Fields(row), args...)
+		if s.ran(lr, cand) {
+			return true
+		}
+	}
+	return false
+}
+
 // evaluateLearnedScopes evaluates scope on green learned test gates so that
 // narrowed learned runs (go test ./version, pytest -k foo) cannot settle a
 // turn or capture an inferred delegate via yieldInferred (FV-2.1A, FV-2.1B).
@@ -208,10 +238,14 @@ func evaluateLearnedScopes(gates []GateState, runs []gateRun, key []byte, root s
 			matchLoc = lr.Location
 		}
 		if runnerName == "" {
+			g.scope = gateScopeEval{scope: ScopePartial}
 			continue
 		}
 		defArgv := scopeTools.DefaultGateArgv(runnerName)
 		if !scopeTools.IsRepoWide(runnerName, defArgv) {
+			if !learnedMatchedDefault(bySeq[g.LastRun.Seq], runnerName, defArgv, key) {
+				g.scope = gateScopeEval{scope: ScopePartial}
+			}
 			continue
 		}
 		dg := declaredGate{

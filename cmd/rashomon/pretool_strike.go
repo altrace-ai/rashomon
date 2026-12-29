@@ -1,88 +1,19 @@
 package main
 
 import (
-	"encoding/json"
+	"bytes"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
-	"github.com/altrace-ai/rashomon/v2/internal/regfile"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
-	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
-	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
-
-// strikeReadBudget gives Strike-3 (a hard control) a generous read budget
-// independent of the advisory SteerReadBudget.
-const (
-	strikeReadBudget       = 32 << 20
-	maxStrikeSubshellDepth = 2
-	maxStrikeEditReadBytes = 256 << 10
-)
-
-var strikeMCPHandoffKeywords = [...]string{
-	"pull_request",
-	"merge_request",
-	"push_files",
-	"git_push",
-	"push_branch",
-	"merge_branch",
-	"create_pr",
-	"merge_pr",
-	"create_mr",
-	"merge_mr",
-}
-
-func isStrikeMCPHandoff(tool string) bool {
-	low := strings.ToLower(tool)
-	for _, kw := range strikeMCPHandoffKeywords {
-		if strings.Contains(low, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-// isStrikeMCPHandoffBytes is the zero-allocation byte-slice form of
-// isStrikeMCPHandoff used by pretoolConcerns on the PreToolUse fast path.
-func isStrikeMCPHandoffBytes(tool []byte) bool {
-	for _, kw := range strikeMCPHandoffKeywords {
-		if containsFoldASCII(tool, kw) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsFoldASCII(haystack []byte, needle string) bool {
-	n := len(needle)
-	if n == 0 || len(haystack) < n {
-		return false
-	}
-	for i := 0; i <= len(haystack)-n; i++ {
-		match := true
-		for j := 0; j < n; j++ {
-			b := haystack[i+j]
-			if b >= 'A' && b <= 'Z' {
-				b += 'a' - 'A'
-			}
-			if b != needle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return true
-		}
-	}
-	return false
-}
 
 func isStrikeCheckedTool(tool string) bool {
 	switch tool {
@@ -95,7 +26,7 @@ func isStrikeCheckedTool(tool string) bool {
 // pretoolStrikeDeny enforces the Strike-3 governance freeze before a tool runs:
 // after 3 consecutive un-cleared failures of a check, writes to the failing
 // check script, CI gate configs, test skip markers, bound declared_fact/protect
-// allowlists, and external handoff calls (git push, gh pr/api, handoff MCPs)
+// allowlists, and external handoff calls (git push, gh pr, pull_request MCPs)
 // are paused for human review.
 func pretoolStrikeDeny(st *store.Store, at *pretoolAt) []byte {
 	if st == nil || at == nil || at.SessionID == "" || !isStrikeCheckedTool(at.tool) {
@@ -105,7 +36,7 @@ func pretoolStrikeDeny(st *store.Store, at *pretoolAt) []byte {
 	if env.Arm == steer.ArmOff {
 		return nil
 	}
-	run, err := st.ReadRunConsistent(at.SessionID, strikeReadBudget)
+	run, err := st.ReadRunConsistent(at.SessionID, hook.SteerReadBudget)
 	if err != nil || run == nil || len(run.Executions) < 3 {
 		return nil
 	}
@@ -115,7 +46,7 @@ func pretoolStrikeDeny(st *store.Store, at *pretoolAt) []byte {
 	if len(strikes) == 0 {
 		return nil
 	}
-	resolveStrikeScripts(strikes, at.root, at.CWD, st.Key())
+	resolveStrikeScripts(strikes, at.CWD, st.Key())
 	call := readPretoolCall(at)
 	reason := strikeDenyReason(at, call, strikes)
 	if reason == "" {
@@ -128,284 +59,107 @@ func pretoolStrikeDeny(st *store.Store, at *pretoolAt) []byte {
 		Severity: steer.SevHardControl,
 		Trusted:  true,
 	}
-	lift := ". Resolve the failing check with a human reviewer or reset the chain by passing it."
+	lift := ". Show the failing check output to the user to confirm next steps, or pass the check once the underlying fix is complete."
 	return at.denied(st, ctx.Client, v, "strike-3-halt", "builtin:strike3", reason, lift)
 }
 
 func strikeDenyReason(at *pretoolAt, call *pretoolCall, strikes []verify.StrikeState) string {
-	if isStrikeHandoff(at.tool, call) {
+	tool, input := at.tool, at.input
+	if isStrikeHandoff(tool, input) {
 		return "rashomon strike-3 halt: push and pull-request calls are paused while " + strikeLabel(strikes[0]) + " has failed 3 consecutive times"
 	}
-	writes, unreadable := strikeAllWrites(at, call)
-	for _, rel := range writes {
-		rel = path.Clean(rel)
-		if verify.IsGateConfig(rel) {
+	writes := strikeWriteTargets(at, call)
+	for _, w := range writes {
+		rel := path.Clean(w.rel)
+		if isStrikeCIPath(rel) {
 			return "rashomon strike-3 halt: CI configuration writes are paused while " + strikeLabel(strikes[0]) + " is in a 3-strike failure chain"
 		}
 		for _, s := range strikes {
 			if s.Script != "" && path.Clean(s.Script) == rel {
-				return "rashomon strike-3 halt: edits to failing check script " + safeStrikePath(rel, "the failing check script") + " are paused awaiting human review"
+				return "rashomon strike-3 halt: edits to failing check script " + rel + " are paused awaiting human review"
 			}
-			if verify.StrikeProtectsPath(s, rel) {
-				return "rashomon strike-3 halt: edits to governed path " + safeStrikePath(rel, "the governed path") + " are paused after 3 consecutive check failures of " + strikeLabel(s)
+			if slices.ContainsFunc(s.ProtectedPaths, func(p string) bool { return path.Clean(p) == rel }) {
+				return "rashomon strike-3 halt: edits to governed path " + rel + " are paused after 3 consecutive check failures"
 			}
 		}
 	}
-	if unreadable && call != nil && strikeUnreadableLineTouchesProtected(call.line, strikes) {
-		return "rashomon strike-3 halt: unreadable shell write targeting a governed or CI path is paused while " + strikeLabel(strikes[0]) + " is in a 3-strike failure chain"
-	}
-	if strikeAddsTestSkip(at, call, writes) {
+	if tool != "Bash" && hasStrikeEditTestSkip(input, writes) {
 		return "rashomon strike-3 halt: adding test skip markers is paused while " + strikeLabel(strikes[0]) + " is in a 3-strike failure chain"
+	}
+	if tool == "Bash" && len(writes) > 0 && hasStrikeBashTestSkip(input, writes) {
+		return "rashomon strike-3 halt: adding test skip markers via shell is paused while " + strikeLabel(strikes[0]) + " is in a 3-strike failure chain"
 	}
 	return ""
 }
 
-func resolveStrikeScripts(strikes []verify.StrikeState, root, cwd string, key []byte) {
-	if cwd == "" || len(key) == 0 {
-		for i := range strikes {
-			if strikes[i].Script != "" {
-				if rel, ok := projectRel(root, cwd, strikes[i].Script); ok {
-					strikes[i].Script = path.Clean(rel)
-				}
+func strikeWriteTargets(at *pretoolAt, call *pretoolCall) []pretoolWrite {
+	var writes []pretoolWrite
+	if call != nil {
+		writes = call.writes
+	}
+	if at == nil || at.tool != "Bash" || len(at.input) <= store.MaxCommandBytes {
+		return writes
+	}
+	out := slices.Clone(writes)
+	if targets, _ := shape.WrittenPaths(at.tool, at.input); len(targets) > 0 {
+		for _, name := range targets {
+			if rel, ok := projectRel(at.root, at.CWD, name); ok && !slices.ContainsFunc(out, func(w pretoolWrite) bool { return w.rel == rel }) {
+				out = append(out, pretoolWrite{rel: rel, mode: "write"})
 			}
 		}
+	}
+	return out
+}
+
+func resolveStrikeScripts(strikes []verify.StrikeState, cwd string, key []byte) {
+	if cwd == "" || len(key) == 0 {
 		return
 	}
 	var resolve func(program, digest, cwdDigest string) string
 	for i := range strikes {
 		s := &strikes[i]
-		if s.Script == "" && s.Program != "" && s.Digest != "" {
-			if resolve == nil {
-				resolve = provenCheckScripts(cwd, key)
-			}
-			if found := resolve(string(s.Program), s.Digest, s.CWDDigest); found != "" {
-				s.Script = found
-			}
+		if s.Script != "" || s.Program == "" || s.Digest == "" {
+			continue
 		}
-		if s.Script != "" {
-			if rel, ok := projectRel(root, cwd, s.Script); ok {
-				s.Script = path.Clean(rel)
-			}
+		if resolve == nil {
+			resolve = provenCheckScripts(cwd, key)
+		}
+		if found := resolve(string(s.Program), s.Digest, s.CWDDigest); found != "" {
+			s.Script = found
 		}
 	}
-}
-
-func safeStrikePath(rel, fallback string) string {
-	p := slot.Path(filepath.ToSlash(rel))
-	if p.Validate() == nil {
-		return string(p)
-	}
-	return fallback
 }
 
 func strikeLabel(s verify.StrikeState) string {
 	if s.Script != "" {
-		if p := slot.Path(filepath.ToSlash(s.Script)); p.Validate() == nil {
-			return string(p)
-		}
+		return s.Script
 	}
 	if s.Program != "" {
-		if s.Program.Validate() == nil {
-			return string(s.Program)
-		}
-		if san, ok := render.SanitizeClause(string(s.Program)); ok && san != "" {
-			return string(san)
-		}
+		return string(s.Program)
 	}
 	return "the check"
 }
 
-// strikeAllWrites collects project-relative written paths from call.writes plus
-// any `-c` subshell bodies in a Bash command. unreadable is true if outer or
-// subshell command parsing stopped early.
-func strikeAllWrites(at *pretoolAt, call *pretoolCall) (writes []string, unreadable bool) {
-	if call == nil {
-		return nil, false
-	}
-	for _, w := range call.writes {
-		if !slices.Contains(writes, w.rel) {
-			writes = append(writes, w.rel)
-		}
-	}
-	if call.tool != "Bash" || call.line == "" {
-		return writes, false
-	}
-	cmds, ok := collectStrikeCommands(call.line, 0)
-	unreadable = !ok
-	for _, cmd := range cmds {
-		body, isSub := shape.ShellSubCommand(cmd)
-		if !isSub || body == "" {
-			continue
-		}
-		raw, err := json.Marshal(struct {
-			Command string `json:"command"`
-		}{Command: body})
-		if err != nil {
-			continue
-		}
-		targets, _ := shape.WrittenPaths("Bash", raw)
-		for _, name := range targets {
-			if rel, inside := projectRel(at.root, at.CWD, name); inside && !slices.Contains(writes, rel) {
-				writes = append(writes, rel)
-			}
-		}
-	}
-	return writes, unreadable
-}
-
-func collectStrikeCommands(line string, depth int) (all []shape.Command, whole bool) {
-	cmds, ok := shape.CommandsPastAssignments(line)
-	whole = ok
-	for _, cmd := range cmds {
-		all = append(all, cmd)
-		if depth >= maxStrikeSubshellDepth {
-			continue
-		}
-		if body, isSub := shape.ShellSubCommand(cmd); isSub {
-			subCmds, subOK := collectStrikeCommands(body, depth+1)
-			if !subOK {
-				whole = false
-			}
-			all = append(all, subCmds...)
-		}
-	}
-	return all, whole
-}
-
-func isStrikeHandoff(tool string, call *pretoolCall) bool {
-	if isStrikeMCPHandoff(tool) {
+func isStrikeHandoff(tool string, input []byte) bool {
+	if strings.Contains(tool, "pull_request") {
 		return true
 	}
-	if call == nil || call.tool != "Bash" {
+	if tool != "Bash" {
 		return false
 	}
-	cmds, whole := collectStrikeCommands(call.line, 0)
+	line, ok := shape.CommandLine(tool, input, max(len(input)*3, store.MaxCommandBytes))
+	if !ok {
+		return false
+	}
+	cmds, whole := shape.CommandsEvery(line)
 	for _, cmd := range cmds {
-		if isStrikeHandoffCommand(cmd) {
+		if hasStrikeHandoffCmd(cmd, 0) {
 			return true
 		}
 	}
-	if !whole && rawLineMentionsHandoff(call.line) {
-		return true
-	}
-	return false
-}
-
-func rawLineMentionsHandoff(line string) bool {
-	low := strings.ToLower(line)
-	if strings.Contains(low, "push") {
-		return true
-	}
-	for _, tok := range []string{"gh ", "\tgh ", ";gh ", "|gh ", "&gh ", "'gh ", `"gh `} {
-		if strings.Contains(low, tok) {
-			return true
-		}
-	}
-	return strings.HasPrefix(strings.TrimSpace(low), "gh ")
-}
-
-func isStrikeHandoffCommand(cmd shape.Command) bool {
-	if len(cmd.Words) < 2 {
-		return false
-	}
-	base := path.Base(cmd.Words[0])
-	switch base {
-	case "git":
-		sub := strikeGitSubcommand(cmd.Words[1:])
-		return sub == "push"
-	case "gh":
-		return isStrikeGHHandoff(cmd.Words[1:])
-	}
-	return false
-}
-
-// strikeGitSubcommand returns the git subcommand past git's own global options,
-// so `git -C repo push` returns "push" while `git stash push` returns "stash"
-// and `git log --grep push` returns "log".
-func strikeGitSubcommand(args []string) string {
-	for i := 0; i < len(args); i++ {
-		w := args[i]
-		if !strings.HasPrefix(w, "-") {
-			return w
-		}
-		switch w {
-		case "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env":
-			i++
-		}
-	}
-	return ""
-}
-
-func isStrikeGHHandoff(args []string) bool {
-	i := 0
-	for i < len(args) && strings.HasPrefix(args[i], "-") {
-		w := args[i]
-		i++
-		if w == "-R" || w == "--repo" || w == "--hostname" || w == "-H" {
-			i++
-		}
-	}
-	if i >= len(args) {
-		return false
-	}
-	switch args[i] {
-	case "pr":
-		if i+1 >= len(args) {
-			return false
-		}
-		switch args[i+1] {
-		case "create", "merge", "ready", "edit", "review", "reopen":
-			return true
-		}
-	case "api":
-		return isGHAPIMutatingHandoff(args[i+1:])
-	}
-	return false
-}
-
-func isGHAPIMutatingHandoff(args []string) bool {
-	hasPullOrRef := false
-	mutating := false
-	for i := 0; i < len(args); i++ {
-		w := args[i]
-		low := strings.ToLower(w)
-		if strings.Contains(low, "/pulls") || strings.Contains(low, "/merges") || strings.Contains(low, "/git/refs") {
-			hasPullOrRef = true
-		}
-		switch {
-		case w == "-X" || w == "--method":
-			if i+1 < len(args) {
-				i++
-				m := strings.ToUpper(args[i])
-				if m == "POST" || m == "PUT" || m == "PATCH" || m == "DELETE" {
-					mutating = true
-				}
-			}
-		case strings.HasPrefix(w, "-X"), strings.HasPrefix(w, "--method="):
-			u := strings.ToUpper(w)
-			if strings.Contains(u, "POST") || strings.Contains(u, "PUT") || strings.Contains(u, "PATCH") || strings.Contains(u, "DELETE") {
-				mutating = true
-			}
-		case w == "-f" || w == "-F" || w == "--raw-field" || w == "--field" || w == "--input":
-			mutating = true
-		}
-	}
-	return hasPullOrRef && mutating
-}
-
-func strikeUnreadableLineTouchesProtected(line string, strikes []verify.StrikeState) bool {
-	low := strings.ToLower(line)
-	for _, ci := range [...]string{".github/workflows", ".gitlab-ci", ".circleci", ".buildkite"} {
-		if strings.Contains(low, ci) {
-			return true
-		}
-	}
-	for _, s := range strikes {
-		if s.Script != "" && strings.Contains(line, s.Script) {
-			return true
-		}
-		for _, p := range s.ProtectedPaths {
-			if p != "" && strings.Contains(line, p) {
+	if !whole {
+		for _, words := range []string{"git push", "gh pr create", "gh pr merge"} {
+			if startsCommand(line, words) {
 				return true
 			}
 		}
@@ -413,52 +167,308 @@ func strikeUnreadableLineTouchesProtected(line string, strikes []verify.StrikeSt
 	return false
 }
 
-var strikeTestSkipMarkers = [...]string{
-	"t.Skip",
-	"mark.skip",
-	"unittest.skip",
-	"#[ignore]",
-	"test.skip(",
-	"it.skip(",
-	"describe.skip(",
-	"xit(",
-	"xdescribe(",
-	"xtest(",
-	"@Disabled",
-	"@Ignore",
-	"pytest.skip(",
-}
-
-func countStrikeSkipMarkers(text string) int {
-	total := 0
-	for _, m := range strikeTestSkipMarkers {
-		total += strings.Count(text, m)
+func hasStrikeHandoffCmd(c shape.Command, depth int) bool {
+	if len(c.Words) == 0 || depth > 3 {
+		return false
 	}
-	return total
-}
-
-func strikeAddsTestSkip(at *pretoolAt, call *pretoolCall, writes []string) bool {
-	if at.tool != "Bash" {
-		ch, ok := pretoolEditChange(at.root, at.CWD, at.tool, at.input)
-		if !ok || ch.Rel == "" || !isTestRelPath(ch.Rel) {
-			return false
-		}
-		was := strings.Join(ch.From, "\n")
-		if ch.Whole && was == "" && at.root != "" {
-			if existing, err := regfile.ReadCapped(filepath.Join(at.root, filepath.FromSlash(ch.Rel)), maxStrikeEditReadBytes); err == nil {
-				was = string(existing)
+	if subCmd, ok := unwrapWrapperCommand(c); ok {
+		return hasStrikeHandoffCmd(subCmd, depth+1)
+	}
+	if subScript, ok := shellDashCScipt(c.Words); ok {
+		subCmds, subWhole := shape.CommandsEvery(subScript)
+		for _, sc := range subCmds {
+			if hasStrikeHandoffCmd(sc, depth+1) {
+				return true
 			}
 		}
-		now := strings.Join(ch.To, "\n")
-		return countStrikeSkipMarkers(now) > countStrikeSkipMarkers(was)
-	}
-	if call == nil || call.line == "" || len(writes) == 0 {
+		if !subWhole {
+			for _, words := range []string{"git push", "gh pr create", "gh pr merge"} {
+				if startsCommand(subScript, words) {
+					return true
+				}
+			}
+		}
 		return false
 	}
-	if !slices.ContainsFunc(writes, isTestRelPath) {
+	if gitPush(c.Words) {
+		return true
+	}
+	op, _, ok := ghPullRequestOp(c.Words)
+	return ok && (op == "create" || op == "merge" || op == "api")
+}
+
+func isStrikeCIPath(rel string) bool {
+	return rel == ".gitlab-ci.yml" ||
+		strings.HasPrefix(rel, ".github/workflows/") ||
+		strings.HasPrefix(rel, ".circleci/")
+}
+
+var (
+	strikeSkipKeys     = jsonscan.NewKeySet("new_string", "content", "new_source", "edits")
+	strikeEditItemKeys = jsonscan.NewKeySet("new_string")
+)
+
+func hasStrikeEditTestSkip(input []byte, writes []pretoolWrite) bool {
+	isTestTarget := false
+	for _, w := range writes {
+		if isTestRelPath(w.rel) {
+			isTestTarget = true
+			break
+		}
+	}
+	var sp [4]jsonscan.Span
+	if jsonscan.Top(input, strikeSkipKeys, sp[:]) != nil {
 		return false
 	}
-	return countStrikeSkipMarkers(call.line) > 0
+	for i := 0; i < 3; i++ {
+		if sp[i].Kind == jsonscan.String {
+			if b, _, err := jsonscan.Head(input, sp[i], 256<<10, nil); err == nil && hasTestSkipMarker(b, isTestTarget) {
+				return true
+			}
+		}
+	}
+	if sp[3].Kind == jsonscan.Array {
+		found := false
+		var es [1]jsonscan.Span
+		_ = jsonscan.Elements(input, sp[3], func(el jsonscan.Span) bool {
+			if el.Kind == jsonscan.Object && jsonscan.Field(input, el, strikeEditItemKeys, es[:]) == nil && es[0].Kind == jsonscan.String {
+				if b, _, err := jsonscan.Head(input, es[0], 256<<10, nil); err == nil && hasTestSkipMarker(b, isTestTarget) {
+					found = true
+					return false
+				}
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	return false
+}
+
+func hasStrikeBashTestSkip(input []byte, writes []pretoolWrite) bool {
+	isTestTarget := false
+	for _, w := range writes {
+		if isTestRelPath(w.rel) {
+			isTestTarget = true
+			break
+		}
+	}
+	if !isTestTarget {
+		return false
+	}
+	line, ok := shape.CommandLine("Bash", input, max(len(input)*3, store.MaxCommandBytes))
+	if !ok {
+		return false
+	}
+	return hasTestSkipMarker([]byte(line), true)
+}
+
+func hasTestSkipMarker(b []byte, isTestTarget bool) bool {
+	for _, marker := range [...][]byte{
+		[]byte("t.Skip"),
+		[]byte("mark.skip"),
+		[]byte("unittest.skip"),
+		[]byte("#[ignore]"),
+		[]byte("pytest.skip("),
+		[]byte("self.skipTest("),
+		[]byte("it.skip("),
+		[]byte("test.skip("),
+		[]byte("describe.skip("),
+	} {
+		if bytes.Contains(b, marker) {
+			return true
+		}
+	}
+	if isTestTarget {
+		for _, marker := range [...][]byte{
+			[]byte("xit("),
+			[]byte("xtest("),
+			[]byte("xdescribe("),
+			[]byte("@pytest.mark.skip"),
+		} {
+			if bytes.Contains(b, marker) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var _ = (*spec.Compiled)(nil)
+
+func inspectBoundaryCmd(c shape.Command, line, cwd string, depth int) (push, commit, pr bool, text []byte) {
+	if len(c.Words) == 0 || depth > 3 {
+		return false, false, false, nil
+	}
+	if subCmd, ok := unwrapWrapperCommand(c); ok {
+		return inspectBoundaryCmd(subCmd, line, cwd, depth+1)
+	}
+	if subScript, ok := shellDashCScipt(c.Words); ok {
+		subCmds, subWhole := shape.CommandsEvery(subScript)
+		for _, sc := range subCmds {
+			sp, scmt, spr, stxt := inspectBoundaryCmd(sc, subScript, cwd, depth+1)
+			push = push || sp
+			commit = commit || scmt
+			if spr && !pr {
+				pr, text = true, stxt
+			}
+		}
+		if !subWhole {
+			for _, words := range []string{"gh pr create", "gh pr edit", "gh pr merge"} {
+				if startsCommand(subScript, words) && !pr {
+					pr, text = true, unquoted(subScript)
+				}
+			}
+			push = push || startsCommand(subScript, "git push")
+			commit = commit || startsCommand(subScript, "git commit ")
+		}
+		return push, commit, pr, text
+	}
+	if gitPush(c.Words) {
+		return true, false, false, nil
+	}
+	if gitCommit(c.Words) {
+		commit = true
+	}
+	if _, argIdx, ok := ghPullRequestOp(c.Words); ok {
+		return false, commit, true, pullRequestTextAt(c, argIdx, line, cwd)
+	}
+	return false, commit, false, nil
+}
+
+func unwrapWrapperCommand(c shape.Command) (shape.Command, bool) {
+	if len(c.Words) < 2 {
+		return shape.Command{}, false
+	}
+	base := path.Base(c.Words[0])
+	i := 1
+	switch base {
+	case "command", "nohup", "time":
+		for i < len(c.Words) && strings.HasPrefix(c.Words[i], "-") {
+			w := c.Words[i]
+			i++
+			if w == "--" {
+				break
+			}
+		}
+	case "env":
+		for i < len(c.Words) {
+			w := c.Words[i]
+			if w == "--" {
+				i++
+				break
+			}
+			if w == "-u" || w == "--unset" || w == "-C" || w == "--chdir" || w == "-S" || w == "--split-string" {
+				i += 2
+				continue
+			}
+			if strings.HasPrefix(w, "-") || strings.IndexByte(w, '=') > 0 {
+				i++
+				continue
+			}
+			break
+		}
+	case "nice":
+		for i < len(c.Words) && strings.HasPrefix(c.Words[i], "-") {
+			w := c.Words[i]
+			i++
+			if w == "--" {
+				break
+			}
+			if w == "-n" || w == "--adjustment" {
+				i++
+			}
+		}
+	default:
+		return shape.Command{}, false
+	}
+	if i >= len(c.Words) {
+		return shape.Command{}, false
+	}
+	var exp []bool
+	if i < len(c.Expands) {
+		exp = c.Expands[i:]
+	}
+	return shape.Command{Words: c.Words[i:], Expands: exp}, true
+}
+
+func shellDashCScipt(words []string) (string, bool) {
+	if len(words) < 3 {
+		return "", false
+	}
+	switch path.Base(words[0]) {
+	case "bash", "sh", "zsh", "dash", "ksh":
+	default:
+		return "", false
+	}
+	for i := 1; i < len(words)-1; i++ {
+		w := words[i]
+		if w == "--" || !strings.HasPrefix(w, "-") {
+			return "", false
+		}
+		if w == "-c" || (!strings.HasPrefix(w, "--") && strings.ContainsRune(w[1:], 'c')) {
+			return words[i+1], true
+		}
+	}
+	return "", false
+}
+
+func ghPullRequestOp(words []string) (op string, argIdx int, ok bool) {
+	if len(words) < 3 || path.Base(words[0]) != "gh" {
+		return "", 0, false
+	}
+	i := 1
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		w := words[i]
+		i++
+		if w == "--" {
+			break
+		}
+		if w == "-R" || w == "--repo" || w == "-h" || w == "--hostname" {
+			i++
+		}
+	}
+	if i+1 < len(words) && words[i] == "pr" {
+		sub := words[i+1]
+		if sub == "create" || sub == "edit" || sub == "merge" {
+			return sub, i + 2, true
+		}
+	}
+	if i < len(words) && words[i] == "api" {
+		hasPulls, hasWrite, isExplicitGet := false, false, false
+		for j := i + 1; j < len(words); j++ {
+			w := words[j]
+			switch {
+			case w == "-X" || w == "--method":
+				if j+1 < len(words) {
+					m := strings.ToUpper(words[j+1])
+					isExplicitGet = m == "GET"
+					if m == "POST" || m == "PUT" || m == "PATCH" {
+						hasWrite = true
+					}
+					j++
+				}
+			case strings.HasPrefix(w, "-X=") || strings.HasPrefix(w, "--method="):
+				_, m, _ := strings.Cut(w, "=")
+				mu := strings.ToUpper(m)
+				isExplicitGet = mu == "GET"
+				if mu == "POST" || mu == "PUT" || mu == "PATCH" {
+					hasWrite = true
+				}
+			case w == "-f" || w == "-F" || w == "--field" || w == "--raw-field" || w == "--input" ||
+				strings.HasPrefix(w, "-f=") || strings.HasPrefix(w, "-F=") || strings.HasPrefix(w, "--field=") || strings.HasPrefix(w, "--raw-field="):
+				hasWrite = true
+			case !strings.HasPrefix(w, "-") && (strings.Contains(w, "/pulls") || strings.HasSuffix(w, "pulls")):
+				hasPulls = true
+				if strings.HasSuffix(w, "/merge") {
+					hasWrite = true
+				}
+			}
+		}
+		if hasPulls && hasWrite && !isExplicitGet {
+			return "api", i + 1, true
+		}
+	}
+	return "", 0, false
+}

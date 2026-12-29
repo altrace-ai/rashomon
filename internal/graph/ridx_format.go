@@ -8,14 +8,18 @@ import (
 // Binary format constants for .rashomon/graph.ridx.
 // Every section and multi-byte column is little-endian and 8-byte aligned.
 const (
-	ridxMagic                    = "RIDX\x00\x01"
-	ridxVersion           uint16 = 1
-	ridxHeaderSize               = 128
-	ridxSecEntrySize             = 24
-	ridxAbsentMeta               = ^uint32(0)
-	ridxNilEvidence              = ^uint32(0)
-	ridxFlagStratumMask   uint32 = 0xFF
-	ridxMaxMetaCacheCount uint32 = 4096
+	ridxMagic               = "RIDX\x00\x01"
+	ridxVersion      uint16 = 1
+	ridxHeaderSize          = 128
+	ridxSecEntrySize        = 24
+	ridxAbsentMeta          = ^uint32(0)
+	ridxNilEvidence         = ^uint32(0)
+	ridxMaxSecCount  uint32 = 32
+	ridxMaxCount     uint32 = 1 << 28
+	ridxMaxMetaStr   uint32 = 4096
+	ridxMaxMetaEv    uint32 = 64
+	ridxMaxIDBytes   uint32 = 16 << 10
+	ridxMaxEvTotal   uint64 = 1 << 20
 )
 
 // Section kinds stored in the .ridx section table.
@@ -101,6 +105,9 @@ func decodeRidxHeader(src []byte) (ridxHeader, error) {
 	if h.Version != ridxVersion {
 		return ridxHeader{}, errRidxVersion
 	}
+	if h.NodeCount >= ridxMaxCount || h.EdgeCount >= ridxMaxCount || h.SectionCount > ridxMaxSecCount {
+		return ridxHeader{}, errRidxCorrupt
+	}
 	if h.FileSize != uint64(len(src)) || h.SectionTableOff < ridxHeaderSize || h.SectionTableOff > h.FileSize {
 		return ridxHeader{}, errRidxCorrupt
 	}
@@ -114,19 +121,19 @@ func decodeRidxHeader(src []byte) (ridxHeader, error) {
 // outCSRLayout computes 8-byte aligned column offsets within secOutCSR.
 func outCSRLayout(n, e uint32) (headOff, srcOff, dstOff, predOff, metaOff, attrOff, total uint64) {
 	headOff = 0
-	srcOff = align8((uint64(n) + 1) * 4)
+	srcOff = align8(uint64(n+1) * 4)
 	dstOff = align8(srcOff + uint64(e)*4)
 	predOff = align8(dstOff + uint64(e)*4)
 	metaOff = align8(predOff + uint64(e))
 	attrOff = align8(metaOff + uint64(e)*4)
-	total = align8(attrOff + (uint64(e)+1)*4)
+	total = align8(attrOff + uint64(e+1)*4)
 	return
 }
 
 // inCSRLayout computes 8-byte aligned column offsets within secInCSR.
 func inCSRLayout(n, e uint32) (headOff, ordOff, total uint64) {
 	headOff = 0
-	ordOff = align8((uint64(n) + 1) * 4)
+	ordOff = align8(uint64(n+1) * 4)
 	total = align8(ordOff + uint64(e)*4)
 	return
 }
@@ -135,7 +142,7 @@ func inCSRLayout(n, e uint32) (headOff, ordOff, total uint64) {
 func nodesSecLayout(n uint32) (metaOff, attrOff, total uint64) {
 	metaOff = 0
 	attrOff = align8(uint64(n) * 4)
-	total = align8(attrOff + (uint64(n)+1)*4)
+	total = align8(attrOff + uint64(n+1)*4)
 	return
 }
 

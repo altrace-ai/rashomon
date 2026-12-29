@@ -137,12 +137,13 @@ function initTheme() {
   const root = document.documentElement;
   const order = { dark: "light", light: "auto", auto: "dark" };
   const label = { dark: "Theme: Dark", light: "Theme: Light", auto: "Theme: System" };
-  const apply = t => { root.dataset.theme = t; $("theme-btn").textContent = label[t]; };
+  const apply = t => { root.dataset.theme = t; $("theme-btn").textContent = Object.hasOwn(label, t) ? label[t] : label.dark; };
   let saved = null;
   try { saved = localStorage.getItem(KEPT); } catch (e) { /* offline file */ }
-  apply(order[saved] ? saved : "dark");
+  apply(saved && Object.hasOwn(order, saved) ? saved : "dark");
   $("theme-btn").onclick = () => {
-    const next = order[root.dataset.theme] || "dark";
+    const cur = root.dataset.theme;
+    const next = cur && Object.hasOwn(order, cur) ? order[cur] : "dark";
     apply(next);
     try { localStorage.setItem(KEPT, next); } catch (e) { /* offline file */ }
   };

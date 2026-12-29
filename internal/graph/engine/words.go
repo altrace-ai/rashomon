@@ -36,7 +36,10 @@ var verbClass = &lazySet[string]{f: func() map[string]string {
 		"complete": "edit", "continue": "edit", "resume": "edit", "repair": "edit", "restructure": "edit", "reorganize": "edit",
 		"swap": "edit", "relocate": "edit",
 		"report": "show", "show": "show", "print": "show", "surface": "show", "display": "show", "render": "show", "name": "show",
-		"list": "show", "log": "show", "count": "show", "deliver": "show", "return": "show",
+		"list": "show", "log": "show", "count": "show", "deliver": "edit", "return": "edit",
+		"reject": "edit", "block": "edit", "abort": "edit", "persist": "edit",
+		"encrypt": "edit", "decrypt": "edit", "encode": "edit", "decode": "edit", "serialize": "edit",
+		"deserialize": "edit", "sanitize": "edit", "escape": "edit", "throw": "edit", "raise": "edit",
 		"keep": "keep", "preserve": "keep", "leave": "keep", "maintain": "keep", "retain": "keep", "never": "keep", "do": "keep",
 	}
 }}

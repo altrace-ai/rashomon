@@ -235,6 +235,9 @@ func prepareRidx(s *Store, h Header, stratumFn func(Node) Stratum) (*ridxPrepare
 	}
 	p.xorSeed, p.xorBlock, p.xorFps = buildXor8(ids)
 	p.chdSeed, p.chdBkt, p.chdDisp, p.chdSlots = buildCHD(ids)
+	if len(ids) > 0 && (p.xorBlock == 0 || p.chdBkt == 0 || len(p.chdSlots) != len(ids)) {
+		return nil, errors.New("graph: failed to build ridx lookup tables")
+	}
 	return p, nil
 }
 

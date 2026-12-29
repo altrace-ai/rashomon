@@ -966,6 +966,11 @@ if (!REPLAY) {
     for (const n of copy.querySelectorAll(".pulse, title")) n.remove();
     // hidden, and nothing inside it shown
     for (const n of copy.querySelectorAll('[visibility="hidden"]')) if (!n.querySelector(':not([visibility="hidden"])')) n.remove();
+    for (const n of copy.querySelectorAll("[style]")) n.removeAttribute("style");
+    const rootCss = getComputedStyle(document.documentElement);
+    const vars = ["--plane", "--surface", "--ink", "--mute", "--line", "--platform", "--process", "--session", "--know", "--dep", "--edit", "--good", "--bad"]
+      .map(v => `${v}:${rootCss.getPropertyValue(v).trim()}`).join(";");
+    copy.setAttribute("style", vars);
     for (const n of copy.querySelectorAll("*")) for (const a of ["aria-label", "aria-pressed", "tabindex", "role"]) n.removeAttribute(a);
     // On the page the drawing is a group of buttons; saved, it is a picture.
     for (const [k, v] of Object.entries({ viewBox: aim.join(" "), width: HOME[2], height: HOME[3], role: "img" })) copy.setAttribute(k, v);
@@ -1253,12 +1258,13 @@ if (heldBack.length) {
 {
   const KEPT = "rashomon-xray-theme", root = document.documentElement, NEXT = { dark: "light", light: "auto", auto: "dark" };
   const SAYS = { dark: "Dark", light: "Light", auto: "Match system" };
-  const set = to => { root.dataset.theme = to; $("theme").textContent = "Theme: " + SAYS[to]; };
+  const set = to => { root.dataset.theme = to; $("theme").textContent = "Theme: " + (Object.hasOwn(SAYS, to) ? SAYS[to] : SAYS.dark); };
   let kept = null;
   try { kept = localStorage.getItem(KEPT); } catch (e) { /* dark, below */ }
-  set(NEXT[kept] ? kept : "dark");
+  set(kept && Object.hasOwn(NEXT, kept) ? kept : "dark");
   $("theme").onclick = () => {
-    set(NEXT[root.dataset.theme]);
+    const cur = root.dataset.theme;
+    set(cur && Object.hasOwn(NEXT, cur) ? NEXT[cur] : "dark");
     try { localStorage.setItem(KEPT, root.dataset.theme); } catch (e) { /* not kept */ }
   };
 }

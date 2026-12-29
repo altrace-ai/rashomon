@@ -13,6 +13,8 @@ func completionSentence(t gateSet, v verify.StopView, k int, files string) (stri
 		return "disjoint run - " + t.passedWhere(v, k, " after the last edit", false) + t.fromOutput(), true
 	}
 	switch v.Summary.Row {
+	case verify.RowHarnessTamper:
+		return "harness tamper - session control or gate configuration modified; review required", true
 	case verify.RowNothingOwed:
 		return "nothing owed - " + files + "; no code tokens changed", true
 	case verify.RowScopedWIP:

@@ -150,7 +150,36 @@ func loadAllAdvisories(opts Options) ([]Advisory, error) {
 		}
 		out = append(out, parsed...)
 	}
-	return out, nil
+	return dedupeAdvisories(out), nil
+}
+
+func dedupeAdvisories(in []Advisory) []Advisory {
+	if len(in) <= 1 {
+		return in
+	}
+	byID := make(map[string]int, len(in))
+	out := make([]Advisory, 0, len(in))
+	for _, adv := range in {
+		if idx, exists := byID[adv.ID]; exists {
+			cur := &out[idx]
+			cur.Affected = append(cur.Affected, adv.Affected...)
+			for _, al := range adv.Aliases {
+				if !slices.Contains(cur.Aliases, al) {
+					cur.Aliases = append(cur.Aliases, al)
+				}
+			}
+			if cur.Summary == "" {
+				cur.Summary = adv.Summary
+			}
+			if cur.Details == "" {
+				cur.Details = adv.Details
+			}
+			continue
+		}
+		byID[adv.ID] = len(out)
+		out = append(out, adv)
+	}
+	return out
 }
 
 func loadHarnessReport(absRoot string, opts Options) (harnessaudit.Report, error) {

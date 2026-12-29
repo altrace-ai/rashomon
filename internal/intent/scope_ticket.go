@@ -39,30 +39,31 @@ func ParseScopeTicket(prompt []byte) ScopeTicket {
 		return ScopeTicket{}
 	}
 	low := strings.ToLower(string(bytes.TrimSpace(prompt)))
+	low = strings.ReplaceAll(low, "\u2019", "'")
 	var t ScopeTicket
 
-	if hasAnyPhrase(low, []string{
+	if hasActivePhrase(low, []string{
 		"broken wip", "checkpoint wip", "exploratory spike",
-	}) {
+	}, false, false) {
 		t.Mode = ScopeExploratorySpike
 		t.Flags |= ScopeFlagExploratorySpike | ScopeFlagDeferTests
 	}
-	if hasAnyPhrase(low, []string{
+	if hasActivePhrase(low, []string{
 		"rough draft", "stub only", "interface only", "don't wire callers",
 		"dont wire callers", "sketch", "wip",
-	}) {
+	}, true, false) {
 		if t.Mode == ScopeFullVerify {
 			t.Mode = ScopeDraftOrStub
 		}
 		t.Flags |= ScopeFlagDraftOrStub | ScopeFlagDeferTests
-		if strings.Contains(low, "wire callers") {
+		if hasActivePhrase(low, []string{"don't wire callers", "dont wire callers"}, false, false) {
 			t.Flags |= ScopeFlagNoCallerWiring
 		}
 	}
-	if hasAnyPhrase(low, []string{
+	if hasActivePhrase(low, []string{
 		"no tests", "skip tests", "don't run tests", "dont run tests",
 		"without tests", "defer tests",
-	}) {
+	}, false, true) {
 		if t.Mode == ScopeFullVerify {
 			t.Mode = ScopeDeferTests
 		}
@@ -71,11 +72,107 @@ func ParseScopeTicket(prompt []byte) ScopeTicket {
 	return t
 }
 
-func hasAnyPhrase(s string, phrases []string) bool {
+func hasActivePhrase(s string, phrases []string, checkWIP, checkNoTests bool) bool {
 	for _, p := range phrases {
-		if idx := strings.Index(s, p); idx >= 0 && wordBounded(s, idx, len(p)) {
+		for from := 0; from < len(s); {
+			rel := strings.Index(s[from:], p)
+			if rel < 0 {
+				break
+			}
+			idx := from + rel
+			from = idx + len(p)
+			if !wordBounded(s, idx, len(p)) {
+				continue
+			}
+			before, after := clauseAround(s, idx, idx+len(p))
+			if hasClauseNegation(before) {
+				continue
+			}
+			if checkWIP && p == "wip" && isWIPArtifact(before, after) {
+				continue
+			}
+			if checkNoTests && p == "no tests" && isNoTestsAssertion(after) {
+				continue
+			}
 			return true
 		}
+	}
+	return false
+}
+
+func clauseAround(s string, start, end int) (before, after string) {
+	cStart := start
+	for cStart > 0 {
+		switch s[cStart-1] {
+		case '.', '!', '?', ';', '\n', ',':
+			goto foundStart
+		}
+		cStart--
+	}
+foundStart:
+	cEnd := end
+	for cEnd < len(s) {
+		switch s[cEnd] {
+		case '.', '!', '?', ';', '\n', ',':
+			goto foundEnd
+		}
+		cEnd++
+	}
+foundEnd:
+	return s[cStart:start], s[end:cEnd]
+}
+
+func hasClauseNegation(before string) bool {
+	words := strings.Fields(before)
+	if len(words) > 8 {
+		words = words[len(words)-8:]
+	}
+	for i, w := range words {
+		w = strings.Trim(w, `"'()[]{}:`)
+		switch w {
+		case "don't", "dont", "not", "never", "cannot", "can't", "cant",
+			"mustn't", "shouldn't", "avoid", "forbid", "prevent",
+			"ensure", "verify", "confirm":
+			return true
+		case "sure":
+			if i > 0 && strings.Trim(words[i-1], `"'()[]{}:`) == "make" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isWIPArtifact(before, after string) bool {
+	for _, w := range strings.Fields(before) {
+		switch strings.Trim(w, `"'()[]{}:`) {
+		case "remove", "delete", "drop", "strip", "clear", "hide", "clean", "finish", "complete":
+			return true
+		}
+	}
+	afterWords := strings.Fields(after)
+	if len(afterWords) == 0 {
+		return false
+	}
+	switch strings.Trim(afterWords[0], `"'()[]{}:`) {
+	case "banner", "badge", "label", "tag", "notice", "warning", "header",
+		"modal", "page", "screen", "text", "copy", "message", "flag",
+		"toggle", "marker", "indicator", "state", "component", "ui":
+		return true
+	}
+	return false
+}
+
+func isNoTestsAssertion(after string) bool {
+	words := strings.Fields(after)
+	if len(words) == 0 {
+		return false
+	}
+	switch strings.Trim(words[0], `"'()[]{}:`) {
+	case "are", "were", "will", "should", "can", "remain",
+		"fail", "failed", "failing", "skip", "skipped",
+		"missing", "broken", "dropped", "omitted", "error", "errors":
+		return true
 	}
 	return false
 }

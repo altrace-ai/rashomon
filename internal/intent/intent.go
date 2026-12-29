@@ -238,8 +238,12 @@ func Resolve(prompt []byte, cut bool, p Project) Intent {
 			if len(idents) < MaxSymbolNames && !slices.Contains(idents, string(tok)) {
 				idents = append(idents, string(tok))
 			}
-		case in.Verb == "":
-			in.Verb = verbOf(tok)
+		default:
+			if v := verbOf(tok); v != "" {
+				if in.Verb == "" || (isReadOnlyIntentVerb(in.Verb) && !isReadOnlyIntentVerb(v)) {
+					in.Verb = v
+				}
+			}
 		}
 	})
 	if in.Verb == "" {
@@ -299,6 +303,10 @@ func Resolve(prompt []byte, cut bool, p Project) Intent {
 	say(in.Truncated, unknownCut)
 	say(len(named) > 0 && len(in.Paths) == 0, unknownNoPath)
 	return in
+}
+
+func isReadOnlyIntentVerb(v Verb) bool {
+	return v == VerbQuery || v == VerbDocument
 }
 
 // Names reports, from one scan and no lookup, whether a request names a
