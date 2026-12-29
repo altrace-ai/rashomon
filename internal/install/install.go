@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/settings"
@@ -338,6 +339,9 @@ func afterFirstWord(cmd string) (rest string, ok bool) {
 // intact -- a second hook added to the group, a changed matcher -- is refused,
 // not overwritten.
 func Apply(doc *settings.Document, spec Spec) (bool, error) {
+	if err := refuseWindowsOS(runtime.GOOS); err != nil {
+		return false, err
+	}
 	changed := false
 	for _, event := range Events() {
 		entries, err := doc.HookEntries(event)
