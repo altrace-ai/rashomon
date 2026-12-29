@@ -375,16 +375,64 @@ func consumePrintfVerb(s string, i int) int {
 		}
 		j += end + 2
 	}
-	for j < len(s) && strings.ContainsRune("+-#0 *.0123456789hlLzjtq", rune(s[j])) {
+	sawSpace, sawOther := false, false
+	for j < len(s) && strings.ContainsRune("+-#0 *.0123456789", rune(s[j])) {
+		if s[j] == ' ' {
+			sawSpace = true
+		} else {
+			sawOther = true
+		}
 		j++
 	}
 	if j >= len(s) {
 		return i
 	}
-	if strings.ContainsRune("vTtbcdoOqxXUeEfFgGspwr", rune(s[j])) {
+	onlySpace := sawSpace && !sawOther
+	if s[j] == 'q' {
+		if onlySpace {
+			return i
+		}
+		return j + 1
+	}
+	if s[j] == 't' {
+		if j+1 < len(s) && strings.ContainsRune("diuoxX", rune(s[j+1])) {
+			return j + 2
+		}
+		if onlySpace {
+			return i
+		}
+		return j + 1
+	}
+	for j < len(s) && strings.ContainsRune("hlLzj", rune(s[j])) {
+		j++
+	}
+	if j >= len(s) {
+		return i
+	}
+	if onlySpace && !strings.ContainsRune("diuoxXeEfFgGoO", rune(s[j])) {
+		return i
+	}
+	if strings.ContainsRune("vTtbcdoOqxXUeEfFgGspwriu", rune(s[j])) {
 		return j + 1
 	}
 	return i
+}
+
+// isSpecificAnchor reports whether segs has enough static literal content
+// (at least 6 static bytes and 3 ASCII alphanumeric bytes) to avoid matching
+// arbitrary log lines via punctuation alone.
+func isSpecificAnchor(segs []string) bool {
+	totalBytes, alnum := 0, 0
+	for _, seg := range segs {
+		totalBytes += len(seg)
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+				alnum++
+			}
+		}
+	}
+	return totalBytes >= 6 && alnum >= 3
 }
 
 func isPlaceholderBody(s string) bool {

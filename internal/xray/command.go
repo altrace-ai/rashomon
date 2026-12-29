@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
@@ -189,10 +190,9 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	}
 	defer g.Close() //nolint:errcheck // read only
 	storeRoot := ""
-	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
-		cand := filepath.Join(home, ".claude", "rashomon")
-		if _, serr := os.Stat(cand); serr == nil {
-			storeRoot = cand
+	if root, rerr := store.DefaultRoot(); rerr == nil && root != "" {
+		if _, serr := os.Stat(root); serr == nil {
+			storeRoot = root
 		}
 	}
 	m := BuildModelWithStore(o.root, ss, unread, g, storeRoot, time.Now(), o.sample)
@@ -249,9 +249,7 @@ func (o options) load(stderr io.Writer) (ss []Session, unread int, g Graph, err 
 		fmt.Fprintf(stderr, "xray: some sessions could not be looked for: %v\n", err)
 	}
 	if o.sample && len(o.dirs) == 0 {
-		if g, err = loadSampleGraph(o.graphRoot); err != nil {
-			return nil, 0, g, err
-		}
+		g = loadSampleGraph(o.graphRoot)
 	} else if g, err = LoadGraph(o.graphRoot); err != nil {
 		return nil, 0, g, err
 	}

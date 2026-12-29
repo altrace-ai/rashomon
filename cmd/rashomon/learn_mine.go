@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/spend"
+	"github.com/altrace-ai/rashomon/v2/internal/spotlight"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/trace"
 	"github.com/altrace-ai/rashomon/v2/internal/trace/claudecode"
@@ -33,7 +35,9 @@ type mineOptions struct {
 	// mineAll.
 	agent string
 	// mode is the delivery mode proposed lessons get: preventive or corrective.
-	mode string
+	mode      string
+	spotlight string
+	asJSON    bool
 }
 
 // cmdLearnMine is `rashomon learn mine [--days N] [--budget DURATION]
@@ -84,11 +88,46 @@ func cmdLearnMine(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var spotRes *spotlight.DemuxResult
+	if o.spotlight != "" {
+		sr, err := runMineSpotlight(root, o.spotlight)
+		if err != nil {
+			return err
+		}
+		spotRes = &sr
+	}
+	if o.asJSON {
+		doc := struct {
+			learn.MineResult
+			Spotlight *spotlight.DemuxResult `json:"spotlight,omitempty"`
+		}{MineResult: res, Spotlight: spotRes}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(doc)
+	}
 	if err := res.Write(stdout); err != nil {
 		return err
 	}
+	if spotRes != nil {
+		if err := spotlight.FormatFlowCards(stdout, *spotRes); err != nil {
+			return err
+		}
+	}
 	found.writeLeftOut(stdout)
 	return nil
+}
+
+func runMineSpotlight(root, logPath string) (spotlight.DemuxResult, error) {
+	anchors, err := spotlight.ExtractDir(root)
+	if err != nil {
+		return spotlight.DemuxResult{}, err
+	}
+	f, err := regfile.Open(logPath)
+	if err != nil {
+		return spotlight.DemuxResult{}, err
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	return spotlight.DemuxLog(f, anchors)
 }
 
 // mineRoot is the project the working directory is in, refused where it is too
@@ -448,44 +487,52 @@ func mineAgent(v string) (string, error) {
 	return "", fmt.Errorf("--agent takes %s or %s, got %q", strings.Join(names, ", "), mineAll, v)
 }
 
-// mineArgs reads --days N (replay's rule), --budget DURATION, --agent NAME and --mode MODE.
+// mineArgs reads --days N (replay's rule), --budget DURATION, --agent NAME,
+// --mode MODE, --spotlight FILE and --json.
 func mineArgs(args []string) (mineOptions, error) {
 	o := mineOptions{days: auditDays, agent: mineClaude, mode: learn.ModePreventive}
-	for i := 0; i < len(args); i += 2 {
-		if args[i] != "--days" && args[i] != "--budget" && args[i] != "--agent" && args[i] != "--mode" {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--json" {
+			o.asJSON = true
+			continue
+		}
+		if args[i] != "--days" && args[i] != "--budget" && args[i] != "--agent" && args[i] != "--mode" && args[i] != "--spotlight" {
 			return o, fmt.Errorf("unknown argument %q", args[i])
 		}
 		if i+1 >= len(args) {
 			return o, fmt.Errorf("%s needs a value", args[i])
 		}
 		v := args[i+1]
-		if args[i] == "--mode" {
+		switch args[i] {
+		case "--mode":
 			if v != learn.ModePreventive && v != learn.ModeCorrective {
 				return o, fmt.Errorf("--mode takes %s or %s, got %q", learn.ModePreventive, learn.ModeCorrective, v)
 			}
 			o.mode = v
-			continue
-		}
-		if args[i] == "--agent" {
+		case "--agent":
 			var err error
 			if o.agent, err = mineAgent(v); err != nil {
 				return o, err
 			}
-			continue
-		}
-		if args[i] == "--budget" {
+		case "--budget":
 			d, err := time.ParseDuration(v)
 			if err != nil || d < 0 {
 				return o, fmt.Errorf("--budget needs a duration such as 2s, got %q", v)
 			}
 			o.budget = d
-			continue
+		case "--spotlight":
+			if v == "" {
+				return o, errors.New("--spotlight needs a log file path")
+			}
+			o.spotlight = v
+		case "--days":
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > spend.MaxDays {
+				return o, fmt.Errorf("--days needs a whole number of days from 1 to %d, got %q", spend.MaxDays, v)
+			}
+			o.days = n
 		}
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > spend.MaxDays {
-			return o, fmt.Errorf("--days needs a whole number of days from 1 to %d, got %q", spend.MaxDays, v)
-		}
-		o.days = n
+		i++
 	}
 	return o, nil
 }

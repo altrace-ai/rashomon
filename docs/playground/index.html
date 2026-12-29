@@ -648,8 +648,8 @@ footer{
         </div>
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span class="mono" style="font-size:11px;color:var(--mute)">.rashomon/openvex.v0.2.0.signed.json</span>
-            <span class="badge b-teal">ed25519-vex-v1</span>
+            <span class="mono" style="font-size:11px;color:var(--mute)">.rashomon/openvex.v0.2.0.demo.json</span>
+            <span class="badge b-ochre">pre-baked demo · unverified</span>
           </div>
           <pre class="code" id="sec-vex-json" style="max-height:310px;overflow:auto"></pre>
         </div>
@@ -667,10 +667,10 @@ footer{
           <span>※ Tab 05</span><span>·</span><span>VerificationEnvelope &amp; TeamPack Verifier</span><span>·</span><span>Studio 2.0 Washi OTLP Quarantine</span>
         </div>
         <h1 class="view-title">Guild / Enterprise Clearinghouse Cert &amp; OTLP Verifier</h1>
-        <p class="view-lead">Drag-and-drop any real <code>cert.json</code>, <code>team-pack.json</code>, or <code>VerificationEnvelope</code> to verify canonical SHA-256 integrity, G+A+D evidence separation, and Four-Eyes approval independence locally via <code>FileReader</code> — alongside Studio 2.0's 3-Gate Washi OTLP persona-override quarantine inspector.</p>
+        <p class="view-lead">Drag-and-drop any real <code>cert.json</code>, <code>team-pack.json</code>, or <code>VerificationEnvelope</code> to inspect canonical SHA-256 digests, G+A+D evidence separation, and Four-Eyes metadata locally via <code>FileReader</code> (client-side simulation only — Ed25519 signatures are not cryptographically verified in-browser) — alongside Studio 2.0's 3-Gate Washi OTLP persona-override quarantine inspector.</p>
       </div>
       <div class="kpi-strip">
-        <div class="kpi-mini"><div class="k">Digest Check</div><div class="v" id="cert-kpi-status" style="color:var(--pine)">SHA-256 OK</div></div>
+        <div class="kpi-mini"><div class="k">Digest Simulation</div><div class="v" id="cert-kpi-status" style="color:var(--pine)">DEMO BUNDLE</div></div>
         <div class="kpi-mini"><div class="k">OTLP Quarantine</div><div class="v">0 Auto-Guards</div></div>
         <div class="kpi-mini"><div class="k">Browser Egress</div><div class="v" style="color:var(--pine)">0 bytes</div></div>
       </div>
@@ -1152,7 +1152,7 @@ const SOM_SCENARIOS = [
         badge: "0 TOKENS · SILENCE GATE",
         badgeCls: "b-pine",
         colCls: "highlight",
-        noteInjected: "[SILENCE GATE ENGAGED — 0 bytes injected]\nReason: docs/retries.md is ClassDoc; internal/retry/backoff.go pre/post lexical token-stream SHA-256 is ASTIdentical (0 symbol, signature, wire, or SQL delta).",
+        noteInjected: "[SILENCE GATE ENGAGED — 0 bytes injected]\nReason: docs/retries.md is ClassDoc; internal/retry/backoff.go pre/post 128-bit CSTH_L lexical token-stream hash is ASTIdentical (0 symbol, signature, wire, or SQL delta).",
         agentBehavior: "Zero prompt dilution. Zero nagging at Stop (`VERIFIED_AST_IDENTICAL`).\nWhen Rashomon speaks on Turn N+1, the model pays 100% attention because every note carries real causal signal.",
         verdict: "0 wasted tokens · 0 false test nagging · 100% signal-to-noise",
         latency: "1.1ms token-hash"
@@ -1163,7 +1163,7 @@ const SOM_SCENARIOS = [
     id: "sig_break",
     label: "2 · Cross-Service Signature Break",
     prompt: "Update BuildOrderResponse in internal/orders/response.go to accept currency string and normalize minor units.",
-    hookPhase: "PreToolUse(Edit internal/orders/response.go)",
+    hookPhase: "PostToolUse(Edit internal/orders/response.go)",
     v3Tokens: 46,
     oldTokens: 112,
     unsteeredTokens: 0,
@@ -1356,19 +1356,19 @@ const COMPLETION_CLASSES = [
     diffPreview: "--- a/internal/auth/verify.go\n+++ b/internal/auth/verify.go\n@@ -41,4 +41,6 @@\n-// VerifyToken checks JWT signature.\n+// VerifyToken validates Ed25519 JWT signatures against rotated JWKS keys.\n+// NOTE(INC-418): Do not accept alg='none' or empty kid headers.\n func VerifyToken(raw string, keys KeySet) (*Claims, error) {",
     pipeline: [
       { k: "1. Tree Diff", v: "1 .go file changed" },
-      { k: "2. Token Hash", v: "SHA-256 IDENTICAL" },
+      { k: "2. Token Hash", v: "128-bit CSTH_L MATCH" },
       { k: "3. Blast Cone", v: "0 semantic delta" },
       { k: "4. Stop Hook", v: "0 tests owed!" },
       { k: "5. Altrace Cert", v: "VERIFIED_NON_CODE" }
     ],
     oldBehavior: "`pathclass.go` saw `.go` extension → `ClassSource` → forced full `go test ./...` (60s+) and marked commit `untested` if skipped!",
-    v3Behavior: "Comment-stripped lexical token-stream hash (`pre_tokens_sha256 == post_tokens_sha256`, preserving string literals!) proves 0 runtime change in `<0.8ms`. Owes 0 test runs; Altrace witness skips 0-mutant churn cleanly.",
+    v3Behavior: "Comment-stripped 128-bit `CSTH_L` lexical token-stream hash (`pre_token_csth_l == post_token_csth_l`, preserving string literals!) proves 0 runtime change in `<0.8ms`. Owes 0 test runs; Altrace witness skips 0-mutant churn cleanly.",
     receiptJson: {
       completion_class: "T1_COMMENT_AST_IDENTICAL",
       mutated_files: 1,
       path: "internal/auth/verify.go",
-      pre_token_sha256: "e3b0c44298fc1c149afbf4c8996fb924",
-      post_token_sha256: "e3b0c44298fc1c149afbf4c8996fb924",
+      pre_token_csth_l: "e3b0c44298fc1c149afbf4c8996fb924",
+      post_token_csth_l: "e3b0c44298fc1c149afbf4c8996fb924",
       ast_identical: true,
       owed_gates: [],
       record_green: true
@@ -1627,7 +1627,7 @@ function buildOpenVexDocument() {
         "impact_statement": "0 path exists from Stratum=Prod entrypoints to PoolManager redirect handler in .rashomon/graph.ridx CSR."
       }
     ],
-    "signature": "ed25519-vex-v1:4K8vQpL9xR2mN7wT1yB6cZ3hJ5dF0gS8aE2uM9nV4kP="
+    "demo_signature_status": "unverified-demo-bundle (Ed25519 signing/verification runs in CLI only)"
   };
 }
 
@@ -2623,7 +2623,7 @@ function renderSecurityTab() {
         el("p", {}, "Walks zero-copy mmap CSR edges strictly from Stratum=Prod entrypoints (`main`, HTTP/gRPC `Exposes`, scheduled jobs) + verifies `0xCAFEBABE` JVM classfile `major_version` compatibility.")
       ),
       el("div", { class: "triad-item" },
-        el("div", { class: "th" }, el("span", {}, "Signed OpenVEX Emission"), el("span", { class: "badge b-pine" }, "ED25519")),
+        el("div", { class: "th" }, el("span", {}, "OpenVEX Emission (Demo Fixture)"), el("span", { class: "badge b-ochre" }, "CLI-SIGNED · DEMO UNVERIFIED")),
         el("p", {}, "Emits machine-verifiable `not_affected` (`vulnerable_code_not_in_execute_path`) statements for all 182 unreachable transitive advisories so AppSec teams triage 10 real threats instead of 192.")
       )
     )
@@ -2656,8 +2656,9 @@ function renderSecurityTab() {
  * TAB 5 RENDERER: CLEARINGHOUSE CERT VERIFIER & STUDIO 2.0 OTLP
  * ========================================================================= */
 function verifyEnvelopeDigest(doc) {
-  if (!doc || typeof doc !== "object") {
-    return { valid: false, reason: "Invalid JSON object", claimed: "—", computed: "—" };
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    const got = doc === null ? "null" : Array.isArray(doc) ? "array" : typeof doc;
+    return { valid: false, invalidSchema: true, reason: "Expected a JSON object (got " + got + ")", claimed: "—", computed: "—" };
   }
   const claimed = String(doc.digest || "");
   const computed = "sha256:" + sha256Hex(goCanonicalEnvelopeString(doc));
@@ -2676,14 +2677,19 @@ function loadCertPreset(key) {
   state.certPreset = key;
   state.activeCertDoc = JSON.parse(JSON.stringify(p.data));
   state.untamperedCertDoc = JSON.parse(JSON.stringify(p.data));
-  state.activeCertLabel = p.label;
+  state.activeCertLabel = p.label + " (Pre-baked Demo)";
   state.activeCertTampered = false;
   renderClearinghouseTab();
 }
 
 function simulateTamper() {
   if (!state.activeCertTampered) {
-    state.untamperedCertDoc = JSON.parse(JSON.stringify(state.activeCertDoc));
+    const cur = state.activeCertDoc;
+    if (!cur || typeof cur !== "object" || Array.isArray(cur)) {
+      toast("Load a JSON object fixture before simulating tamper");
+      return;
+    }
+    state.untamperedCertDoc = JSON.parse(JSON.stringify(cur));
     const d = state.activeCertDoc;
     if (d.verdict) {
       d.verdict = d.verdict === "VERIFIED" ? "VERIFIED_FORGED" : "VERIFIED";
@@ -2693,7 +2699,7 @@ function simulateTamper() {
       d._tamperedByte = 1;
     }
     state.activeCertTampered = true;
-    toast("Injected 1-field tamper without private Ed25519 key!");
+    toast("Injected 1-field tamper in client-side simulation!");
   } else {
     if (state.untamperedCertDoc) {
       state.activeCertDoc = JSON.parse(JSON.stringify(state.untamperedCertDoc));
@@ -2702,7 +2708,7 @@ function simulateTamper() {
       return;
     }
     state.activeCertTampered = false;
-    toast("Restored authentic signed envelope");
+    toast("Restored pre-baked demo bundle");
   }
   renderClearinghouseTab();
 }
@@ -2712,8 +2718,8 @@ function handleDroppedJsonText(filename, rawText) {
     const parsed = JSON.parse(rawText);
     const fileSha = "sha256:" + sha256Hex(rawText);
     state.certPreset = "";
-    state.activeCertDoc = JSON.parse(JSON.stringify(parsed));
-    state.untamperedCertDoc = JSON.parse(JSON.stringify(parsed));
+    state.activeCertDoc = (parsed !== null && typeof parsed === "object") ? JSON.parse(JSON.stringify(parsed)) : parsed;
+    state.untamperedCertDoc = (parsed !== null && typeof parsed === "object") ? JSON.parse(JSON.stringify(parsed)) : parsed;
     state.activeCertLabel = filename + " (File SHA-256: " + fileSha.slice(0, 23) + "…)";
     state.activeCertTampered = false;
     renderClearinghouseTab();
@@ -2737,20 +2743,27 @@ function renderClearinghouseTab() {
   });
 
   const tamperBtn = $("cert-tamper-btn");
-  tamperBtn.textContent = state.activeCertTampered ? "↺ Restore Authentic Envelope" : "⚡ Simulate 1-Byte Tamper";
+  tamperBtn.textContent = state.activeCertTampered ? "↺ Restore Pre-Baked Demo Bundle" : "⚡ Simulate 1-Byte Tamper";
 
   const doc = state.activeCertDoc;
   const check = verifyEnvelopeDigest(doc);
-  const isUploadedExternal = state.certPreset === "" && !state.activeCertTampered && doc && typeof doc.digest === "string" && doc.digest.startsWith("sha256:");
+  const isPlainObj = !!doc && typeof doc === "object" && !Array.isArray(doc);
+  const isUploadedExternal = state.certPreset === "" && !state.activeCertTampered && isPlainObj && typeof doc.digest === "string" && doc.digest.startsWith("sha256:");
 
   // KPI status
   const kpiEl = $("cert-kpi-status");
-  if (state.activeCertTampered) {
+  if (check.invalidSchema) {
+    kpiEl.textContent = "INVALID SCHEMA";
+    kpiEl.style.color = "var(--vermilion)";
+  } else if (state.activeCertTampered) {
     kpiEl.textContent = "TAMPER CAUGHT";
     kpiEl.style.color = "var(--vermilion)";
-  } else if (check.valid || isUploadedExternal) {
-    kpiEl.textContent = check.valid ? "SHA-256 MATCH" : "UPLOAD PARSED";
+  } else if (check.valid) {
+    kpiEl.textContent = "DEMO DIGEST";
     kpiEl.style.color = "var(--pine)";
+  } else if (isUploadedExternal) {
+    kpiEl.textContent = "UNVERIFIED UPLOAD";
+    kpiEl.style.color = "var(--ochre)";
   } else {
     kpiEl.textContent = "DIGEST MISMATCH";
     kpiEl.style.color = "var(--vermilion)";
@@ -2759,34 +2772,46 @@ function renderClearinghouseTab() {
   // Drop status banner
   const statusBox = $("cert-drop-status");
   statusBox.textContent = "";
-  if (state.activeCertTampered) {
+  if (check.invalidSchema) {
     statusBox.append(el("div", { class: "callout verm" },
-      el("strong", {}, "FAIL-CLOSED (rc=1) · CRYPTOGRAPHIC DIGEST MISMATCH: "),
-      "Payload mutated after signing! Claimed ",
+      el("strong", {}, "UNSUPPORTED JSON SHAPE (" + state.activeCertLabel + "): "),
+      check.reason + ". Please upload a VerificationEnvelope, cert.json, or team-pack.json object."
+    ));
+  } else if (state.activeCertTampered) {
+    statusBox.append(el("div", { class: "callout verm" },
+      el("strong", {}, "FAIL-CLOSED SIMULATION (rc=1) · SHA-256 DIGEST MISMATCH: "),
+      "Payload mutated in browser simulation! Claimed ",
       el("code", {}, check.claimed.slice(0, 27) + "…"),
       " != Recomputed ",
       el("code", {}, check.computed.slice(0, 27) + "…"),
       ". Clearinghouse blocks merge immediately."
     ));
   } else if (check.valid) {
-    statusBox.append(el("div", { class: "callout pine" },
-      el("strong", {}, "AUTHENTICATED (" + state.activeCertLabel + "): "),
-      "Canonical SHA-256 digest verified identically in browser (",
+    statusBox.append(el("div", { class: "callout ochre" },
+      el("strong", {}, "CLIENT-SIDE DEMO BUNDLE (" + state.activeCertLabel + "): "),
+      "Canonical SHA-256 matches pre-baked demo JSON (",
       el("code", {}, check.computed.slice(0, 31) + "…"),
-      ")" + (doc.signature ? " · Signature attached: " + doc.signature.slice(0, 28) + "…" : "")
+      "). Unverified simulation: Ed25519 signatures are NOT verified in-browser (use CLI ",
+      el("code", {}, "altrace-action -verify"),
+      " / ",
+      el("code", {}, "cosign"),
+      " for cryptographic verification)."
     ));
   } else if (isUploadedExternal) {
-    statusBox.append(el("div", { class: "callout teal" },
-      el("strong", {}, "LOADED EXTERNAL ARTIFACT (" + state.activeCertLabel + "): "),
-      "Embedded Go struct digest ",
+    statusBox.append(el("div", { class: "callout ochre" },
+      el("strong", {}, "UNVERIFIED EXTERNAL ARTIFACT (" + state.activeCertLabel + "): "),
+      "Embedded digest ",
       el("code", {}, check.claimed.slice(0, 31) + "…"),
-      " (Note: Go canonical struct field serialization differs from JS key order unless canonicalized by `altrace-action -verify`)."
+      " parsed only — neither canonical digest nor Ed25519 signature is verified in-browser (use ",
+      el("code", {}, "altrace-action -verify"),
+      ")."
     ));
   } else {
     statusBox.append(el("div", { class: "callout ochre" },
       el("strong", {}, "UNSEALED JSON (" + state.activeCertLabel + "): "),
       "Computed SHA-256 ",
-      el("code", {}, check.computed.slice(0, 31) + "…")
+      el("code", {}, check.computed.slice(0, 31) + "…"),
+      " (no verified signature in-browser)."
     ));
   }
 
@@ -2797,6 +2822,23 @@ function renderClearinghouseTab() {
 function renderEnvelopeInspector(doc, check) {
   const card = $("cert-envelope-card");
   card.textContent = "";
+
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    const kind = doc === null ? "null" : Array.isArray(doc) ? "array" : typeof doc;
+    card.append(
+      el("div", { class: "card-h" },
+        el("div", {},
+          el("h2", { class: "card-t" }, "VerificationEnvelope (G · A · D) Inspector"),
+          el("div", { class: "card-sub mono" }, state.activeCertLabel)
+        ),
+        el("span", { class: "badge b-verm" }, "INVALID SCHEMA (" + kind + ")")
+      ),
+      el("div", { class: "callout verm" },
+        "Expected a JSON object (`cert.json`, `team-pack.json`, or `VerificationEnvelope`), but received `" + kind + "`."
+      )
+    );
+    return;
+  }
 
   const isTeamPack = Array.isArray(doc.rows) && !doc.G_blast_radius;
   const verdict = doc.verdict || (isTeamPack ? "TEAMPACK_SEALED" : "INSPECTED");

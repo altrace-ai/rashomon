@@ -23,6 +23,29 @@ if [ ! -f "$CHECKSUMS" ]; then
   exit 1
 fi
 
+# Enforce exact version parity across VERSION arg, root package.json,
+# optionalDependencies, and all 4 platform packages.
+node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const root = process.argv[1];
+  const want = process.argv[2];
+  const meta = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  if (meta.version !== want) {
+    throw new Error(`package.json version ${meta.version} != ${want}`);
+  }
+  for (const dir of ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]) {
+    const dep = `@altrace/rashomon-${dir}`;
+    if (!meta.optionalDependencies || meta.optionalDependencies[dep] !== want) {
+      throw new Error(`optionalDependencies[${dep}] = ${meta.optionalDependencies && meta.optionalDependencies[dep]} != ${want}`);
+    }
+    const p = JSON.parse(fs.readFileSync(path.join(root, "packages", dir, "package.json"), "utf8"));
+    if (p.version !== want) {
+      throw new Error(`packages/${dir}/package.json version ${p.version} != ${want}`);
+    }
+  }
+' "$ROOT_DIR" "$VERSION"
+
 sha256_check() {
   local archive="$1"
   local base

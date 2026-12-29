@@ -3,6 +3,7 @@
 
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const PLATFORMS = {
@@ -49,12 +50,9 @@ function runBinary(binName) {
   }
 
   const args = process.argv.slice(2);
-  const isEphemeralNpx =
-    process.env.npm_lifecycle_event === "npx" ||
-    __dirname.includes(`${path.sep}_npx${path.sep}`);
-  if (binName === "rashomon" && isWatchInvocation(args) && isEphemeralNpx) {
+  if (binName === "rashomon" && isWatchInvocation(args) && isEphemeralRunnerPath(__dirname)) {
     console.error(
-      "rashomon: refusing to register an ephemeral npx cache path with `watch` (npm cache cleanup would break your hooks).\n" +
+      "rashomon: refusing to register an ephemeral npx/dlx/bunx cache path with `watch` (cache cleanup would break your hooks).\n" +
         "Install durably and start watching in one command:\n" +
         "  npm i -g @altrace/rashomon && rashomon watch --agent all --index\n" +
         "  # or: brew install altrace-ai/rashomon/rashomon && rashomon watch --agent all --index"
@@ -65,6 +63,10 @@ function runBinary(binName) {
   try {
     execFileSync(binPath, args, { stdio: "inherit" });
   } catch (err) {
+    if (err.signal) {
+      const sigNum = os.constants && os.constants.signals && os.constants.signals[err.signal];
+      process.exit(typeof sigNum === "number" ? 128 + sigNum : 1);
+    }
     if (typeof err.status === "number") {
       process.exit(err.status);
     }
@@ -73,22 +75,31 @@ function runBinary(binName) {
   }
 }
 
-function isWatchInvocation(args) {
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i];
-    if (a === "--") return args[i + 1] === "watch";
-    if (a === "-C" || a === "--store" || a === "--config") {
-      i += 1;
-      continue;
-    }
-    if (a.startsWith("-")) continue;
-    return a === "watch";
+function isEphemeralRunnerPath(dir) {
+  const norm = String(dir || "").replace(/\\/g, "/");
+  if (process.env.npm_lifecycle_event === "npx" && !isDurableGlobalInstall(norm)) {
+    return true;
   }
-  return false;
+  return (
+    norm.includes("/_npx/") ||
+    norm.includes("/pnpm/dlx/") ||
+    norm.includes("/pnpm-dlx/") ||
+    /\/\.pnpm-store\/.*\/dlx\//.test(norm) ||
+    norm.includes("/.bun/install/cache/") ||
+    /\/bunx-[^/]+\//.test(norm)
+  );
+}
+
+function isDurableGlobalInstall(norm) {
+  return norm.includes("/lib/node_modules/@altrace/rashomon/") && !norm.includes("/_npx/");
+}
+
+function isWatchInvocation(args) {
+  return Array.isArray(args) && args.length > 0 && args[0] === "watch";
 }
 
 if (require.main === module) {
   runBinary("rashomon");
 }
 
-module.exports = { PLATFORMS, isWatchInvocation, runBinary };
+module.exports = { PLATFORMS, isEphemeralRunnerPath, isWatchInvocation, runBinary };

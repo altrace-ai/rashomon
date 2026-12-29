@@ -210,3 +210,23 @@ func TestBuildPopulatesSubsystemGrouping(t *testing.T) {
 		}
 	}
 }
+
+func TestUnits_GateReachPerLanguageKnown(t *testing.T) {
+	d := Deps{
+		Units:   map[string]bool{"go_pkg": true, "unlinked_pkg": true},
+		Callers: map[string]map[string]bool{"go_pkg": {"caller": true}},
+		Callees: map[string]map[string]bool{},
+		langs:   map[string]string{"go_pkg": "go", "unlinked_pkg": "scala"},
+		linked:  map[string]bool{"go": true},
+	}
+	got := map[string]Unit{}
+	for _, u := range units(map[string]string{"go_pkg": "edited", "unlinked_pkg": "read"}, d) {
+		got[u.Path] = u
+	}
+	if got["go_pkg"].Reach != 1 {
+		t.Errorf("go_pkg Reach = %d, want 1", got["go_pkg"].Reach)
+	}
+	if got["unlinked_pkg"].Reach != -1 {
+		t.Errorf("unlinked_pkg Reach = %d, want -1 (unknown)", got["unlinked_pkg"].Reach)
+	}
+}

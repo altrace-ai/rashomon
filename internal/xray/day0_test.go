@@ -225,3 +225,33 @@ func TestDay0SecurityPostureRespectsCRIT4AndNeverHolds(t *testing.T) {
 		}
 	}
 }
+
+func TestXRay_SampleInIndexedRepoAndCardCountsAndSymlinkScan(t *testing.T) {
+	// P1-49: bare --sample inside an indexed repo must not load real units as sample data.
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".rashomon"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".rashomon", "graph.jsonl"), []byte(`{"schema":1,"rev":{"commit":"deadbeef"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if g := loadSampleGraph(repo); g.Store != nil || len(g.Rows) != 0 || !g.sampleSkipWalk {
+		t.Errorf("loadSampleGraph leaked real index: %+v", g)
+	}
+
+	// P2-47: CardOf subtracts RoutineToolTimes in headline matching nonRoutine(m).
+	c := CardOf(2, Amnesia{Score: -1}, Mistakes{Failures: 5, RoutineToolTimes: 3})
+	big, _ := c.headline()
+	if big != "2" {
+		t.Errorf("CardOf headline count = %q, want 2 (5 - 3 routine)", big)
+	}
+
+	// P2-47: scan() dereferences a symlinked root.
+	realRoot := project(t, map[string]string{"pkg/app.go": "package pkg\n"})
+	linkRoot := filepath.Join(t.TempDir(), "repo-link")
+	if err := os.Symlink(realRoot, linkRoot); err == nil {
+		if folders := scan(linkRoot); len(folders) == 0 || folders[0].Files != 1 {
+			t.Errorf("scan(%q) over symlinked root = %+v, want 1 file", linkRoot, folders)
+		}
+	}
+}

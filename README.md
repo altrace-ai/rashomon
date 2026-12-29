@@ -30,14 +30,16 @@ No `watch`, no background daemon, no local store created, zero outbound network 
 
 ```sh
 # Option A: Instant ephemeral run via npx (macOS & Linux; bundles pure-Go binary, 0 postinstall scripts)
-npx -y @altrace/rashomon xray --out /tmp/rashomon-xray.html
+# Always run npx from a trusted directory outside untrusted repos with --root <repo>
+# so repo-local .npmrc registry overrides or committed node_modules/.bin shims cannot intercept npx:
+npx -y @altrace/rashomon xray --root /path/to/repo --out /tmp/rashomon-xray.html
 
 # Option B: Homebrew (macOS & Linux)
 brew install altrace-ai/rashomon/rashomon
 rashomon xray --out /tmp/rashomon-xray.html
 ```
 
-*(Omit `--out` to write `rashomon-xray.html` and `rashomon-graph.html` into your current directory. Prefer a standalone script? `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh | sh` verifies archive SHA-256 against same-host `checksums.txt`.)*
+*(Omit `--out` to write `rashomon-xray.html` and `rashomon-graph.html` into your current directory. Prefer a standalone script? `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh | sh` verifies archive SHA-256 against `checksums.txt`, and releases also publish keyless Sigstore `cosign` bundles `checksums.txt.bundle` / `rashomon-plugin.zip.bundle` plus GitHub Artifact Attestations.)*
 
 In one sub-second local pass, `rashomon xray` maps:
 1. **3-Hop Polyglot Blast Radius:** Highest-fan-in files, exposed HTTP routes, SQL tables, and cross-repo seams across **Go, TypeScript, JavaScript, Python, Rust, Java, Ruby, PHP, and C/C++**.
@@ -173,7 +175,7 @@ rashomon spec trust .claude/rashomon/spec.json
 - **Pre-call vs. Post-edit honesty:** `protect_path`, standing directives, and opt-in `rashomon shield on` refuse calls **before execution** in Claude Code. `forbid_code` and non-implied `forbid_command` rules are evaluated **after the call lands** and held at `Stop` (max 1 continuation per turn).
 - **Replay backtest honesty:** Without `rashomon bodies on` and `--failure-session <id>`, `spec backtest` has no labeled transcripts (`0/0/0` = **`no_evidence`**, never proof of safety). `0 false blocks` applies strictly to **replayed local historical sessions**, never a guarantee on all unseen future inputs.
 - **Known polyglot completeness gap:** On `apache/spark` (`f445487161d4`), v2.0 indexed `3,007` supported files (`99.21%` of supported, `28.47%` of all `10,563` listed source files), while **12/12** sampled Java methods called only from unindexed Scala (`6,825` `.scala` files) printed `0` without an unclaimed-language warning. First-class Scala/Kotlin readers and `graph doctor` gap warnings ship in v2.1.
-- **Platform & signing status:** macOS & Linux supported. Native Windows hooks are not supported yet because `watch` quotes POSIX shell commands (run inside **WSL2**). Release archives check SHA-256 against same-host `checksums.txt` for transfer integrity (binaries are not yet publisher-signed).
+- **Platform & signing status:** macOS & Linux supported. Native Windows hooks are not supported yet because `watch` quotes POSIX shell commands (run inside **WSL2**). Release `checksums.txt` and `rashomon-plugin.zip` carry keyless Sigstore `cosign` bundles (`*.bundle`) and all release archives carry GitHub Artifact Attestations (`gh attestation verify` / `cosign verify-blob`); `install.sh` verifies SHA-256 against `checksums.txt`, while native macOS notarization / Windows Authenticode signatures are not yet applied.
 
 ---
 
@@ -181,7 +183,7 @@ rashomon spec trust .claude/rashomon/spec.json
 
 | Route | Command |
 | --- | --- |
-| **Zero-Install Ephemeral X-Ray (`npx`)** | `npx -y @altrace/rashomon xray` *(durable hooks: `npm i -g @altrace/rashomon`)* |
+| **Zero-Install Ephemeral X-Ray (`npx`)** | `npx -y @altrace/rashomon xray --root /path/to/repo` *(run outside untrusted repos; durable hooks: `npm i -g @altrace/rashomon`)* |
 | **Homebrew (macOS / Linux)** | `brew install altrace-ai/rashomon/rashomon` |
 | **Install Script (SHA-256 checked)** | `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh \| sh` |
 | **Claude Code Plugin** | `/plugin marketplace add altrace-ai/rashomon` then `/plugin install rashomon@rashomon` |
@@ -341,7 +343,7 @@ v4. The size cap does not cover `graph/`: what it holds stays until
 
 ## Status
 
-The latest release is **v2.0.0**, and `main` may be ahead of it. Release binaries are not signed (`install.sh` checks SHA-256 against `checksums.txt` on the same release host for integrity only, not publisher identity). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
+The latest release is **v2.0.0**, and `main` may be ahead of it. Release `checksums.txt` and `rashomon-plugin.zip` are signed with keyless Sigstore `cosign` (`checksums.txt.bundle`, `rashomon-plugin.zip.bundle`) and release archives carry GitHub Artifact Attestations (`gh attestation verify --owner altrace-ai`), while `install.sh` checks SHA-256 against `checksums.txt` (native macOS notarization and Windows Authenticode signing are not yet applied). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
 
 ## Contributing & Security
 

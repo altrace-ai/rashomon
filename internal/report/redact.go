@@ -166,6 +166,7 @@ func Redact(rep *Report, key []byte) *Report {
 		s.Nono = redactNono(sess.Nono, key)
 		s.Knowledge = redactKnowledge(sess.Knowledge, key)
 		s.GAD = redactGAD(sess.GAD, key)
+		s.redacted = true
 
 		out.Sessions[i] = s
 	}

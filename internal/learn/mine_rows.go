@@ -35,6 +35,7 @@ type episodeRow struct {
 	Template string      `json:"template,omitempty"`
 	Added    []string    `json:"added,omitempty"`
 	Removed  []string    `json:"removed,omitempty"`
+	Flags    []string    `json:"flags,omitempty"`
 	// Delta is what resolved the episode, typed (ClassifyEpisode): absent on a
 	// row kept before it was, and no part of ID.
 	Delta *episode.Delta `json:"delta,omitempty"`
