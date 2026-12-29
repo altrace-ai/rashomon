@@ -363,7 +363,7 @@ func evaluateAdvisory(
 		res.Stage = "ami"
 		if ih.Complete {
 			res.Status = StatusNotAffected
-			res.Justification = JustificationNotInExecutePath
+			res.Justification = JustificationNotPresent
 			res.ImpactStatement = reason
 		} else {
 			res.Status = StatusUnderInvestigation

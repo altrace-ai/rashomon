@@ -205,6 +205,9 @@ func parseCfgContractKey(id graph.ID) (string, bool) {
 			if _, tail, ok2 := strings.Cut(after, ":"); ok2 && tail != "" {
 				return tail, true
 			}
+			if after != "" {
+				return after, true
+			}
 		}
 	}
 	return rest, true

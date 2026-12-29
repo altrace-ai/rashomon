@@ -580,13 +580,13 @@ func TestN1_CommandAndCodeDiscrimination(t *testing.T) {
 	if cm == nil || len(cm.Argv) != 2 || cm.Argv[0] != "git" || cm.Argv[1] != "push" {
 		t.Fatalf("Argv = %+v, want [git push]", cm)
 	}
-	if !matchesN1Command(cm, "git push --force origin main") {
+	if verify.MatchCommand(cm, "git push --force origin main") != verify.Violation {
 		t.Errorf("command rule missed bad command")
 	}
-	if matchesN1Command(cm, "git push origin main") {
+	if verify.MatchCommand(cm, "git push origin main") == verify.Violation {
 		t.Errorf("command rule falsely fired on plain git push origin main")
 	}
-	if matchesN1Command(cm, "git push --force-with-lease origin main") {
+	if verify.MatchCommand(cm, "git push --force-with-lease origin main") == verify.Violation {
 		t.Errorf("command rule falsely fired on good command")
 	}
 

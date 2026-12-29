@@ -445,8 +445,8 @@ func TestP2_SpotlightRegressions(t *testing.T) {
 	many := make([]Anchor, 522)
 	for i := range many {
 		tmpl := fmt.Sprintf("unique static anchor message number %04d", i)
-		a := buildAnchor("f.go", i+1, "", "slog.Info", tmpl, SevInfo, nil)
-		if a.ID == "" {
+		a, ok := buildAnchor("f.go", i+1, "", "slog.Info", tmpl, SevInfo, nil)
+		if !ok {
 			t.Fatalf("buildAnchor %d failed", i)
 		}
 		many[i] = a
@@ -455,8 +455,8 @@ func TestP2_SpotlightRegressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DemuxLog many anchors: %v", err)
 	}
-	if dropRes.Stats.DroppedAnchors != 10 {
-		t.Errorf("anchor stats DroppedAnchors = %d, want 10", dropRes.Stats.DroppedAnchors)
+	if dropRes.Stats.AnchorsLoaded != maxAnchors || dropRes.Stats.AnchorsDropped != 10 {
+		t.Errorf("anchor stats = loaded:%d dropped:%d, want 512/10", dropRes.Stats.AnchorsLoaded, dropRes.Stats.AnchorsDropped)
 	}
 
 	// P2-S3: ExtractDir skips _test.go and .md docs.
@@ -570,10 +570,9 @@ func TestSpotlight_Remediations(t *testing.T) {
 	// - INFO line with Fatal anchor hint must not escalate to FATAL
 	// - err=nil must not escalate INFO to ERROR
 	// - first hit must have HitCount=1 and Steps[0].Count=1
-	anchors := []Anchor{
-		buildAnchor("a.go", 1, "", "log.Fatal", "%s: %s", SevFatal, nil),
-		buildAnchor("a.go", 2, "", "log.Fatal", "request completed: %s", SevFatal, nil),
-	}
+	a1, _ := buildAnchor("a.go", 1, "", "log.Fatal", "%s: %s", SevFatal, nil)
+	a2, _ := buildAnchor("a.go", 2, "", "log.Fatal", "request completed: %s", SevFatal, nil)
+	anchors := []Anchor{a1, a2}
 	logLines := strings.Join([]string{
 		"2026-12-29T10:00:00Z [clientid=sk-ant-api03-secretvalue1234567890abcdef] INFO request completed: ok err=nil",
 		"2026-12-29T10:00:01Z [tid=\x1b[31mworker-9\x1b[0m] INFO request completed: done",

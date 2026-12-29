@@ -46,10 +46,7 @@ func sanitizeConfigValue(key, rawVal string) (string, bool) {
 	}
 	if isResourceURI(v) {
 		stripped := stripDSNUserinfo(v)
-		cleaned, n := secretshape.Redact(stripped)
-		if n > 0 {
-			return cleaned, true
-		}
+		cleaned := redactResourceURI(stripped)
 		return cleaned, false
 	}
 	if isSecretConfigKey(key) {
@@ -65,6 +62,35 @@ func sanitizeConfigValue(key, rawVal string) (string, bool) {
 		return cleaned, true
 	}
 	return rawVal, false
+}
+
+func redactResourceURI(s string) string {
+	scheme, rest, ok := strings.Cut(s, "://")
+	if !ok {
+		cleaned, _ := secretshape.Redact(s)
+		return cleaned
+	}
+	pathPart, queryPart, hasQ := strings.Cut(rest, "?")
+	segs := strings.Split(pathPart, "/")
+	for i, seg := range segs {
+		if seg != "" {
+			segs[i], _ = secretshape.Redact(seg)
+		}
+	}
+	out := scheme + "://" + strings.Join(segs, "/")
+	if !hasQ || queryPart == "" {
+		return out
+	}
+	qParts := strings.Split(queryPart, "&")
+	for i, qp := range qParts {
+		if k, v, eq := strings.Cut(qp, "="); eq {
+			cv, _ := secretshape.Redact(v)
+			qParts[i] = k + "=" + cv
+		} else {
+			qParts[i], _ = secretshape.Redact(qp)
+		}
+	}
+	return out + "?" + strings.Join(qParts, "&")
 }
 
 // stripDSNUserinfo removes embedded credentials from URI-style DSNs (handling

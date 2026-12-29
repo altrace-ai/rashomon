@@ -23,13 +23,7 @@ func suppressGraphPreflight(in promptSilenceIn) bool {
 	if in.OwedOrRed {
 		return false
 	}
-	if in.Verb == intent.VerbDocument || in.Verb == intent.VerbQuery {
-		if len(in.Frame.Verbs) == 0 || in.Frame.ReadOnly() {
-			return !in.HasRules
-		}
-		return false
-	}
-	if in.Verb == "" && in.Frame.ReadOnly() {
+	if in.Frame.ReadOnly() {
 		return !in.HasRules
 	}
 	if in.Brief.Empty() {

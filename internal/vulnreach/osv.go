@@ -329,7 +329,34 @@ func matchPkgNode(n graph.Node, aff Affected) bool {
 	if attrName := n.Attrs["name"]; attrName != "" {
 		nodePkg = attrName
 	}
-	return normPkgEqual(ecoName, nodePkg, aff.Package.Name)
+	if ecoName == "Go" && (strings.EqualFold(aff.Package.Name, "stdlib") || strings.EqualFold(aff.Package.Name, "toolchain")) {
+		return matchGoStdlibImports(nodePkg, aff)
+	}
+	if normPkgEqual(ecoName, nodePkg, aff.Package.Name) {
+		return true
+	}
+	if ecoName == "Java" {
+		if group, _, ok := strings.Cut(aff.Package.Name, ":"); ok && group != "" {
+			if strings.HasPrefix(strings.ToLower(group), strings.ToLower(nodePkg)+".") ||
+				strings.HasPrefix(strings.ToLower(nodePkg), strings.ToLower(group)+".") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchGoStdlibImports(nodePkg string, aff Affected) bool {
+	if aff.EcosystemSpecific == nil {
+		return false
+	}
+	for _, imp := range aff.EcosystemSpecific.Imports {
+		p := strings.TrimSpace(imp.Path)
+		if p != "" && (nodePkg == p || strings.HasPrefix(nodePkg, p+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 func normPkgEqual(ecoName, a, b string) bool {

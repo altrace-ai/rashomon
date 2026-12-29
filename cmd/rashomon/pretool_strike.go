@@ -78,7 +78,7 @@ func strikeDenyReason(at *pretoolAt, call *pretoolCall, strikes []verify.StrikeS
 			if s.Script != "" && path.Clean(s.Script) == rel {
 				return "rashomon strike-3 halt: edits to failing check script " + rel + " are paused awaiting human review"
 			}
-			if slices.ContainsFunc(s.ProtectedPaths, func(p string) bool { return path.Clean(p) == rel }) {
+			if verify.StrikeProtectsPath(s, rel) {
 				return "rashomon strike-3 halt: edits to governed path " + rel + " are paused after 3 consecutive check failures"
 			}
 		}
@@ -141,7 +141,7 @@ func strikeLabel(s verify.StrikeState) string {
 }
 
 func isStrikeHandoff(tool string, input []byte) bool {
-	if strings.Contains(tool, "pull_request") {
+	if isStrikeMCPHandoff(tool) {
 		return true
 	}
 	if tool != "Bash" {
@@ -194,7 +194,7 @@ func hasStrikeHandoffCmd(c shape.Command, depth int) bool {
 		return true
 	}
 	op, _, ok := ghPullRequestOp(c.Words)
-	return ok && (op == "create" || op == "merge" || op == "api")
+	return ok && (op == "create" || op == "merge" || op == "ready" || op == "api")
 }
 
 func isStrikeCIPath(rel string) bool {
@@ -431,7 +431,7 @@ func ghPullRequestOp(words []string) (op string, argIdx int, ok bool) {
 	}
 	if i+1 < len(words) && words[i] == "pr" {
 		sub := words[i+1]
-		if sub == "create" || sub == "edit" || sub == "merge" {
+		if sub == "create" || sub == "edit" || sub == "merge" || sub == "ready" {
 			return sub, i + 2, true
 		}
 	}

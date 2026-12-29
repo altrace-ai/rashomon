@@ -35,7 +35,6 @@ type episodeRow struct {
 	Template string      `json:"template,omitempty"`
 	Added    []string    `json:"added,omitempty"`
 	Removed  []string    `json:"removed,omitempty"`
-	Flags    []string    `json:"flags,omitempty"`
 	// Delta is what resolved the episode, typed (ClassifyEpisode): absent on a
 	// row kept before it was, and no part of ID.
 	Delta *episode.Delta `json:"delta,omitempty"`
@@ -74,7 +73,9 @@ func newEpisodeRow(session string, e episode.Episode) episodeRow {
 	}
 	if e.Resolution != nil {
 		r.Added, r.Removed = keptDiff(e.Resolution.Added, e.Resolution.Removed)
-		r.Delta = ClassifyEpisode(e, "")
+		if e.Key.Kind != episode.Correction {
+			r.Delta = ClassifyEpisode(e, "")
+		}
 	}
 	key, _ := json.Marshal(e.Key)
 	sum := sha256.Sum256([]byte(session + "\x00" + fmt.Sprint(r.AtUnix) + "\x00" + string(key) + "\x00" + e.Template))
@@ -347,11 +348,17 @@ func (m *miner) keep(fresh []episodeRow) (fit bool, err error) {
 		if late {
 			m.rows[at] = r
 			m.res.Resolved++
+			if r.Key.Kind == episode.Correction && r.Key.Detail != "block" {
+				m.freshN1 = append(m.freshN1, r)
+			}
 			continue
 		}
 		m.kept[r.ID] = len(m.rows)
 		m.rows = append(m.rows, r)
 		m.res.Episodes++
+		if r.Key.Kind == episode.Correction && r.Key.Detail != "block" {
+			m.freshN1 = append(m.freshN1, r)
+		}
 		if r.Delta != nil && r.Delta.Refusal != "" {
 			m.res.RefusedDeltas++
 		}

@@ -60,6 +60,8 @@ func headCommit(root string) (string, error) {
 		}
 		if b, err := regfile.ReadCapped(filepath.Join(commonDir, filepath.FromSlash(ref)), maxRefBytes); err == nil {
 			h = strings.TrimSpace(string(b))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("corrupt .git/HEAD: %w", redactGitPathErr(err))
 		} else {
 			h = packedRef(filepath.Join(commonDir, "packed-refs"), ref)
 		}
@@ -123,6 +125,10 @@ func redactGitPathErr(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return pe.Err
+	}
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": over "); i >= 0 {
+		return errors.New("corrupt .git: over " + msg[i+len(": over "):])
 	}
 	return errors.New("corrupt .git")
 }

@@ -496,6 +496,12 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
 	}
+	if tool == "Bash" && lang.BoundaryHint([]byte(`"Bash"`), input) {
+		return shield.Finding{
+			Rule:   shield.RuleExec,
+			Clause: "command exceeds size cap or cannot be decoded; boundary not verified",
+		}, "", true
+	}
 	if hostPath, escaped := hostEscapeEditTarget(cwd, tool, input); escaped {
 		f, ok = shield.Edit(hostPath, nil, []string{"host-escape"})
 		return f, hostPath, ok
