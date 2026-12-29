@@ -14,6 +14,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
@@ -79,13 +80,20 @@ type Folder struct {
 // an index, else from the names of its files. It is nil where root is no
 // directory on this machine, as the root of made-up sessions is not.
 func BuildDay0(root string, g Graph) *Day0 {
+	return BuildDay0WithStore(root, g, "")
+}
+
+// BuildDay0WithStore builds Day0 and forwards storeRoot (and its read-only
+// install key when present) into bounded harness auditing so MCP baseline
+// drift checks stay active when a local Rashomon store exists (P1-18).
+func BuildDay0WithStore(root string, g Graph, storeRoot string) *Day0 {
 	if g.sampleSkipWalk {
 		return &Day0{GAD: gad.KindG, Setup: day0Setup}
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return nil
 	}
-	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root), Security: securityPostureOf(root)}
+	d := &Day0{GAD: gad.KindG, Setup: day0Setup, Gates: gatesOf(root), seen: scanCompleteness(root), Security: securityPostureOf(root, storeRoot)}
 	f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
 	d.Completeness = graphview.Complete(f, g.Header, d.seen)
 	if g.Store == nil {
@@ -114,9 +122,17 @@ func severityRank(s harnessaudit.Severity) int {
 }
 
 // securityPostureOf runs bounded, projectRoot-confined static auditing
-// (TestCRIT4) without blocking on non-regular files (NeverHolds).
-func securityPostureOf(root string) *SecurityPosture {
-	rep, err := harnessaudit.Run(root, harnessaudit.Options{})
+// (TestCRIT4) without blocking on non-regular files (NeverHolds), wiring
+// StoreRoot/StoreKey read-only when available (P1-18).
+func securityPostureOf(root, storeRoot string) *SecurityPosture {
+	var opts harnessaudit.Options
+	if storeRoot != "" {
+		opts.StoreRoot = storeRoot
+		if key, err := store.ReadKey(storeRoot); err == nil {
+			opts.StoreKey = key
+		}
+	}
+	rep, err := harnessaudit.Run(root, opts)
 	if err != nil {
 		return &SecurityPosture{AuditError: pagetext.Clean(err.Error(), 120)}
 	}

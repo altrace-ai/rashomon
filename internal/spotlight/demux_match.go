@@ -46,21 +46,74 @@ func isNilErrField(rem []byte, wordLen int) bool {
 	if wordLen >= len(rem) {
 		return false
 	}
-	if rem[wordLen] != '=' && rem[wordLen] != ':' {
+	sep := rem[wordLen]
+	if sep != '=' && sep != ':' {
 		return false
 	}
-	val := rem[wordLen+1:]
-	for len(val) > 0 && (val[0] == ' ' || val[0] == '\t') {
-		val = val[1:]
-	}
+	val := trimSpacesLeft(rem[wordLen+1:])
 	if len(val) == 0 {
+		return sep == '='
+	}
+	tokLen := nilErrTokenLen(val)
+	if tokLen == 0 {
+		return false
+	}
+	if sep == '=' {
 		return true
 	}
-	return matchWordCI(val, "NIL") || matchWordCI(val, "NULL") || matchWordCI(val, "NONE") ||
-		matchWordCI(val, "FALSE") || matchWordCI(val, "OK") ||
-		(val[0] == '0' && (len(val) == 1 || !isTokenWord(val[1]))) ||
-		(len(val) >= 2 && ((val[0] == '"' && val[1] == '"') || (val[0] == '\'' && val[1] == '\''))) ||
-		(len(val) >= 5 && matchWordCI(val[1:], "NIL") && val[0] == '<')
+	// After "ERROR: nil pointer dereference" or "ERROR: null body", prose follows
+	// the nil word; only treat ":" as a structured nil-error field when standalone
+	// or followed by a delimiter or another key=value field.
+	rest := trimSpacesLeft(val[tokLen:])
+	if len(rest) == 0 {
+		return true
+	}
+	switch rest[0] {
+	case ',', ';', ']', ')', '}', '|':
+		return true
+	}
+	return hasLogfmtKeyPrefix(rest)
+}
+
+func trimSpacesLeft(b []byte) []byte {
+	for len(b) > 0 && (b[0] == ' ' || b[0] == '\t') {
+		b = b[1:]
+	}
+	return b
+}
+
+func nilErrTokenLen(val []byte) int {
+	for _, kw := range []string{"NIL", "NULL", "NONE", "FALSE", "OK"} {
+		if matchWordCI(val, kw) {
+			return len(kw)
+		}
+	}
+	if val[0] == '0' && (len(val) == 1 || !isTokenWord(val[1])) {
+		return 1
+	}
+	if len(val) >= 2 && ((val[0] == '"' && val[1] == '"') || (val[0] == '\'' && val[1] == '\'')) {
+		return 2
+	}
+	if len(val) >= 5 && val[0] == '<' && matchWordCI(val[1:], "NIL") && val[4] == '>' {
+		return 5
+	}
+	return 0
+}
+
+func hasLogfmtKeyPrefix(b []byte) bool {
+	if len(b) == 0 || !isTokenWord(b[0]) {
+		return false
+	}
+	for i := 0; i < len(b) && i < 48; i++ {
+		c := b[i]
+		if c == '=' {
+			return i > 0
+		}
+		if !isTokenWord(c) && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return false
 }
 
 func matchWordCI(b []byte, upper string) bool {
@@ -134,12 +187,7 @@ func matchThreadKey(line []byte, key string, dst []byte) int {
 	for i := 0; i < len(val) && n < len(dst); i++ {
 		c := val[i]
 		if c == 0x1b {
-			if i+1 < len(val) && val[i+1] == '[' {
-				i += 2
-				for i < len(val) && (val[i] < 0x40 || val[i] > 0x7e) {
-					i++
-				}
-			}
+			i = skipEscSeq(val, i)
 			continue
 		}
 		if c == ' ' || c == '\t' || c == ']' || c == ')' || c == ',' || c == '"' || c == ';' {

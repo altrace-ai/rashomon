@@ -190,9 +190,11 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	}
 	defer g.Close() //nolint:errcheck // read only
 	storeRoot := ""
-	if root, rerr := store.DefaultRoot(); rerr == nil && root != "" {
-		if _, serr := os.Stat(root); serr == nil {
-			storeRoot = root
+	if !o.sample {
+		if root, rerr := store.DefaultRoot(); rerr == nil && root != "" {
+			if _, serr := os.Stat(root); serr == nil {
+				storeRoot = root
+			}
 		}
 	}
 	m := BuildModelWithStore(o.root, ss, unread, g, storeRoot, time.Now(), o.sample)

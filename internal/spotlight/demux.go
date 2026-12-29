@@ -76,10 +76,10 @@ type compiledAnchor struct {
 	segOff      [maxSegsPerAnch]uint16
 	segLen      [maxSegsPerAnch]uint16
 	totalStatic uint16
-	origIdx     uint16
 	segCount    uint8
 	bestSeg     uint8
 	sev         Severity
+	origIdx     uint32
 }
 
 type threadSlot struct {
@@ -225,7 +225,7 @@ func (a *demuxArena) compileAnchors(anchors []Anchor) {
 		i := c.idx
 		src := anchors[i]
 		var ca compiledAnchor
-		ca.origIdx = uint16(i)
+		ca.origIdx = uint32(i)
 		ca.sev = src.LevelHint
 		var bestLen int
 		for _, seg := range src.Segments {

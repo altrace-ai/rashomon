@@ -279,7 +279,7 @@ func routeFieldPatterns() *regexp.Regexp {
 			`"routes":\[[^\]]*\]` +
 				`|"kind":"route","name":"[^"]*"` +
 				`|"name":"[^"]*","kind":"route"` +
-				`|"(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|WS)(?: |:)[^"]*"`,
+				`|"(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|WS)(?: |:)/home(?:/[^\s"\\]*)?"`,
 		)
 	})
 	return routeFieldsOnce.re

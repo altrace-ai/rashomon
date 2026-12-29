@@ -176,7 +176,7 @@ func BuildModelWithStore(name string, ss []Session, unread int, g Graph, storeRo
 		Steering: st,
 	}
 	if len(ss) == 0 {
-		m.Day0 = BuildDay0(name, g)
+		m.Day0 = BuildDay0WithStore(name, g, storeRoot)
 	}
 	m.Known = Known{GAD: gad.KindG, Units: len(graphview.DepsOf(g.Store, g.Rev).Units), Notes: len(g.Rows)}
 	m.Card = CardOfWithTelemetry(m.Sessions, m.Amnesia, m.Mistakes, m.Steering)
