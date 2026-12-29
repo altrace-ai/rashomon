@@ -14,6 +14,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 )
 
 // mcpUsage is the usage screen's mcp entry.
@@ -112,6 +113,7 @@ type mcpServer struct {
 	autoAt               time.Time
 	autoStore            *graph.Store
 	autoHdr              graph.Header
+	hooks                toolchain.Hooks // none unless set
 }
 
 // mcpClient is a client's own name and version, unverified.

@@ -215,7 +215,7 @@ func (m *mcpServer) brief(raw json.RawMessage) (mcpAnswer, error) {
 		// That line names the session's record, and this session has none.
 		b.Facts = slices.DeleteFunc(b.Facts, func(f brief.Fact) bool { return f.Kind == brief.KindVerify })
 	}
-	text := brief.Render(b)
+	text := brief.Render(b) + briefToolchain(abs, root)
 	if strings.TrimSpace(in.Prompt) == "" {
 		return mcpAnswer{text: text, dir: abs}, nil
 	}
@@ -329,7 +329,7 @@ func (m *mcpServer) conflicts(raw json.RawMessage) (mcpAnswer, error) {
 	for _, f := range facts {
 		a.ruleIDs = append(a.ruleIDs, f.RuleID)
 	}
-	a.text = conflictsText(n, sp, facts, rules, unread)
+	a.text = conflictsText(n, sp, facts, rules, unread) + m.planToolchain(n)
 	return a, nil
 }
 
