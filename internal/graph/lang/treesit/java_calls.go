@@ -300,6 +300,9 @@ func (x *symIndex) typesJava(m *module, scope, name string) []typeAt {
 		return append(out, typeAt{t.at.stem, name})
 	}
 	for _, b := range m.wide {
+		if b.leavesOut(head) {
+			continue
+		}
 		if t, ok := x.typeNamed(m, within(b.spec, name)); ok {
 			out = append(out, t)
 		}

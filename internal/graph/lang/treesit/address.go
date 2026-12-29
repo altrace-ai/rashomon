@@ -49,6 +49,9 @@ func (r *reader) pieces(i int) []piece {
 		case r.sp.markup && s[j] == '$' && j+1 < len(s) && letter(s[j+1]):
 			end := bareField(s, j+1)
 			cut(end, lastName(s[j:end]))
+		case r.sp.dollar && s[j] == '$' && j+1 < len(s) && letter(s[j+1]):
+			name, _ := cutWord(s[j+1:])
+			cut(j+1+len(name), name)
 		default:
 			j++
 		}

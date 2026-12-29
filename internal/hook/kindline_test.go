@@ -25,11 +25,11 @@ import (
 // spelled out, so a change to the words fails here and not only in an
 // acceptance run.
 func kindLineOf(key string) string {
-	return "rashomon: no reader here for " + key + " files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++)."
+	return "rashomon: no reader here for " + key + " files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)."
 }
 
 // kindOtherLine is the line naming no kind, spelled out as kindLineOf is.
-const kindOtherLine = "rashomon: no reader here for some other kinds of file, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++)."
+const kindOtherLine = "rashomon: no reader here for some other kinds of file, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)."
 
 // kindPost is kindEdit's steer bytes.
 func (f *ovFix) kindPost(session, id, rel string) []byte {
@@ -127,7 +127,7 @@ func TestLANGREG1_AnUnclaimedKindIsSaidOncePerKindUpToSixteen(t *testing.T) {
 			t.Fatalf("kind %s said %q; want %q", key, got, kindLineOf(key))
 		}
 	}
-	if got := kindLineOf(".k0"); got != "rashomon: no reader here for .k0 files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++)." {
+	if got := kindLineOf(".k0"); got != "rashomon: no reader here for .k0 files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)." {
 		t.Fatalf("premise: the .k0 line reads %q", got)
 	}
 	if got := kindSaid(t, f.kindPost(ovSess, "toolu_k16", "web/a.k16")); got != kindOtherLine {
@@ -193,12 +193,12 @@ func TestLANGREG1_AnUnprintableKindTakesTheLineNamingNoKind(t *testing.T) {
 // same edit says the line. Break: print the line outside the writer's gate.
 func TestLANGREG1_TheKindLineFollowsTheOverlayGate(t *testing.T) {
 	off := newOvFix(t, "")
-	if b := off.kindPost(ovSess, "toolu_off", "web/a.kt"); b != nil {
+	if b := off.kindPost(ovSess, "toolu_off", "web/a.swift"); b != nil {
 		t.Errorf("a session with no content marker printed %q; want nothing", b)
 	}
 	on := newOvFix(t, "1\n")
-	if got := kindSaid(t, on.kindPost(ovSess, "toolu_on", "web/a.kt")); got != kindLineOf(".kt") {
-		t.Errorf("a session with the marker said %q; want %q", got, kindLineOf(".kt"))
+	if got := kindSaid(t, on.kindPost(ovSess, "toolu_on", "web/a.swift")); got != kindLineOf(".swift") {
+		t.Errorf("a session with the marker said %q; want %q", got, kindLineOf(".swift"))
 	}
 }
 
@@ -209,7 +209,7 @@ func TestLANGREG1_TheKindLineFollowsTheOverlayGate(t *testing.T) {
 // counts no miss for it, and after every row no session log exists. The
 // gate asks the registry before the table, so a reader that claims a row's
 // kind fails here. Each row has a session of its own, so the sixteen-kind
-// limit cannot hide a row that speaks, and there web/a.kt then says its
+// limit cannot hide a row that speaks, and there web/a.swift then says its
 // line, so the session is one that would speak. Break: say the unclaimed
 // line before asking the table, or let a wired reader claim a row's kind.
 func TestLANGREG1_EachRowOfTheKindsTableIsSilent(t *testing.T) {
@@ -227,8 +227,8 @@ func TestLANGREG1_EachRowOfTheKindsTableIsSilent(t *testing.T) {
 		if _, ok := p.LandedGoEdit(); ok {
 			t.Errorf("an edit of %s is a landed edit; want none, so no unit-brief miss", rel)
 		}
-		if got := kindSaid(t, f.kindPost(s, "toolu_kt_"+strconv.Itoa(i), "web/a.kt")); got != kindLineOf(".kt") {
-			t.Errorf("session %s then said %q for web/a.kt; want %q", s, got, kindLineOf(".kt"))
+		if got := kindSaid(t, f.kindPost(s, "toolu_kt_"+strconv.Itoa(i), "web/a.swift")); got != kindLineOf(".swift") {
+			t.Errorf("session %s then said %q for web/a.swift; want %q", s, got, kindLineOf(".swift"))
 		}
 	}
 	if _, _, exists := f.read(); exists {
@@ -242,8 +242,8 @@ func TestLANGREG1_EachRowOfTheKindsTableIsSilent(t *testing.T) {
 func TestLANGREG1_EachSessionHearsTheKindLine(t *testing.T) {
 	f := newOvFix(t, "1\n")
 	for _, s := range []string{ovSess, "sess-ov-2"} {
-		if got := kindSaid(t, f.kindPost(s, "toolu_kt_"+s, "web/a.kt")); got != kindLineOf(".kt") {
-			t.Errorf("session %s said %q for .kt; want %q", s, got, kindLineOf(".kt"))
+		if got := kindSaid(t, f.kindPost(s, "toolu_kt_"+s, "web/a.swift")); got != kindLineOf(".swift") {
+			t.Errorf("session %s said %q for .swift; want %q", s, got, kindLineOf(".swift"))
 		}
 		if got := kindSaid(t, f.kindPost(s, "toolu_ctl_"+s, "web/a.t\x01s")); got != kindOtherLine {
 			t.Errorf("session %s said %q for a control-byte key; want %q", s, got, kindOtherLine)
@@ -278,7 +278,7 @@ func TestLANGREG1_AKindLineThatDoesNotPrintIsGivenBack(t *testing.T) {
 func TestLANGREG1_TheKindLineNamesTheRegistrysReaders(t *testing.T) {
 	reg := index.Wire()
 	reg.Register(kindFake{l: "zz"})
-	if got, want := noReaderLine(".x files", reg), "(readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, zz)."; !strings.HasSuffix(got, want) {
+	if got, want := noReaderLine(".x files", reg), "(readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, zz)."; !strings.HasSuffix(got, want) {
 		t.Errorf("the line reads %q; want it to end %q", got, want)
 	}
 }

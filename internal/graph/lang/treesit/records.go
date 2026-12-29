@@ -86,8 +86,10 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 	if sp.calls != nil {
 		x = r.index(sp, kept)
 	}
+	w.jvmPeers(kept, x, rt)
 	for _, s := range kept {
 		w.file(s)
+		w.jvmImports(s)
 		w.contracts(s, bases)
 		if x != nil {
 			w.calls(s, x)
@@ -125,7 +127,9 @@ func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanne
 // declares, and what it imports where the resolver can tell (Modules), at
 // the overlay revision. Content whose brackets do not pair writes nothing:
 // its error is the ParseError. Unit membership, contracts, tables and calls
-// are the index's, and stand (OverlayCarried).
+// are the index's, and stand (OverlayCarried); so do the imports of a
+// language of the JVM, which end at what other files declare, some of them
+// another language's, and this file alone does not say which.
 func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
 	sp := specOf(r.Of)
 	if sp == nil || sp.suffix(rel) == "" {
@@ -137,6 +141,9 @@ func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64)
 	s, err := r.scan(sp, rel, content, false)
 	if err != nil {
 		return nil, err
+	}
+	if !r.OverlayCarried().Has(graph.Imports) {
+		r.Modules = nil // and so no import is written (imported)
 	}
 	w := writer{r: r, sp: sp, rev: graph.RevOverlay(base.Commit, seq), conf: confOverlay}
 	w.file(s)
@@ -187,6 +194,8 @@ type writer struct {
 	rev  graph.Rev
 	conf float64
 	recs []graph.Record
+
+	peers *peersJVM // the files of other languages these name, nil for none
 }
 
 // prov is the provenance of every record.

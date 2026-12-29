@@ -10,7 +10,7 @@ import (
 // a repository has no index yet. Kept here under internal/graph/lang so
 // LANG-0 has a single place for language extension lists.
 var sourceExts = [...]string{
-	".c", ".cc", ".cpp", ".cs", ".ex", ".go", ".java", ".js", ".jsx", ".kt",
+	".c", ".cc", ".cpp", ".cs", ".ex", ".go", ".java", ".js", ".jsx", ".kt", ".kts",
 	".php", ".py", ".rb", ".rs", ".scala", ".sh", ".sql", ".swift", ".ts", ".tsx",
 }
 

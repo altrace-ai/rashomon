@@ -53,7 +53,7 @@ func (r Resolver) InferAmong(files, others []string) lang.Inferred {
 	units := map[string]lang.Unit{}
 	var loose []string
 	for _, f := range files {
-		if underTestdata(f) || sp.suffix(f) == "" {
+		if underTestdata(f) || sp.suffix(f) == "" || gradleScript(f) {
 			continue
 		}
 		d, ok := projectOf(path.Dir(f), marks, sp.outermost)

@@ -271,12 +271,22 @@ func resolverFor(name string, c Config) (lang.Resolver, error) {
 
 // structural is the resolver of a language with no reader of its own: the
 // structural reader over the units the configuration declares in it, and
-// what an indexer's file beside the source proves (package scip).
+// what an indexer's file beside the source proves (package scip). The
+// reader is told the units of each other language its files name types of
+// (treesit.Peers), none where the configuration declares none: with none it
+// opens no file but those it is handed.
 func structural(name string, c Config) scip.Resolver {
 	r := treesit.Resolver{Of: name}
+	peers := treesit.Peers(name)
 	for _, u := range c.Units {
 		if u.Lang == name {
 			r.Units = append(r.Units, u.Path)
+		}
+		if slices.Contains(peers, u.Lang) {
+			if r.PeerUnits == nil {
+				r.PeerUnits = map[string][]string{}
+			}
+			r.PeerUnits[u.Lang] = append(r.PeerUnits[u.Lang], u.Path)
 		}
 	}
 	return scip.Resolver{Resolver: r}

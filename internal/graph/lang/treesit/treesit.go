@@ -1,16 +1,17 @@
 // Package treesit is the structural reader: TypeScript and JavaScript,
-// Python, Rust, Java, PHP, Ruby, and C and C++, one file at a time, in
-// process, with no toolchain, no parser generated from a grammar and no
+// Python, Rust, Java, PHP, Ruby, C and C++, Scala and Kotlin, one file at a
+// time, in process, with no toolchain, no parser generated from a grammar and no
 // cgo. It is breadth, not proof: from a file's tokens it reads the
 // declarations with the lines they span and the names of their parameters,
 // what the file imports, and the routes, requests, events and tables its
 // literals name. It reads the calls too, where the names a file binds lead
 // to the callee (calls.go), of every one of these languages but Python:
-// TypeScript and JavaScript, Rust, Java, PHP, Ruby, and C and C++. Python's
-// calls are package pylite's to read, as Go's are package gopg's. It infers
-// no type, so every record is algorithmic and none is proven; a language
-// with a reader of its own (package gopg, package pylite, package scip) is
-// read by that one.
+// TypeScript and JavaScript, Rust, Java, PHP, Ruby, C and C++, Scala and
+// Kotlin. Those of Java, Scala and Kotlin, and their imports, end in one
+// another's files too (jvm_peers.go). Python's calls are package pylite's
+// to read, as Go's are package gopg's. It infers no type, so every record is
+// algorithmic and none is proven; a language with a reader of its own
+// (package gopg, package pylite, package scip) is read by that one.
 //
 // Everything a language differs by is one entry of specs, and nothing
 // outside this package names one (LANG-0). A record copies no text of a
@@ -37,11 +38,12 @@ import (
 // package writes, and the string Producer states. The second version reads
 // the calls of TypeScript, JavaScript and Rust (spec.calls), and marks a
 // route a test or a benchmark serves or requests (routeScope); the third
-// reads those of Java, PHP, Ruby, and C and C++ as well. An index an older
-// version wrote is without them.
+// reads those of Java, PHP, Ruby, and C and C++ as well; the fifth reads
+// Scala and Kotlin, and ends what Java imports and calls in their files. An
+// index an older version wrote is without them.
 const (
 	provExtractor = "treesit"
-	provVersion   = "4"
+	provVersion   = "5"
 )
 
 // Decl is one declaration: its kind (func, method, class, type, const or
@@ -111,12 +113,16 @@ func (e ParseError) Error() string { return fmt.Sprintf("treesit: line %d: %s", 
 // file Modules finds or a unit Names holds, and one of neither writes
 // nothing. Extract makes both of what it is given where they are nil; a
 // hook sets them (ModulesUnder, NamesUnder), and one that does not gets an
-// overlay that says nothing of imports.
+// overlay that says nothing of imports. PeerUnits is the path of every unit
+// of each other language this one's files name types of (Peers), by the
+// language, nil where none has a unit: a file of one of those is read, and an
+// edge ends at it, only where one of these units holds it.
 type Resolver struct {
-	Of      string
-	Units   []string
-	Modules func(stem string) bool
-	Names   map[string]string
+	Of        string
+	Units     []string
+	Modules   func(stem string) bool
+	Names     map[string]string
+	PeerUnits map[string][]string
 }
 
 // Langs is the languages this package reads.
@@ -151,10 +157,11 @@ func (r Resolver) Manifests() []string {
 	return nil
 }
 
-// Claims is every file whose suffix is the language's.
+// Claims is every file whose suffix is the language's, but a build's own
+// script, which is no source of the project (gradleScript).
 func (r Resolver) Claims(_, rel string) bool {
 	sp := specOf(r.Of)
-	return sp != nil && sp.suffix(rel) != ""
+	return sp != nil && sp.suffix(rel) != "" && !gradleScript(rel)
 }
 
 // Unit is the id of the unit whose path is rel's longest prefix.
@@ -179,8 +186,13 @@ func unitOf(units []string, rel string) (string, bool) {
 
 // OverlayCarried is the predicates Overlay emits: declarations, and imports
 // where the resolver can tell which end at a file. An overlay that carried
-// imports without that check would retract the index's true ones.
+// imports without that check would retract the index's true ones; so would
+// one of a language of the JVM with it, since the index ends some of those
+// at what other files declare (jvmImports), which an overlay does not read.
 func (r Resolver) OverlayCarried() graph.Carried {
+	if isJVMLang(r.Of) {
+		return graph.Carried{graph.Declares}
+	}
 	if r.Modules == nil {
 		return graph.Carried{graph.Declares}
 	}

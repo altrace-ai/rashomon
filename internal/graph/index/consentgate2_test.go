@@ -28,14 +28,16 @@ const anyLanguageScope = 9
 // its reader claims. A language registered with no row here fails the
 // test, so a new reader comes with its row.
 var readerFiles = map[string]string{
-	"go":   "a/x.go",
-	"py":   "a/x.py",
-	"ts":   "a/x.ts",
-	"rust": "a/x.rs",
-	"java": "a/X.java",
-	"php":  "a/x.php",
-	"ruby": "a/x.rb",
-	"cpp":  "a/x.cc",
+	"go":     "a/x.go",
+	"py":     "a/x.py",
+	"ts":     "a/x.ts",
+	"rust":   "a/x.rs",
+	"java":   "a/X.java",
+	"php":    "a/x.php",
+	"ruby":   "a/x.rb",
+	"cpp":    "a/x.cc",
+	"scala":  "a/X.scala",
+	"kotlin": "a/X.kt",
 }
 
 // firstNamed is the first consent scope whose screen names the files of

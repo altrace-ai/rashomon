@@ -30,7 +30,8 @@ type Call struct {
 // binding is a name a file takes from another module, or gives to others:
 // the name here, the name there ("" for the whole module), the module as the
 // file spells it ("" for this one), and the module written in this file that
-// it is bound in, "" for the file's own.
+// it is bound in, "" for the file's own. The name of a star of Scala's is
+// those it leaves out (leavesOut).
 type binding struct{ local, name, spec, scope string }
 
 // caller reads a file's calls in two passes over its tokens, neither of
@@ -369,6 +370,9 @@ func (w *writer) calls(s scanned, x *symIndex) {
 			src = w.r.symbol(w.sp, s.at, d)
 		}
 		to, ok := w.sp.callee(x, x.modules[s.at.stem], at, &c)
+		if !ok {
+			to, ok = w.peerCallee(x, x.modules[s.at.stem], at, &c)
+		}
 		if !ok || to.id == src || seen[[2]graph.ID{src, to.id}] {
 			continue
 		}
