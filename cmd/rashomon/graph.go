@@ -71,12 +71,12 @@ const graphUsage = `  rashomon graph index [--source] [DIR]
   rashomon graph knowledge untrust ID...
                                take that trust back
 
-` + graphCollisionsUsage
+` + graphCollisionsUsage + graphDoctorUsage
 
 // cmdGraph is the repository graph's person-typed entry (graphUsage).
 func cmdGraph(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("graph takes index, brief, knowledge, view, impact, enrich, workspace or collisions")
+		return errors.New("graph takes index, brief, knowledge, view, impact, enrich, workspace, collisions or doctor")
 	}
 	if strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("unknown argument %q", args[0])
@@ -98,6 +98,8 @@ func cmdGraph(args []string, stdout io.Writer) error {
 		return graphWorkspace(args[1:], stdout)
 	case "collisions":
 		return graphCollisions(args[1:], stdout)
+	case "doctor":
+		return graphDoctor(args[1:], stdout)
 	}
 	return fmt.Errorf("unknown graph command %q", args[0])
 }
@@ -216,25 +218,6 @@ func refusalLine(f graph.Refusal) string {
 	return fmt.Sprintf("warning: %s not indexed: %s\n", shown(f.Path), shown(f.Reason))
 }
 
-// skippedLines prints one line for each kind of directory Build's walk
-// skipped by name, dot directories, node_modules and __pycache__ in that
-// order, and none for a kind it skipped none of (index.Skipped says which
-// dot directories are not counted).
-func skippedLines(w io.Writer, s index.Skipped) {
-	for _, k := range []struct {
-		n    int
-		what string
-	}{
-		{s.Dot, "dir(s) whose name starts with a dot"},
-		{s.NodeModules, "node_modules dir(s)"},
-		{s.PyCache, "__pycache__ dir(s)"},
-	} {
-		if k.n > 0 {
-			fmt.Fprintf(w, "skipped %d %s\n", k.n, k.what)
-		}
-	}
-}
-
 // shown is s as it is, or s as a Go quoted string when s is not valid
 // UTF-8 or holds a rune unicode.IsPrint refuses, a control rune such as a
 // newline or a format rune such as the right-to-left override: a file
@@ -313,15 +296,6 @@ func graphKnowledge(args []string, stdout io.Writer) error {
 // (graph.IgnoresKnowledge).
 const knowIgnoreNote = "note: git ignores .rashomon/knowledge/, so git add leaves these rows out.\n" +
 	"To share them, remove the knowledge/ line from .rashomon/.gitignore.\n"
-
-// knowRowsWritten is how many rows the import wrote, over every source.
-func knowRowsWritten(rep knowledge.Report) int {
-	n := 0
-	for _, s := range rep.Sources {
-		n += s.Rows
-	}
-	return n
-}
 
 func graphBriefCmd(args []string, stdout io.Writer) error {
 	prompt, dirs := "", []string(nil)
