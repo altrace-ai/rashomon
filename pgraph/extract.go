@@ -106,23 +106,36 @@ func extractExcept(p *Program, clean map[string]bool, kept []Triple) []Triple {
 			for _, d := range f.Decls {
 				switch d := d.(type) {
 				case *ast.FuncDecl:
-					if fn, ok := info.Defs[d.Name].(*types.Func); ok && d.Body != nil {
-						callsIn(d.Body, info, nm, nm.id(fn), add)
+					if fn, ok := info.Defs[d.Name].(*types.Func); ok {
+						caller := nm.id(fn)
+						if d.Body != nil {
+							callsIn(d.Body, info, nm, caller, add)
+						}
+						typeRefsInFunc(d, fn, info, nm, caller, add)
 					}
 				case *ast.GenDecl:
 					for _, s := range d.Specs {
 						switch s := s.(type) {
 						case *ast.ValueSpec:
+							if s.Type != nil {
+								typeRefsIn(s.Type, info, nm, pk, "", add)
+							}
 							for _, v := range s.Values {
 								callsIn(v, info, nm, pk, add)
+								typeRefsIn(v, info, nm, pk, "", add)
 							}
 						case *ast.TypeSpec:
 							tn, ok := info.Defs[s.Name].(*types.TypeName)
-							if !ok || s.Assign.IsValid() {
+							if !ok {
+								continue
+							}
+							subj := nm.id(tn)
+							typeRefsIn(s.Type, info, nm, subj, subj, add)
+							if s.Assign.IsValid() {
 								continue
 							}
 							for _, e := range embeddedOf(tn.Type()) {
-								add(nm.id(tn), Embeds, nm.id(e.Obj()))
+								add(subj, Embeds, nm.id(e.Obj()))
 							}
 						}
 					}
@@ -161,6 +174,51 @@ func callsIn(n ast.Node, info *types.Info, nm *namer, caller string, add func(st
 			// origin, so every instantiation is one edge.
 			if fn, ok := typeutil.Callee(info, call).(*types.Func); ok {
 				add(caller, Calls, nm.id(fn))
+			}
+		}
+		return true
+	})
+}
+
+func typeRefsInFunc(d *ast.FuncDecl, fn *types.Func, info *types.Info, nm *namer, caller string, add func(string, Predicate, string)) {
+	skip := ""
+	if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+		t := types.Unalias(recv.Type())
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(ptr.Elem())
+		}
+		if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil {
+			skip = nm.id(n.Obj())
+		}
+	}
+	if d.Type.TypeParams != nil {
+		typeRefsIn(d.Type.TypeParams, info, nm, caller, skip, add)
+	}
+	if d.Type.Params != nil {
+		typeRefsIn(d.Type.Params, info, nm, caller, skip, add)
+	}
+	if d.Type.Results != nil {
+		typeRefsIn(d.Type.Results, info, nm, caller, skip, add)
+	}
+	if d.Body != nil {
+		typeRefsIn(d.Body, info, nm, caller, skip, add)
+	}
+}
+
+func typeRefsIn(n ast.Node, info *types.Info, nm *namer, subject, skip string, add func(string, Predicate, string)) {
+	ast.Inspect(n, func(x ast.Node) bool {
+		id, ok := x.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		tn, ok := info.Uses[id].(*types.TypeName)
+		if !ok {
+			return true
+		}
+		if named, ok := types.Unalias(tn.Type()).(*types.Named); ok && named.Obj().Pkg() != nil {
+			to := nm.id(named.Obj())
+			if to != subject && to != skip {
+				add(subject, Embeds, to)
 			}
 		}
 		return true

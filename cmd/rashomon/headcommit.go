@@ -35,6 +35,7 @@ func headCommit(root string) (string, error) {
 	case errors.Is(err, baseline.ErrNotRepository):
 		return noCommit, nil
 	case err != nil:
+		err = redactGitPathErr(err)
 		return "", err
 	}
 	head, err := regfile.ReadCapped(filepath.Join(gitDir, "HEAD"), maxRefBytes)
@@ -42,7 +43,7 @@ func headCommit(root string) (string, error) {
 		return noCommit, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("corrupt .git/HEAD: %w", err)
+		return "", fmt.Errorf("corrupt .git/HEAD: %w", redactGitPathErr(err))
 	}
 	h := strings.TrimSpace(string(head))
 	if ref, ok := strings.CutPrefix(h, "ref: "); ok {
@@ -67,7 +68,27 @@ func headCommit(root string) (string, error) {
 	if len(h) > 64 {
 		return "", errors.New("corrupt .git/HEAD: its hash is longer than any commit's")
 	}
+	if len(h) != 40 && len(h) != 64 {
+		return "", errors.New("corrupt .git/HEAD: it names no commit's hash")
+	}
 	return h[:12], nil
+}
+
+// redactGitPathErr strips any *fs.PathError (and any path-prefixed message from
+// baseline.GitDirsErr) so a .git gitdir: pointer target path never leaks into
+// errors returned to MCP callers.
+func redactGitPathErr(err error) error {
+	if errors.Is(err, baseline.ErrGitPointer) {
+		return fmt.Errorf("corrupt .git: %w", baseline.ErrGitPointer)
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	if _, suffix, ok := strings.Cut(err.Error(), ": over "); ok {
+		return errors.New("corrupt .git: over " + suffix)
+	}
+	return err
 }
 
 // The most read of HEAD or a loose ref, one line each, and of packed-refs, a

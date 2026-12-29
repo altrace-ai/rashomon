@@ -53,6 +53,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +69,21 @@ import (
 // repository thirty times its size room and still ends a sync that hangs.
 const defaultTimeout = time.Minute
 
+// version is set at build time via -ldflags -X main.version=...
+var version = "dev"
+
+func buildVersion() string {
+	if version != "" && version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			return strings.TrimPrefix(v, "v")
+		}
+	}
+	return "dev"
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -78,7 +94,8 @@ const usage = "usage: pgraph sync [-timeout d] [-cha-debounce d] [-timings] <roo
 	"       pgraph eval [-timeout d] [-labels path] <corpus>: score CHA on a corpus\n" +
 	"       pgraph link [-timeout d] [-from REV] [-to REV] [-out-root DIR] <old-dir>\n" +
 	"              <new-dir>: keep which symbols of old go by another id in new\n" +
-	"       pgraph compact [-timeout d] <root>: drop retracted history from the log\n"
+	"       pgraph compact [-timeout d] <root>: drop retracted history from the log\n" +
+	"       pgraph version: print the version\n"
 
 // columns is the width every line pgraph prints is fitted to.
 const columns = 80
@@ -113,6 +130,13 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return runLink(args[1:], stdout, stderr)
 	case "compact":
 		return runCompact(args[1:], stdout, stderr)
+	case "version", "--version", "-version", "-v":
+		if len(args) > 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		fmt.Fprintf(stdout, "pgraph %s\n", buildVersion())
+		return 0
 	case "help", "-h", "-help", "--help":
 		return usageEnd(nil, flag.ErrHelp, hookCall(args), stdout, stderr)
 	default:
@@ -408,14 +432,25 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 		load = pgraph.LoadScanRoot
 	}
 	start := time.Now()
-	progs := make([]*pgraph.Program, 0, len(mods))
-	for _, m := range mods {
-		p, err := load(ctx, m, pgraph.Config{})
+	var progs []*pgraph.Program
+	snapMods := mods
+	if fi, werr := os.Lstat(filepath.Join(abs, "go.work")); werr == nil && fi.Mode().IsRegular() {
+		p, err := load(ctx, abs, pgraph.Config{})
 		if err != nil {
-			rel, _ := filepath.Rel(abs, m)
-			return synced{}, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
+			return synced{}, fmt.Errorf("workspace .: %w", err)
 		}
-		progs = append(progs, p)
+		progs = []*pgraph.Program{p}
+		snapMods = []string{abs}
+	} else {
+		progs = make([]*pgraph.Program, 0, len(mods))
+		for _, m := range mods {
+			p, err := load(ctx, m, pgraph.Config{})
+			if err != nil {
+				rel, _ := filepath.Rel(abs, m)
+				return synced{}, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
+			}
+			progs = append(progs, p)
+		}
 	}
 	s.load = time.Since(start)
 	digests, err := pgraph.EncodeDigests(abs, progs)
@@ -424,7 +459,7 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 	}
 	last := readWalk(dir)
 	opt := pgraph.SyncOptions{Prev: reusable(dir, last, tree, digests), KeepDispatch: s.kept}
-	if s.SyncReport, err = pgraph.SyncIncremental(l, progs, snapshot(abs, mods, progs), opt); err != nil {
+	if s.SyncReport, err = pgraph.SyncIncremental(l, progs, snapshot(abs, snapMods, progs), opt); err != nil {
 		return synced{}, err
 	}
 	enc := l.Encode()

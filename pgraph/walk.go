@@ -163,7 +163,7 @@ func WalkTree(ctx context.Context, root string) (Tree, error) {
 		}
 		source := false
 		switch {
-		case name == "go.mod" || name == "go.sum":
+		case name == "go.mod" || name == "go.sum" || name == "go.work" || name == "go.work.sum":
 		case strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") &&
 			!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_"):
 			source = true
