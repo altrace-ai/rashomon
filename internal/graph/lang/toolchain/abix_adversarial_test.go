@@ -220,8 +220,8 @@ func TestABIX_AdversarialWheelNestedTagsInterpreterAndFormats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Mach-O .so aborted wheel report: %v", err)
 	}
-	if !slices.ContainsFunc(repMac.Mismatches, func(m WhlMismatch) bool { return m.Kind == "so-format" }) {
-		t.Errorf("expected so-format mismatch for Mach-O on Linux, got %+v", repMac.Mismatches)
+	if !slices.ContainsFunc(repMac.Unverified, func(u WhlUnverified) bool { return u.Reason == "mach-o" }) {
+		t.Errorf("expected mach-o entry in Unverified for Mach-O on Linux, got %+v", repMac.Unverified)
 	}
 
 	// P2 Wheel-1 & Wheel-2: Registry port colon split and separate PythonSource

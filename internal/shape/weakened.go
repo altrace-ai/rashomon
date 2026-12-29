@@ -45,8 +45,23 @@ var weakHints = [...]string{"no-verify", "HUSKY=", "SKIP=", "skipTests", "test.s
 // "": a line a shell's -c runs, a flag in a combined short option (`make
 // -ki`) or set off the line, and a program the search cannot name.
 func WeakenedGate(toolName string, toolInput json.RawMessage) string {
-	added, _ := WeakenedGateChanges(toolName, toolInput)
-	return added
+	if toolName != "Bash" || !weakHinted(toolInput) {
+		return ""
+	}
+	cmd, ok := commandField(toolInput)
+	if !ok || controlByte(cmd) {
+		return ""
+	}
+	// A reading that stops early still vouches for the tokens before the stop.
+	toks, _ := tokenizeList(cmd)
+	for s := 0; s < len(toks); {
+		e, next := stageEnd(toks, s)
+		if id := weakenedStage(toks[s:e]); id != "" {
+			return id
+		}
+		s = next
+	}
+	return ""
 }
 
 func weakHinted(input []byte) bool {
@@ -73,15 +88,15 @@ func weakenedStage(toks []token) string {
 		return ""
 	}
 	i, prog = unwrapped(toks, i, prog, len(toks))
-	if id := weakenedEnvStage(prog, toks[i+1:], nil); id != "" {
-		return id
-	}
 	args := toks[i+1:]
 	for k, t := range args {
 		if !t.meta && t.text == "--" {
 			args = args[:k]
 			break
 		}
+	}
+	if id := weakenedEnvStage(prog, args); id != "" {
+		return id
 	}
 	if envSkips(toks[:p], args, prog) || flagSkips(args, prog) {
 		return GateSkipFlag
