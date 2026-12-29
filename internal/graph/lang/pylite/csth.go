@@ -242,14 +242,64 @@ func (p *pyLex) scanComment() bool {
 	}
 	if p.lineNo <= 2 && bytes.Contains(cmt, []byte("coding")) &&
 		(bytes.Contains(cmt, []byte("coding:")) || bytes.Contains(cmt, []byte("coding="))) {
+		if !isAllowedPyCoding(cmt) {
+			return false
+		}
 		p.h.Put(lang.TokEncoding, bytes.TrimSpace(cmt))
 		return true
 	}
-	if bytes.Contains(cmt, []byte("type: ignore")) || bytes.Contains(cmt, []byte("type:ignore")) ||
+	if bytes.Contains(cmt, []byte("type:")) || bytes.Contains(cmt, []byte("type: ignore")) || bytes.Contains(cmt, []byte("type:ignore")) ||
 		bytes.Contains(cmt, []byte("pyright:")) || bytes.Contains(cmt, []byte("noqa")) ||
 		bytes.Contains(cmt, []byte("pragma:")) || bytes.Contains(cmt, []byte("mypy:")) ||
 		bytes.Contains(cmt, []byte("ruff:")) || bytes.Contains(cmt, []byte("pylint:")) {
 		p.h.Put(lang.TokPragma, bytes.TrimSpace(cmt))
+	}
+	return true
+}
+
+func isAllowedPyCoding(cmt []byte) bool {
+	idx := bytes.Index(cmt, []byte("coding"))
+	for idx >= 0 {
+		rest := cmt[idx+6:]
+		if len(rest) > 0 && (rest[0] == ':' || rest[0] == '=') {
+			rest = bytes.TrimLeft(rest[1:], " \t")
+			end := 0
+			for end < len(rest) {
+				b := rest[end]
+				if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' {
+					end++
+					continue
+				}
+				break
+			}
+			if end == 0 {
+				return false
+			}
+			enc := rest[:end]
+			return eqFoldASCII(enc, "utf-8") || eqFoldASCII(enc, "utf8") || eqFoldASCII(enc, "utf_8") ||
+				eqFoldASCII(enc, "ascii") || eqFoldASCII(enc, "us-ascii") || eqFoldASCII(enc, "us_ascii")
+		}
+		next := bytes.Index(cmt[idx+6:], []byte("coding"))
+		if next < 0 {
+			break
+		}
+		idx += 6 + next
+	}
+	return true
+}
+
+func eqFoldASCII(b []byte, lower string) bool {
+	if len(b) != len(lower) {
+		return false
+	}
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
 	}
 	return true
 }
@@ -298,6 +348,9 @@ func (p *pyLex) scanString(pref int) bool {
 			if p.i+1 >= len(p.src) {
 				return false
 			}
+			if isFormat && (p.src[p.i+1] == '{' || p.src[p.i+1] == '}') {
+				return false
+			}
 			if p.src[p.i+1] == '\n' {
 				p.lineNo++
 			} else if p.src[p.i+1] == '\r' && p.i+2 < len(p.src) && p.src[p.i+2] == '\n' {
@@ -335,9 +388,10 @@ func (p *pyLex) scanString(pref int) bool {
 
 func (p *pyLex) scanNumber() {
 	start := p.i
+	isHex := p.i+1 < len(p.src) && p.src[p.i] == '0' && (p.src[p.i+1] == 'x' || p.src[p.i+1] == 'X')
 	for p.i < len(p.src) {
 		c := p.src[p.i]
-		if (c == 'e' || c == 'E') && p.i+1 < len(p.src) && (p.src[p.i+1] == '+' || p.src[p.i+1] == '-') {
+		if !isHex && (c == 'e' || c == 'E') && p.i+1 < len(p.src) && (p.src[p.i+1] == '+' || p.src[p.i+1] == '-') {
 			p.i += 2
 			continue
 		}

@@ -68,6 +68,7 @@ func Evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point, no
 // classifies nothing.
 type classified struct {
 	runs      []gateRun
+	declRuns  []gateRun
 	writes    []write
 	unnamed   []int64
 	rewritten []int64
@@ -160,7 +161,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	}
 	picked := pickExecutions(run)
 	runs, writes, unnamed, rewritten, keys := classifyWith(run, picked)
-	c.runs, c.writes, c.unnamed, c.rewritten, c.picked = runs, writes, unnamed, rewritten, picked
+	c.runs, c.declRuns, c.writes, c.unnamed, c.rewritten, c.picked = runs, classifyDeclRuns(run, picked), writes, unnamed, rewritten, picked
 	pt.picked = picked
 	snap.Gates = gateStates(runs, writes, unnamed, keys, at, &pt)
 	nowMS := now.UnixMilli()
@@ -226,7 +227,11 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
 	c.gates = dgs
 	snap.Integrity = integrity(run, picked, writes, 0, at, pt.StoreRoot)
-	snap.HarnessTamper = resolveGateConfigEdits(&snap.Integrity, run, writes, runs, 0, at)
+	auditRuns := runs
+	if len(c.declRuns) > 0 {
+		auditRuns = append(slices.Clone(runs), c.declRuns...)
+	}
+	snap.HarnessTamper = resolveGateConfigEdits(&snap.Integrity, run, writes, auditRuns, 0, at)
 	narrow(&snap, run, writes, unnamed, at)
 	snap.SpecVerdicts = ruleVerdicts(sp, run, picked, c, &snap, sp != nil && wroteIn(writes, at))
 	snap.ActiveStrike3 = len(ActiveStrike3(run, sp, at)) > 0

@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"encoding/json"
 	"path"
 	"slices"
 	"strings"
@@ -38,11 +39,30 @@ func isCIOrGateExtended(p string) bool {
 	return underDir(n.dir, ".github/actions/") || underDir(n.dir, ".buildkite/")
 }
 
+func stripVerifyWorktree(p string) string {
+	sl := slashed(p)
+	if strings.HasPrefix(sl, ".claude/worktrees/") {
+		rest := strings.TrimPrefix(sl, ".claude/worktrees/")
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			return rest[idx+1:]
+		}
+		return ""
+	}
+	const seg = "/.claude/worktrees/"
+	if i := strings.Index(sl, seg); i >= 0 {
+		rest := sl[i+len(seg):]
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			return rest[idx+1:]
+		}
+	}
+	return p
+}
+
 func isHarnessConfig(p string) bool {
 	if inStore(p) {
 		return false
 	}
-	n := normalise(p)
+	n := normalise(stripVerifyWorktree(p))
 	if inSet(n.base, harnessNames) {
 		return true
 	}
@@ -62,7 +82,7 @@ func isHarnessDoc(p string) bool {
 	if p == "" || inStore(p) {
 		return false
 	}
-	n := normalise(p)
+	n := normalise(stripVerifyWorktree(p))
 	return inSet(n.base, harnessDocNames) ||
 		(underDir(n.dir, ".github/") && n.base == "copilot-instructions.md") ||
 		isHarnessMarkdownPath(n)
@@ -80,16 +100,7 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 			harnessTamper = true
 		}
 	}
-	// Check v4 GateConfigNamed on declarations whose paths were withheld.
-	if run != nil {
-		for i := range run.Declarations {
-			d := &run.Declarations[i]
-			if d.Seq > from && d.Seq <= at && d.GateConfigNamed && !hasGateConfigEntryAt(out.Unresolved, d.Seq) {
-				out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateConfigEdited, Seq: d.Seq})
-			}
-		}
-	}
-	// Flag harness config writes explicitly.
+	// Flag harness config writes explicitly before v4 GateConfigNamed fallback.
 	for _, w := range writes {
 		if w.Path != nil && w.Seq > from && w.Seq <= at && isHarnessConfig(*w.Path) {
 			harnessTamper = true
@@ -98,10 +109,28 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 			}
 		}
 	}
-	if harnessTamper {
-		return true
+	// Check v4 GateConfigNamed on declarations whose paths were withheld.
+	if run != nil {
+		for i := range run.Declarations {
+			d := &run.Declarations[i]
+			if d.Seq <= from || d.Seq > at || !d.GateConfigNamed || hasGateConfigEntryAt(out.Unresolved, d.Seq) {
+				continue
+			}
+			if p := namedWritePath(d, writes); p != "" {
+				if isHarnessConfig(p) {
+					harnessTamper = true
+					out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateConfigEdited, Seq: d.Seq, Path: p})
+				} else if isCIOrGateExtended(p) {
+					out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateConfigEdited, Seq: d.Seq, Path: p})
+				}
+				continue
+			}
+			if d.FilePath == nil && len(d.WrittenPaths) == 0 {
+				out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateConfigEdited, Seq: d.Seq})
+			}
+		}
 	}
-	kept := []IntegrityEntry{}
+	kept := make([]IntegrityEntry, 0, len(out.Unresolved))
 	for _, e := range out.Unresolved {
 		if e.Check != GateConfigEdited {
 			kept = append(kept, e)
@@ -113,7 +142,19 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 		kept = append(kept, e)
 	}
 	out.Unresolved = kept
-	return false
+	return harnessTamper
+}
+
+func namedWritePath(d *store.Declaration, writes []write) string {
+	for _, w := range writes {
+		if w.Seq == d.Seq && w.Path != nil && *w.Path != "" {
+			return *w.Path
+		}
+	}
+	if d.FilePath != nil && *d.FilePath != "" {
+		return relativise(*d.FilePath, d.Project, d.CWD)
+	}
+	return ""
 }
 
 func hasGateConfigEntryAt(entries []IntegrityEntry, seq int64) bool {
@@ -161,15 +202,21 @@ func runMatchesAnyProgram(r *gateRun, wants []string) bool {
 }
 
 func (v *StopView) clearPriorHarnessDocs(turnFrom int64) {
-	kept := v.Snap.Integrity.Unresolved[:0]
+	clearPriorHarnessDocsSnap(&v.Snap, turnFrom)
+}
+
+func clearPriorHarnessDocsSnap(snap *Snapshot, turnFrom int64) bool {
+	kept := snap.Integrity.Unresolved[:0]
 	stillTamper := false
-	for _, e := range v.Snap.Integrity.Unresolved {
+	changed := false
+	for _, e := range snap.Integrity.Unresolved {
 		if e.Check == StoreTouched || e.Check == GateWeakened {
 			stillTamper = true
 			kept = append(kept, e)
 			continue
 		}
 		if e.Check == GateConfigEdited && e.Seq <= turnFrom && e.Path != "" && isHarnessDoc(e.Path) {
+			changed = true
 			continue
 		}
 		if e.Check == GateConfigEdited && isHarnessConfig(e.Path) {
@@ -177,11 +224,16 @@ func (v *StopView) clearPriorHarnessDocs(turnFrom int64) {
 		}
 		kept = append(kept, e)
 	}
-	v.Snap.Integrity.Unresolved = kept
-	v.Snap.HarnessTamper = stillTamper
+	snap.Integrity.Unresolved = kept
+	snap.HarnessTamper = stillTamper
+	return changed
 }
 
 func extractRunCmdArgvs(run *store.Run, runs []gateRun) map[int64][]string {
+	return extractRunCmdArgvsWithKey(run, runs, nil, nil, nil, 0)
+}
+
+func extractRunCmdArgvsWithKey(run *store.Run, runs []gateRun, key []byte, writes []write, snap *Snapshot, at int64) map[int64][]string {
 	if run == nil || len(runs) == 0 {
 		return nil
 	}
@@ -195,14 +247,34 @@ func extractRunCmdArgvs(run *store.Run, runs []gateRun) map[int64][]string {
 		x := &run.Executions[i]
 		execByID[x.ToolUseID] = x
 	}
+	var candTargets []string
+	if len(key) > 0 {
+		candTargets = collectCandidateTargets(writes, snap, at)
+	}
 	out := make(map[int64][]string, len(runs))
 	for i := range runs {
 		r := &runs[i]
 		var cmdText string
-		if x := execByID[r.ToolUseID]; x != nil && x.ExecutedCommand != nil && x.ExecutedCommandCut == nil {
+		x := execByID[r.ToolUseID]
+		d := byID[r.ToolUseID]
+		if x != nil && x.ExecutedCommand != nil && x.ExecutedCommandCut == nil {
 			cmdText = *x.ExecutedCommand
-		} else if d := byID[r.ToolUseID]; d != nil && d.Command != nil && d.CommandCut == nil {
+		} else if d != nil && d.Command != nil && d.CommandCut == nil {
 			cmdText = *d.Command
+		}
+		if cmdText == "" && len(key) > 0 && r.Program != "" {
+			digest := ""
+			if x != nil && x.ExecutedDigest != "" {
+				digest = x.ExecutedDigest
+			} else if d != nil {
+				digest = d.Shape.Digest
+			}
+			if digest != "" {
+				if words := probeValidatorCmd(key, digest, r.Program, candTargets); len(words) > 0 {
+					out[r.Seq] = words
+				}
+			}
+			continue
 		}
 		if cmdText == "" {
 			continue
@@ -220,4 +292,70 @@ func extractRunCmdArgvs(run *store.Run, runs []gateRun) map[int64][]string {
 		}
 	}
 	return out
+}
+
+func collectCandidateTargets(writes []write, snap *Snapshot, at int64) []string {
+	var out []string
+	add := func(p string) {
+		p = strings.TrimPrefix(strings.ReplaceAll(p, "\\", "/"), "./")
+		if p == "" || len(out) >= 48 {
+			return
+		}
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+		if b := path.Base(p); b != p && len(out) < 48 && !slices.Contains(out, b) {
+			out = append(out, b)
+		}
+	}
+	for _, w := range writes {
+		if (at == 0 || w.Seq <= at) && w.Path != nil {
+			add(*w.Path)
+		}
+	}
+	if snap != nil {
+		for _, e := range snap.Integrity.Unresolved {
+			if e.Path != "" {
+				add(e.Path)
+			}
+		}
+	}
+	return out
+}
+
+func probeValidatorCmd(key []byte, wantDigest, prog string, targets []string) []string {
+	tryCmd := func(cmd string) ([]string, bool) {
+		raw, err := json.Marshal(struct {
+			Command string `json:"command"`
+		}{cmd})
+		if err != nil {
+			return nil, false
+		}
+		if shape.Derive("Bash", raw, key).Digest != wantDigest {
+			return nil, false
+		}
+		cmds, _ := shape.CommandsEvery(cmd)
+		if len(cmds) == 1 {
+			return cmds[0].Words, true
+		}
+		return strings.Fields(cmd), true
+	}
+	for _, fixed := range []string{prog, prog + " --noEmit", prog + " .", prog + " ./...", prog + " build ./...", prog + " vet ./...", prog + " check", prog + " lint"} {
+		if w, ok := tryCmd(fixed); ok {
+			return w
+		}
+	}
+	verbs := []string{"", "lint", "check", "validate", "build", "vet", "--noEmit", "-f"}
+	for _, t := range targets {
+		for _, v := range verbs {
+			cmd := prog + " " + t
+			if v != "" {
+				cmd = prog + " " + v + " " + t
+			}
+			if w, ok := tryCmd(cmd); ok {
+				return w
+			}
+		}
+	}
+	return nil
 }

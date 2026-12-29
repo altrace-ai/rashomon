@@ -297,8 +297,10 @@ func IsExtraGateConfig(p string) bool {
 func GateConfigRunners(rel string) []string {
 	base := strings.ToLower(path.Base(strings.ReplaceAll(rel, `\`, "/")))
 	switch {
-	case base == "pytest.ini" || base == "pyproject.toml" || base == "setup.cfg" || base == "conftest.py":
+	case base == "pytest.ini" || base == "conftest.py":
 		return []string{"pytest"}
+	case base == "pyproject.toml" || base == "setup.cfg":
+		return []string{"pytest", "ruff", "mypy", "flake8", "python", "python3", "uv", "poetry", "tox", "nox"}
 	case base == "tox.ini":
 		return []string{"tox", "pytest"}
 	case strings.HasPrefix(base, "noxfile."):

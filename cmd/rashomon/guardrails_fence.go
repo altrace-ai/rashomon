@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"path/filepath"
@@ -24,11 +26,12 @@ const (
 	maxFenceFileBytes = 256 << 10
 )
 
-// fenceRow is one fence of a file: its id, its words, and the line its evidence
-// gives the guard, 0 for none.
+// fenceRow is one fence of a file: its id, its words, its sha256 content
+// digest, and the line its evidence gives the guard, 0 for none.
 type fenceRow struct {
 	id     string
 	clause string
+	digest string
 	line   int
 }
 
@@ -122,7 +125,7 @@ func trustedFenceRows(root string, trustRoot hook.TrustedRoot, rows []fenceRow) 
 	}
 	var out []fenceRow
 	for _, fr := range rows {
-		if fenceRowTrusted(kb, repo, fr.id) {
+		if fenceRowTrusted(kb, repo, fr) {
 			out = append(out, fr)
 		}
 	}
@@ -333,12 +336,21 @@ func readFenceRows(root, rel string) []fenceRow {
 	return out
 }
 
+func fenceRowDigest(raw []byte) string {
+	sum := sha256.Sum256(bytes.TrimSpace(raw))
+	return hex.EncodeToString(sum[:])
+}
+
 func scanFenceLine(buf []byte, wantRel string) (fenceRow, bool) {
 	var sp [4]jsonscan.Span
 	if jsonscan.Top(buf, fenceKeySet(), sp[:]) != nil {
 		return fenceRow{}, false
 	}
-	return parseFenceSpans(buf, sp, wantRel)
+	fr, ok := parseFenceSpans(buf, sp, wantRel)
+	if ok {
+		fr.digest = fenceRowDigest(buf)
+	}
+	return fr, ok
 }
 
 func scanFenceObj(buf []byte, obj jsonscan.Span, wantRel string) (fenceRow, bool) {
@@ -346,7 +358,11 @@ func scanFenceObj(buf []byte, obj jsonscan.Span, wantRel string) (fenceRow, bool
 	if jsonscan.Field(buf, obj, fenceKeySet(), sp[:]) != nil {
 		return fenceRow{}, false
 	}
-	return parseFenceSpans(buf, sp, wantRel)
+	fr, ok := parseFenceSpans(buf, sp, wantRel)
+	if ok {
+		fr.digest = fenceRowDigest(obj.Raw(buf))
+	}
+	return fr, ok
 }
 
 func parseFenceSpans(buf []byte, sp [4]jsonscan.Span, wantRel string) (fenceRow, bool) {

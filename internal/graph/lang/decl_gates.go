@@ -1,9 +1,7 @@
 package lang
 
 import (
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -48,6 +46,7 @@ var (
 func ClassifyDeclarative(rel string) DeclDomain {
 	norm := strings.ToLower(strings.ReplaceAll(rel, "\\", "/"))
 	norm = strings.TrimPrefix(norm, "./")
+	norm = stripWorktreePrefix(norm)
 	base := path.Base(norm)
 	dir := path.Dir(norm)
 
@@ -221,7 +220,7 @@ func MatchesDeclarativeFileCheck(rel string, domain uint8, argv []string) bool {
 	}
 	targets := declCheckTargets(argv)
 	if len(targets) == 0 {
-		return true
+		return false
 	}
 	cleanRel := path.Clean(strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./"))
 	base := path.Base(cleanRel)
@@ -319,24 +318,103 @@ func declCheckTargets(argv []string) []string {
 // MatchesProdBuild reports whether a recorded build/check run compiles or
 // type-checks unbuiltUnits cleanly.
 func MatchesProdBuild(runner string, argv, unbuiltUnits []string) bool {
-	if len(argv) == 0 {
+	if len(argv) == 0 || len(unbuiltUnits) == 0 {
 		return false
 	}
 	prog := path.Base(argv[0])
 	lowRun := strings.ToLower(runner)
 	if prog == "go" && len(argv) >= 2 && (argv[1] == "build" || argv[1] == "vet" || argv[1] == "test") {
+		if !allUnitsMatchLang(unbuiltUnits, "go", true) {
+			return false
+		}
 		if slices.Contains(argv[2:], repoTree) {
 			return true
 		}
 		return allUnitsNamed(argv[2:], unbuiltUnits)
 	}
-	if prog == "tsc" || prog == "mypy" || prog == "pyright" ||
-		strings.Contains(lowRun, "cargo check") || strings.Contains(lowRun, "cargo build") ||
-		strings.Contains(lowRun, "tsc") {
-		return true
+	if prog == "tsc" || strings.Contains(lowRun, "tsc") {
+		return allUnitsMatchLang(unbuiltUnits, "ts", true)
 	}
-	if (prog == "python" || prog == "python3") && len(argv) >= 3 && argv[1] == "-m" &&
-		(argv[2] == "py_compile" || argv[2] == "compileall" || argv[2] == "mypy") {
+	if prog == "mypy" || prog == "pyright" ||
+		((prog == "python" || prog == "python3") && len(argv) >= 3 && argv[1] == "-m" &&
+			(argv[2] == "py_compile" || argv[2] == "compileall" || argv[2] == "mypy")) {
+		return allUnitsMatchLang(unbuiltUnits, "py", true)
+	}
+	if strings.Contains(lowRun, "cargo check") || strings.Contains(lowRun, "cargo build") ||
+		(prog == "cargo" && len(argv) >= 2 && (argv[1] == "check" || argv[1] == "build")) {
+		return allUnitsMatchLang(unbuiltUnits, "rs", true)
+	}
+	return false
+}
+
+func allUnitsMatchLang(units []string, want string, allowUnknown bool) bool {
+	if len(units) == 0 {
+		return false
+	}
+	for _, u := range units {
+		langName := unitLang(u)
+		if langName == "" {
+			if !allowUnknown {
+				return false
+			}
+			continue
+		}
+		if langName == "js" || langName == "jsx" || langName == "tsx" {
+			langName = "ts"
+		}
+		if langName != want {
+			return false
+		}
+	}
+	return true
+}
+
+func unitLang(u string) string {
+	if l, _, ok := unitParts(u); ok {
+		return strings.ToLower(l)
+	}
+	switch strings.ToLower(path.Ext(u)) {
+	case ".go":
+		return "go"
+	case ".py", ".pyi":
+		return "py"
+	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
+		return "ts"
+	case ".rs":
+		return "rs"
+	}
+	return ""
+}
+
+func stripWorktreePrefix(norm string) string {
+	if strings.HasPrefix(norm, ".claude/worktrees/") {
+		rest := strings.TrimPrefix(norm, ".claude/worktrees/")
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			return rest[idx+1:]
+		}
+		return ""
+	}
+	const seg = "/.claude/worktrees/"
+	if i := strings.Index(norm, seg); i >= 0 {
+		rest := norm[i+len(seg):]
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			return rest[idx+1:]
+		}
+	}
+	return norm
+}
+
+// IsDeclValidatorProgram reports whether prog is a declarative validator or
+// wrapper binary used by T2/GateConfig verification.
+func IsDeclValidatorProgram(prog string) bool {
+	switch path.Base(prog) {
+	case "actionlint", "zizmor", "yamllint",
+		"terraform", "tofu", "hadolint", "docker",
+		"buf", "protoc", "graphql-inspector",
+		"sqlc", "sqruff", "sqlfluff",
+		"stylelint", "lightningcss", "esbuild", "eslint", "prettier", "htmlhint", "tidy",
+		"npx", "bunx", "pnpx", "pnpm", "yarn", "uv", "poetry",
+		"go", "cargo", "tsc", "pytest":
 		return true
 	}
 	return false
@@ -367,159 +445,4 @@ func allUnitsNamed(args, units []string) bool {
 		}
 	}
 	return true
-}
-
-// CoveringTests partitions units into those reached by covering tests and
-// uncovered production-only units using the repository graph. If units is empty,
-// impacted units are derived from dirty file paths via graph contains/imports edges.
-func CoveringTests(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool) {
-	if root == "" {
-		return nil, nil, false
-	}
-	base, edges, ok := ScopeEdges(root)
-	if !ok || base == "" {
-		return nil, nil, false
-	}
-	hasTest := map[string]bool{}
-	fileToUnit := map[string]string{}
-	for _, e := range edges {
-		if e[1] == "contains" && strings.HasPrefix(e[0], "unit:") && strings.HasPrefix(e[2], "file:") {
-			rel := strings.TrimPrefix(e[2], "file:")
-			fileToUnit[rel] = e[0]
-			if isTestPath(rel) {
-				hasTest[e[0]] = true
-			}
-		}
-	}
-	if len(units) == 0 && len(dirty) > 0 {
-		seen := map[string]bool{}
-		for _, rel := range dirty {
-			clean := cleanUnit(rel)
-			if u, ok := fileToUnit[clean]; ok {
-				if _, relDir, ok2 := unitParts(u); ok2 && !seen[relDir] {
-					seen[relDir] = true
-					units = append(units, u)
-				}
-				continue
-			}
-			d := cleanUnit(path.Dir(clean))
-			if !seen[d] {
-				seen[d] = true
-				units = append(units, d)
-			}
-		}
-	}
-	for _, u := range units {
-		rel := cleanUnit(u)
-		uid := u
-		if _, uRel, ok := unitParts(u); ok {
-			rel = uRel
-		}
-		if hasTest[uid] || unitImportedByTested(uid, edges, hasTest) || dirHasTests(filepath.Join(root, filepath.FromSlash(rel))) {
-			covered = append(covered, u)
-		} else {
-			uncoveredProd = append(uncoveredProd, u)
-		}
-	}
-	slices.Sort(covered)
-	slices.Sort(uncoveredProd)
-	return covered, uncoveredProd, true
-}
-
-// PyUnitHasTests checks whether a Python unit on disk (or its project dir)
-// holds test files. When the unit directory does not exist on disk (e.g.
-// config-only fixture tests), it conservatively returns true.
-func PyUnitHasTests(at, unitPath, projDir string) bool {
-	uDir := filepath.Join(at, filepath.FromSlash(unitPath))
-	if _, err := os.Stat(uDir); os.IsNotExist(err) {
-		return true
-	}
-	if dirHasTests(uDir) || dirHasTests(filepath.Join(uDir, "tests")) {
-		return true
-	}
-	if projDir != "" && projDir != unitPath {
-		pDir := filepath.Join(at, filepath.FromSlash(projDir))
-		if dirHasTests(pDir) || dirHasTests(filepath.Join(pDir, "tests")) {
-			return true
-		}
-	}
-	return false
-}
-
-func unitImportedByTested(uid string, edges [][3]string, hasTest map[string]bool) bool {
-	up := map[string]string{}
-	rev := map[string][]string{}
-	children := map[string][]string{}
-	for _, e := range edges {
-		switch e[1] {
-		case "contains", "declares":
-			up[e[2]] = e[0]
-			children[e[0]] = append(children[e[0]], e[2])
-		case "imports", "calls", "may_call", "references", "resolves_to", "may_resolve_to":
-			rev[e[2]] = append(rev[e[2]], e[0])
-		}
-	}
-	unitOf := func(id string) string {
-		cur := id
-		for step := 0; step < 8 && cur != ""; step++ {
-			if strings.HasPrefix(cur, "unit:") {
-				return cur
-			}
-			cur = up[cur]
-		}
-		return ""
-	}
-	queue := []string{uid}
-	for _, f := range children[uid] {
-		queue = append(queue, f)
-		queue = append(queue, children[f]...)
-	}
-	seen := map[string]bool{}
-	for len(queue) > 0 {
-		cur := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if seen[cur] {
-			continue
-		}
-		seen[cur] = true
-		if u := unitOf(cur); u != "" && u != uid && hasTest[u] {
-			return true
-		}
-		if strings.HasPrefix(cur, "file:") && isTestPath(strings.TrimPrefix(cur, "file:")) {
-			return true
-		}
-		for _, caller := range rev[cur] {
-			if !seen[caller] {
-				queue = append(queue, caller)
-			}
-		}
-	}
-	return false
-}
-
-func dirHasTests(dir string) bool {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, e := range ents {
-		name := e.Name()
-		if e.IsDir() && (name == "tests" || name == "__tests__") {
-			return true
-		}
-		if !e.IsDir() && isTestPath(name) {
-			return true
-		}
-	}
-	return false
-}
-
-func isTestPath(p string) bool {
-	low := strings.ToLower(p)
-	base := path.Base(low)
-	stem := strings.TrimSuffix(base, path.Ext(base))
-	return strings.HasSuffix(stem, "_test") || strings.HasPrefix(stem, "test_") ||
-		strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") ||
-		strings.HasSuffix(stem, "_spec") || hasDirSegment(path.Dir(low), "tests") ||
-		hasDirSegment(path.Dir(low), "__tests__")
 }

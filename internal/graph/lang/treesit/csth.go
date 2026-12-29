@@ -54,7 +54,7 @@ func CodeTokenDigest(rel string, src []byte) ([16]byte, bool) {
 		src:      src,
 		h:        &h,
 		mode:     mode,
-		isJSX:    ext == ".jsx" || ext == ".tsx",
+		isJSX:    ext == ".jsx" || ext == ".tsx" || ext == ".js" || ext == ".mjs" || ext == ".cjs",
 		canRegex: true,
 	}
 	if !l.scan() {
@@ -236,10 +236,19 @@ func isCLikeIdentStart(src []byte, i int) bool {
 
 func (l *csthLex) scanNumber() {
 	start := l.i
+	isHex := l.i+1 < len(l.src) && l.src[l.i] == '0' && (l.src[l.i+1] == 'x' || l.src[l.i+1] == 'X')
 	for l.i < len(l.src) {
 		c := l.src[l.i]
-		if (c == 'e' || c == 'E' || c == 'p' || c == 'P') && l.i+1 < len(l.src) && (l.src[l.i+1] == '+' || l.src[l.i+1] == '-') {
+		if !isHex && (c == 'e' || c == 'E') && l.i+1 < len(l.src) && (l.src[l.i+1] == '+' || l.src[l.i+1] == '-') {
 			l.i += 2
+			continue
+		}
+		if isHex && (c == 'p' || c == 'P') && l.i+1 < len(l.src) && (l.src[l.i+1] == '+' || l.src[l.i+1] == '-') {
+			l.i += 2
+			continue
+		}
+		if l.mode == modeCpp && c == '\'' && l.i+1 < len(l.src) && isCppDigit(l.src[l.i+1]) {
+			l.i++
 			continue
 		}
 		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' {
@@ -250,6 +259,10 @@ func (l *csthLex) scanNumber() {
 	}
 	l.h.Put(lang.TokNum, l.src[start:l.i])
 	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, true, false, false
+}
+
+func isCppDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
 
 func (l *csthLex) scanIdent() {
@@ -277,7 +290,7 @@ func (l *csthLex) scanIdent() {
 		switch string(lit) {
 		case "return", "throw", "break", "continue", "yield":
 			l.canRegex, l.asiSemi, l.strictNL = true, true, true
-		case "case", "in", "of", "typeof", "void", "delete", "await", "new", "else", "do", "export":
+		case "case", "in", "of", "typeof", "void", "delete", "await", "new", "else", "do", "export", "default":
 			l.canRegex, l.asiSemi, l.strictNL = true, false, false
 		case "if", "while", "for", "with":
 			l.canRegex, l.asiSemi, l.strictNL, l.lastCtrl = false, false, false, true
