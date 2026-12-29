@@ -128,4 +128,26 @@ func TestP05_EndToEndPolyglotInferAndBuildExcludesDepsAndThirdparty(t *testing.T
 			t.Errorf("Node unexpectedly indexed vendored %s", badFile)
 		}
 	}
+
+	// package.json + node.gyp native addon repository: indexes both JS/TS and C++ while excluding deps/.
+	addon := wireRoot(t, map[string]string{
+		"package.json":             "{\"name\":\"native-addon\"}\n",
+		"node.gyp":                 "{'targets': []}\n",
+		"lib/index.js":             "export function openAddon() { return 1; }\n",
+		"src/addon.cc":             "void InitAddon(void) {}\n",
+		"deps/zlib/CMakeLists.txt": "project(zlib)\n",
+		"deps/zlib/z.c":            "int z(void) { return 0; }\n",
+	})
+	resAddon, err := BuildInMemory(addon, "c1")
+	if err != nil {
+		t.Fatalf("package.json+node.gyp BuildInMemory failed: %v", err)
+	}
+	for _, wantFile := range []graph.ID{"file:lib/index.js", "file:src/addon.cc"} {
+		if _, ok := resAddon.Store.Node(wantFile, rev); !ok {
+			t.Errorf("package.json+node.gyp missing %s", wantFile)
+		}
+	}
+	if _, ok := resAddon.Store.Node("file:deps/zlib/z.c", rev); ok {
+		t.Errorf("package.json+node.gyp unexpectedly indexed vendored file:deps/zlib/z.c")
+	}
 }

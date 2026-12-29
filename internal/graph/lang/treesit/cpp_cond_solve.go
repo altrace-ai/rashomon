@@ -165,11 +165,14 @@ func solveCppCondSeq(items []cppCondNode) ([]cppSpan, bool, bool) {
 		return nil, false, false
 	}
 	cur := map[cppDPState]int{{0, 0, 0}: 0}
+	curOrder := []cppDPState{{0, 0, 0}}
 	trace := make([]map[cppDPState]cppBack, len(steps))
 	for idx, opts := range steps {
 		next := map[cppDPState]int{}
+		var nextOrder []cppDPState
 		back := map[cppDPState]cppBack{}
-		for st, sc := range cur {
+		for _, st := range curOrder {
+			sc := cur[st]
 			for _, o := range opts {
 				if int(st.b)+o.delta.minBrace < 0 || int(st.p)+o.delta.minParen < 0 || int(st.k)+o.delta.minBrack < 0 {
 					continue
@@ -181,8 +184,11 @@ func solveCppCondSeq(items []cppCondNode) ([]cppSpan, bool, bool) {
 				nst := cppDPState{int16(nb), int16(np), int16(nk)}
 				nsc := sc + o.score
 				if prevSc, exists := next[nst]; !exists || nsc > prevSc {
-					if !exists && len(next) >= maxCppDPStates {
-						continue
+					if !exists {
+						if len(next) >= maxCppDPStates {
+							continue
+						}
+						nextOrder = append(nextOrder, nst)
 					}
 					next[nst] = nsc
 					back[nst] = cppBack{prev: st, blanks: o.blanks}
@@ -192,7 +198,7 @@ func solveCppCondSeq(items []cppCondNode) ([]cppSpan, bool, bool) {
 		if len(next) == 0 {
 			return nil, false, false
 		}
-		cur = next
+		cur, curOrder = next, nextOrder
 		trace[idx] = back
 	}
 	zero := cppDPState{0, 0, 0}

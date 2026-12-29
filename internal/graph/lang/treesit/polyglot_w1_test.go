@@ -282,3 +282,31 @@ func TestP11_FourMiBSourceCap(t *testing.T) {
 		t.Errorf("3.2 MiB checker.ts missing call edge %q; got %v", wantCall, calls)
 	}
 }
+
+func TestP06_CppCondNormalizeIsDeterministic(t *testing.T) {
+	// Two split-#if/#else blocks where Path A (branch 0 via +1, branch 1 via -1)
+	// and Path B (branch 1 via +2, branch 0 via -2) tie on total score (11+10 == 10+11)
+	// through distinct intermediate DP states {1,0,0} vs {2,0,0}.
+	const tiedSrc = `#if COND_A
+void alpha() {
+#else
+void beta() { {
+#endif
+	int body = 1;
+#if COND_B
+} }
+#else
+}
+#endif
+`
+	first, ok := normalizeCppConds([]byte(tiedSrc))
+	if !ok || len(first) == 0 {
+		t.Fatalf("normalizeCppConds failed on tied fixture")
+	}
+	for iter := 0; iter < 50; iter++ {
+		got, ok := normalizeCppConds([]byte(tiedSrc))
+		if !ok || string(got) != string(first) {
+			t.Fatalf("iter %d: non-deterministic normalizeCppConds output:\ngot:\n%s\nwant:\n%s", iter, got, first)
+		}
+	}
+}
