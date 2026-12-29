@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -78,34 +79,62 @@ func (b *Brief) floor(c corpus, req string, pinned []graph.ID, byID map[graph.ID
 // is a word in a form that needs no context (strongForm), or one that opens
 // with an initialism and so splits in several (HTTPServer); the index lacks it
 // when no symbol or file bears it and no scored node holds all its words. One
-// the request adds is not missing: it is not there yet.
+// the request adds is not missing: it is not there yet. Where a thing is said
+// to be is not what is asked of it: a URL gives nothing, a path the file's
+// name when the index lacks it, and a dotted name with a part the index lacks
+// that part alone. No piece of a missing identifier is an ordinary word,
+// wherever else the request says it.
 func (c corpus) missingNames(req string, f Frame, rows []ScopeRow) ([]string, map[string]bool) {
 	within := func(toks, all []string) bool {
 		return !slices.ContainsFunc(toks, func(t string) bool { return !slices.Contains(all, t) })
 	}
+	// read is each word lacks has read: a pasted trace repeats its names, and
+	// each reading walks every row.
+	read := map[string]bool{}
 	lacks := func(w string) bool {
-		toks := Tokens(w)
-		return (len(toks) > 1 || strongForm(w) && len(toks) > 0) && len(c.syms[w]) == 0 && len(c.bases[w]) == 0 &&
-			!slices.ContainsFunc(f.Additions, func(p Phrase) bool { return within(toks, p.Tokens) }) &&
-			!slices.ContainsFunc(rows, func(r ScopeRow) bool { return within(toks, r.Hits) })
+		is, ok := read[w]
+		if !ok {
+			toks := Tokens(w)
+			is = identChars(w) && (len(toks) > 1 || strongForm(w) && len(toks) > 0) && len(c.syms[w]) == 0 && len(c.bases[w]) == 0 &&
+				!slices.ContainsFunc(f.Additions, func(p Phrase) bool { return within(toks, p.Tokens) }) &&
+				!slices.ContainsFunc(rows, func(r ScopeRow) bool { return within(toks, r.Hits) })
+			read[w] = is
+		}
+		return is
 	}
 	var missing []string
 	words := map[string]bool{}
 	for _, raw := range strings.Fields(req) {
-		parts := []string{raw}
-		if !c.pathForm(cleanWord(raw)) && !strings.Contains(raw, "://") {
-			parts = strings.FieldsFunc(raw, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		w := cleanWord(raw)
+		if strings.Contains(raw, "://") {
+			continue
 		}
-		for _, w := range parts {
-			if identChars(w) && lacks(w) {
-				missing = append(missing, w)
-				continue
+		if c.pathForm(w) {
+			base := path.Base(barePath(strings.ReplaceAll(w, "\\", "/")))
+			if stem := strings.TrimSuffix(base, path.Ext(base)); lacks(stem) {
+				missing = append(missing, stem)
 			}
-			for _, t := range Tokens(w) {
-				if c.df[t] > 0 && !slices.Contains(f.Verbs, t) {
-					words[t] = true
-				}
+			continue
+		}
+		parts := strings.FieldsFunc(raw, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		had := len(missing)
+		for _, p := range parts {
+			if lacks(p) {
+				missing = append(missing, p)
 			}
+		}
+		if len(missing) > had && strings.Contains(w, ".") {
+			continue
+		}
+		for _, t := range Tokens(strings.Join(parts, " ")) {
+			if c.df[t] > 0 && !slices.Contains(f.Verbs, t) {
+				words[t] = true
+			}
+		}
+	}
+	for _, m := range missing {
+		for _, t := range Tokens(m) {
+			delete(words, t)
 		}
 	}
 	return missing, words

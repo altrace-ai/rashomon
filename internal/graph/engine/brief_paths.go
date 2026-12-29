@@ -25,15 +25,21 @@ const (
 
 // pinned is the files the request names by path, production before
 // documentation before tests and in the request's order within each, at most
-// MaxLines. A path under an exclusion ("do not touch X") pins nothing.
-func (c corpus) pinned(req string) []graph.ID {
+// MaxLines. A path under an exclusion ("do not touch X") pins nothing, nor
+// does one a constraint of the frame spells. A word may hold several paths
+// ("a.lx,b.lx"); one that is a path whole is not read in pieces.
+func (c corpus) pinned(req string, frame Frame) []graph.ID {
 	var out []graph.ID
 	for _, w := range openWords(req) {
 		for _, form := range pathForms(w) {
-			if id, ok := c.oneFile(form); ok {
-				if !slices.Contains(out, id) {
-					out = append(out, id)
-				}
+			id, ok := c.oneFile(form)
+			if !ok || frame.leavesAlone(form) {
+				continue
+			}
+			if !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+			if form == barePath(w) && !strings.ContainsAny(w, ",;") {
 				break
 			}
 		}
@@ -42,11 +48,23 @@ func (c corpus) pinned(req string) []graph.ID {
 	return out[:min(len(out), MaxLines)]
 }
 
+// leavesAlone is whether a constraint of the frame spells path p: p's tokens
+// stand in it as one run, so client.lx is not read out of client/core.lx. A
+// constraint on a property of the file ("the format of X") leaves the file to
+// the change.
+func (f Frame) leavesAlone(p string) bool {
+	run := " " + strings.Join(uniq(Tokens(p)), " ") + " "
+	return strings.TrimSpace(run) != "" && slices.ContainsFunc(f.Constraints, func(k Phrase) bool {
+		return !k.property() && strings.Contains(" "+strings.Join(k.Tokens, " ")+" ", run)
+	})
+}
+
 // openWords is the request's words as written, less those of a clause that
 // keeps or excludes what it names (clauseStance) and those after an exclusion
-// word. clausesOf keeps one item of a coordinated list, so its words are
-// walked beside the sentence's: an item it left out has the stance of the
-// clause it stands in.
+// word or a negation inside the clause (closesAt). clausesOf keeps one item of
+// a coordinated list, so its words are walked beside the sentence's: an item
+// it left out has the stance of the clause it stands in, and so has a clause
+// of one word, the next item of a list no "and" closes.
 func openWords(req string) []string {
 	var out []string
 	for _, sentence := range sentencesOf(req) {
@@ -58,10 +76,11 @@ func openWords(req string) []string {
 				clauses, at = clauses[1:], 0
 			}
 			if len(clauses) > 0 && clauses[0][at] == w {
-				if at == 0 {
+				if at == 0 && len(clauses[0]) > 1 {
 					st, _ := clauseStance(clauses[0])
 					open = st == stanceOpen
 				}
+				open = open && !closesAt(clauses[0], at)
 				at++
 			}
 			if exclusionWords.get()[low(w)] {
@@ -75,17 +94,70 @@ func openWords(req string) []string {
 	return out
 }
 
+// touchVerbs are what a negation forbids doing to a file. They are compared
+// as Tokens makes them, so "touching" is read as "touch" is.
+const touchVerbs = "touch edit change modify update break alter refactor delete remove move moving rename affect use include pin"
+
+// closesAt is whether the clause leaves alone what it names from its word at
+// on: a conjunction, "however" or "please" that opens an exclusion ("but keep
+// X"), or a negation with a path right after it or, within two words, a touch
+// verb or an exclusion word. A negation over any other verb, and "does not"
+// over all of them, says what is wrong ("does not work in X"), and "not only"
+// negates nothing.
+func closesAt(cl []string, at int) bool {
+	w, tail := strings.ReplaceAll(low(cl[at]), "’", "'"), cl[at+1:]
+	switch w {
+	case "however", "please":
+		st, _ := clauseStance(tail)
+		return st != stanceOpen
+	case "not":
+		if at > 0 && (low(cl[at-1]) == "does" || low(cl[at-1]) == "did") {
+			return false
+		}
+	case "never", "cannot", "can't", "won't", "don't", "dont", "shouldn't", "mustn't", "avoid", "skip", "leave":
+	case "instead":
+		if len(tail) > 0 && low(tail[0]) == "of" {
+			tail = tail[1:]
+		}
+	default:
+		st, _ := clauseStance(cl[at:])
+		return leadWords.get()[w] && st != stanceOpen
+	}
+	if len(tail) > 0 && len(pathForms(tail[0])) > 0 {
+		return true
+	}
+	verbs := Tokens(touchVerbs)
+	for _, next := range tail[:min(2, len(tail))] {
+		next = low(next)
+		if next == "only" || determinerWords.get()[next] {
+			return false
+		}
+		// "never updates X" and "not updated in X" are facts, not orders.
+		t, fact := Tokens(next), strings.HasSuffix(next, "s") || strings.HasSuffix(next, "ed")
+		if exclusionWords.get()[next] || len(t) == 1 && !fact && slices.Contains(verbs, t[0]) {
+			return true
+		}
+	}
+	return false
+}
+
 // pathForms is the paths a word may spell: the word whole, then its pieces
 // between quotes and brackets (a link's target, an argument's value). A path
-// has a separator or an extension; a URL is none.
+// has a separator or an extension; a URL is none, nor is any piece of one,
+// while the text of a link to one may be.
 func pathForms(word string) []string {
-	if strings.Contains(word, "://") {
-		return nil
-	}
 	word = strings.ReplaceAll(word, "\\", "/")
-	pieces := strings.FieldsFunc(word, func(r rune) bool { return strings.ContainsRune("()[]{}<>\"'`,;|=*“”‘’", r) })
+	var pieces []string
+	if !strings.Contains(word, "://") {
+		pieces = append(pieces, word)
+	}
+	for _, part := range strings.FieldsFunc(word, func(r rune) bool { return strings.ContainsRune("()[]{}<>\"'`“”‘’", r) }) {
+		if !strings.Contains(part, "://") {
+			pieces = append(pieces, strings.FieldsFunc(part, func(r rune) bool { return strings.ContainsRune(",;|=*", r) })...)
+		}
+	}
 	var out []string
-	for _, w := range append([]string{word}, pieces...) {
+	for _, w := range pieces {
 		w = barePath(w)
 		if (strings.Contains(w, "/") || len(path.Ext(w)) > 1) && !slices.Contains(out, w) {
 			out = append(out, w)
@@ -139,14 +211,21 @@ func (c corpus) oneFile(p string) (graph.ID, bool) {
 // enterByPinned makes the first production file the request names in the
 // unit its target, where the target is a test the request does not name or
 // there is none, and reads the roles around it as FindRoles does. The
-// decision says which file yielded.
+// decision says which file yielded. A test is named by its path or by a
+// test's own name in it ("fix test_retry_policy"); a stub it declares under
+// the name of the thing it stands for names the thing, not the test.
 func (r *Roles) enterByPinned(g Reader, c corpus, rows []ScopeRow, weights map[string]float64, pinned []graph.ID, outside func(graph.ID) bool) []Decision {
 	was := r.File
 	if !r.Found() || was != "" && (fileRole(was) != roleTest || slices.Contains(pinned, was)) {
 		return nil
 	}
+	if was != "" && slices.ContainsFunc(r.Named.Words, func(w NamedWord) bool {
+		return w.Node == was || w.Node != "" && slices.Contains(Tokens(w.Word), "test") && declaring(g, c.rev, w.Node) == was
+	}) {
+		return nil
+	}
 	i := slices.IndexFunc(pinned, func(id graph.ID) bool {
-		return fileRole(id) == roleProd && c.units[c.index[id]] == r.Path
+		return fileRole(id) == roleProd && c.unitIDs[c.index[id]] == r.Unit
 	})
 	if i < 0 {
 		return nil

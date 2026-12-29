@@ -34,7 +34,7 @@ func delivered(b Brief, p string) int {
 }
 
 func pinsOf(g *graph.Store, req string) []graph.ID {
-	return scan(g, graph.RevCommit(graphtest.Commit)).pinned(req)
+	return scan(g, graph.RevCommit(graphtest.Commit)).pinned(req, Parse(req))
 }
 
 // clientRepo is a client whose test stub declares the method the request
@@ -156,6 +156,32 @@ func TestSparkBrief_WhichPathsPin(t *testing.T) {
 		{"do not touch a/client/core.lx", nil},
 		{"fix setup.lx without changing a/client/core.lx", []string{"setup.lx"}},
 		{"fix setup.lx, but do not touch a/client/core.lx", []string{"setup.lx"}},
+		// A negation inside the clause.
+		{"fix setup.lx but do not touch a/client/core.lx", []string{"setup.lx"}},
+		{"fix setup.lx but don’t ever edit a/client/core.lx", []string{"setup.lx"}},
+		{"fix setup.lx and avoid touching a/client/core.lx", []string{"setup.lx"}},
+		{"fix setup.lx but leave a/client/core.lx alone", []string{"setup.lx"}},
+		{"fix setup.lx, not a/client/core.lx", []string{"setup.lx"}},
+		{"fix setup.lx instead of a/client/core.lx", []string{"setup.lx"}},
+		{"please don't touch a/client/core.lx", nil},
+		{"please don't touch a/client/core.lx, b/server/only.lx", nil},
+		{"fix setup.lx but do not touch a/client/core.lx and then fix b/server/only.lx", []string{"setup.lx", "b/server/only.lx"}},
+		{"fix setup.lx; it should not change a/client/core.lx", []string{"setup.lx"}},
+		// The frame alone reads this one, and only what it spells.
+		{"fix setup.lx; it should not in any way change a/client/core.lx", []string{"setup.lx"}},
+		{"fix client/util.lx; it should not in any way change a/client/core.lx", []string{"a/client/util.lx"}},
+		{"fix core.lx without changing setup.lx", []string{core}},
+		{"fix a/client/core.lx; it should not in any way change the core.lx format", []string{core}},
+		// What is wrong is no exclusion.
+		{"the retry does not work in a/client/core.lx", []string{core}},
+		{"the reader does not update a/client/core.lx", []string{core}},
+		{"the reader never updates a/client/core.lx", []string{core}},
+		{"make the walker skip packages in a/client/core.lx", []string{core}},
+		{"use a list instead of a map in a/client/core.lx", []string{core}},
+		// Several paths in one word, and a link whose text is the path.
+		{"fix setup.lx,a/client/core.lx", []string{"setup.lx", core}},
+		{"fix setup.lx:12,a/client/core.lx:30,setup.lx", []string{"setup.lx", core}},
+		{"fix [a/client/core.lx](https://host.example/b/server/only.lx)", []string{core}},
 	} {
 		var want []graph.ID
 		for _, p := range c.want {
@@ -196,6 +222,47 @@ func TestSparkBrief_ATestNamedByItsPathIsHonoured(t *testing.T) {
 	}
 }
 
+// TestSparkBrief_ATestNamedByItsNameKeepsTheTarget: a test the request names
+// by its own name yields to no file, neither one the request leaves alone,
+// which is not pinned, nor one it names beside the test, which is. Break:
+// let a named test yield to any pinned file of its unit.
+func TestSparkBrief_ATestNamedByItsNameKeepsTheTarget(t *testing.T) {
+	core, test := graph.FileID("pkg/sub/client/core.lx"), graph.FileID("pkg/tests/client/test_client.lx")
+	for req, pins := range map[string]bool{
+		"Fix test_retry_policy but do not touch pkg/sub/client/core.lx":        false,
+		"Fix test_retry_policy with a longer wait in pkg/sub/client/core.lx":   true,
+		"Fix test_retry_policy; it should not change pkg/sub/client/core.lx":   false,
+		"Fix test_retry_policy and please don't edit pkg/sub/client/core.lx":   false,
+		"Fix test_retry_policy without a new wait in pkg/sub/client/core.lx":   false,
+		"Fix test_retry_policy so it passes, see pkg/sub/client/core.lx:12:3.": true,
+	} {
+		b := sparkBuild(t, clientRepo(t), req, Options{})
+		if b.Roles.File != test {
+			t.Errorf("%q: target %s, want the named test", req, b.Roles.File)
+		}
+		pinned := slices.ContainsFunc(b.Decisions, func(d Decision) bool { return d.ID == core && d.Why == whyPinned })
+		if pinned != pins {
+			t.Errorf("%q: core pinned %v, want %v", req, pinned, pins)
+		}
+	}
+}
+
+// TestSparkBrief_APinnedFileEntersItsOwnUnitAlone: two units can share a
+// directory, so a file enters the unit whose id it has, not one at its path.
+// Break: compare the units' paths.
+func TestSparkBrief_APinnedFileEntersItsOwnUnitAlone(t *testing.T) {
+	g := clientRepo(t)
+	c := scan(g, graph.RevCommit(graphtest.Commit))
+	core := graph.FileID("pkg/sub/client/core.lx")
+	for unit, want := range map[graph.ID]graph.ID{graph.UnitID(synLang, "pkg"): core, graph.UnitID("other", "pkg"): ""} {
+		r := Roles{Unit: unit, Path: "pkg"}
+		r.enterByPinned(g, c, nil, nil, []graph.ID{core}, func(graph.ID) bool { return false })
+		if r.File != want {
+			t.Errorf("unit %s: target %q, want %q", unit, r.File, want)
+		}
+	}
+}
+
 // graphRepo has no scheduler: a page that draws a dag, a page that counts
 // failed tasks, a store of stage retries, and a unit beside them.
 func graphRepo(t *testing.T) *graph.Store {
@@ -225,6 +292,43 @@ func TestSparkBrief_TheFloorTakesOutIncidentalMatches(t *testing.T) {
 		}
 		if d := (Decision{ID: graph.FileID(p), Why: whySuppressed}); !slices.Contains(b.Decisions, d) {
 			t.Errorf("no decision %+v in %+v", d, b.Decisions)
+		}
+	}
+}
+
+// TestSparkBrief_WhereAThingIsSaidToBeIsNoEvidence: the path, the qualified
+// name and the URL the request gives for a file the index lacks share words
+// with files that are not it, and those words hold no line up. Break: count
+// the words of a path, of a dotted name's prefix or of a URL.
+func TestSparkBrief_WhereAThingIsSaidToBeIsNoEvidence(t *testing.T) {
+	g := synth(t, []synFile{
+		{"ui", "ui/viz-dag.lx", []synSym{fn("render_dag"), fn("draw_dag_stage")}},
+		{"acme", "acme/platform/engine/colors.lx", []synSym{fn("paint")}},
+		{"store", "store/attempts.lx", []synSym{fn("retry_failed_stage")}},
+		{"misc", "misc/other.lx", []synSym{fn("unrelated")}},
+	}, nil, nil)
+	c := scan(g, graph.RevCommit(graphtest.Commit))
+	c.idf = true
+	viz, colors := graph.FileID("ui/viz-dag.lx"), graph.FileID("acme/platform/engine/colors.lx")
+	drawn := graph.SymID(synLang, "ui", "func", "viz-dag.draw_dag_stage")
+	for _, in := range []string{
+		"", " in sched/core/DAGScheduler.lx", " in `acme/platform/engine/DAGScheduler.lx:42`", " in acme.platform.engine.DAGScheduler",
+		" (acme.platform.engine.DAGScheduler.submit)", " see https://host.example/acme/platform/engine/dag", " when the dag is resubmitted",
+	} {
+		prompt := dagPrompt + in
+		b := Brief{Lines: []Line{{Role: RoleNotKnown}, {Key: viz, Members: []graph.ID{viz, drawn}}, {Key: colors, Members: []graph.ID{colors}}}}
+		b.Roles.Frame = Parse(prompt)
+		_, b.Rows, b.Weights = c.scope(prompt, Options{IDF: true})
+		b.floor(c, prompt, nil, nil)
+		if got := keysOf(b.Lines); !slices.Equal(got, []graph.ID{""}) {
+			t.Errorf("%q: %v stand", prompt, got)
+		}
+	}
+	// End to end, over the repository the floor is told of.
+	for _, in := range []string{" in sched/core/DAGScheduler.lx", " in store.sched.DAGScheduler"} {
+		b := sparkBuild(t, graphRepo(t), dagPrompt+in, Options{bands: func(string, string) string { return BandWithheld }})
+		if len(b.Lines) == 0 || b.Lines[0].Role != RoleNotKnown || delivered(b, "ui/viz-dag.lx") >= 0 {
+			t.Errorf("%q: lines %v", in, keysOf(b.Lines))
 		}
 	}
 }

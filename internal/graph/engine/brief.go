@@ -145,7 +145,7 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	outside := Outside(g, rev, rel)
 	b.Roles = FindRoles(g, c, b.Rows, b.Weights, Parse(req), Names(g, c, req, b.Tokens, b.Weights), b.Tokens, outside)
 	b.Roles.Unnamed = opt.unit()(c, b.Roles, req)
-	pinned := c.pinned(req)
+	pinned := c.pinned(req, b.Roles.Frame)
 	yielded := b.Roles.enterByPinned(g, c, b.Rows, b.Weights, pinned, outside)
 	if rule, why := noTask(b.Roles, b.Tokens); rule != "" {
 		return b.unsent(rule, why, start)
