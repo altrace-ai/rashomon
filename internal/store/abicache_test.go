@@ -141,3 +141,70 @@ func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestABICache_OversizedItemNoSpinSchemaAndMerge(t *testing.T) {
+	// P1-2: Single >32KiB item must NEVER hang encodeBoundedABICache or SaveConfig.
+	root := t.TempDir()
+	c := NewABICache(16)
+	huge := string(make([]byte, 40000))
+	c.Put(ABIResult{Key: ABICacheKey{SHA256: "x"}, Reason: huge})
+	if got, ok := c.Get(ABICacheKey{SHA256: "x"}); !ok || len(got.Reason) > maxABIReasonLen {
+		t.Fatalf("expected capped Reason <= %d, got len=%d ok=%v", maxABIReasonLen, len(got.Reason), ok)
+	}
+	if err := c.SaveConfig(root); err != nil {
+		t.Fatalf("SaveConfig oversized item: %v", err)
+	}
+	// Also test encodeBoundedABICache directly with an un-sanitized oversized item
+	raw, err := encodeBoundedABICache([]ABIResult{{Key: ABICacheKey{SHA256: "x"}, Reason: huge}}, 1024)
+	if err != nil || string(raw) != "[]" {
+		t.Fatalf("encodeBoundedABICache single huge item = (%q, %v), want []", string(raw), err)
+	}
+
+	// P2 Cache-2 & Cache-3: Concurrent writer merge + stale schema rejection
+	cA := NewABICache(16)
+	kA := ABICacheKey{SHA256: "aaaa", MtimeUnixNano: 1, Target: "t1"}
+	cA.Put(ABIResult{Key: kA, Compatible: true})
+	if err := cA.SaveConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	cB := NewABICache(16)
+	kB := ABICacheKey{SHA256: "bbbb", MtimeUnixNano: 2, Target: "t1"}
+	cB.Put(ABIResult{Key: kB, Compatible: false})
+	if err := cB.SaveConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	cMerged := NewABICache(16)
+	if err := cMerged.LoadConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cMerged.Get(kA); !ok {
+		t.Error("SaveConfig clobbered kA instead of merging")
+	}
+	if _, ok := cMerged.Get(kB); !ok {
+		t.Error("SaveConfig lost kB")
+	}
+
+	// Inject a legacy schema=0 entry and ensure LoadConfig ignores it
+	if _, err := UpdateConfig(root, func(cfg *Config) {
+		cfg.extra[abiCacheConfigKey] = []byte(`[{"key":{"sha256":"legacy","mtime_unix_nano":1},"compatible":true}]`)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cLegacy := NewABICache(16)
+	if err := cLegacy.LoadConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cLegacy.Get(ABICacheKey{SHA256: "legacy", MtimeUnixNano: 1}); ok {
+		t.Error("LoadConfig must reject legacy entries without current ABICacheSchemaVersion")
+	}
+
+	// P2 Cache-1: ReadABIFile returns bytes and matching hash in one open
+	p := filepath.Join(t.TempDir(), "art.so")
+	if err := os.WriteFile(p, []byte("elf-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, h, mt, err := ReadABIFile(p, 1024)
+	if err != nil || string(b) != "elf-bytes" || h != ABIBytesIdentity(b) || mt == 0 {
+		t.Fatalf("ReadABIFile = (%q, %q, %d, %v)", string(b), h, mt, err)
+	}
+}

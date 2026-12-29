@@ -164,3 +164,55 @@ func TestJoinDependenciesAndPkgNodeID(t *testing.T) {
 		t.Fatalf("requests match = %+v", matches[1])
 	}
 }
+
+func TestMultiIntervalGITAndSuffixVersions(t *testing.T) {
+	multiAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges: []Range{{
+			Type: "ECOSYSTEM",
+			Events: []Event{
+				{Introduced: "0"},
+				{Fixed: "1.2.5"},
+				{Introduced: "2.0.0"},
+				{Fixed: "2.3.1"},
+			},
+		}},
+	}
+	if st, _ := EvaluateVersion(multiAff, toolchain.V(1, 1, 0), "1.1.0"); st != VersionAffected {
+		t.Fatalf("1.1.0 in multi-interval = %v, want VersionAffected", st)
+	}
+	if st, _ := EvaluateVersion(multiAff, toolchain.V(1, 5, 0), "1.5.0"); st != VersionSafe {
+		t.Fatalf("1.5.0 in multi-interval = %v, want VersionSafe", st)
+	}
+	if st, _ := EvaluateVersion(multiAff, toolchain.V(2, 1, 0), "2.1.0"); st != VersionAffected {
+		t.Fatalf("2.1.0 in multi-interval = %v, want VersionAffected", st)
+	}
+	if st, _ := EvaluateVersion(multiAff, toolchain.V(2, 3, 1), "2.3.1"); st != VersionSafe {
+		t.Fatalf("2.3.1 in multi-interval = %v, want VersionSafe", st)
+	}
+
+	// GIT-only range must fail closed as VersionUnknown (never VersionSafe)
+	gitAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges:  []Range{{Type: "GIT", Events: []Event{{Introduced: "abc"}, {Fixed: "def"}}}},
+	}
+	if st, _ := EvaluateVersion(gitAff, toolchain.V(1, 0, 0), "1.0.0"); st != VersionUnknown {
+		t.Fatalf("GIT-only range = %v, want VersionUnknown", st)
+	}
+
+	// Pre-release and 4-part versions must not falsely compare equal to fixed
+	preAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.0.0"}}}},
+	}
+	if st, _ := EvaluateVersion(preAff, toolchain.V(2, 0, 0), "2.0.0rc1"); st != VersionAffected {
+		t.Fatalf("2.0.0rc1 vs fixed 2.0.0 = %v, want VersionAffected", st)
+	}
+	fourAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3.4"}}}},
+	}
+	if st, _ := EvaluateVersion(fourAff, toolchain.V(1, 2, 3), "1.2.3.1"); st != VersionAffected {
+		t.Fatalf("1.2.3.1 vs fixed 1.2.3.4 = %v, want VersionAffected", st)
+	}
+}

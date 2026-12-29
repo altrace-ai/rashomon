@@ -107,16 +107,16 @@ func ParseELF64(raw []byte) (ELF64Info, error) {
 		return ELF64Info{}, ErrNotELF64
 	}
 	info := ELF64Info{Type: bo.Uint16(raw[16:18]), Machine: bo.Uint16(raw[18:20]), LittleEndian: raw[5] == elfDataLSB}
-	secs, err := parseELFSections(raw, bo)
+	hasDyn, err := parseELFByProgramHeaders(raw, bo, &info)
 	if err != nil {
 		return ELF64Info{}, err
 	}
-	foundVerneed, err := parseELFBySections(raw, bo, secs, &info)
-	if err != nil {
-		return ELF64Info{}, err
-	}
-	if !foundVerneed {
-		if err := parseELFByProgramHeaders(raw, bo, &info); err != nil {
+	if !hasDyn {
+		secs, err := parseELFSections(raw, bo)
+		if err != nil {
+			return ELF64Info{}, err
+		}
+		if _, err := parseELFBySections(raw, bo, secs, &info); err != nil {
 			return ELF64Info{}, err
 		}
 	}
@@ -129,7 +129,8 @@ func parseELFSections(raw []byte, bo binary.ByteOrder) ([]elfSection, error) {
 	if shoff == 0 || shnum == 0 {
 		return nil, nil
 	}
-	if shentsize < elfSectionHeaderLen || shnum > abixMaxELFSections || shoff+uint64(shnum)*uint64(shentsize) > uint64(len(raw)) {
+	if shentsize < elfSectionHeaderLen || shnum > abixMaxELFSections ||
+		shoff > uint64(len(raw)) || uint64(shnum)*uint64(shentsize) > uint64(len(raw))-shoff {
 		return nil, ErrELFTruncated
 	}
 	out := make([]elfSection, shnum)
@@ -169,16 +170,19 @@ func parseELFBySections(raw []byte, bo binary.ByteOrder, secs []elfSection, info
 	return foundVerneed, nil
 }
 
-func parseELFByProgramHeaders(raw []byte, bo binary.ByteOrder, info *ELF64Info) error {
+func parseELFByProgramHeaders(raw []byte, bo binary.ByteOrder, info *ELF64Info) (bool, error) {
 	loads, dynOff, dynSize, err := readELFPhdrs(raw, bo)
 	if err != nil || dynSize == 0 {
-		return err
+		return false, err
 	}
 	dynBytes, ok := elfSlice(raw, dynOff, dynSize, abixMaxELFBytes)
 	if !ok {
-		return ErrELFTruncated
+		return false, ErrELFTruncated
 	}
-	return parseELFDynamic(raw, dynBytes, loads, bo, info)
+	if err := parseELFDynamic(raw, dynBytes, loads, bo, info); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func readELFPhdrs(raw []byte, bo binary.ByteOrder) ([]elfLoadSeg, uint64, uint64, error) {
@@ -186,7 +190,8 @@ func readELFPhdrs(raw []byte, bo binary.ByteOrder) ([]elfLoadSeg, uint64, uint64
 	if phoff == 0 || phnum == 0 {
 		return nil, 0, 0, nil
 	}
-	if phentsize < elfProgramHeaderLen || phnum > abixMaxELFPheaders || phoff+uint64(phnum)*uint64(phentsize) > uint64(len(raw)) {
+	if phentsize < elfProgramHeaderLen || phnum > abixMaxELFPheaders ||
+		phoff > uint64(len(raw)) || uint64(phnum)*uint64(phentsize) > uint64(len(raw))-phoff {
 		return nil, 0, 0, ErrELFTruncated
 	}
 	var loads []elfLoadSeg
@@ -224,9 +229,12 @@ func parseELFDynamic(raw, dynBytes []byte, loads []elfLoadSeg, bo binary.ByteOrd
 			vnNum = val
 		}
 	}
+	if strAddr == 0 && strSz == 0 && vnAddr == 0 && len(needed) == 0 {
+		return nil
+	}
 	strOff, ok := elfVaddrToOff(loads, strAddr)
 	if !ok || strSz == 0 {
-		return nil
+		return ErrELFTruncated
 	}
 	strtab, ok := elfSlice(raw, strOff, strSz, abixMaxELFDynStr)
 	if !ok {
@@ -265,25 +273,36 @@ func parseELFVerneed(data, strtab []byte, count int, bo binary.ByteOrder, info *
 	if count < 0 || count > abixMaxELFVerneed {
 		return ErrELFTruncated
 	}
-	for i, off := 0, 0; i < count || (count == 0 && i == 0 && len(data) >= 16); i++ {
-		if off+16 > len(data) {
+	limit := count
+	if limit == 0 {
+		if len(data) < 16 {
+			return nil
+		}
+		limit = abixMaxELFVerneed
+	}
+	seenOff := map[int]bool{}
+	seenAux := map[int]bool{}
+	totalAux := 0
+	for i, off := 0, 0; i < limit; i++ {
+		if off < 0 || off+16 > len(data) || seenOff[off] {
 			return ErrELFTruncated
 		}
+		seenOff[off] = true
 		ver, cnt := bo.Uint16(data[off:off+2]), int(bo.Uint16(data[off+2:off+4]))
 		fileIdx := uint64(bo.Uint32(data[off+4 : off+8]))
 		aux, next := int(bo.Uint32(data[off+8:off+12])), int(bo.Uint32(data[off+12:off+16]))
-		if ver != 1 || cnt > abixMaxELFVernaux {
+		if ver != 1 || cnt > abixMaxELFVernaux || aux < 0 || aux > len(data)-off {
 			return ErrELFTruncated
 		}
 		vn := ELF64Verneed{Library: elfCStr(strtab, fileIdx)}
-		if err := parseELFVernaux(data, strtab, off+aux, cnt, bo, &vn, info); err != nil {
+		if err := parseELFVernaux(data, strtab, off+aux, cnt, bo, &vn, info, seenAux, &totalAux); err != nil {
 			return err
 		}
 		info.Verneed = append(info.Verneed, vn)
 		if next == 0 {
 			break
 		}
-		if next < 16 || off+next > len(data) {
+		if next < 16 || next > len(data)-off {
 			return ErrELFTruncated
 		}
 		off += next
@@ -291,17 +310,23 @@ func parseELFVerneed(data, strtab []byte, count int, bo binary.ByteOrder, info *
 	return nil
 }
 
-func parseELFVernaux(data, strtab []byte, auxOff, cnt int, bo binary.ByteOrder, vn *ELF64Verneed, info *ELF64Info) error {
+func parseELFVernaux(data, strtab []byte, auxOff, cnt int, bo binary.ByteOrder, vn *ELF64Verneed, info *ELF64Info, seenAux map[int]bool, totalAux *int) error {
 	for range cnt {
-		if auxOff < 0 || auxOff+16 > len(data) {
+		if *totalAux >= abixMaxELFVernaux || auxOff < 0 || auxOff+16 > len(data) || seenAux[auxOff] {
 			return ErrELFTruncated
 		}
+		seenAux[auxOff] = true
+		*totalAux++
 		sym := elfCStr(strtab, uint64(bo.Uint32(data[auxOff+8:auxOff+12])))
 		if sym != "" {
-			vn.Versions = append(vn.Versions, sym)
+			if !slices.Contains(vn.Versions, sym) {
+				vn.Versions = append(vn.Versions, sym)
+			}
 			if after, ok := strings.CutPrefix(sym, "GLIBC_"); ok {
 				if v, ok := ParseVersion(after); ok {
-					info.GLIBCVersions = append(info.GLIBCVersions, v)
+					if !slices.Contains(info.GLIBCVersions, v) {
+						info.GLIBCVersions = append(info.GLIBCVersions, v)
+					}
 					if info.MaxGLIBC.Parts == 0 || abixCompareVersion(v, info.MaxGLIBC) > 0 {
 						info.MaxGLIBC = v
 					}
@@ -312,7 +337,7 @@ func parseELFVernaux(data, strtab []byte, auxOff, cnt int, bo binary.ByteOrder, 
 		if next == 0 {
 			break
 		}
-		if next < 16 || auxOff+next > len(data) {
+		if next < 16 || next > len(data)-auxOff {
 			return ErrELFTruncated
 		}
 		auxOff += next
@@ -352,8 +377,12 @@ func elfSlice(raw []byte, off, size uint64, limit int) ([]byte, bool) {
 
 func elfVaddrToOff(loads []elfLoadSeg, vaddr uint64) (uint64, bool) {
 	for _, s := range loads {
-		if vaddr >= s.vaddr && vaddr < s.vaddr+s.filesz {
-			return s.off + (vaddr - s.vaddr), true
+		if vaddr >= s.vaddr && vaddr-s.vaddr < s.filesz {
+			delta := vaddr - s.vaddr
+			if delta > ^uint64(0)-s.off {
+				return 0, false
+			}
+			return s.off + delta, true
 		}
 	}
 	return 0, false

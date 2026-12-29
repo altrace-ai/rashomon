@@ -329,7 +329,42 @@ func matchPkgNode(n graph.Node, aff Affected) bool {
 	if attrName := n.Attrs["name"]; attrName != "" {
 		nodePkg = attrName
 	}
-	return normPkgEqual(ecoName, nodePkg, aff.Package.Name)
+	if ecoName == "Go" && (strings.EqualFold(aff.Package.Name, "stdlib") || strings.EqualFold(aff.Package.Name, "toolchain")) {
+		return matchGoStdlibImports(nodePkg, aff)
+	}
+	if normPkgEqual(ecoName, nodePkg, aff.Package.Name) {
+		return true
+	}
+	if ecoName == "Go" && strings.HasPrefix(nodePkg, aff.Package.Name+"/") {
+		return true
+	}
+	for _, alias := range lang.PackageImportAliases(ecoName, aff.Package.Name) {
+		if normPkgEqual(ecoName, nodePkg, alias) {
+			return true
+		}
+	}
+	if ecoName == "Java" {
+		if group, _, ok := strings.Cut(aff.Package.Name, ":"); ok && group != "" {
+			if strings.HasPrefix(strings.ToLower(group), strings.ToLower(nodePkg)+".") ||
+				strings.HasPrefix(strings.ToLower(nodePkg), strings.ToLower(group)+".") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchGoStdlibImports(nodePkg string, aff Affected) bool {
+	if aff.EcosystemSpecific == nil {
+		return false
+	}
+	for _, imp := range aff.EcosystemSpecific.Imports {
+		p := strings.TrimSpace(imp.Path)
+		if p != "" && (nodePkg == p || strings.HasPrefix(nodePkg, p+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 func normPkgEqual(ecoName, a, b string) bool {
@@ -396,67 +431,7 @@ func ParseVersion(s string) (lang.RuntimeVersion, bool) {
 	return v, v.Parts > 0
 }
 
-// MatchVersion reports whether rawVer/ver falls in aff's vulnerable version range.
-func MatchVersion(aff Affected, ver lang.RuntimeVersion, rawVer string) (matched bool, fixed string) {
-	fixed = firstFixed(aff)
-	rawNorm := strings.TrimPrefix(strings.TrimSpace(rawVer), "v")
-	for _, v := range aff.Versions {
-		vn := strings.TrimPrefix(strings.TrimSpace(v), "v")
-		if rawNorm != "" && strings.EqualFold(rawNorm, vn) {
-			return true, fixed
-		}
-		if pv, ok := ParseVersion(v); ok && ver.Parts > 0 && cmpFull(ver, pv) == 0 && ver.Parts == pv.Parts {
-			return true, fixed
-		}
-	}
-	if ver.Parts == 0 {
-		return false, fixed
-	}
-	for _, r := range aff.Ranges {
-		if !strings.EqualFold(r.Type, "SEMVER") && !strings.EqualFold(r.Type, "ECOSYSTEM") {
-			continue
-		}
-		if eventsContain(r.Events, ver) {
-			return true, fixed
-		}
-	}
-	return false, fixed
-}
-
-func firstFixed(aff Affected) string {
-	for _, r := range aff.Ranges {
-		for _, ev := range r.Events {
-			if ev.Fixed != "" {
-				return ev.Fixed
-			}
-		}
-	}
-	return ""
-}
-
-func eventsContain(events []Event, ver lang.RuntimeVersion) bool {
-	inRange := false
-	for _, ev := range events {
-		if ev.Introduced != "" {
-			if ev.Introduced == "0" {
-				inRange = true
-			} else if iv, ok := ParseVersion(ev.Introduced); ok {
-				inRange = cmpFull(ver, iv) >= 0
-			}
-		}
-		if inRange && ev.Fixed != "" {
-			if fv, ok := ParseVersion(ev.Fixed); ok && cmpFull(ver, fv) >= 0 {
-				inRange = false
-			}
-		}
-		if inRange && ev.LastAffected != "" {
-			if lv, ok := ParseVersion(ev.LastAffected); ok && cmpFull(ver, lv) > 0 {
-				inRange = false
-			}
-		}
-	}
-	return inRange
-}
+// Version matching and range evaluation live in osv_version.go.
 
 func cmpFull(a, b lang.RuntimeVersion) int {
 	ax := [3]int{a.Major, a.Minor, a.Patch}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 const (
 	VEXContext                    = "https://openvex.dev/ns/v0.2.0"
 	JustificationNotInExecutePath = "vulnerable_code_not_in_execute_path"
+	JustificationCodeNotPresent   = "vulnerable_code_not_present"
 )
 
 // Status is an OpenVEX v0.2.0 statement status.
@@ -76,10 +78,7 @@ func BuildVEX(rep Report, author string, now time.Time) Document {
 		now = time.Now().UTC()
 	}
 	ts := now.UTC().Format(time.RFC3339)
-	productID := "repo:" + rep.Root
-	if rep.Index.Commit != "" {
-		productID += "@" + rep.Index.Commit
-	}
+	productID := vexProductID(rep)
 	stmts := make([]Statement, 0, len(rep.Results))
 	for _, r := range rep.Results {
 		stmts = append(stmts, statementFromResult(r, productID, ts))
@@ -139,6 +138,35 @@ func statementFromResult(r AdvisoryResult, productID, ts string) Statement {
 		}
 	}
 	return st
+}
+
+func vexProductID(rep Report) string {
+	var id string
+	if repo := strings.TrimSpace(rep.Repo); repo != "" {
+		id = "urn:rashomon:repo:" + sanitizeVEXIdent(repo)
+	} else {
+		base := sanitizeVEXIdent(filepath.Base(rep.Root))
+		if base == "" || base == "." {
+			base = "workspace"
+		}
+		sum := sha256.Sum256([]byte(rep.Root))
+		id = "urn:rashomon:repo:" + base + "-" + hex.EncodeToString(sum[:6])
+	}
+	if rep.Index.Commit != "" {
+		id += "@" + rep.Index.Commit
+	}
+	return id
+}
+
+func sanitizeVEXIdent(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(strings.TrimSpace(s)) {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '-' || c == '_' || c == '/' {
+			b.WriteByte(c)
+		}
+	}
+	return strings.Trim(b.String(), "/")
 }
 
 func vexDocumentID(productID string, stmts []Statement) string {
