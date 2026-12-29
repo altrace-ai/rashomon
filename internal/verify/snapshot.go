@@ -465,6 +465,10 @@ type GateState struct {
 	// not.
 	read           *StateVerdict
 	kept, unpinned bool
+	// scope is what the green last run covers where it had other arguments
+	// than the gate's (evaluateGateScopes); the zero value everywhere else.
+	// The checkpoint keeps it but for the units' names.
+	scope gateScopeEval
 }
 
 // PassNotCounted reports the pending inferred gate's row with a pass at the
@@ -804,45 +808,6 @@ type Snapshot struct {
 // CheckpointMaxBytes bounds a checkpoint record (2.2.10); over it, lists are
 // cut in the fixed order and Truncated is set.
 const CheckpointMaxBytes = 8 << 10
-
-// CheckpointGate is a gate's state as the checkpoint keeps it (archive
-// 20.2.14): the seqs of its runs and writes, not the refs.
-type CheckpointGate struct {
-	Gate             string `json:"gate"`
-	Kind             string `json:"kind"`
-	Source           string `json:"source"`
-	Required         bool   `json:"required"`
-	State            State  `json:"state"`
-	Reason           Reason `json:"reason"`
-	LastRunSeq       *int64 `json:"last_run_seq"`
-	LastGreenSeq     *int64 `json:"last_green_seq"`
-	LastWriteSeq     *int64 `json:"last_write_seq"`
-	WritesSinceGreen int    `json:"writes_since_green"`
-	UnknownTarget    int    `json:"unknown_target_writes"`
-	// ProjectRoot is the gate's project root where it is not the
-	// checkpoint's own (Checkpoint.ProjectRoot), absent where it is; "" is
-	// a gate that covers every write (covers). A learned gate's root is its
-	// last run's call's Project (gateStates), and a declared or inferred
-	// gate's is the checkpoint's. Record scope v4 withholds every Project
-	// (store.GateDeclaration), so a v4 record gives every gate and the
-	// checkpoint "", and its checkpoint holds the key on no gate.
-	ProjectRoot *string `json:"project_root,omitempty"`
-	// Tree is the gate's tree pin (TreePin, card RC-8) where its last run is
-	// green, the one reading of the files its state rests on, absent on every
-	// other gate and on a record written before the pins.
-	Tree *TreePin `json:"tree,omitempty"`
-}
-
-// RootIn is g's project root in a checkpoint whose own root is root: the
-// ProjectRoot it holds, else root. A checkpoint written before the key holds
-// it on no gate, so RootIn reads each of its gates at root, a gate in
-// another project included.
-func (g *CheckpointGate) RootIn(root string) string {
-	if g.ProjectRoot != nil {
-		return *g.ProjectRoot
-	}
-	return root
-}
 
 // BackgroundRef is one background task of a mapped family still running at
 // the point; Seq is the launch, which the cut order sorts by. P-07 proposal:

@@ -77,13 +77,13 @@ func TestT45_WhereSomethingIsOwedANewStoreReadsALearnedRowAsEvidence(t *testing.
 	}{
 		{"the inferred command passed and the vet passed: the vet is not required", func(t *testing.T) (*store.Run, *spec.Compiled, *InferredGate) {
 			r := runOf(t, edit(1, "pkg/a.go"), gateCall(2, "go-test", store.ExecOK), gateCall(3, "go-vet", store.ExecOK))
-			named(t, r, 2, "go test -count=1 ./pkg/...")
+			named(t, r, 2, "go test ./...")
 			ranIn(r, "/repo", "")
 			return r, nil, goTestAll
 		}, Green, true},
 		{"the vet passed, an edit followed and the inferred command passed: the stale vet holds nothing", func(t *testing.T) (*store.Run, *spec.Compiled, *InferredGate) {
 			r := runOf(t, gateCall(1, "go-vet", store.ExecOK), edit(2, "pkg/a.go"), gateCall(3, "go-test", store.ExecOK))
-			named(t, r, 3, "go test -count=1 ./pkg/...")
+			named(t, r, 3, "go test ./...")
 			ranIn(r, "/repo", "")
 			return r, nil, goTestAll
 		}, Stale, true},
