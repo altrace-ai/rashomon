@@ -38,18 +38,20 @@ type Options struct {
 
 // IndexHealth summarizes the index soundness preconditions for proving not_affected.
 type IndexHealth struct {
-	Found           bool   `json:"found"`
-	Readable        bool   `json:"readable"`
-	Commit          string `json:"commit,omitempty"`
-	CommitMatch     bool   `json:"commit_match"`
-	ProducersOK     bool   `json:"producers_ok"`
-	WorkTreeClean   bool   `json:"work_tree_clean"`
-	HarnessComplete bool   `json:"harness_complete"`
-	Refused         int    `json:"refused"`
-	LeftOut         int    `json:"left_out"`
-	Unclaimed       int    `json:"unclaimed"`
-	Complete        bool   `json:"complete"`
-	Reason          string `json:"reason,omitempty"`
+	Found            bool   `json:"found"`
+	Readable         bool   `json:"readable"`
+	Commit           string `json:"commit,omitempty"`
+	CommitMatch      bool   `json:"commit_match"`
+	ProducersOK      bool   `json:"producers_ok"`
+	WorkTreeClean    bool   `json:"work_tree_clean"`
+	HarnessComplete  bool   `json:"harness_complete"`
+	HarnessTruncated bool   `json:"harness_truncated,omitempty"`
+	HarnessUnread    int    `json:"harness_unread,omitempty"`
+	Refused          int    `json:"refused"`
+	LeftOut          int    `json:"left_out"`
+	Unclaimed        int    `json:"unclaimed"`
+	Complete         bool   `json:"complete"`
+	Reason           string `json:"reason,omitempty"`
 }
 
 // AdvisoryResult is the reachability verdict for one advisory.
@@ -70,7 +72,6 @@ type AdvisoryResult struct {
 	MatchedSymbols  []string   `json:"matched_symbols,omitempty"`
 	CallPaths       [][]string `json:"call_paths,omitempty"`
 	HasMayEdge      bool       `json:"has_may_edge,omitempty"`
-	WalkTruncated   bool       `json:"walk_truncated,omitempty"`
 	Stage0Hit       *Stage0Hit `json:"stage0_hit,omitempty"`
 	AMIFiltered     bool       `json:"ami_filtered,omitempty"`
 	AMIReason       string     `json:"ami_reason,omitempty"`
@@ -79,7 +80,6 @@ type AdvisoryResult struct {
 // Report is the complete output of Analyze.
 type Report struct {
 	Root       string           `json:"root"`
-	Repo       string           `json:"repo,omitempty"`
 	Index      IndexHealth      `json:"index"`
 	Stage0Hits []Stage0Hit      `json:"stage0_hits,omitempty"`
 	AMI        AMIProfile       `json:"ami,omitempty"`
@@ -108,28 +108,27 @@ func Analyze(opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	view, hdr, idxHealth, cleanup := openIndexForReach(absRoot, opts)
+	view, hdr, idxHealth, cleanup := openIndexForReach(absRoot, opts, hRep)
 	defer cleanup()
-
-	applyHarnessHealth(&idxHealth, hRep)
 
 	var rev graph.Rev
 	if hdr.Rev.Commit != "" {
 		rev = graph.RevCommit(hdr.Rev.Commit)
 	}
 	tcTree := toolchain.Open(absRoot)
+	lockIdx := buildLockIndex(absRoot)
 	pkgNodes := collectPkgNodes(view, rev)
+	prodPkgs := collectProdImportedPkgs(view, rev, pkgNodes)
 
 	results := make([]AdvisoryResult, 0, len(advs))
 	for _, adv := range advs {
-		results = append(results, evaluateAdvisory(absRoot, tcTree, view, rev, idxHealth, stage0Hits, amiProf, pkgNodes, adv))
+		results = append(results, evaluateAdvisory(absRoot, tcTree, lockIdx, view, rev, idxHealth, stage0Hits, amiProf, pkgNodes, prodPkgs, adv))
 	}
 	slices.SortFunc(results, func(a, b AdvisoryResult) int {
 		return strings.Compare(a.Advisory.ID, b.Advisory.ID)
 	})
 	rep := Report{
 		Root:       absRoot,
-		Repo:       hdr.Repo,
 		Index:      idxHealth,
 		Stage0Hits: stage0Hits,
 		AMI:        amiProf,
@@ -140,18 +139,18 @@ func Analyze(opts Options) (Report, error) {
 }
 
 func loadAllAdvisories(opts Options) ([]Advisory, error) {
-	raw := slices.Clone(opts.Advisories)
-	for i := range raw {
-		collectSymbols(&raw[i])
+	out := slices.Clone(opts.Advisories)
+	for i := range out {
+		collectSymbols(&out[i])
 	}
 	for _, p := range opts.AdvisoryFiles {
 		parsed, err := ReadAdvisories(p)
 		if err != nil {
 			return nil, err
 		}
-		raw = append(raw, parsed...)
+		out = append(out, parsed...)
 	}
-	return dedupeAdvisories(raw), nil
+	return out, nil
 }
 
 func loadHarnessReport(absRoot string, opts Options) (harnessaudit.Report, error) {
@@ -165,27 +164,15 @@ func loadHarnessReport(absRoot string, opts Options) (harnessaudit.Report, error
 	if hOpts.StoreRoot == "" {
 		if stRoot, err := store.DefaultRoot(); err == nil {
 			if st, err := store.OpenExisting(stRoot); err == nil {
-				hOpts.StoreRoot, hOpts.StoreKey = st.Root(), st.Key()
+				hOpts.StoreRoot = st.Root()
+				hOpts.StoreKey = st.Key()
 			}
 		}
 	}
 	return harnessaudit.Run(absRoot, hOpts)
 }
 
-func applyHarnessHealth(ih *IndexHealth, hRep harnessaudit.Report) {
-	ih.HarnessComplete = !hRep.Truncated && hRep.UnreadCount == 0
-	if !ih.HarnessComplete {
-		ih.Complete = false
-		msg := "harness audit incomplete (truncated or unread files)"
-		if ih.Reason == "" {
-			ih.Reason = msg
-		} else {
-			ih.Reason += "; " + msg
-		}
-	}
-}
-
-func openIndexForReach(absRoot string, opts Options) (graph.View, graph.Header, IndexHealth, func()) {
+func openIndexForReach(absRoot string, opts Options, hRep harnessaudit.Report) (graph.View, graph.Header, IndexHealth, func()) {
 	noop := func() {}
 	if opts.IndexView != nil {
 		var hdr graph.Header
@@ -193,33 +180,43 @@ func openIndexForReach(absRoot string, opts Options) (graph.View, graph.Header, 
 			hdr = *opts.IndexHeader
 		}
 		base := cmp.Or(graph.FindIndex(absRoot), absRoot)
-		return opts.IndexView, hdr, buildIndexHealth(base, hdr, true, true), noop
+		return opts.IndexView, hdr, buildIndexHealth(base, hdr, true, true, hRep), noop
 	}
 	base := graph.FindIndex(absRoot)
 	if base == "" {
-		return nil, graph.Header{}, IndexHealth{Reason: "index missing"}, noop
+		return nil, graph.Header{}, IndexHealth{HarnessTruncated: hRep.Truncated, HarnessUnread: hRep.UnreadCount, Reason: "index missing"}, noop
 	}
 	v, h, err := graph.LoadView(base)
 	if err != nil {
-		return nil, graph.Header{}, IndexHealth{Found: true, Reason: "index unreadable: " + err.Error()}, noop
+		return nil, graph.Header{}, IndexHealth{Found: true, HarnessTruncated: hRep.Truncated, HarnessUnread: hRep.UnreadCount, Reason: "index unreadable: " + err.Error()}, noop
 	}
-	return v, h, buildIndexHealth(base, h, true, true), func() { _ = graph.CloseView(v) }
+	if rx, ok := v.(*graph.RidxReader); ok {
+		if derr := rx.VerifyContentDigest(); derr != nil {
+			_ = graph.CloseView(v)
+			return nil, graph.Header{}, IndexHealth{Found: true, HarnessTruncated: hRep.Truncated, HarnessUnread: hRep.UnreadCount, Reason: "index digest mismatch: " + derr.Error()}, noop
+		}
+	}
+	return v, h, buildIndexHealth(base, h, true, true, hRep), func() { _ = graph.CloseView(v) }
 }
 
-func buildIndexHealth(base string, h graph.Header, found, readable bool) IndexHealth {
+func buildIndexHealth(base string, h graph.Header, found, readable bool, hRep harnessaudit.Report) IndexHealth {
 	ih := IndexHealth{
-		Found:         found,
-		Readable:      readable,
-		Commit:        h.Rev.Commit,
-		CommitMatch:   h.Rev.Commit != "" && lang.HeadMatchesCommit(base, h.Rev.Commit),
-		ProducersOK:   lang.ProducersCurrent(h.Producers),
-		WorkTreeClean: lang.WorkTreeClean(base),
-		Refused:       h.Refused,
-		LeftOut:       h.LeftOut,
-		Unclaimed:     len(h.Unclaimed),
+		Found:            found,
+		Readable:         readable,
+		Commit:           h.Rev.Commit,
+		CommitMatch:      h.Rev.Commit != "" && lang.HeadMatchesCommit(base, h.Rev.Commit),
+		ProducersOK:      lang.ProducersCurrent(h.Producers),
+		WorkTreeClean:    lang.WorkTreeClean(base),
+		HarnessComplete:  !hRep.Truncated && hRep.UnreadCount == 0,
+		HarnessTruncated: hRep.Truncated,
+		HarnessUnread:    hRep.UnreadCount,
+		Refused:          h.Refused,
+		LeftOut:          h.LeftOut,
+		Unclaimed:        len(h.Unclaimed),
 	}
 	ih.Complete = ih.Found && ih.Readable && ih.CommitMatch && ih.ProducersOK &&
-		ih.WorkTreeClean && ih.Refused == 0 && ih.LeftOut == 0 && ih.Unclaimed == 0
+		ih.WorkTreeClean && ih.HarnessComplete &&
+		ih.Refused == 0 && ih.LeftOut == 0 && ih.Unclaimed == 0
 	switch {
 	case !ih.Found:
 		ih.Reason = "index missing"
@@ -228,24 +225,97 @@ func buildIndexHealth(base string, h graph.Header, found, readable bool) IndexHe
 	case !ih.CommitMatch:
 		ih.Reason = "index commit does not match HEAD"
 	case !ih.ProducersOK:
-		ih.Reason = "index producers are out of date"
+		ih.Reason = "index producers outdated or missing"
 	case !ih.WorkTreeClean:
 		ih.Reason = "work tree has uncommitted changes"
+	case !ih.HarnessComplete:
+		ih.Reason = "harness audit incomplete (truncated or unread boundary files)"
 	case ih.Refused > 0 || ih.LeftOut > 0 || ih.Unclaimed > 0:
 		ih.Reason = "index incomplete (refused, left_out, or unclaimed files non-zero)"
 	}
 	return ih
 }
 
+func collectPkgNodes(view graph.View, rev graph.Rev) []graph.Node {
+	if view == nil {
+		return nil
+	}
+	var out []graph.Node
+	view.ForEachNode(rev, func(n graph.Node) {
+		if n.Kind == "pkg" || strings.HasPrefix(string(n.ID), "pkg:") {
+			out = append(out, n)
+		}
+	})
+	return out
+}
+
+type prodPkgOrigin struct {
+	ecoName   string
+	pkgName   string
+	nodeID    string
+	prodFiles []string
+}
+
+func collectProdImportedPkgs(view graph.View, rev graph.Rev, pkgNodes []graph.Node) []prodPkgOrigin {
+	if view == nil || len(pkgNodes) == 0 {
+		return nil
+	}
+	var out []prodPkgOrigin
+	for _, n := range pkgNodes {
+		ecoName, pkgName := pkgEcoAndName(n)
+		if ecoName == "" || pkgName == "" {
+			continue
+		}
+		var files []string
+		for _, e := range view.In(n.ID, rev, graph.Imports, graph.Calls, graph.MayCall, graph.References, graph.ResolvesTo, graph.MayResolveTo) {
+			if rel, ok := strings.CutPrefix(string(e.Src), "file:"); ok {
+				if isExecutableStratum(nodeStratum(view, rev, e.Src)) && !containsString(files, rel) {
+					files = append(files, rel)
+				}
+			}
+		}
+		if len(files) > 0 {
+			out = append(out, prodPkgOrigin{ecoName: ecoName, pkgName: pkgName, nodeID: string(n.ID), prodFiles: files})
+		}
+	}
+	return out
+}
+
+func pkgEcoAndName(n graph.Node) (ecoName, pkgName string) {
+	idStr := string(n.ID)
+	switch {
+	case strings.HasPrefix(idStr, "pkg:py:"):
+		ecoName, pkgName = "Python", strings.TrimPrefix(idStr, "pkg:py:")
+	case strings.HasPrefix(idStr, "pkg:go:"):
+		ecoName, pkgName = "Go", strings.TrimPrefix(idStr, "pkg:go:")
+	case strings.HasPrefix(idStr, "pkg:rust:"):
+		ecoName, pkgName = "Rust", strings.TrimPrefix(idStr, "pkg:rust:")
+	case strings.HasPrefix(idStr, "pkg:java:"):
+		ecoName, pkgName = "Java", strings.TrimPrefix(idStr, "pkg:java:")
+	case strings.HasPrefix(idStr, "pkg:ruby:"):
+		ecoName, pkgName = "Ruby", strings.TrimPrefix(idStr, "pkg:ruby:")
+	case strings.HasPrefix(idStr, "pkg:php:"):
+		ecoName, pkgName = "PHP", strings.TrimPrefix(idStr, "pkg:php:")
+	case strings.HasPrefix(idStr, "pkg:ts:"):
+		ecoName, pkgName = nodeEcoName(), strings.TrimPrefix(idStr, "pkg:ts:")
+	}
+	if attr := n.Attrs["name"]; attr != "" {
+		pkgName = attr
+	}
+	return ecoName, pkgName
+}
+
 func evaluateAdvisory(
 	absRoot string,
 	tcTree *toolchain.Tree,
+	lockIdx lockIndex,
 	view graph.View,
 	rev graph.Rev,
 	ih IndexHealth,
 	stage0Hits []Stage0Hit,
 	amiProf AMIProfile,
 	pkgNodes []graph.Node,
+	prodPkgs []prodPkgOrigin,
 	adv Advisory,
 ) AdvisoryResult {
 	res := AdvisoryResult{Advisory: adv}
@@ -253,7 +323,7 @@ func evaluateAdvisory(
 		res.Status = StatusAffected
 		res.Stage = "stage0"
 		res.Stage0Hit = &hit
-		res.PackageID = stage0PackagePURL(adv, hit)
+		res.PackageID = hit.Package
 		res.ImpactStatement = "Stage-0 execution-boundary startup/install hook (" + hit.Kind + " at " + hit.Path + ") triggers without a Prod call path."
 		res.ActionStatement = "Remove or remediate Stage-0 hook in " + hit.Path + " and upgrade " + hit.Package + "."
 		return res
@@ -262,10 +332,9 @@ func evaluateAdvisory(
 		res.AMIFiltered = true
 		res.AMIReason = reason
 		res.Stage = "ami"
-		res.PackageID = advisoryPackagePURL(adv, "")
 		if ih.Complete {
 			res.Status = StatusNotAffected
-			res.Justification = JustificationCodeNotPresent
+			res.Justification = JustificationNotInExecutePath
 			res.ImpactStatement = reason
 		} else {
 			res.Status = StatusUnderInvestigation
@@ -273,101 +342,103 @@ func evaluateAdvisory(
 		}
 		return res
 	}
-	return evaluateGraphReach(absRoot, tcTree, view, rev, ih, pkgNodes, adv, res)
+	return evaluateGraphReach(absRoot, tcTree, lockIdx, view, rev, ih, pkgNodes, prodPkgs, adv, res)
 }
 
 func evaluateGraphReach(
 	absRoot string,
 	tcTree *toolchain.Tree,
+	lockIdx lockIndex,
 	view graph.View,
 	rev graph.Rev,
 	ih IndexHealth,
 	pkgNodes []graph.Node,
+	prodPkgs []prodPkgOrigin,
 	adv Advisory,
 	res AdvisoryResult,
 ) AdvisoryResult {
 	if len(adv.Affected) == 0 {
 		res.Status = StatusUnderInvestigation
-		res.Stage = "stage1"
-		res.StatusNotes = "Advisory lists no affected packages; cannot prove not_affected."
+		res.Stage = "unjoined_advisory"
+		res.StatusNotes = "Advisory names no affected package; cannot prove absence."
 		return res
 	}
-	walk := runStage1Walk(view, rev, pkgNodes, adv)
+	walk := runStage1Walk(view, rev, pkgNodes, prodPkgs, lockIdx, adv)
+	if len(walk.matchedNodes) > 0 {
+		res.PackageID = string(walk.matchedNodes[0].ID)
+	}
 	res.ProdFiles = walk.prodFiles
 	res.NonProdFiles = walk.nonProdFiles
 	res.CallPaths = walk.callPaths
 	res.HasMayEdge = walk.hasMayEdge
-	res.WalkTruncated = walk.truncated
 
-	vc := checkResolvedVersions(tcTree, walk, adv)
-	res.FixedVersion, res.ResolvedVersion, res.ResolvedSource = vc.fixed, vc.resolvedVer, vc.resolvedSrc
-	res.PackageID = advisoryPackagePURL(adv, vc.resolvedVer)
-	if vc.allSafe {
-		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationCodeNotPresent,
-			"Resolved version "+vc.resolvedVer+" ("+vc.resolvedSrc+") is outside the vulnerable range.")
+	versionSafe, fixedVer, resolvedVer, resolvedSrc := checkResolvedVersions(tcTree, lockIdx, walk, adv)
+	res.FixedVersion, res.ResolvedVersion, res.ResolvedSource = fixedVer, resolvedVer, resolvedSrc
+	if versionSafe {
+		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationNotPresent,
+			"Resolved version "+resolvedVer+" ("+resolvedSrc+") is outside the vulnerable range.")
 	}
-	if len(walk.matchedNodes) == 0 {
+	if len(walk.prodFiles) > 0 {
+		syms := collectAdvisorySymbols(adv)
+		if len(syms) > 0 {
+			matched := scanProdSymbols(absRoot, walk.prodFiles, syms)
+			slices.Sort(matched)
+			if len(matched) > 0 {
+				res.Status = StatusAffected
+				res.Stage = "stage2"
+				res.MatchedSymbols = matched
+				res.ImpactStatement = "Vulnerable symbol(s) [" + strings.Join(matched, ", ") + "] matched in Prod file(s): " + strings.Join(walk.prodFiles, ", ") + "."
+				res.ActionStatement = buildAffectedAction(adv, fixedVer, matched)
+				return res
+			}
+		}
 		res.Status = StatusUnderInvestigation
 		res.Stage = "stage1"
-		res.StatusNotes = "No graph package node matches the advisory package; absence is not proof."
+		res.StatusNotes = "Package reached from Prod file(s) [" + strings.Join(walk.prodFiles, ", ") + "] without confirmed third-party symbol call proof."
 		return res
 	}
-	if len(walk.prodFiles) == 0 {
-		if len(walk.nonProdFiles) == 0 {
-			res.Status = StatusUnderInvestigation
-			res.Stage = "stage1"
-			res.StatusNotes = "Matched package node has no importer edges; absence is not proof."
-			return res
-		}
-		if vc.transitiveOnly {
-			res.Status = StatusUnderInvestigation
-			res.Stage = "stage1"
-			res.StatusNotes = "Package resolved via transitive lockfile; test-only direct imports do not exclude transitive production use."
-			return res
-		}
-		msg := "Package is reached only from test stratum (" + strings.Join(walk.nonProdFiles, ", ") + ")."
+	if len(walk.matchedNodes) > 0 && len(walk.nonProdFiles) > 0 {
+		msg := "Package is reached only from non-Prod strata (" + strings.Join(walk.nonProdFiles, ", ") + ")."
 		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationNotInExecutePath, msg)
 	}
-	syms := collectAdvisorySymbols(adv)
-	if len(syms) > 0 {
-		matched := scanProdSymbols(absRoot, walk.prodFiles, syms)
-		slices.Sort(matched)
-		if len(matched) > 0 {
-			res.Status = StatusAffected
-			res.Stage = "stage2"
-			res.MatchedSymbols = matched
-			res.ImpactStatement = "Vulnerable symbol(s) [" + strings.Join(matched, ", ") + "] matched in Prod file(s): " + strings.Join(walk.prodFiles, ", ") + "."
-			res.ActionStatement = buildAffectedAction(adv, vc.fixed, matched)
-			return res
-		}
+	if provedAbsentFromAllManifests(tcTree, lockIdx, adv) {
+		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationComponentNotPresent,
+			"Package is proved absent from all repository manifests and lockfiles.")
 	}
 	res.Status = StatusUnderInvestigation
-	res.Stage = "stage1"
-	res.StatusNotes = "Package reached from Prod file(s) [" + strings.Join(walk.prodFiles, ", ") + "] without confirmed third-party symbol call proof."
+	res.Stage = "unjoined_advisory"
+	if resolvedVer != "" {
+		res.StatusNotes = "Pinned/transitive package (" + resolvedVer + " in " + resolvedSrc + ") has no proved exclusion path."
+	} else {
+		res.StatusNotes = "Advisory package did not join graph nodes and could not be proved absent from manifests/lockfiles."
+	}
 	return res
 }
 
-func finishSafeOrUncertain(res AdvisoryResult, ih IndexHealth, hasMay, truncated bool, justification, msg string) AdvisoryResult {
+func finishSafeOrUncertain(res AdvisoryResult, ih IndexHealth, hasMay, truncated bool, just, msg string) AdvisoryResult {
 	if ih.Complete && !hasMay && !truncated {
 		res.Status = StatusNotAffected
-		res.Justification = justification
+		res.Justification = just
 		res.Stage = "stage1"
 		res.ImpactStatement = msg + " Index verified complete at HEAD."
 		return res
 	}
 	res.Status = StatusUnderInvestigation
 	res.Stage = "index_incomplete"
-	var reasons []string
-	if ih.Reason != "" {
-		reasons = append(reasons, ih.Reason)
-	}
+	reason := ih.Reason
 	if hasMay {
-		reasons = append(reasons, "uncertain may_* edge on traversal path")
+		if reason != "" {
+			reason += "; "
+		}
+		reason += "uncertain may_* edge on traversal path"
 	}
 	if truncated {
-		reasons = append(reasons, "graph traversal reached node/depth cap")
+		if reason != "" {
+			reason += "; "
+		}
+		reason += "graph traversal hit depth or node cap"
 	}
-	res.StatusNotes = msg + " Cannot prove not_affected: " + strings.Join(reasons, "; ") + "."
+	res.StatusNotes = msg + " Cannot prove not_affected: " + reason + "."
 	return res
 }
 

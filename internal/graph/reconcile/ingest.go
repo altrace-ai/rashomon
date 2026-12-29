@@ -240,20 +240,19 @@ func parseOneTenantDoc(src, rel, doc string) (TenantConfig, bool, error) {
 	if len(kvs) == 0 {
 		return TenantConfig{}, truncated, nil
 	}
-	tenant, inferred := resolveDocTenant(rel, kvs)
+	tenant, mismatch, inferred := resolveDocTenant(rel, kvs)
 	tc := TenantConfig{
-		Tenant:   tenant,
-		Source:   src,
-		byKey:    make(map[string]ConfigEntry, len(kvs)),
-		inferred: inferred,
+		Tenant:         tenant,
+		TenantMismatch: mismatch,
+		Source:         src,
+		byKey:          make(map[string]ConfigEntry, len(kvs)),
+		inferred:       inferred,
 	}
+	idxByKey := make(map[string]int, len(kvs))
 	for _, kv := range kvs {
-		if len(tc.Entries) >= MaxKeysPerTenant {
+		if _, dup := idxByKey[kv.key]; !dup && len(tc.Entries) >= MaxKeysPerTenant {
 			truncated = true
 			break
-		}
-		if _, dup := tc.byKey[kv.key]; dup {
-			continue
 		}
 		val, redacted := sanitizeConfigValue(kv.key, kv.val)
 		var kind, tmpl, cid, region, account string
@@ -270,15 +269,22 @@ func parseOneTenantDoc(src, rel, doc string) (TenantConfig, bool, error) {
 			Account:    account,
 			Redacted:   redacted,
 		}
-		tc.Entries = append(tc.Entries, e)
+		if prevIdx, dup := idxByKey[kv.key]; dup {
+			tc.Entries[prevIdx] = e
+		} else {
+			idxByKey[kv.key] = len(tc.Entries)
+			tc.Entries = append(tc.Entries, e)
+		}
 		tc.byKey[kv.key] = e
 	}
 	return tc, truncated, nil
 }
 
 // resolveDocTenant picks the tenant identity by explicit precedence
-// (tenant > tenant_id > client > client_id), first match wins per key.
-func resolveDocTenant(rel string, kvs []rawKV) (string, bool) {
+// (tenant > tenant_id > client > client_id). When a config file lives under a
+// tenant-scoped directory (e.g. <tenant>/config.json), the path-derived tenant
+// is authoritative and a disagreeing payload value is recorded in mismatch.
+func resolveDocTenant(rel string, kvs []rawKV) (string, string, bool) {
 	order := [...]string{"tenant", "tenant_id", "client", "client_id"}
 	found := [4]string{}
 	for _, kv := range kvs {
@@ -291,15 +297,27 @@ func resolveDocTenant(rel string, kvs []rawKV) (string, bool) {
 			}
 		}
 	}
+	payloadTenant := ""
 	for _, v := range found {
 		if v != "" {
-			return v, false
+			payloadTenant = v
+			break
 		}
 	}
-	return tenantFromPath(rel), true
+	pathTenant, fromDir := tenantFromPathKind(rel)
+	if fromDir && pathTenant != "" {
+		if payloadTenant != "" && payloadTenant != pathTenant {
+			return pathTenant, payloadTenant, false
+		}
+		return pathTenant, "", true
+	}
+	if payloadTenant != "" {
+		return payloadTenant, "", false
+	}
+	return pathTenant, "", true
 }
 
-func tenantFromPath(rel string) string {
+func tenantFromPathKind(rel string) (string, bool) {
 	base := path.Base(rel)
 	if dot := strings.LastIndexByte(base, '.'); dot > 0 {
 		base = base[:dot]
@@ -307,10 +325,10 @@ func tenantFromPath(rel string) string {
 	if (base == "config" || base == "values" || base == "settings") && strings.Contains(rel, "/") {
 		dir := path.Base(path.Dir(rel))
 		if dir != "." && dir != "" {
-			return dir
+			return dir, true
 		}
 	}
-	return base
+	return base, false
 }
 
 func disambiguateInferredTenants(configs []TenantConfig) {

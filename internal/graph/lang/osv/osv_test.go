@@ -178,26 +178,26 @@ func TestMultiIntervalGITAndSuffixVersions(t *testing.T) {
 			},
 		}},
 	}
-	if st, _ := EvaluateVersion(multiAff, toolchain.V(1, 1, 0), "1.1.0"); st != VersionAffected {
-		t.Fatalf("1.1.0 in multi-interval = %v, want VersionAffected", st)
+	if st, _ := MatchVersionState(multiAff, "1.1.0"); st != MatchVulnerable {
+		t.Fatalf("1.1.0 in multi-interval = %v, want MatchVulnerable", st)
 	}
-	if st, _ := EvaluateVersion(multiAff, toolchain.V(1, 5, 0), "1.5.0"); st != VersionSafe {
-		t.Fatalf("1.5.0 in multi-interval = %v, want VersionSafe", st)
+	if st, _ := MatchVersionState(multiAff, "1.5.0"); st != MatchSafe {
+		t.Fatalf("1.5.0 in multi-interval = %v, want MatchSafe", st)
 	}
-	if st, _ := EvaluateVersion(multiAff, toolchain.V(2, 1, 0), "2.1.0"); st != VersionAffected {
-		t.Fatalf("2.1.0 in multi-interval = %v, want VersionAffected", st)
+	if st, _ := MatchVersionState(multiAff, "2.1.0"); st != MatchVulnerable {
+		t.Fatalf("2.1.0 in multi-interval = %v, want MatchVulnerable", st)
 	}
-	if st, _ := EvaluateVersion(multiAff, toolchain.V(2, 3, 1), "2.3.1"); st != VersionSafe {
-		t.Fatalf("2.3.1 in multi-interval = %v, want VersionSafe", st)
+	if st, _ := MatchVersionState(multiAff, "2.3.1"); st != MatchSafe {
+		t.Fatalf("2.3.1 in multi-interval = %v, want MatchSafe", st)
 	}
 
-	// GIT-only range must fail closed as VersionUnknown (never VersionSafe)
+	// GIT-only range must fail closed as MatchUnknown (never MatchSafe)
 	gitAff := Affected{
 		Package: Package{Ecosystem: "PyPI", Name: "foo"},
 		Ranges:  []Range{{Type: "GIT", Events: []Event{{Introduced: "abc"}, {Fixed: "def"}}}},
 	}
-	if st, _ := EvaluateVersion(gitAff, toolchain.V(1, 0, 0), "1.0.0"); st != VersionUnknown {
-		t.Fatalf("GIT-only range = %v, want VersionUnknown", st)
+	if st, _ := MatchVersionState(gitAff, "1.0.0"); st != MatchUnknown {
+		t.Fatalf("GIT-only range = %v, want MatchUnknown", st)
 	}
 
 	// Pre-release and 4-part versions must not falsely compare equal to fixed
@@ -205,14 +205,31 @@ func TestMultiIntervalGITAndSuffixVersions(t *testing.T) {
 		Package: Package{Ecosystem: "PyPI", Name: "foo"},
 		Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.0.0"}}}},
 	}
-	if st, _ := EvaluateVersion(preAff, toolchain.V(2, 0, 0), "2.0.0rc1"); st != VersionAffected {
-		t.Fatalf("2.0.0rc1 vs fixed 2.0.0 = %v, want VersionAffected", st)
+	if st, _ := MatchVersionState(preAff, "2.0.0rc1"); st != MatchVulnerable {
+		t.Fatalf("2.0.0rc1 vs fixed 2.0.0 = %v, want MatchVulnerable", st)
 	}
 	fourAff := Affected{
 		Package: Package{Ecosystem: "PyPI", Name: "foo"},
 		Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3.4"}}}},
 	}
-	if st, _ := EvaluateVersion(fourAff, toolchain.V(1, 2, 3), "1.2.3.1"); st != VersionAffected {
-		t.Fatalf("1.2.3.1 vs fixed 1.2.3.4 = %v, want VersionAffected", st)
+	if st, _ := MatchVersionState(fourAff, "1.2.3.1"); st != MatchVulnerable {
+		t.Fatalf("1.2.3.1 vs fixed 1.2.3.4 = %v, want MatchVulnerable", st)
+	}
+}
+
+func TestMatchVersionState_PrereleaseAndGIT(t *testing.T) {
+	aff := Affected{
+		Package: Package{Ecosystem: "npm", Name: "x"},
+		Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3"}}}},
+	}
+	if st, _ := MatchVersionState(aff, "1.2.3-rc1"); st != MatchVulnerable {
+		t.Fatalf("1.2.3-rc1 vs 1.2.3 = %v, want MatchVulnerable", st)
+	}
+	gitAff := Affected{
+		Package: Package{Ecosystem: "Go", Name: "example.com/x"},
+		Ranges:  []Range{{Type: "GIT", Events: []Event{{Introduced: "0"}, {Fixed: "deadbeef"}}}},
+	}
+	if st, _ := MatchVersionState(gitAff, "1.0.0"); st != MatchUnknown {
+		t.Fatalf("GIT range = %v, want MatchUnknown", st)
 	}
 }

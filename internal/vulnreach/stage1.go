@@ -1,0 +1,273 @@
+package vulnreach
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
+)
+
+type reachWalk struct {
+	prodFiles    []string
+	nonProdFiles []string
+	callPaths    [][]string
+	hasMayEdge   bool
+	truncated    bool
+	matchedNodes []graph.Node
+}
+
+func runStage1Walk(view graph.View, rev graph.Rev, pkgNodes []graph.Node, prodPkgs []prodPkgOrigin, lockIdx lockIndex, adv Advisory) reachWalk {
+	var w reachWalk
+	if view != nil {
+		type item struct {
+			id    graph.ID
+			path  []string
+			depth int
+		}
+		var queue []item
+		visited := map[graph.ID]bool{}
+		for _, n := range pkgNodes {
+			for _, aff := range adv.Affected {
+				if matchPkgNode(n, aff) {
+					w.matchedNodes = append(w.matchedNodes, n)
+					if !visited[n.ID] {
+						visited[n.ID] = true
+						queue = append(queue, item{id: n.ID, path: []string{string(n.ID)}, depth: 0})
+					}
+					break
+				}
+			}
+		}
+		for head := 0; head < len(queue); head++ {
+			if len(visited) >= maxReachNodes {
+				w.truncated = true
+				break
+			}
+			cur := queue[head]
+			if cur.depth >= maxReachDepth {
+				w.truncated = true
+				continue
+			}
+			inEdges := view.In(cur.id, rev, graph.Imports, graph.Calls, graph.MayCall, graph.References, graph.ResolvesTo, graph.MayResolveTo, graph.Contains, graph.Declares)
+			for _, e := range inEdges {
+				if isUncertainEdge(e) {
+					w.hasMayEdge = true
+				}
+				nextPath := append(slices.Clone(cur.path), string(e.Src))
+				recordReachedNode(view, rev, e.Src, nextPath, &w)
+				if !visited[e.Src] && len(visited) < maxReachNodes {
+					visited[e.Src] = true
+					queue = append(queue, item{id: e.Src, path: nextPath, depth: cur.depth + 1})
+				}
+			}
+			if strings.HasPrefix(string(cur.id), "unit:") {
+				for _, e := range view.Out(cur.id, rev, graph.Contains, graph.Declares) {
+					if strings.HasPrefix(string(e.Dst), "file:") {
+						nextPath := append(slices.Clone(cur.path), string(e.Dst))
+						recordReachedNode(view, rev, e.Dst, nextPath, &w)
+					}
+				}
+			}
+		}
+	}
+	addTransitiveLockPaths(&w, prodPkgs, lockIdx, adv)
+	slices.Sort(w.prodFiles)
+	slices.Sort(w.nonProdFiles)
+	return w
+}
+
+func recordReachedNode(view graph.View, rev graph.Rev, id graph.ID, nextPath []string, w *reachWalk) {
+	rel, ok := strings.CutPrefix(string(id), "file:")
+	if !ok {
+		return
+	}
+	if isExecutableStratum(nodeStratum(view, rev, id)) {
+		if !containsString(w.prodFiles, rel) {
+			w.prodFiles = append(w.prodFiles, rel)
+			revPath := slices.Clone(nextPath)
+			slices.Reverse(revPath)
+			w.callPaths = append(w.callPaths, revPath)
+		}
+	} else if !containsString(w.nonProdFiles, rel) {
+		w.nonProdFiles = append(w.nonProdFiles, rel)
+	}
+}
+
+func addTransitiveLockPaths(w *reachWalk, prodPkgs []prodPkgOrigin, lockIdx lockIndex, adv Advisory) {
+	for _, aff := range adv.Affected {
+		ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
+		if ecoName == "" {
+			continue
+		}
+		for _, pp := range prodPkgs {
+			if pp.ecoName != ecoName {
+				continue
+			}
+			if lockIdx.isTransitivelyReachedFrom(ecoName, pp.pkgName, aff.Package.Name) {
+				for _, rel := range pp.prodFiles {
+					if !containsString(w.prodFiles, rel) {
+						w.prodFiles = append(w.prodFiles, rel)
+						w.callPaths = append(w.callPaths, []string{"file:" + rel, pp.nodeID, "lock:" + aff.Package.Name})
+					}
+				}
+			}
+		}
+	}
+}
+
+func isExecutableStratum(st graph.Stratum) bool {
+	return st.Ships()
+}
+
+func isUncertainEdge(e graph.Edge) bool {
+	if e.Pred == graph.MayCall || e.Pred == graph.MayResolveTo {
+		return true
+	}
+	if strings.HasPrefix(string(e.Pred), "may_") || e.Tier == graph.Inferred {
+		return true
+	}
+	return false
+}
+
+func nodeStratum(view graph.View, rev graph.Rev, id graph.ID) graph.Stratum {
+	if rx, ok := view.(*graph.RidxReader); ok {
+		if st := rx.StratumOf(id); st != graph.StratumUnknown {
+			return st
+		}
+	}
+	if n, ok := view.Node(id, rev); ok {
+		return graph.DefaultNodeStratum(n)
+	}
+	if rel, ok := strings.CutPrefix(string(id), "file:"); ok {
+		return graph.ClassifyPathStratum(rel)
+	}
+	return graph.StratumUnknown
+}
+
+func checkResolvedVersions(tcTree *toolchain.Tree, lockIdx lockIndex, walk reachWalk, adv Advisory) (safe bool, fixed, resolvedVer, resolvedSrc string) {
+	if len(adv.Affected) == 0 {
+		return false, "", "", ""
+	}
+	samples := collectVersionSamples(walk)
+	resolvedSafeCount := 0
+	for _, aff := range adv.Affected {
+		if fixed == "" {
+			fixed = firstFixed(aff)
+		}
+		ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
+		if ecoName == "" {
+			return false, fixed, resolvedVer, resolvedSrc
+		}
+		versions := resolveAllCandidates(tcTree, lockIdx, ecoName, aff.Package.Name, samples)
+		if len(versions) == 0 {
+			if (lockIdx.hasEcoFile[ecoName] && len(lockIdx.lookup(ecoName, aff.Package.Name)) > 0) ||
+				slices.ContainsFunc(walk.matchedNodes, func(n graph.Node) bool { return matchPkgNode(n, aff) }) {
+				return false, fixed, resolvedVer, resolvedSrc
+			}
+			continue
+		}
+		for _, cand := range versions {
+			resolvedVer, resolvedSrc = cand.version, cand.source
+			st, f := MatchVersionState(aff, cand.version)
+			if f != "" {
+				fixed = f
+			}
+			if st != MatchSafe {
+				return false, fixed, resolvedVer, resolvedSrc
+			}
+			resolvedSafeCount++
+		}
+	}
+	return resolvedSafeCount > 0, fixed, resolvedVer, resolvedSrc
+}
+
+func collectVersionSamples(walk reachWalk) []string {
+	var samples []string
+	for _, f := range walk.prodFiles {
+		if !containsString(samples, f) {
+			samples = append(samples, f)
+		}
+	}
+	for _, f := range walk.nonProdFiles {
+		if !containsString(samples, f) {
+			samples = append(samples, f)
+		}
+	}
+	if !containsString(samples, ".") {
+		samples = append(samples, ".")
+	}
+	return samples
+}
+
+func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pkgName string, samples []string) []pinnedDep {
+	var out []pinnedDep
+	seen := map[string]bool{}
+	add := func(ver, src string) {
+		if ver == "" {
+			return
+		}
+		k := ver + "@" + src
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, pinnedDep{name: pkgName, version: ver, source: src})
+		}
+	}
+	if tcTree != nil {
+		if eco, ok := ecosystemByName(ecoName); ok {
+			for _, sample := range samples {
+				if dep, ok := lang.ResolvePackage(tcTree, eco, sample, pkgName); ok {
+					if dep.Kind.String() == "manifest" && strings.ContainsAny(dep.RawSpec, "^~><*") {
+						continue
+					}
+					ver := dep.RawSpec
+					if dep.Version.Parts > 0 && ver == "" {
+						ver = dep.Version.String()
+					}
+					add(ver, dep.Source)
+				}
+			}
+		}
+	}
+	for _, p := range lockIdx.lookup(ecoName, pkgName) {
+		add(p.version, p.source)
+	}
+	return out
+}
+
+func provedAbsentFromAllManifests(tcTree *toolchain.Tree, lockIdx lockIndex, adv Advisory) bool {
+	if len(adv.Affected) == 0 {
+		return false
+	}
+	for _, aff := range adv.Affected {
+		ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
+		eco, ok := ecosystemByName(ecoName)
+		if !ok {
+			return false
+		}
+		if isRuntimeOrStdlibPkg(ecoName, aff.Package.Name) {
+			return false
+		}
+		if !lockIdx.hasEcoFile[ecoName] || lockIdx.incompleteEco[ecoName] {
+			return false
+		}
+		if len(lockIdx.lookup(ecoName, aff.Package.Name)) > 0 {
+			return false
+		}
+		if tcTree != nil {
+			if _, found := lang.ResolvePackage(tcTree, eco, ".", aff.Package.Name); found {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isRuntimeOrStdlibPkg(ecoName, name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "stdlib" || low == "toolchain" {
+		return true
+	}
+	return strings.EqualFold(low, ecoName)
+}

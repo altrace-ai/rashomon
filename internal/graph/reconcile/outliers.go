@@ -88,9 +88,17 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 		}
 	}
 
+	allTenants := make([]string, 0, len(configs))
+	seenTenants := map[string]bool{}
+	for _, tc := range configs {
+		if !seenTenants[tc.Tenant] {
+			seenTenants[tc.Tenant] = true
+			allTenants = append(allTenants, tc.Tenant)
+		}
+	}
 	var out []OutlierGroup
 	for _, nk := range slices.Sorted(maps.Keys(groups)) {
-		if og, ok := evaluateOutlierGroup(groups[nk]); ok {
+		if og, ok := evaluateOutlierGroup(groups[nk], allTenants); ok {
 			out = append(out, og)
 		}
 	}
@@ -111,12 +119,18 @@ func outlierValue(e ConfigEntry) string {
 	return val
 }
 
-func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
-	total := len(g.seen)
-	if total < 2 || len(g.buckets) < 2 {
+func evaluateOutlierGroup(g *keyGroupAccum, allTenants []string) (OutlierGroup, bool) {
+	total := len(allTenants)
+	if total < 2 {
 		return OutlierGroup{}, false
 	}
-	cands := make([]OutlierCandidate, 0, len(g.buckets))
+	var missing []string
+	for _, t := range allTenants {
+		if !g.seen[t] {
+			missing = append(missing, t)
+		}
+	}
+	cands := make([]OutlierCandidate, 0, len(g.buckets)+1)
 	for _, b := range g.buckets {
 		slices.Sort(b.tenants)
 		cands = append(cands, OutlierCandidate{
@@ -127,6 +141,19 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 			Tenants: b.tenants,
 		})
 	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		cands = append(cands, OutlierCandidate{
+			Value:   "<missing>",
+			Count:   len(missing),
+			Total:   total,
+			Wilson:  WilsonScore95(len(missing), total),
+			Tenants: missing,
+		})
+	}
+	if len(cands) < 2 {
+		return OutlierGroup{}, false
+	}
 	slices.SortFunc(cands, func(a, b OutlierCandidate) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Value, b.Value))
 	})
@@ -134,7 +161,7 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 	majority := cands[0]
 	hasOutliers := false
 	for i := 1; i < len(cands); i++ {
-		if cands[i].Count < majority.Count && cands[i].Wilson.Upper < majority.Wilson.Lower {
+		if isCandidateOutlier(cands[i], majority, total) {
 			cands[i].IsOutlier = true
 			hasOutliers = true
 		}
@@ -151,6 +178,24 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 		HasOutliers:   true,
 		Candidates:    cands,
 	}, true
+}
+
+func isCandidateOutlier(cand, majority OutlierCandidate, total int) bool {
+	if cand.Count >= majority.Count {
+		return false
+	}
+	if cand.Wilson.Upper < majority.Wilson.Lower {
+		return true
+	}
+	if total >= 4 && majority.Count >= 3 {
+		if cand.Count == 1 && majority.Count == total-1 {
+			return true
+		}
+		if cand.Count*4 <= majority.Count && cand.Wilson.Proportion < 0.25 && majority.Wilson.Proportion >= 0.60 {
+			return true
+		}
+	}
+	return false
 }
 
 func isPerTenantIdentityKey(k string) bool {

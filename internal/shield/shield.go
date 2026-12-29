@@ -49,7 +49,7 @@ func Hint(tool, input []byte) bool {
 }
 
 // maxNested is how deep a shell inside a shell (`sh -c '...'`) is read.
-const maxNested = 2
+const maxNested = 4
 
 // Command is the first thing the command line, run in cwd of the project at
 // root, would do that no later command takes back. False is "none found": a
@@ -63,19 +63,14 @@ func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
 	cmds, ok := shape.Commands(line)
 	dir := cwd
 	for _, c := range cmds {
-		if len(c.Words) == 1 && c.Words[0] == "cd" {
-			dir = "~"
-			continue
-		}
-		if len(c.Words) == 2 && c.Words[0] == "cd" && (!c.Expands[1] || c.Words[1] == "~" || strings.HasPrefix(c.Words[1], "~/")) {
-			dir = cdDir(dir, c.Words[1])
+		if len(c.Words) == 2 && c.Words[0] == "cd" && !c.Expands[1] {
+			dir = under(dir, c.Words[1])
 			continue
 		}
 		if script, hasNested := nested(c.Words); hasNested && depth < maxNested {
 			if f, found := command(script, dir, root, read, depth+1); found {
 				return f, true
 			}
-			continue
 		}
 		r, ruled := lang.CommandRuling(c.Words, line)
 		if ruled {
@@ -87,29 +82,23 @@ func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
 		if f, found := boundaryCommand(c.Words, line); found {
 			return f, true
 		}
-		if len(c.Words) > 1 && dir != cwd {
-			if f, found := hostCommandPath(dir, c.Words); found {
-				return f, true
-			}
-		}
 	}
 	if !ok {
-		if f, found := boundaryCommand(nil, line); found {
+		if f, found := boundaryLineCommand(line); found {
 			return f, true
 		}
 	}
 	return Finding{}, false
 }
 
-func cdDir(dir, name string) string {
-	if name == "~" || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "$HOME") || strings.HasPrefix(name, "${HOME}") {
-		return name
-	}
-	return under(dir, name)
-}
-
-// nested is the script a shell is given with -c.
+// nested is the script a shell is given with -c (including flag clusters like -cx) or eval.
 func nested(words []string) (string, bool) {
+	if len(words) < 2 {
+		return "", false
+	}
+	if filepath.Base(words[0]) == "eval" {
+		return strings.Join(words[1:], " "), true
+	}
 	if len(words) < 3 {
 		return "", false
 	}
@@ -119,20 +108,17 @@ func nested(words []string) (string, bool) {
 		return "", false
 	}
 	for i, w := range words[1 : len(words)-1] {
-		if len(w) > 1 && w[0] == '-' && w[1] != '-' && strings.HasSuffix(w, "c") { // -c, -lc
+		if len(w) > 1 && w[0] == '-' && w[1] != '-' && strings.ContainsRune(w[1:], 'c') {
 			return words[i+2], true
 		}
 	}
 	return "", false
 }
 
-// under is name from dir, itself where it is absolute or home-relative.
+// under is name from dir, itself where it is absolute.
 func under(dir, name string) string {
-	if filepath.IsAbs(name) || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "$HOME/") || strings.HasPrefix(name, "${HOME}/") {
-		return name
-	}
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		return strings.TrimRight(dir, "/") + "/" + strings.TrimLeft(name, "/")
+	if filepath.IsAbs(name) {
+		return filepath.Clean(name)
 	}
 	return filepath.Join(dir, name)
 }

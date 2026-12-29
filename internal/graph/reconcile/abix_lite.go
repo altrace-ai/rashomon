@@ -50,12 +50,14 @@ func scanJARFile(filePath string) (jarABISummary, bool) {
 		return sum, sum.SparkVersion != ""
 	}
 	budget := abixMaxZipOutBytes
+	compBudget := abixMaxFileBytes
+	seenRanges := make([][2]int64, 0, len(entries))
 	for _, e := range entries {
-		if strings.HasPrefix(e.name, "META-INF/versions/") {
+		if strings.HasPrefix(e.name, "META-INF/versions/") || path.Base(e.name) == "module-info.class" {
 			continue
 		}
 		if strings.HasSuffix(e.name, ".class") {
-			data, ok := readZipEntryBytes(raw, e, abixMaxClassBytes, &budget)
+			data, ok := readZipEntryBytes(raw, e, abixMaxClassBytes, &budget, &compBudget, &seenRanges)
 			if !ok || len(data) < 8 || binary.BigEndian.Uint32(data[0:4]) != abixClassMagic {
 				continue
 			}
@@ -70,7 +72,7 @@ func scanJARFile(filePath string) (jarABISummary, bool) {
 			continue
 		}
 		if e.name == "META-INF/MANIFEST.MF" || (strings.Contains(e.name, "spark") && strings.HasSuffix(e.name, "pom.properties")) {
-			if data, ok := readZipEntryBytes(raw, e, 256*1024, &budget); ok {
+			if data, ok := readZipEntryBytes(raw, e, 256*1024, &budget, &compBudget, &seenRanges); ok {
 				if v := extractSparkVersionFromManifest(string(data), e.name); v != "" && sum.SparkVersion == "" {
 					sum.SparkVersion = v
 				}
@@ -94,16 +96,18 @@ func scanWhlFile(filePath string) (whlABISummary, bool) {
 		return sum, sum.MaxGLIBC != ""
 	}
 	budget := abixMaxZipOutBytes
+	compBudget := abixMaxFileBytes
+	seenRanges := make([][2]int64, 0, len(entries))
 	for _, e := range entries {
 		base := path.Base(e.name)
-		if strings.HasSuffix(e.name, ".dist-info/WHEEL") {
-			if data, ok := readZipEntryBytes(raw, e, 256*1024, &budget); ok {
+		if strings.HasSuffix(e.name, ".dist-info/WHEEL") && strings.Count(e.name, "/") == 1 {
+			if data, ok := readZipEntryBytes(raw, e, 256*1024, &budget, &compBudget, &seenRanges); ok {
 				if g := glibcFromWheelMeta(string(data)); g != "" && compareDottedVer(g, sum.MaxGLIBC) > 0 {
 					sum.MaxGLIBC = g
 				}
 			}
 		} else if strings.HasSuffix(base, ".so") || strings.Contains(base, ".so.") {
-			if data, ok := readZipEntryBytes(raw, e, 8<<20, &budget); ok {
+			if data, ok := readZipEntryBytes(raw, e, 8<<20, &budget, &compBudget, &seenRanges); ok {
 				if g := parseELF64MaxGLIBC(data); g != "" && compareDottedVer(g, sum.MaxGLIBC) > 0 {
 					sum.MaxGLIBC = g
 				}
@@ -214,7 +218,8 @@ func parseELF64MaxGLIBC(raw []byte) string {
 	}
 	shoff := bo.Uint64(raw[40:48])
 	shentsize, shnum := int(bo.Uint16(raw[58:60])), int(bo.Uint16(raw[60:62]))
-	if shoff == 0 || shnum == 0 || shentsize < elfSectionHeaderLen || shnum > 4096 || shoff+uint64(shnum)*uint64(shentsize) > uint64(len(raw)) {
+	if shoff == 0 || shnum == 0 || shentsize < elfSectionHeaderLen || shnum > 4096 ||
+		shoff > uint64(len(raw)) || uint64(shnum)*uint64(shentsize) > uint64(len(raw))-shoff {
 		return ""
 	}
 	maxG := ""
@@ -246,7 +251,9 @@ func parseELF64MaxGLIBC(raw []byte) string {
 
 func parseELFVerneedMax(data, strtab []byte, count int, bo binary.ByteOrder) string {
 	maxG := ""
-	for i, off := 0, 0; i < count && off+16 <= len(data); i++ {
+	totalAux := 0
+	const maxTotalAux = 8192
+	for i, off := 0, 0; i < count && off+16 <= len(data) && totalAux < maxTotalAux; i++ {
 		ver := bo.Uint16(data[off : off+2])
 		cnt := int(bo.Uint16(data[off+2 : off+4]))
 		aux := int(bo.Uint32(data[off+8 : off+12]))
@@ -256,9 +263,10 @@ func parseELFVerneedMax(data, strtab []byte, count int, bo binary.ByteOrder) str
 		}
 		auxOff := off + aux
 		for range cnt {
-			if auxOff < 0 || auxOff+16 > len(data) {
+			if totalAux >= maxTotalAux || auxOff < 0 || auxOff+16 > len(data) {
 				break
 			}
+			totalAux++
 			sym := readELFStr(strtab, uint64(bo.Uint32(data[auxOff+8:auxOff+12])))
 			if verStr, ok := strings.CutPrefix(sym, "GLIBC_"); ok {
 				if g := cleanVer(verStr); g != "" && compareDottedVer(g, maxG) > 0 {
@@ -359,8 +367,9 @@ func readZipCentralDir(raw []byte) ([]zipEntry, bool) {
 	return out, true
 }
 
-func readZipEntryBytes(raw []byte, e zipEntry, maxOut int, budget *int) ([]byte, bool) {
-	if int(e.uncompSize) > maxOut || int(e.uncompSize) > *budget || e.localOff < 0 || e.localOff+30 > int64(len(raw)) {
+func readZipEntryBytes(raw []byte, e zipEntry, maxOut int, budget, compBudget *int, seenRanges *[][2]int64) ([]byte, bool) {
+	if int(e.uncompSize) > maxOut || int(e.uncompSize) > *budget || int(e.compSize) > *compBudget ||
+		e.localOff < 0 || e.localOff+30 > int64(len(raw)) {
 		return nil, false
 	}
 	hdr := raw[e.localOff : e.localOff+30]
@@ -372,16 +381,24 @@ func readZipEntryBytes(raw []byte, e zipEntry, maxOut int, budget *int) ([]byte,
 	if dataStart < 0 || dataEnd > int64(len(raw)) || dataEnd < dataStart {
 		return nil, false
 	}
+	for _, r := range *seenRanges {
+		if dataStart < r[1] && r[0] < dataEnd {
+			return nil, false
+		}
+	}
+	*seenRanges = append(*seenRanges, [2]int64{dataStart, dataEnd})
+	*compBudget -= int(e.compSize)
 	comp := raw[dataStart:dataEnd]
 	switch e.method {
 	case 0:
 		if e.compSize != e.uncompSize {
+			*budget -= int(e.compSize)
 			return nil, false
 		}
 		*budget -= len(comp)
 		return comp, true
 	case 8:
-		x := gunzipInflate{in: comp, out: make([]byte, 0, e.uncompSize), most: int(e.uncompSize)}
+		x := gunzipInflate{in: comp, most: int(e.uncompSize)}
 		for last := false; !last && !x.bad; {
 			last = x.bits(1) == 1
 			switch x.bits(2) {
@@ -395,10 +412,10 @@ func readZipEntryBytes(raw []byte, e zipEntry, maxOut int, budget *int) ([]byte,
 				x.bad = true
 			}
 		}
+		*budget -= len(x.out)
 		if x.bad || len(x.out) != int(e.uncompSize) {
 			return nil, false
 		}
-		*budget -= len(x.out)
 		return x.out, true
 	}
 	return nil, false

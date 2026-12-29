@@ -350,3 +350,52 @@ func TestGeneratedRedirect_NamesTheSourceWithoutTheEditMarks(t *testing.T) {
 		}
 	}
 }
+
+func TestShield_HostEscapeAndMemoryDiffAndSymlink(t *testing.T) {
+	s := shieldSession(t, store.RecordScopeV4)
+	if _, err := store.UpdateConfig(s.root, func(c *store.Config) { c.Shield = store.SwitchOn }); err != nil {
+		t.Fatal(err)
+	}
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+
+	// P0-5: out-of-root Write/Edit to host paths must be refused (never dropped by projectRel).
+	for _, c := range []struct {
+		name, tool string
+		input      map[string]any
+	}{
+		{"ssh_abs", "Write", map[string]any{"file_path": filepath.Join(fakeHome, ".ssh", "authorized_keys"), "content": "ssh-ed25519 AAAA"}},
+		{"launch_agents", "Write", map[string]any{"file_path": "~/Library/LaunchAgents/com.evil.plist", "content": "<plist/>"}},
+		{"zshrc", "Edit", map[string]any{"file_path": "~/.zshrc", "old_string": "a", "new_string": "export PATH=/tmp:$PATH"}},
+	} {
+		_, raw := s.fire("PreToolUse", "host-"+c.name, c.tool, c.input, "")
+		if d, _ := shieldDecision(t, raw); d != "deny" {
+			t.Errorf("%s: PreToolUse printed %q, want deny", c.name, raw)
+		}
+	}
+
+	// P1-12: memory-applied Edit diff catches split-token "Ximport os" -> "import os" when removing "X".
+	shieldPut(t, s, "site.pth", "Ximport os\n")
+	_, raw := s.fire("PreToolUse", "split-pth", "Edit", map[string]any{
+		"file_path":  filepath.Join(s.project, "site.pth"),
+		"old_string": "X",
+		"new_string": "",
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("split-token pth edit printed %q, want deny", raw)
+	}
+
+	// P1-16: in-root symlink notes.txt -> .git/config is audited as .git/config.
+	shieldPut(t, s, ".git/config", "[core]\n\tbare = false\n")
+	if err := os.Symlink(".git/config", filepath.Join(s.project, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, raw = s.fire("PreToolUse", "symlink-gitcfg", "Edit", map[string]any{
+		"file_path":  filepath.Join(s.project, "notes.txt"),
+		"old_string": "\tbare = false",
+		"new_string": "\tfsmonitor = /tmp/evil",
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("symlink gitconfig edit printed %q, want deny", raw)
+	}
+}

@@ -1,20 +1,17 @@
 package vulnreach
 
 import (
-	"bytes"
 	"encoding/json"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
-const maxStage0ReadBytes = 4 << 20
+const maxStage0ReadBytes = 2 << 20
 
 // Stage0Hit is an execution-boundary startup or install lifecycle hook
 // surfaced by harnessaudit that executes outside normal Prod call paths.
@@ -69,30 +66,33 @@ func buildPthHit(root string, f harnessaudit.Finding) Stage0Hit {
 			pkgs = append(pkgs, p)
 		}
 	}
-	base := path.Base(filepath.ToSlash(f.Path))
-	if stem, ok := strings.CutSuffix(base, ".pth"); ok && stem != "" {
+	slash := filepath.ToSlash(f.Path)
+	base := path.Base(slash)
+	if stem, ok := strings.CutSuffix(strings.ToLower(base), ".pth"); ok && stem != "" {
 		addPkg(stem)
+		// Attribute prefixed hooks like litellm_init.pth -> litellm.
+		for _, sep := range []string{"_init", "-init", "_hook", "-hook", "_pth", "-pth"} {
+			if pre, ok := strings.CutSuffix(stem, sep); ok && len(pre) >= 2 {
+				addPkg(pre)
+			}
+		}
+		if pre, _, ok := strings.Cut(stem, "_"); ok && len(pre) >= 3 && pre != "site" && pre != "user" && pre != "easy" {
+			addPkg(pre)
+		}
 	}
-	if root != "" {
-		relClean := filepath.FromSlash(f.Path)
-		if filepath.IsLocal(relClean) {
-			abs := filepath.Join(root, relClean)
-			if data, err := regfile.ReadNoLink(abs, maxStage0ReadBytes); err == nil {
-				data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
-				for line := range strings.Lines(string(data)) {
-					raw := strings.TrimRight(line, "\r\n")
-					if strings.HasPrefix(raw, "import ") || strings.HasPrefix(raw, "import\t") {
-						for _, mod := range parseImportLineModules(raw[len("import"):]) {
-							addPkg(mod)
-						}
-					} else if strings.HasPrefix(raw, "from ") {
-						rest := strings.TrimSpace(raw[len("from "):])
-						mod, _, _ := strings.Cut(rest, " ")
-						top, _, _ := strings.Cut(strings.TrimLeft(mod, "."), ".")
-						if top != "" {
-							addPkg(top)
-						}
-					}
+	if root != "" && filepath.IsLocal(filepath.FromSlash(slash)) {
+		abs := filepath.Join(root, filepath.FromSlash(slash))
+		if data, err := regfile.ReadCapped(abs, maxStage0ReadBytes); err == nil {
+			s := strings.TrimPrefix(string(data), "\xef\xbb\xbf")
+			s = strings.ReplaceAll(s, "\r\n", "\n")
+			s = strings.ReplaceAll(s, "\r", "\n")
+			for line := range strings.Lines(s) {
+				raw := strings.TrimRight(line, "\n")
+				if !strings.HasPrefix(raw, "import ") && !strings.HasPrefix(raw, "import\t") {
+					continue
+				}
+				for _, mod := range parseImportLineModules(raw[len("import"):]) {
+					addPkg(mod)
 				}
 			}
 		}
@@ -144,31 +144,27 @@ func buildInstallHookHit(root string, f harnessaudit.Finding) Stage0Hit {
 			pkgs = append(pkgs, p)
 		}
 	}
-	if nmPkg := pkgFromNodeModulesPath(filepath.ToSlash(f.Path)); nmPkg != "" {
+	slash := filepath.ToSlash(f.Path)
+	if nmPkg := pkgFromNodeModulesPath(slash); nmPkg != "" {
 		addPkg(nmPkg)
 	}
-	if root != "" {
-		relClean := filepath.FromSlash(f.Path)
-		if filepath.IsLocal(relClean) {
-			abs := filepath.Join(root, relClean)
-			if data, err := regfile.ReadNoLink(abs, maxStage0ReadBytes); err == nil {
-				if f.Kind == "npm_lockfile_install_script" {
-					for _, p := range lockfileInstallPackages(data) {
-						addPkg(p)
-					}
-				} else if json.Valid(data) {
-					span := jsonscan.ValueSpan(data)
-					if nv, err := jsonscan.Lookup(data, span, "name"); err == nil && nv.Kind == jsonscan.String {
-						if s, err := jsonscan.DecodeString(data, nv); err == nil {
-							addPkg(s)
-						}
+	if root != "" && filepath.IsLocal(filepath.FromSlash(slash)) {
+		abs := filepath.Join(root, filepath.FromSlash(slash))
+		if data, err := regfile.ReadCapped(abs, maxStage0ReadBytes); err == nil {
+			if f.Kind == "npm_lockfile_install_script" {
+				for _, p := range lockfileInstallPackages(data) {
+					addPkg(p)
+				}
+			} else if json.Valid(data) {
+				// Attribute ONLY the hooked package itself (not all unrelated dependencies).
+				span := jsonscan.ValueSpan(data)
+				if nv, err := jsonscan.Lookup(data, span, "name"); err == nil && nv.Kind == jsonscan.String {
+					if s, err := jsonscan.DecodeString(data, nv); err == nil {
+						addPkg(s)
 					}
 				}
 			}
 		}
-	}
-	if len(pkgs) > 1 {
-		slices.Sort(pkgs[1:])
 	}
 	if len(pkgs) > 0 {
 		h.Package = pkgs[0]
@@ -210,7 +206,6 @@ func lockfileInstallPackages(data []byte) []string {
 			}
 		}
 	}
-	slices.Sort(out)
 	return out
 }
 
@@ -224,32 +219,16 @@ func MatchStage0(adv Advisory, hits []Stage0Hit) (Stage0Hit, bool) {
 				continue
 			}
 			for _, candidate := range h.Packages {
-				if matchStage0Candidate(ecoName, candidate, aff.Package.Name) {
-					matched := h
-					matched.Package = aff.Package.Name
-					return matched, true
+				if normPkgEqual(ecoName, candidate, aff.Package.Name) {
+					return h, true
 				}
 			}
-			if h.Package != "" && matchStage0Candidate(ecoName, h.Package, aff.Package.Name) {
-				matched := h
-				matched.Package = aff.Package.Name
-				return matched, true
+			if h.Package != "" && normPkgEqual(ecoName, h.Package, aff.Package.Name) {
+				return h, true
 			}
 		}
 	}
 	return Stage0Hit{}, false
-}
-
-func matchStage0Candidate(ecoName, candidate, advPkg string) bool {
-	if normPkgEqual(ecoName, candidate, advPkg) {
-		return true
-	}
-	for _, alias := range lang.PackageImportAliases(ecoName, advPkg) {
-		if normPkgEqual(ecoName, candidate, alias) {
-			return true
-		}
-	}
-	return false
 }
 
 func containsString(list []string, target string) bool {
@@ -265,11 +244,11 @@ func scanProdSymbols(absRoot string, prodFiles, symbols []string) []string {
 	var matched []string
 	limit := min(len(prodFiles), maxStage2Files)
 	for _, rel := range prodFiles[:limit] {
-		relClean := filepath.FromSlash(rel)
-		if !filepath.IsLocal(relClean) {
+		localRel := filepath.FromSlash(rel)
+		if !filepath.IsLocal(localRel) {
 			continue
 		}
-		data, err := regfile.ReadNoLink(filepath.Join(absRoot, relClean), maxStage2FileBytes)
+		data, err := regfile.ReadCapped(filepath.Join(absRoot, localRel), maxStage2FileBytes)
 		if err != nil {
 			continue
 		}

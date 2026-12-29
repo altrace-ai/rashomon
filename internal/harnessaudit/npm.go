@@ -8,32 +8,44 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
-func auditNPMFile(rel, base string, data []byte, addUnread func(string)) []Finding {
+func auditNPMFile(rel, base string, data []byte) []Finding {
 	if lang.IsNPMLockFile(base) {
 		return auditNPMLockfile(rel, data)
 	}
-	if !json.Valid(data) {
-		addUnread("malformed JSON in " + rel)
+	if strings.EqualFold(base, "binding.gyp") {
+		if len(strings.TrimSpace(string(data))) == 0 {
+			return nil
+		}
 		return []Finding{{
-			Kind:     "malformed_package_json",
-			Severity: SeverityMedium,
+			Kind:     "npm_native_binding_gyp",
+			Severity: SeverityHigh,
 			Path:     rel,
 			Line:     1,
-			Detail:   "malformed JSON in package manifest; install scripts could not be audited",
+			Detail:   "native addon build file binding.gyp triggers build hooks on install",
 		}}
 	}
-	root := jsonscan.ValueSpan(data)
-	scripts, err := jsonscan.Lookup(data, root, "scripts")
+	norm := lang.NormalizeJSONC(data)
+	if !json.Valid(norm) {
+		return nil
+	}
+	root := jsonscan.ValueSpan(norm)
+	scripts, err := jsonscan.Lookup(norm, root, "scripts")
 	if err != nil || scripts.Kind != jsonscan.Object {
 		return nil
 	}
 	var out []Finding
-	for _, hook := range [...]string{"preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "dependencies"} {
-		v, err := jsonscan.Lookup(data, scripts, hook)
+	for _, hook := range [...]string{
+		"preinstall", "install", "postinstall", "prepublish",
+		"prepare", "preprepare", "postprepare", "prepublishonly",
+	} {
+		if !lang.IsNPMInstallHook(hook) {
+			continue
+		}
+		v, err := jsonscan.Lookup(norm, scripts, hook)
 		if err != nil || v.Kind != jsonscan.String {
 			continue
 		}
-		val, err := jsonscan.DecodeString(data, v)
+		val, err := jsonscan.DecodeString(norm, v)
 		if err != nil {
 			continue
 		}
@@ -45,7 +57,7 @@ func auditNPMFile(rel, base string, data []byte, addUnread func(string)) []Findi
 			Kind:     "npm_install_hook",
 			Severity: sev,
 			Path:     rel,
-			Line:     lineOfOffset(data, int(v.Off)),
+			Line:     lineOfOffset(norm, int(v.Off)),
 			Detail:   "package manifest defines lifecycle script " + hook,
 		})
 	}
@@ -73,8 +85,10 @@ func auditNPMLockfile(rel string, data []byte) []Finding {
 }
 
 func pipesRemoteToShell(cmd string) bool {
-	r, ok := lang.BoundaryRuling(nil, cmd)
-	return ok && r.Danger == lang.ExecBoundary
+	if r, ok := lang.BoundaryLineRuling(cmd); ok && r.Danger == lang.ExecBoundary {
+		return true
+	}
+	return false
 }
 
 func lineOfOffset(data []byte, off int) int {

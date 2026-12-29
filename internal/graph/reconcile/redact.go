@@ -75,12 +75,39 @@ func stripDSNUserinfo(raw string) string {
 	if scheme, rest, ok := strings.Cut(s, "://"); ok {
 		rest = stripAuthorityUserinfo(rest)
 		if q := strings.IndexByte(rest, '?'); q >= 0 {
-			rest = rest[:q]
+			kept := stripQuerySecrets(rest[q+1:])
+			if kept != "" {
+				rest = rest[:q] + "?" + kept
+			} else {
+				rest = rest[:q]
+			}
 		}
 		if semi := strings.IndexByte(rest, ';'); semi >= 0 {
 			rest = stripSemicolonSecrets(rest)
 		}
 		return scheme + "://" + rest
+	}
+	if at := strings.Index(s, "@tcp("); at >= 0 {
+		rest := s[at+1:]
+		if q := strings.IndexByte(rest, '?'); q >= 0 {
+			if kept := stripQuerySecrets(rest[q+1:]); kept != "" {
+				rest = rest[:q] + "?" + kept
+			} else {
+				rest = rest[:q]
+			}
+		}
+		return rest
+	}
+	if at := strings.Index(s, "@unix("); at >= 0 {
+		rest := s[at+1:]
+		if q := strings.IndexByte(rest, '?'); q >= 0 {
+			if kept := stripQuerySecrets(rest[q+1:]); kept != "" {
+				rest = rest[:q] + "?" + kept
+			} else {
+				rest = rest[:q]
+			}
+		}
+		return rest
 	}
 	low := strings.ToLower(s)
 	if strings.HasPrefix(low, "jdbc:") {
@@ -183,4 +210,26 @@ func isDSNSecretParam(lk string) bool {
 		return true
 	}
 	return false
+}
+
+func stripQuerySecrets(q string) string {
+	var kept []string
+	for _, part := range strings.Split(q, "&") {
+		if part == "" {
+			continue
+		}
+		k, _, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if isDSNSecretParam(lk) {
+			continue
+		}
+		switch lk {
+		case "currentschema", "search_path", "schema", "dbname", "database", "sslmode":
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, "&")
 }

@@ -12,9 +12,10 @@ import (
 
 // OpenVEX v0.2.0 schema constants.
 const (
-	VEXContext                    = "https://openvex.dev/ns/v0.2.0"
-	JustificationNotInExecutePath = "vulnerable_code_not_in_execute_path"
-	JustificationCodeNotPresent   = "vulnerable_code_not_present"
+	VEXContext                       = "https://openvex.dev/ns/v0.2.0"
+	JustificationNotInExecutePath    = "vulnerable_code_not_in_execute_path"
+	JustificationComponentNotPresent = "component_not_present"
+	JustificationNotPresent          = "vulnerable_code_not_present"
 )
 
 // Status is an OpenVEX v0.2.0 statement status.
@@ -78,7 +79,14 @@ func BuildVEX(rep Report, author string, now time.Time) Document {
 		now = time.Now().UTC()
 	}
 	ts := now.UTC().Format(time.RFC3339)
-	productID := vexProductID(rep)
+	repoName := filepath.Base(filepath.Clean(rep.Root))
+	if repoName == "" || repoName == "." || repoName == "/" {
+		repoName = "repository"
+	}
+	productID := "repo:" + repoName
+	if rep.Index.Commit != "" {
+		productID += "@" + rep.Index.Commit
+	}
 	stmts := make([]Statement, 0, len(rep.Results))
 	for _, r := range rep.Results {
 		stmts = append(stmts, statementFromResult(r, productID, ts))
@@ -101,8 +109,8 @@ func BuildVEX(rep Report, author string, now time.Time) Document {
 
 func statementFromResult(r AdvisoryResult, productID, ts string) Statement {
 	prod := Product{ID: productID}
-	if r.PackageID != "" {
-		prod.Subcomponents = []Subcomponent{{ID: r.PackageID}}
+	if sub := subcomponentPURL(r); sub != "" {
+		prod.Subcomponents = []Subcomponent{{ID: sub}}
 	}
 	st := Statement{
 		Vulnerability: Vulnerability{
@@ -140,33 +148,33 @@ func statementFromResult(r AdvisoryResult, productID, ts string) Statement {
 	return st
 }
 
-func vexProductID(rep Report) string {
-	var id string
-	if repo := strings.TrimSpace(rep.Repo); repo != "" {
-		id = "urn:rashomon:repo:" + sanitizeVEXIdent(repo)
-	} else {
-		base := sanitizeVEXIdent(filepath.Base(rep.Root))
-		if base == "" || base == "." {
-			base = "workspace"
+func subcomponentPURL(r AdvisoryResult) string {
+	for _, aff := range r.Advisory.Affected {
+		if aff.Package.PURL != "" {
+			return aff.Package.PURL
 		}
-		sum := sha256.Sum256([]byte(rep.Root))
-		id = "urn:rashomon:repo:" + base + "-" + hex.EncodeToString(sum[:6])
 	}
-	if rep.Index.Commit != "" {
-		id += "@" + rep.Index.Commit
+	id := r.PackageID
+	if id == "" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(id, "pkg:py:"):
+		return "pkg:pypi/" + strings.TrimPrefix(id, "pkg:py:")
+	case strings.HasPrefix(id, "pkg:ts:"):
+		return "pkg:npm/" + strings.TrimPrefix(id, "pkg:ts:")
+	case strings.HasPrefix(id, "pkg:go:"):
+		return "pkg:golang/" + strings.TrimPrefix(id, "pkg:go:")
+	case strings.HasPrefix(id, "pkg:rust:"):
+		return "pkg:cargo/" + strings.TrimPrefix(id, "pkg:rust:")
+	case strings.HasPrefix(id, "pkg:java:"):
+		return "pkg:maven/" + strings.TrimPrefix(id, "pkg:java:")
+	case strings.HasPrefix(id, "pkg:ruby:"):
+		return "pkg:gem/" + strings.TrimPrefix(id, "pkg:ruby:")
+	case strings.HasPrefix(id, "pkg:php:"):
+		return "pkg:composer/" + strings.TrimPrefix(id, "pkg:php:")
 	}
 	return id
-}
-
-func sanitizeVEXIdent(s string) string {
-	var b strings.Builder
-	for _, c := range []byte(strings.TrimSpace(s)) {
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '.' || c == '-' || c == '_' || c == '/' {
-			b.WriteByte(c)
-		}
-	}
-	return strings.Trim(b.String(), "/")
 }
 
 func vexDocumentID(productID string, stmts []Statement) string {

@@ -7,11 +7,13 @@ import (
 )
 
 func isWorkflowOrActionRel(rel, base string) bool {
-	if base == "action.yml" || base == "action.yaml" {
+	lowRel := strings.ToLower(rel)
+	lowBase := strings.ToLower(base)
+	if lowBase == "action.yml" || lowBase == "action.yaml" {
 		return true
 	}
-	return (strings.HasPrefix(rel, ".github/workflows/") || strings.Contains(rel, "/.github/workflows/")) &&
-		(strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml"))
+	return (strings.HasPrefix(lowRel, ".github/workflows/") || strings.Contains(lowRel, "/.github/workflows/")) &&
+		(strings.HasSuffix(lowBase, ".yml") || strings.HasSuffix(lowBase, ".yaml"))
 }
 
 func auditActions(rel string, data []byte) []Finding {
@@ -35,7 +37,9 @@ func auditActions(rel string, data []byte) []Finding {
 		if strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if strings.Contains(trimmed, "pull_request_target") || strings.Contains(trimmed, "workflow_run") {
+		if strings.Contains(trimmed, "pull_request_target") ||
+			strings.Contains(trimmed, "workflow_run") ||
+			strings.Contains(trimmed, "issue_comment") {
 			hasPRTarget = true
 		}
 		if headCheckoutLine == 0 && containsPRHeadCheckout(trimmed) {
@@ -56,14 +60,11 @@ func auditActions(rel string, data []byte) []Finding {
 
 func containsPRHeadCheckout(s string) bool {
 	for _, sig := range [...]string{
-		"pull_request.head", "pull_request['head']", `pull_request["head"]`,
-		"github.head_ref", "github['head_ref']", `github["head_ref"]`,
-		"refs/pull/", "workflow_run.head_", "workflow_run['head_", `workflow_run["head_`,
-		"gh pr checkout",
+		"pull_request.head", "github.head_ref", "refs/pull/", "workflow_run.head_", "gh pr checkout",
 	} {
 		if strings.Contains(s, sig) {
 			return true
 		}
 	}
-	return false
+	return strings.Contains(s, "git fetch") && strings.Contains(s, "pull/")
 }

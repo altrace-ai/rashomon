@@ -122,7 +122,7 @@ func isSQLDSN(lv string) bool {
 			return true
 		}
 	}
-	return false
+	return strings.Contains(lv, "@tcp(") || strings.Contains(lv, "@unix(") || strings.HasPrefix(lv, "tcp(")
 }
 
 func isBooleanOrNumber(lv string) bool {
@@ -150,10 +150,13 @@ func normalizeS3Template(raw, tenant string, tenantInferred bool) string {
 
 func normalizeDDBTemplate(raw, tenant string, tenantInferred bool) (tmpl, region, account string) {
 	s := strings.TrimSpace(raw)
+	isARN := false
+	part := "aws"
 	if after, ok := cutPrefixFold(s, "dynamodb://"); ok {
 		s = after
-	} else if _, svc, reg, acct, res, ok := parseAWSARN(s); ok && svc == "dynamodb" {
-		region, account = reg, acct
+	} else if p, svc, reg, acct, res, ok := parseAWSARN(s); ok && svc == "dynamodb" {
+		isARN = true
+		part, region, account = p, reg, acct
 		if after, ok2 := cutPrefixFold(res, "table/"); ok2 {
 			s = after
 		} else {
@@ -165,7 +168,11 @@ func normalizeDDBTemplate(raw, tenant string, tenantInferred bool) (tmpl, region
 	if tbl, _, hasSlash := strings.Cut(s, "/"); hasSlash && tbl != "" {
 		s = tbl
 	}
-	return templatizeTenant(s, tenant, tenantInferred), region, account
+	base := templatizeTenant(s, tenant, tenantInferred)
+	if isARN && (region != "" || account != "") {
+		return "arn:" + part + ":dynamodb:" + region + ":" + account + ":table/" + base, region, account
+	}
+	return base, region, account
 }
 
 func normalizeSQLTemplate(raw, tenant string, tenantInferred bool) string {

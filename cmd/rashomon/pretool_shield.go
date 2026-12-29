@@ -91,7 +91,7 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
 		return b
 	}
-	if shieldConcerns(p) {
+	if shieldConcerns(p) || isSymlinkEdit(at.CWD, at.tool, at.input) {
 		if b := shieldNote(st, &at); len(b) > 0 {
 			return b
 		}
@@ -394,6 +394,13 @@ func projectRel(root, cwd, name string) (string, bool) {
 		rel, err := filepath.Rel(root, p)
 		return filepath.ToSlash(rel), err == nil && rel != "." && filepath.IsLocal(rel)
 	}
+	// Resolve symlinks on the target file itself first (P1-16) so in-root links
+	// to boundary files (e.g. notes.txt -> .git/config) are audited as their target.
+	if resolved := resolveSymlinkTarget(abs); resolved != "" && resolved != abs {
+		if rel, ok := inside(resolved); ok {
+			return rel, true
+		}
+	}
 	if rel, ok := inside(abs); ok {
 		return rel, true
 	}
@@ -405,6 +412,21 @@ func projectRel(root, cwd, name string) (string, bool) {
 		return inside(filepath.Join(baseline.Resolve(cwd), in))
 	}
 	return "", false
+}
+
+func resolveSymlinkTarget(abs string) string {
+	if fi, err := os.Lstat(abs); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if resolved := baseline.Resolve(abs); resolved != "" && resolved != abs {
+			return resolved
+		}
+		if link, rerr := os.Readlink(abs); rerr == nil && link != "" {
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(abs), link)
+			}
+			return filepath.Clean(link)
+		}
+	}
+	return resolveFilePath(abs)
 }
 
 // pretoolEditChange is the file an edit names and the texts its input says it
@@ -474,35 +496,55 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
 	}
-	if tool == "Bash" && lang.BoundaryHint([]byte(`"Bash"`), input) {
-		return shield.Finding{
-			Rule:   shield.RuleExec,
-			Clause: "command exceeds size cap or cannot be decoded; boundary not verified",
-		}, "", true
-	}
-	if tool == "Edit" || tool == "MultiEdit" || tool == "Write" {
-		if rawPath := pretoolRawEditPath(input); rawPath != "" {
-			if _, inside := projectRel(root, cwd, rawPath); !inside {
-				if hf, found := shield.HostPathFinding(rawPath); found {
-					return hf, "", true
-				}
-			}
-		}
+	if hostPath, escaped := hostEscapeEditTarget(cwd, tool, input); escaped {
+		f, ok = shield.Edit(hostPath, nil, []string{"host-escape"})
+		return f, hostPath, ok
 	}
 	ch, ok := pretoolEditChange(root, cwd, tool, input)
 	if !ok {
 		return shield.Finding{}, "", false
 	}
-	f, ok = shield.Edit(ch.Rel, replacedBy(root, ch), ch.To)
+	b, readOK := readForShield(filepath.Join(root, filepath.FromSlash(ch.Rel)))
+	before, after := shield.EditDiff(b, readOK, ch.Whole, ch.From, ch.To)
+	f, ok = shield.Edit(ch.Rel, before, after)
 	return f, ch.Rel, ok
 }
 
-func pretoolRawEditPath(input []byte) string {
+func hostEscapeEditTarget(cwd, tool string, input []byte) (string, bool) {
+	var sp [5]jsonscan.Span
+	if tool == "Bash" || jsonscan.Top(input, editKeySet(), sp[:]) != nil {
+		return "", false
+	}
+	raw := spanText(input, sp[0])
+	if raw == "" {
+		return "", false
+	}
+	home, _ := os.UserHomeDir()
+	exp := lang.ExpandHostPath(home, cwd, raw)
+	for _, c := range [...]string{raw, exp, resolveSymlinkTarget(filepath.FromSlash(exp))} {
+		if lang.IsHostEscapePath(c) {
+			return filepath.ToSlash(c), true
+		}
+	}
+	return "", false
+}
+
+func isSymlinkEdit(cwd, tool string, input []byte) bool {
+	if tool == "Bash" {
+		return false
+	}
 	var sp [5]jsonscan.Span
 	if jsonscan.Top(input, editKeySet(), sp[:]) != nil {
-		return ""
+		return false
 	}
-	return spanText(input, sp[0])
+	raw := spanText(input, sp[0])
+	if raw == "" {
+		return false
+	}
+	home, _ := os.UserHomeDir()
+	exp := filepath.FromSlash(lang.ExpandHostPath(home, cwd, raw))
+	fi, err := os.Lstat(exp)
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 
 // readForShield is the shield's reader (shield.Reader): a regular file, whole,

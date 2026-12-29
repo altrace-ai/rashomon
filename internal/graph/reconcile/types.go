@@ -50,11 +50,12 @@ type ConfigEntry struct {
 
 // TenantConfig holds all entries parsed for one tenant configuration document.
 type TenantConfig struct {
-	Tenant   string        `json:"tenant"`
-	Source   string        `json:"source"`
-	Entries  []ConfigEntry `json:"entries"`
-	byKey    map[string]ConfigEntry
-	inferred bool
+	Tenant         string        `json:"tenant"`
+	TenantMismatch string        `json:"tenant_mismatch,omitempty"`
+	Source         string        `json:"source"`
+	Entries        []ConfigEntry `json:"entries"`
+	byKey          map[string]ConfigEntry
+	inferred       bool
 }
 
 // SkippedFile records a config file that could not be parsed or was truncated.
@@ -84,7 +85,7 @@ type Binding struct {
 	ConfigContract graph.ID   `json:"config_contract"`
 	ConfigKey      string     `json:"config_key"`
 	Tenant         string     `json:"tenant"`
-	RawValue       string     `json:"raw_value"`
+	RawValue       string     `json:"-"`
 	TargetKind     string     `json:"target_kind"`
 	TargetTemplate string     `json:"target_template"`
 	TargetContract graph.ID   `json:"target_contract"`

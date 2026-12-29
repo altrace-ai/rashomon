@@ -64,7 +64,7 @@ type EcosystemSpec struct {
 	Kernel  []string        `json:"kernel_configs,omitempty"`
 }
 
-// ImportSymbols captures per-import symbol lists inside ecosystem_specific.
+// ImportSymbols captures per-import vulnerable symbols.
 type ImportSymbols struct {
 	Path    string   `json:"path,omitempty"`
 	Symbols []string `json:"symbols,omitempty"`
@@ -329,42 +329,7 @@ func matchPkgNode(n graph.Node, aff Affected) bool {
 	if attrName := n.Attrs["name"]; attrName != "" {
 		nodePkg = attrName
 	}
-	if ecoName == "Go" && (strings.EqualFold(aff.Package.Name, "stdlib") || strings.EqualFold(aff.Package.Name, "toolchain")) {
-		return matchGoStdlibImports(nodePkg, aff)
-	}
-	if normPkgEqual(ecoName, nodePkg, aff.Package.Name) {
-		return true
-	}
-	if ecoName == "Go" && strings.HasPrefix(nodePkg, aff.Package.Name+"/") {
-		return true
-	}
-	for _, alias := range lang.PackageImportAliases(ecoName, aff.Package.Name) {
-		if normPkgEqual(ecoName, nodePkg, alias) {
-			return true
-		}
-	}
-	if ecoName == "Java" {
-		if group, _, ok := strings.Cut(aff.Package.Name, ":"); ok && group != "" {
-			if strings.HasPrefix(strings.ToLower(group), strings.ToLower(nodePkg)+".") ||
-				strings.HasPrefix(strings.ToLower(nodePkg), strings.ToLower(group)+".") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func matchGoStdlibImports(nodePkg string, aff Affected) bool {
-	if aff.EcosystemSpecific == nil {
-		return false
-	}
-	for _, imp := range aff.EcosystemSpecific.Imports {
-		p := strings.TrimSpace(imp.Path)
-		if p != "" && (nodePkg == p || strings.HasPrefix(nodePkg, p+"/")) {
-			return true
-		}
-	}
-	return false
+	return normPkgEqual(ecoName, nodePkg, aff.Package.Name)
 }
 
 func normPkgEqual(ecoName, a, b string) bool {
@@ -375,10 +340,54 @@ func normPkgEqual(ecoName, a, b string) bool {
 	if a == b {
 		return true
 	}
-	if ecoName == "Python" {
-		return normPyName(a) == normPyName(b)
+	switch ecoName {
+	case "Python":
+		na, nb := normPyName(a), normPyName(b)
+		return na == nb || pyImportAlias(na) == nb || pyImportAlias(nb) == na
+	case "Java":
+		if strings.EqualFold(a, b) {
+			return true
+		}
+		return mavenArtifactMatch(a, b) || mavenArtifactMatch(b, a)
+	case "PHP":
+		return strings.EqualFold(strings.ReplaceAll(a, `\`, "/"), strings.ReplaceAll(b, `\`, "/"))
+	case "Go":
+		return strings.EqualFold(a, b) || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 	}
 	return strings.EqualFold(a, b)
+}
+
+func pyImportAlias(norm string) string {
+	switch norm {
+	case "yaml":
+		return "pyyaml"
+	case "pil":
+		return "pillow"
+	case "cv2":
+		return "opencv-python"
+	case "bs4":
+		return "beautifulsoup4"
+	case "sklearn":
+		return "scikit-learn"
+	case "dotenv":
+		return "python-dotenv"
+	case "jwt":
+		return "pyjwt"
+	case "dateutil":
+		return "python-dateutil"
+	}
+	return norm
+}
+
+func mavenArtifactMatch(graphPkg, osvName string) bool {
+	grp, art, ok := strings.Cut(osvName, ":")
+	if !ok || art == "" {
+		return false
+	}
+	lg := strings.ToLower(graphPkg)
+	lart := strings.ToLower(art)
+	lgrp := strings.ToLower(grp)
+	return lg == lart || lg == lgrp+"."+lart || lg == lgrp+"/"+lart || strings.HasPrefix(lg, lgrp+"."+lart+".")
 }
 
 func normPyName(s string) string {
@@ -396,53 +405,4 @@ func normPyName(s string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
-}
-
-// ParseVersion parses a numeric semver/PEP440 prefix into lang.RuntimeVersion.
-func ParseVersion(s string) (lang.RuntimeVersion, bool) {
-	s = strings.TrimLeft(strings.TrimSpace(s), "vV=")
-	var v lang.RuntimeVersion
-	for v.Parts < 3 {
-		n := 0
-		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
-			n++
-		}
-		if n == 0 || n > 5 {
-			break
-		}
-		x := 0
-		for i := range n {
-			x = x*10 + int(s[i]-'0')
-		}
-		switch v.Parts {
-		case 0:
-			v.Major = x
-		case 1:
-			v.Minor = x
-		case 2:
-			v.Patch = x
-		}
-		v.Parts++
-		if s = s[n:]; !strings.HasPrefix(s, ".") {
-			break
-		}
-		s = s[1:]
-	}
-	return v, v.Parts > 0
-}
-
-// Version matching and range evaluation live in osv_version.go.
-
-func cmpFull(a, b lang.RuntimeVersion) int {
-	ax := [3]int{a.Major, a.Minor, a.Patch}
-	bx := [3]int{b.Major, b.Minor, b.Patch}
-	for i := range 3 {
-		if ax[i] < bx[i] {
-			return -1
-		}
-		if ax[i] > bx[i] {
-			return 1
-		}
-	}
-	return 0
 }

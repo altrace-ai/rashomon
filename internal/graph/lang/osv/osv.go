@@ -302,8 +302,6 @@ func PkgNodeID(ecosystem, pkgName, purl string) (graph.ID, bool) {
 	return graph.ID("pkg:" + gl + ":" + name), true
 }
 
-// Version matching lives in osv_version.go.
-
 // JoinDependencies resolves each advisory's package via toolchain.NewDepResolver and joins against importedNodeIDs.
 func JoinDependencies(t toolchain.Tree, dir string, advs []Advisory, importedNodeIDs []graph.ID) []DepMatch {
 	if dir == "" {
@@ -332,14 +330,15 @@ func JoinDependencies(t toolchain.Tree, dir string, advs []Advisory, importedNod
 			matchedBy := ""
 			fixed := firstFixedVersion(aff)
 			if resolved {
-				st, f := EvaluateVersion(aff, dep.Version, dep.RawSpec)
-				fixed = f
-				if st == VersionAffected {
-					vuln = true
+				verStr := dep.RawSpec
+				if verStr == "" && dep.Version.Parts > 0 {
+					verStr = dep.Version.String()
+				}
+				var st VersionMatch
+				st, fixed = MatchVersionState(aff, verStr)
+				vuln = st != MatchSafe
+				if vuln {
 					matchedBy = dep.Kind.String() + ":" + path.Clean(dep.Source)
-				} else if st == VersionUnknown {
-					vuln = true
-					matchedBy = "unverified_range:" + dep.Kind.String() + ":" + path.Clean(dep.Source)
 				}
 			} else if inGraph {
 				vuln = true
