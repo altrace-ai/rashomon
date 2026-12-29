@@ -22,29 +22,54 @@ import (
 // names the cap.
 const bodyOverCapLine = "rashomon: transcript copy skipped: over the bodies cap"
 
-// cmdBodies is `rashomon bodies on [--max-bytes N] | off | status`, the
-// switch for this project's transcript copies (PF-RC14): a command the user
+// bodiesFlags reads what follows `bodies on`: --tools-only and --max-bytes N,
+// each at most once and in either order.
+func bodiesFlags(args []string) (maxBytes int64, toolsOnly bool, err error) {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--tools-only" && !toolsOnly:
+			toolsOnly = true
+		case args[i] == "--max-bytes" && maxBytes == 0 && i+1 < len(args):
+			i++
+			n, err := strconv.ParseInt(args[i], 10, 64)
+			if err != nil || n <= 0 {
+				return 0, false, fmt.Errorf("--max-bytes takes a positive number of bytes, not %q", args[i])
+			}
+			maxBytes = n
+		case args[i] == "--tools-only" || args[i] == "--max-bytes" && maxBytes != 0:
+			return 0, false, fmt.Errorf("%s is given twice", args[i])
+		case args[i] == "--max-bytes":
+			return 0, false, errors.New("--max-bytes needs a value")
+		default:
+			return 0, false, fmt.Errorf("unknown argument %q", args[i])
+		}
+	}
+	return maxBytes, toolsOnly, nil
+}
+
+// cmdBodies is `rashomon bodies on [--tools-only] [--max-bytes N] | off |
+// status`, the switch for this project's transcript copies (PF-RC14): a command the user
 // runs, never a default (D111). on and off edit bodies.json for the project
 // the working directory belongs to, keyed as the probe keys it; status
 // counts every project's copies, which share the one cap.
 func cmdBodies(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("bodies needs on [--max-bytes N], off or status")
+		return errors.New("bodies needs on [--tools-only] [--max-bytes N], off or status")
 	}
 	verb, rest := args[0], args[1:]
 	var maxBytes int64
+	var toolsOnly bool
 	// What it does not know, --help included, is refused as cmdForget's
 	// default case refuses it: no command takes --help in this release.
 	switch {
-	case verb == "on" && len(rest) == 2 && rest[0] == "--max-bytes":
-		n, err := strconv.ParseInt(rest[1], 10, 64)
-		if err != nil || n <= 0 {
-			return fmt.Errorf("--max-bytes takes a positive number of bytes, not %q", rest[1])
+	case verb == "on":
+		var err error
+		if maxBytes, toolsOnly, err = bodiesFlags(rest); err != nil {
+			return err
 		}
-		maxBytes = n
 	case len(rest) > 0:
 		return fmt.Errorf("unknown argument %q", rest[0])
-	case verb != "on" && verb != "off" && verb != "status":
+	case verb != "off" && verb != "status":
 		return fmt.Errorf("unknown argument %q", verb)
 	}
 	if verb == "status" {
@@ -84,7 +109,7 @@ func cmdBodies(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := switchBodies(st.Root(), verb, key, maxBytes); err != nil {
+	if err := switchBodies(st.Root(), verb, key, maxBytes, toolsOnly); err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout, bodiesLine(st))
@@ -94,8 +119,9 @@ func cmdBodies(args []string, stdout io.Writer) error {
 // switchBodies turns the copies of the project key names on or off in root's
 // bodies.json, read and written under the verbs' lock (store.LockSettings):
 // the file lists every project, so one read before another project's change
-// and written after it would undo that change.
-func switchBodies(root, verb, key string, maxBytes int64) error {
+// and written after it would undo that change. on says each time whether the
+// copies keep the tool calls alone, so a bare on is whole copies again.
+func switchBodies(root, verb, key string, maxBytes int64, toolsOnly bool) error {
 	release, err := store.LockSettings(root)
 	if err != nil {
 		return err
@@ -113,6 +139,10 @@ func switchBodies(root, verb, key string, maxBytes int64) error {
 	} else {
 		set.Projects = slices.DeleteFunc(set.Projects, func(p string) bool { return p == key })
 	}
+	set.ToolsOnlyProjects = slices.DeleteFunc(set.ToolsOnlyProjects, func(p string) bool { return p == key })
+	if toolsOnly {
+		set.ToolsOnlyProjects = append(set.ToolsOnlyProjects, key)
+	}
 	return store.WriteBodies(root, set)
 }
 
@@ -129,6 +159,9 @@ func bodiesLine(st *store.Store) string {
 	state := "off"
 	if slices.Contains(set.Projects, key) {
 		state = "on"
+		if set.ToolsOnlyFor(key) {
+			state = "on, tools-only"
+		}
 	}
 	return fmt.Sprintf("bodies: %d sessions, %s of %s (%s %s)", n, store.FormatBytes(total),
 		store.FormatBytes(cmp.Or(set.MaxBytes, store.DefaultBodiesMaxBytes)), key, state)

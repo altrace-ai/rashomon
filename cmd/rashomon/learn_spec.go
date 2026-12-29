@@ -43,8 +43,9 @@ const specDraftUsage = `  rashomon spec compile --id ID --kind KIND [--path GLOB
                                --trust then asks as spec trust does
   rashomon spec backtest [--json] [PATH]
                                replay this project's transcript copies
-                               (rashomon bodies on) with the spec at PATH and
-                               without it, and count the sessions it would
+                               (rashomon bodies on), and the sessions its
+                               records decide without one, with the spec at
+                               PATH and without it, and count the sessions it would
                                have stopped; fails when it would have stopped
                                a clean one; writes nothing
   rashomon spec lock --id ID (--protect GLOB | --forbid-code PAT |
@@ -267,7 +268,7 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	root, sessions, scope, err := recordedSessions()
+	root, sessions, scope, err := recordedSessionsFor(f)
 	if err != nil {
 		return err
 	}
@@ -295,6 +296,16 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s holds a rule mined from sessions that stops no recorded session with its failure, so it does not pass", shown(path))
 	}
 	return nil
+}
+
+// recordedSessionsFor is recordedSessions, and those f can be replayed over from
+// the store's records alone, with no copy kept (withV5Sessions).
+func recordedSessionsFor(f *spec.File) (root string, sessions []backtest.SessionTranscript, scope string, err error) {
+	root, sessions, scope, err = recordedSessions()
+	if err == nil {
+		sessions, scope, err = withV5Sessions(*f, root, scope, sessions)
+	}
+	return root, sessions, scope, err
 }
 
 // recordedSessions is the working directory's project root, the sessions its
@@ -500,7 +511,7 @@ func mergeLocalSpec(cwd string, pack *spec.File) (string, error) {
 		return "", errors.New("this directory names no project, so nothing was imported")
 	}
 	in := fromPack(pack)
-	project, sessions, scope, err := recordedSessions()
+	project, sessions, scope, err := recordedSessionsFor(&in)
 	if err != nil {
 		return "", err
 	}

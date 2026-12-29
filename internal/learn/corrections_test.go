@@ -110,6 +110,41 @@ func TestLRN23_CorrectionsStoreNoPromptText(t *testing.T) {
 	}
 }
 
+// TestDraftLocal_OneSessionDraftsForTheLocalSpec: one correction drafts no
+// rule until it is asked for as a local one, then from as many sessions as are
+// asked; an act that may not print has none, and what was given is unchanged.
+func TestDraftLocal_OneSessionDraftsForTheLocalSpec(t *testing.T) {
+	ps := SummarizeCorrections([]episodeRow{
+		corrected("s1", 0, pushes, "", "reject"), corrected("s2", 0, pushes, "", "reject"),
+		corrected("s1", 0, edits, "db/schema", "reject"),
+		corrected("s1", 0, episode.ActSig{Class: trace.ActExec, Program: "zanzibar"}, "", "reject")})
+	for minSessions, want := range map[int]int{0: 2, 1: 2, 2: 1, 3: 0} {
+		drafts := 0
+		for _, p := range DraftLocal(ps, minSessions) {
+			if p.DraftRule != nil {
+				drafts++
+				if p.Sessions < minSessions || p.DraftRule != p.DraftLocal {
+					t.Errorf("at %d, drafted %+v", minSessions, p)
+				}
+			}
+		}
+		if drafts != want {
+			t.Errorf("at %d sessions %d rules are drafted, want %d", minSessions, drafts, want)
+		}
+	}
+	for _, p := range ps {
+		if p.DraftRule != nil {
+			t.Errorf("DraftLocal changed what it was given: %+v", p)
+		}
+	}
+	if out := printedCorrections(t, DraftLocal(ps, 1)); !strings.Contains(out, "learn corrections --apply --local") || strings.Contains(out, "zanzibar") {
+		t.Errorf("early drafts are printed as\n%s", out)
+	}
+	if out := printedCorrections(t, SummarizeCorrections(repeated(pushes, "", "reject"))); strings.Contains(out, "--apply --local") {
+		t.Errorf("a rule from three sessions is said to be local alone:\n%s", out)
+	}
+}
+
 // TestLRN24_CorrectionsNeverReachModelOrPack: the proposals are read from a
 // ledger opened to read, change no file of the store, active.json and
 // lessons.json among them, and their drafts are no file learn import takes.

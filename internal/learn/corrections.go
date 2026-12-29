@@ -45,6 +45,22 @@ type CorrectionProposal struct {
 	Sessions  int        `json:"sessions"`
 	Days      int        `json:"days"`
 	DraftRule *spec.Rule `json:"draft_rule,omitempty"`
+	// DraftLocal is the rule the act would draft whatever its counts, for the
+	// person's own local spec alone; nil where the act names nothing that may
+	// print. No verb uses it unasked (DraftLocal).
+	DraftLocal *spec.Rule `json:"draft_local,omitempty"`
+}
+
+// DraftLocal is a copy of ps in which each act corrected in minSessions
+// sessions or more, 1 at the least, has its local draft as its draft.
+func DraftLocal(ps []CorrectionProposal, minSessions int) []CorrectionProposal {
+	out := slices.Clone(ps)
+	for i := range out {
+		if p := &out[i]; p.Sessions >= max(minSessions, 1) && p.DraftLocal != nil {
+			p.DraftRule = p.DraftLocal
+		}
+	}
+	return out
 }
 
 // Corrections is the proposals of l's kept episodes. It reads the episode
@@ -93,6 +109,9 @@ func SummarizeCorrections(rows []episodeRow) []CorrectionProposal {
 		p.Key.Act.Program, p.Key.Scope.Dir = hideOdd(p.Key.Act.Program), hideOdd(p.Key.Scope.Dir)
 		if p.Sessions >= CorrectionSessions && p.Days >= CorrectionDays {
 			p.DraftRule = compile.CorrectionRule(k, p.Key, p.Episodes, p.Sessions, p.Days)
+		}
+		if p.Sessions >= 1 {
+			p.DraftLocal = compile.CorrectionRule(k, p.Key, p.Episodes, p.Sessions, p.Days)
 		}
 		all = append(all, ranked{p, fmt.Sprint(k)})
 	}
@@ -157,7 +176,9 @@ func FormatCorrections(w io.Writer, ps []CorrectionProposal, draft bool) error {
 		fmt.Fprintln(bw, "no correction is kept for this project; `rashomon learn mine` reads its sessions")
 		return bw.Flush()
 	}
+	early := false
 	for _, p := range ps {
+		early = early || p.DraftRule != nil && (p.Sessions < CorrectionSessions || p.Days < CorrectionDays)
 		fmt.Fprintf(bw, "%s (%s): %d times in %d sessions on %d days\n", correctedName(p.Key), p.Kind, p.Episodes, p.Sessions, p.Days)
 		if r := p.DraftRule; r != nil {
 			what := strings.Join(r.Paths, ", ")
@@ -168,6 +189,9 @@ func FormatCorrections(w io.Writer, ps []CorrectionProposal, draft bool) error {
 		}
 	}
 	fmt.Fprintf(bw, "a rule is drafted from %d sessions on %d days; no draft is kept or given to an agent\n", CorrectionSessions, CorrectionDays)
+	if early {
+		fmt.Fprintln(bw, "a draft above from fewer is for your own local spec: `rashomon learn corrections --apply --local` stages it")
+	}
 	if len(file.Rules) > 0 {
 		fmt.Fprintln(bw, "`rashomon learn corrections --draft` prints the drafts as a spec file; read each before you add it")
 	}
