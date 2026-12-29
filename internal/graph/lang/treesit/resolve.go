@@ -8,12 +8,12 @@ import (
 )
 
 // place is where the file whose imports are resolved stands: its path less
-// its suffix, the unit it is in, every unit, and the package it states. What
-// follows those is known where the whole tree is read (Extract), and not of
-// one edit alone (Overlay): the aliases the project's configuration gives, nil
-// for none; and, where an attribute sets the file of a Rust module, the path
-// that module has in its crate, "" for its file's own, and the file of each
-// such module by that path.
+// its suffix, the unit it is in, every unit, the package it states, and the
+// aliases the project's configuration gives, nil for none (Resolver.Aliases).
+// What follows those is known where the whole tree is read (Extract), and not
+// of one edit alone (Overlay): where an attribute sets the file of a Rust
+// module, the path that module has in its crate, "" for its file's own, and
+// the file of each such module by that path.
 type place struct {
 	stem, unit string
 	units      []string

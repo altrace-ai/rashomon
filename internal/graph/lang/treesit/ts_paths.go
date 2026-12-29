@@ -8,17 +8,20 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
 // The caps on a project's configuration: the files read for one, each a parent
-// of the one before, the aliases with a star in them, and the places one alias
-// may lie at. Each is looked at for every import, and no project nears them.
+// of the one before, the aliases with a star in them, the places one alias
+// may lie at, and the bytes of one such place or of the base. Each is looked at,
+// or spelled, for every import, and no project nears them.
 const (
-	maxTSConfigs = 8
-	maxTSStars   = 512
-	maxTSPlaces  = 16
+	maxTSConfigs    = 8
+	maxTSStars      = 512
+	maxTSPlaces     = 16
+	maxTSPlaceBytes = 256
 )
 
 // tsPathConfig is what a project's configuration says of where a name that is
@@ -79,37 +82,75 @@ func (c *tsPathConfig) before(spec string, rest [][]string) [][]string {
 	return [][]string{alts}
 }
 
-// aliasTS gives each file of kept the configuration of its unit, read once for
-// a unit through rt.
-func aliasTS(rt *os.Root, sp *spec, kept []scanned) {
-	if sp.lang != "ts" {
-		return
+// AliasesUnder is the Aliases of a hook under root, nil for a language that has
+// none. It reads nothing until a unit is asked of, and each directory's
+// configuration once, through a root opened at root, so a link that leaves the
+// repository is not followed. More than one goroutine may ask.
+func (r Resolver) AliasesUnder(root string) func(unit string) *tsPathConfig {
+	if r.Of != "ts" {
+		return nil
 	}
-	of := map[string]*tsPathConfig{}
-	for i := range kept {
-		u := kept[i].at.unit
-		c, ok := of[u]
-		if !ok {
-			c = tsPathsOf(rt, u)
-			of[u] = c
+	var mu sync.Mutex
+	read := map[string]*tsPathConfig{}
+	return func(unit string) *tsPathConfig {
+		mu.Lock()
+		defer mu.Unlock()
+		if c, ok := read[path.Clean(unit)]; ok {
+			return c
 		}
-		kept[i].at.tsPaths = c
+		rt, err := os.OpenRoot(root)
+		if err != nil {
+			return nil
+		}
+		defer rt.Close() //nolint:errcheck // the root holds only a directory handle
+		return tsPathsOf(rt, unit, read)
 	}
 }
 
+// aliasesIn is the Aliases of one Extract, which holds rt open.
+func (r Resolver) aliasesIn(rt *os.Root) func(unit string) *tsPathConfig {
+	if r.Of != "ts" {
+		return nil
+	}
+	read := map[string]*tsPathConfig{}
+	return func(unit string) *tsPathConfig { return tsPathsOf(rt, unit, read) }
+}
+
 // tsPathsOf is the configuration of the unit u: the nearest one, from the
-// unit's directory up to the root, or nil. One that does not read is none.
-func tsPathsOf(rt *os.Root, u string) *tsPathConfig {
+// unit's directory up to the root, or nil. One that does not read is none. read
+// keeps the answer of each directory passed, so units under one configuration
+// read it once.
+func tsPathsOf(rt *os.Root, u string, read map[string]*tsPathConfig) *tsPathConfig {
+	var c *tsPathConfig
+	var passed []string
 	for dir := path.Clean(u); ; dir = path.Dir(dir) {
-		for _, name := range [...]string{"tsconfig.json", "jsconfig.json"} {
-			if c, ok := readTSConfig(rt, path.Join(dir, name), map[string]bool{}); ok {
-				return c.paths()
-			}
+		if known, ok := read[dir]; ok {
+			c = known
+			break
+		}
+		passed = append(passed, dir)
+		if own, ok := ownTSConfig(rt, dir); ok {
+			c = own.paths()
+			break
 		}
 		if dir == "." || dir == "/" {
-			return nil
+			break
 		}
 	}
+	for _, dir := range passed {
+		read[dir] = c
+	}
+	return c
+}
+
+// ownTSConfig is the configuration in the directory dir itself.
+func ownTSConfig(rt *os.Root, dir string) (tsConfig, bool) {
+	for _, name := range [...]string{"tsconfig.json", "jsconfig.json"} {
+		if c, ok := readTSConfig(rt, path.Join(dir, name), map[string]bool{}); ok {
+			return c, true
+		}
+	}
+	return tsConfig{}, false
 }
 
 // tsConfig is what one file and those it extends say: the base directory where
@@ -162,7 +203,7 @@ func readTSConfig(rt *os.Root, file string, seen map[string]bool) (tsConfig, boo
 		}
 	}
 	own := tsConfig{aliases: says.CompilerOptions.Paths, dir: dir}
-	if base := says.CompilerOptions.BaseURL; base != nil && !path.IsAbs(*base) {
+	if base := says.CompilerOptions.BaseURL; base != nil && len(*base) <= maxTSPlaceBytes && !path.IsAbs(*base) {
 		at := path.Join(dir, *base)
 		own.base = &at
 	}
@@ -190,7 +231,7 @@ func (c tsConfig) paths() *tsPathConfig {
 		out.base, out.based = *c.base, true
 	}
 	for name, to := range c.aliases {
-		to = slices.DeleteFunc(slices.Clone(to), func(t string) bool { return t == "" || len(t) > maxSpecBytes || path.IsAbs(t) })
+		to = slices.DeleteFunc(slices.Clone(to), func(t string) bool { return t == "" || len(t) > maxTSPlaceBytes || path.IsAbs(t) })
 		to = to[:min(len(to), maxTSPlaces)]
 		if before, after, star := strings.Cut(name, "*"); star {
 			out.stars = append(out.stars, tsAlias{before, after, to})
@@ -355,9 +396,6 @@ func (x *symIndex) barrelTS(m *module, name string, stars map[*module][]*module)
 			continue
 		}
 		if _, own := x.sym(m.at.stem, e.name, "func", "class"); own {
-			if len(todo) < maxHops/2 {
-				return barrelEnd{} // near enough that the reader of calls has the word on it
-			}
 			return barrelEnd{m.at.stem, name}
 		}
 		if ok {

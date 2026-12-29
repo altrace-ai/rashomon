@@ -53,12 +53,14 @@ func TestBuild_EachStructuralLanguageIsIndexed(t *testing.T) {
 
 // TestWire_AStructuralReaderIsTheOneBuildWires: under one root, the
 // resolver Wire configures for a language equals the one resolverFor gives
-// Build, but for the two disk checks a hook asks in place of Build's file
-// list. Break: configure the hook's reader from no configuration, or leave
-// Modules unset, so an overlay says nothing of imports.
+// Build, but for the three things a hook reads from the disk in place of
+// Build's file list. Break: configure the hook's reader from no configuration,
+// leave Modules unset, so an overlay says nothing of imports, or leave Aliases
+// unset, so it retracts each one written by an alias.
 func TestWire_AStructuralReaderIsTheOneBuildWires(t *testing.T) {
 	root := wireRoot(t, map[string]string{ConfigFile: `{"units":[{"path":"u","mod_root":"u","lang":"ts"},{"path":"v","lang":"rust"}]}`,
-		"u/package.json": `{"name":"@acme/u"}`, "u/a.ts": "export const a = 1\n"})
+		"u/package.json": `{"name":"@acme/u"}`, "u/a.ts": "export const a = 1\n",
+		"u/tsconfig.json": `{"compilerOptions":{"paths":{"@lib/*":["lib/*"]}}}`, "u/lib/c.ts": "export const c = 1\n"})
 	c, err := ReadConfig(root)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +83,18 @@ func TestWire_AStructuralReaderIsTheOneBuildWires(t *testing.T) {
 	if g.Names["@acme/u"] != "u" {
 		t.Errorf("Names = %v; want the unit's package name", g.Names)
 	}
-	g.Modules, g.Names = nil, nil
+	recs, err := g.Overlay("u/a.ts", []byte("import { c } from '@lib/c'\n"), graph.RevCommit("c1"), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliased := false
+	for _, r := range recs {
+		aliased = aliased || r.Edge != nil && r.Edge.Pred == graph.Imports && r.Edge.Dst == "sym:ts:u:mod:lib/c"
+	}
+	if !aliased {
+		t.Error("the overlay has no import by the alias u/tsconfig.json gives")
+	}
+	g.Modules, g.Names, g.Aliases = nil, nil, nil
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("the hook's reader = %+v, Build's = %+v; want them equal but for the disk checks", g, want)
 	}

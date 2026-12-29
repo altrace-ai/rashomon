@@ -112,14 +112,17 @@ func (e ParseError) Error() string { return fmt.Sprintf("treesit: line %d: %s", 
 // path stem, from the root and less its suffix, and Names maps the name a
 // manifest gives its project to the project's unit: an import ends at a
 // file Modules finds or a unit Names holds, and one of neither writes
-// nothing. Extract makes both of what it is given where they are nil; a
-// hook sets them (ModulesUnder, NamesUnder), and one that does not gets an
-// overlay that says nothing of imports.
+// nothing. Aliases is what the configuration of a unit's project says of where
+// an import lies, nil for nothing. Extract makes each of what it is given where
+// it is nil; a hook sets all three (ModulesUnder, NamesUnder, AliasesUnder): one
+// that sets no Modules gets an overlay that says nothing of imports, and one
+// that sets Modules and not the others an overlay that lacks some.
 type Resolver struct {
 	Of      string
 	Units   []string
 	Modules func(stem string) bool
 	Names   map[string]string
+	Aliases func(unit string) *tsPathConfig
 }
 
 // Langs is the languages this package reads.
@@ -182,9 +185,14 @@ func unitOf(units []string, rel string) (string, bool) {
 
 // OverlayCarried is the predicates Overlay emits: declarations, and imports
 // where the resolver can tell which end at a file. An overlay that carried
-// imports without that check would retract the index's true ones.
+// imports without that check would retract the index's true ones. So would one
+// of a Rust file: where its modules lie, an attribute in another file of the
+// crate may say (moveRust), which an edit alone does not show.
 func (r Resolver) OverlayCarried() graph.Carried {
 	if r.Modules == nil {
+		return graph.Carried{graph.Declares}
+	}
+	if r.Of == "rust" {
 		return graph.Carried{graph.Declares}
 	}
 	return graph.Carried{graph.Declares, graph.Imports}

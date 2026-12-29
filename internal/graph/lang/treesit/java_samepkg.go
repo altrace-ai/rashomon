@@ -107,7 +107,7 @@ func (p *refsJava) typeAt(i int) bool {
 	case c.is(i-1, "new"):
 		return c.is(k, "[")
 	case c.is(k, "("):
-		return k == i+1 && c.in(i-1, "instanceof", "case") // a record taken apart
+		return c.is(i-1, "@") || k == i+1 && c.in(i-1, "instanceof", "case") // an annotation's arguments, or a record taken apart
 	case i < p.angle || p.list || c.in(i-1, "instanceof", "@"):
 		return true
 	case c.is(k, "."): // type arguments, and the method they are of

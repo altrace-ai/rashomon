@@ -374,7 +374,7 @@ func Wire() *lang.Registry {
 				return nil, err
 			}
 			res := structural(name, c)
-			res.Modules, res.Names = res.ModulesUnder(root), res.NamesUnder(root)
+			res.Modules, res.Names, res.Aliases = res.ModulesUnder(root), res.NamesUnder(root), res.AliasesUnder(root)
 			return res, nil
 		})
 	}

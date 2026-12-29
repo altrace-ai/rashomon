@@ -2,6 +2,8 @@ package treesit
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +50,7 @@ var siblingsJava = map[string]string{
 	"p/Face.java": "package p;\ninterface Face { void run(); }\n",
 	"p/Kind.java": "package p;\nenum Kind { ONE, TWO; static Kind parse(String s) { return ONE; } }\n",
 	"p/Bad.java":  "package p;\nclass Bad extends Exception {}\n",
+	"p/Note.java": "package p;\n@interface Note { String value(); }\n",
 	"q/Row.java":  "package q;\npublic class Row {}\n",
 }
 
@@ -83,6 +86,8 @@ func TestDeepJava_WhereATypeStands(t *testing.T) {
 		{"an inner type", "class A { void f(Row.Part x) {} }", []string{f + " > class:p/Row.Row.Part"}},
 		{"an interface made", "class A { void f() { g(new Face() { public void run() {} }); } }", []string{f + " > " + face}},
 		{"a method the text does not have", "class A { void f() { Kind.valueOf(\"ONE\"); } }", []string{f + " > type:p/Kind.Kind"}},
+		{"an annotation", "class A { @Note void f() {} }", []string{f + " > type:p/Note.Note"}},
+		{"an annotation with arguments", "@Note(\"x\") class A { @Note(value = \"y\") void f() {} }", []string{a + " > type:p/Note.Note", f + " > type:p/Note.Note"}},
 
 		{"an import of its name", "import q.Row;\nclass A { Row r; }", nil},
 		{"a library's of its name", "import lib.Row;\nclass A { void f(Row r) { Row.of(null); g(Row.class); } }", nil},
@@ -267,6 +272,56 @@ func TestDeepTS_AConfigurationStaysInTheRoot(t *testing.T) {
 	eq(t, "two units", edges(recs, graph.Imports), []string{"file:v/a.ts imports sym:ts:v:mod:lib/impl"})
 }
 
+// TestDeepTS_AParentThatIsThereOutsideTheRoot: a parent that would give the
+// alias, were it read, is not read by a path that leaves the root, nor through
+// a link in the root to it.
+func TestDeepTS_AParentThatIsThereOutsideTheRoot(t *testing.T) {
+	const parent = `{"compilerOptions": {"paths": {"$/*": ["./*"]}}}`
+	outside, _ := tree(t, map[string]string{"outside.json": parent})
+	for _, c := range []struct {
+		name, extends string
+		want          []string
+	}{
+		{"in the root", "./in.json", []string{"file:a.ts imports sym:ts:.:mod:impl"}},
+		{"beside the root", "../" + filepath.Base(outside) + "/outside.json", nil},
+		{"through a link", "./link.json", nil},
+	} {
+		root, _ := tree(t, map[string]string{"tsconfig.json": `{"extends": "` + c.extends + `"}`, "in.json": parent, "a.ts": "import '$/impl';\n", "impl.ts": implTS})
+		if err := os.Symlink(filepath.Join(outside, "outside.json"), filepath.Join(root, "link.json")); err != nil && c.extends == "./link.json" {
+			continue // this system makes none
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(c.extends))); err != nil {
+			t.Fatalf("premise: %s: %v", c.name, err)
+		}
+		recs, err := Resolver{Of: "ts", Units: []string{"."}}.Extract(root, []string{"a.ts", "impl.ts"}, graph.RevCommit("C1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		eq(t, c.name, edges(recs, graph.Imports), c.want)
+	}
+}
+
+// TestDeepTS_AConfigurationIsHeldToItsCaps: places and a base as long as a file
+// may be are not spelled again for each import, and what is said beside them
+// holds.
+func TestDeepTS_AConfigurationIsHeldToItsCaps(t *testing.T) {
+	long := strings.Repeat("b/", 2000)
+	var config strings.Builder
+	config.WriteString(`{"compilerOptions": {"baseUrl": "` + strings.Repeat(long, 50) + `", "paths": {"@/*": ["` + long + `*"`)
+	for i := range maxTSPlaces - 1 {
+		fmt.Fprintf(&config, `, "%s%d/*"`, long, i)
+	}
+	config.WriteString(`], "$/*": ["` + long + `*", "lib/*"]`)
+	for i := range maxTSStars / 2 {
+		fmt.Fprintf(&config, `, "p%d/*": ["x/*"]`, i)
+	}
+	config.WriteString("}}}")
+	files := map[string]string{"tsconfig.json": config.String(), "a.ts": strings.Repeat("import '@/x';\n", 20000) + "import '$/impl';\n", "lib/impl.ts": implTS}
+	inTime(t, "a configuration of long places", func() {
+		eq(t, "imports", deepEdges(t, "ts", graph.Imports, files), []string{"a.ts > mod:lib/impl"})
+	})
+}
+
 // TestDeepTS_Barrels: a call of a name one or two modules pass on ends where
 // it is declared, by an alias too; and modules that pass on each other end.
 func TestDeepTS_Barrels(t *testing.T) {
@@ -407,4 +462,12 @@ func TestDeepRust_APathAttribute(t *testing.T) {
 
 	around := map[string]string{"src/lib.rs": "#[path = \"a.rs\"] mod b;\n", "src/a.rs": "#[path = \"lib.rs\"] mod c;\nfn f() { c::c::c::g(); }\n"}
 	eq(t, "two that name each other", deepEdges(t, "rust", graph.Calls, around), nil)
+
+	// From a root no attribute names, so the two are reached and end.
+	cycle := map[string]string{"src/main.rs": "#[path = \"a.rs\"] mod a;\nfn main() { a::go(); }\n", "src/a.rs": "#[path = \"b.rs\"] mod b;\npub fn go() { b::run(); }\n",
+		"src/b.rs": "#[path = \"a.rs\"] mod a;\npub fn run() { super::go(); }\n"}
+	inTime(t, "two that name each other, from a root", func() {
+		eq(t, "calls around", deepEdges(t, "rust", graph.Calls, cycle), []string{"func:src/a.go > func:src/b.run", "func:src/b.run > func:src/a.go", "func:src/main.main > func:src/a.go"})
+		eq(t, "imports around", deepEdges(t, "rust", graph.Imports, cycle), []string{"src/a.rs > mod:src/b", "src/b.rs > mod:src/a", "src/main.rs > mod:src/a"})
+	})
 }
