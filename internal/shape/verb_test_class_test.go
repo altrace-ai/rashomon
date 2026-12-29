@@ -356,6 +356,10 @@ func TestTestClassRefusesWhatDoesNotRunTests(t *testing.T) {
 		{"time jest --watch", VerbExecute},
 		{`PYTEST_ADDOPTS="--co -q" python -m pytest`, VerbExecute},
 		{"cd sub && PYTEST_ADDOPTS=-x pytest", VerbExecute},
+		{"GOFLAGS=-run=TestOne go test ./...", VerbPackage},
+		{"GOFLAGS=-short go test ./... -count=1 -race", VerbPackage},
+		{"cd sub && GOFLAGS=-short go test ./...", VerbPackage},
+		{"GOFLAGS=-short timeout 60 go test ./...", VerbExecute},
 
 		// The neighbours that do run the tests stay test.
 		{"go test -v -run TestX ./...", VerbTest},

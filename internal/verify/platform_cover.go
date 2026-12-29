@@ -13,9 +13,9 @@ import (
 // the whole line), its runner's keyed digest and where it ran, never the
 // command (hook/handle.go fills cwd, project, file_path and written_paths).
 // The runner's digest leaves out what stands ahead of the runner, so
-// `GOFLAGS=-run=X go test ./...`, `export GOFLAGS=...; go test ./...` and
-// `timeout 60 go test ./...` share it with `go test ./...` (M3). The whole
-// line's digest does not: coverOf derives, as the hook derived the run's, the
+// `GOMAXPROCS=2 go test ./...` and `timeout 60 go test ./...` share it with
+// `go test ./...` (M3); a line with GOFLAGS= ahead of the runner names none
+// (shape.RulesVersion 38). The whole line's digest does not: coverOf derives, as the hook derived the run's, the
 // whole-line digest of each line that names the package from the directory
 // the run's location digest places it in (coverLines), and only an exact
 // match is a cover. Any other go test run may have tested the package with

@@ -2,9 +2,9 @@ package main
 
 import (
 	"bytes"
+	"path/filepath"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
@@ -16,15 +16,28 @@ import (
 
 const preflightToolchainKey = "preflight:toolchain"
 
-// toolchainStandsFirst reports whether a project has a runtime pin
-// disagreement, legacy floor, or legacy v1 dialect that warrants speaking on
-// a generic first request even when no spec rule or test gate is known yet.
-func toolchainStandsFirst(projKey, cwd string) bool {
+func preflightToolchainNote(projKey, cwd string) string {
 	root := projKey
 	if root == "" {
 		root = baseline.Key(cwd)
 	}
-	return root != "" && lang.ToolchainPreflightNote(toolchain.Open(root)) != ""
+	if root == "" {
+		return ""
+	}
+	rel := "."
+	if cwd != "" {
+		if r, err := filepath.Rel(baseline.Resolve(root), baseline.Resolve(cwd)); err == nil && filepath.IsLocal(r) {
+			rel = filepath.ToSlash(r)
+		}
+	}
+	return toolchain.PreflightConstraint(toolchain.Open(root), rel)
+}
+
+// toolchainStandsFirst reports whether a project has a runtime pin
+// disagreement, legacy floor, or legacy v1 dialect that warrants speaking on
+// a generic first request even when no spec rule or test gate is known yet.
+func toolchainStandsFirst(projKey, cwd string) bool {
+	return preflightToolchainNote(projKey, cwd) != ""
 }
 
 func toolchainAlreadyGiven(lines [][]byte) bool {
@@ -49,14 +62,7 @@ func toolchainClause(projKey, cwd string, lines [][]byte) (slot.Approved, bool) 
 	if (projKey == "" && cwd == "") || toolchainAlreadyGiven(lines) {
 		return "", false
 	}
-	root := projKey
-	if root == "" {
-		root = baseline.Key(cwd)
-	}
-	if root == "" {
-		return "", false
-	}
-	note := lang.ToolchainPreflightNote(toolchain.Open(root))
+	note := preflightToolchainNote(projKey, cwd)
 	if note == "" {
 		return "", false
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -110,6 +111,9 @@ func (s Set) modified(event string) error {
 // second copy is dropped, and every other entry is left as it stands. An entry
 // of ours that someone edited is refused with install.ErrModified.
 func (s Set) Apply(doc *settings.Document, spec install.Spec) (bool, error) {
+	if err := install.RefuseWindowsOS(runtime.GOOS); err != nil {
+		return false, err
+	}
 	changed := false
 	for _, event := range s.Events {
 		want, err := s.want(spec, event)

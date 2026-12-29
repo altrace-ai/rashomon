@@ -224,6 +224,7 @@ var showsTextPins = map[int]string{
 	35: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 35 adds four variables to startsFrom, which this digest does not hold; it repeats the digest of version 34
 	36: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 36 adds dotnet test's row to gateout's table (dotnet); it repeats the digest of version 35
 	37: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
+	38: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 }
 
 func showsTextDigest() string {

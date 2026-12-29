@@ -42,10 +42,12 @@ import (
 // Scala and Kotlin and ends what Java imports and calls in their files,
 // follows the aliases a TypeScript project configures and the files Rust's
 // path attributes name, and writes the references to types of a Java file's
-// own package. An index an older version wrote is without them.
+// own package; and the sixth joins those with external package imports,
+// file-based routes and enterprise contracts. An index an older version wrote
+// is without them.
 const (
 	provExtractor = "treesit"
-	provVersion   = "5"
+	provVersion   = "6"
 )
 
 // Decl is one declaration: its kind (func, method, class, type, const or
@@ -62,7 +64,9 @@ type Decl struct {
 	Min, Max         int
 	Counted          bool
 
-	body bool // it is defined here, not named for another file to define
+	body  bool   // it is defined here, not named for another file to define
+	local bool   // file-local storage (static or anonymous namespace in C/C++)
+	stem  string // canonical defining module stem when unified across C/C++ headers
 }
 
 // Import is what one import names, as the file spells it, and the names it
@@ -99,6 +103,8 @@ type File struct {
 	binds, exports []binding
 	spans          []Decl
 	refs           []typeRef // the types it names where one stands (refsJava)
+	mayCalls       []Call    // member calls whose receiver type is unknown (cpp)
+	fnRefs         []Call    // names in value position that may name a function (cpp)
 }
 
 // ParseError is a file refused: the line it was refused at, and why.
@@ -157,10 +163,13 @@ func (Resolver) Producer() string { return provExtractor + "/" + provVersion }
 
 // Manifests is the files that mark a project of the language.
 func (r Resolver) Manifests() []string {
-	if sp := specOf(r.Of); sp != nil {
-		return slices.Clone(sp.manifests)
-	}
-	return nil
+	return manifestsOf(r.Of)
+}
+
+// PeerLangs is the other languages whose files name types or functions of this
+// language's units directly.
+func (r Resolver) PeerLangs() []string {
+	return Peers(r.Of)
 }
 
 // Claims is every file whose suffix is the language's, but a build's own
@@ -249,9 +258,9 @@ func (r Resolver) ModulesUnder(root string) func(stem string) bool {
 	}
 }
 
-// maxSourceBytes bounds one file read, a source or a manifest: the cap
+// maxSourceBytes bounds one file read, a source or a manifest: the 4 MiB cap
 // pylite holds a source to. A file over it is refused, not read.
-const maxSourceBytes = 1 << 20
+const maxSourceBytes = 4 << 20
 
 // NamesUnder is the Names of the resolver's units under root, read from the
 // one manifest that is data and states the name other projects import it

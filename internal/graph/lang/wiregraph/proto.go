@@ -202,6 +202,18 @@ func wireLang(rel string) (string, dialect) {
 
 func isProto(rel string) bool { return dialectOf(rel) == proto }
 
+// IsSchemaFile reports whether rel is a standalone contract or table schema
+// file (Prisma, OpenAPI/Swagger, GraphQL) indexed alongside .proto files.
+func IsSchemaFile(rel string) bool {
+	base := strings.ToLower(path.Base(rel))
+	switch base {
+	case "schema.prisma", "openapi.json", "swagger.json",
+		"openapi.yaml", "openapi.yml", "swagger.yaml", "swagger.yml":
+		return true
+	}
+	return strings.HasSuffix(base, ".prisma") || strings.HasSuffix(base, ".graphql") || strings.HasSuffix(base, ".gql")
+}
+
 // GRPCRecords is the contract node of every method the .proto files of files
 // declare, bound or not, and an edge from each file that serves or calls one.
 func GRPCRecords(files map[string][]byte, rev Rev) []Record {
@@ -223,6 +235,12 @@ func GRPCRecords(files map[string][]byte, rev Rev) []Record {
 // passed over; ErrScanCut comes with the records found where a bound on the
 // whole scan was met.
 func ScanProtoGRPC(root string, rev Rev) ([]Record, error) {
+	return ScanProtoGRPCWithSchemas(root, rev, nil)
+}
+
+// ScanProtoGRPCWithSchemas runs ScanProtoGRPC and visits standalone schema
+// files in the same bounded walkWire and wireReader pass when onSchema != nil.
+func ScanProtoGRPCWithSchemas(root string, rev Rev, onSchema func(rel string, src []byte)) ([]Record, error) {
 	d, err := regfile.OpenDir(root)
 	if err != nil {
 		return nil, err
@@ -230,20 +248,25 @@ func ScanProtoGRPC(root string, rev Rev) ([]Record, error) {
 	d.Close() //nolint:errcheck // opened to learn that it is a directory
 	files, cut := walkWire(root, func(rel string) bool {
 		lang, _ := wireLang(rel)
-		return lang != "" || isProto(rel)
+		return lang != "" || isProto(rel) || (onSchema != nil && IsSchemaFile(rel))
 	})
 	in := &wireReader{root: root, left: maxWireScan}
 	var rpcs []ProtoRPC
 	for _, rel := range files {
-		if isProto(rel) {
+		switch {
+		case isProto(rel):
 			if b, ok := in.read(rel); ok {
 				rpcs = append(rpcs, ParseProtoRPCs(rel, b)...)
+			}
+		case onSchema != nil && IsSchemaFile(rel):
+			if b, ok := in.read(rel); ok {
+				onSchema(rel, b)
 			}
 		}
 	}
 	w := newGRPCWriter(rpcs, rev)
 	for _, rel := range files {
-		if len(rpcs) > 0 && !isProto(rel) {
+		if len(rpcs) > 0 && !isProto(rel) && !(onSchema != nil && IsSchemaFile(rel)) {
 			if b, ok := in.read(rel); ok {
 				w.file(rel, b)
 			}

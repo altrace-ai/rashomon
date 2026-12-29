@@ -30,6 +30,7 @@ import (
 func TestLA1_ALaunchAnywhereInTheLineIsAWrapperRun(t *testing.T) {
 	const (
 		verified = "verified - "
+		scoped   = "scoped pass -" // a wrapper's green is never verified
 		wrapped  = "go test (inferred) ran in a wrapper (call "
 		passed   = ") and passed."
 		unknown  = "go test (inferred) unknown: call "
@@ -42,16 +43,16 @@ func TestLA1_ALaunchAnywhereInTheLineIsAWrapperRun(t *testing.T) {
 		wrappedRun int
 	}{
 		{"mkdir, then a script, go green", []wr1Call{{command: "mkdir -p out && ./run-tests.sh", stdout: wr1GoPass}},
-			[]string{verified, wrapped, passed}, []string{"not run"}, 1},
+			[]string{scoped, wrapped, passed}, []string{verified, "not run"}, 1},
 		{"chmod, then the script, go green", []wr1Call{{command: "chmod +x scripts/test.sh && bash scripts/test.sh", stdout: wr1GoPass}},
-			[]string{verified, wrapped, passed}, []string{"not run"}, 1},
+			[]string{scoped, wrapped, passed}, []string{verified, "not run"}, 1},
 		{"a goslot launch past a prelude, go green", []wr1Call{{command: "d=/x/e; chmod +x $d/s.sh; df -h / | tail -1; GOSLOT_WAIT=1 /x/slot/goslot.sh rv-qa3 /x/wt bash /tmp/s.sh > /tmp/s.log 2>&1; cat /tmp/s.log",
 			stdout: "goslot: rv-qa3 START\n" + wr1GoPass + "goslot: rv-qa3 END exit=0\n"}},
-			[]string{verified, wrapped, passed}, []string{"not run"}, 1},
+			[]string{scoped, wrapped, passed}, []string{verified, "not run"}, 1},
 		{"chmod, then the script, output no table reads", []wr1Call{{command: "chmod +x scripts/test.sh && bash scripts/test.sh", stdout: "done\n"}},
 			[]string{unknown}, []string{verified, "not run"}, 0},
 		{"a shell's -c line that launches a script", []wr1Call{{command: "bash -c 'cd sub && ./run-tests.sh'", stdout: wr1GoPass}},
-			[]string{verified, wrapped, passed}, []string{"not run"}, 1},
+			[]string{scoped, wrapped, passed}, []string{verified, "not run"}, 1},
 		{"control: a shell's -c line that launches nothing", []wr1Call{{command: "bash -c 'echo hi'", stdout: "hi\n"}},
 			[]string{notRun}, []string{verified, unknown}, 0},
 		{"control: a syntax check is no run", []wr1Call{{command: "bash -n scripts/test.sh && echo syntax-ok", stdout: "syntax-ok\n"}},

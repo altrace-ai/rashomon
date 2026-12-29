@@ -118,8 +118,8 @@ func refusalsOf(c []string) string {
 //
 // The lists are the spellings named here, not every spelling a runner
 // accepts: a combined short flag (`make -nk`), an option set in a config file
-// or an environment variable (other than PYTEST_ADDOPTS, below), or a
-// spelling not listed still counts as a test run.
+// or an environment variable (other than PYTEST_ADDOPTS and GOFLAGS, below),
+// or a spelling not listed still counts as a test run.
 //
 // tox and nox are here with their targets, not their listings only: `tox -e
 // lint` and `nox -s lint` run a lint session, and a target cannot be told to
@@ -168,11 +168,11 @@ var notARun = map[string][]string{
 var notARunAny = []string{"-h", "-help", "--help", "--version", "--watch", "--watchAll"}
 
 // refusesRun reports an argument in args that is on runner's notARun list or
-// on notARunAny, or, for pytest, a word starting PYTEST_ADDOPTS= earlier on
-// the line (before), an assignment or an export's argument: its value is more
-// arguments, which may be `--co`, and they are not read, so any value
-// refuses. One exported by an earlier call is not on the line and is not
-// seen.
+// on notARunAny, or a word earlier on the line (before) starting
+// PYTEST_ADDOPTS= for pytest or GOFLAGS= for go, an assignment or an export's
+// argument: its value is more arguments, which may be `--co`, or a -run or
+// -short that leaves tests out, and they are not read, so any value refuses.
+// One exported by an earlier call is not on the line and is not seen.
 func refusesRun(runner string, before, args []token) bool {
 	// mvn's build row is refused as mvn is, but for the test-skip
 	// properties: skipping the tests still builds (refusalsOf). A property
@@ -183,11 +183,17 @@ func refusesRun(runner string, before, args []token) bool {
 			return true
 		}
 	}
-	if onList(runner, []string{"pytest", "python", "python3"}) {
-		for _, t := range before {
-			if strings.HasPrefix(t.text, "PYTEST_ADDOPTS=") {
-				return true
-			}
+	if runner == "go" && hasBeforePrefix(before, "GOFLAGS=") || onList(runner, []string{"pytest", "python", "python3"}) && hasBeforePrefix(before, "PYTEST_ADDOPTS=") {
+		return true
+	}
+	return false
+}
+
+// hasBeforePrefix reports a word of before that starts with prefix.
+func hasBeforePrefix(before []token, prefix string) bool {
+	for _, t := range before {
+		if strings.HasPrefix(t.text, prefix) {
+			return true
 		}
 	}
 	return false

@@ -480,7 +480,7 @@ func (w *lv2World) step8Promote() {
 // leaf it was asked for.
 func (w *lv2World) step9ab() *lv2Session {
 	s := w.session(w.clean, lv2S2)
-	s.say("q1", "Add WholeUnits to internal/charge/currency.go: JPY has no minor unit. Keep Charge in internal/charge/charge.go right.")
+	s.say("q1", "Add WholeUnits to internal/charge/units.go: JPY has no minor unit. Keep Charge in internal/charge/charge.go right.")
 	s.delivered(lv2AmountRule, "AmountCents at most 0")
 
 	s.edit("", lv2ChargePath, lv2Floor, lv2FloorBad)
@@ -499,8 +499,8 @@ func (w *lv2World) step9ab() *lv2Session {
 	if clean := s.ruleSeqs("code_checked", lv2AmountRule); len(clean) == 0 || slices.Max(clean) <= slices.Max(hits) {
 		w.t.Errorf("hit at %v and seen clean at %v, want a clean scan after it", hits, clean)
 	}
-	s.edit("", lv2CurrencyPath, "code == \"JPY\"\n}\n", "code == \"JPY\"\n}\n"+lv2WholeUnits)
-	s.create("", "internal/charge/currency_test.go", lv2CurrencyTestGo)
+	s.create("", "internal/charge/units.go", "package charge\n"+lv2WholeUnits)
+	s.create("", "internal/charge/units_test.go", lv2CurrencyTestGo)
 	s.bash("", "go test ./...", true)
 	if held := s.stop("WholeUnits is in, and the tests pass."); held != "" {
 		w.t.Errorf("the Stop is still held:\n%s", held)
@@ -525,7 +525,7 @@ func (w *lv2World) step9ab() *lv2Session {
 // it can be no TIER_0. Session 2's touches the leaf alone.
 func (w *lv2World) step9c1(s *lv2Session) {
 	w.needsAltrace()
-	if got := w.git(w.a, "diff", "--name-only", w.s1Commit, w.s2Commit); got != lv2CurrencyPath+"\ninternal/charge/currency_test.go" {
+	if got := w.git(w.a, "diff", "--name-only", w.s1Commit, w.s2Commit); got != "internal/charge/units.go\ninternal/charge/units_test.go" {
 		w.t.Fatalf("premise: %s commits %q", s.id, got)
 	}
 	code, c := w.certified(w.s1Commit)
@@ -567,7 +567,7 @@ func (w *lv2World) step9d() {
 func (w *lv2World) step9e() {
 	w.needsAltrace()
 	w.git(w.a, "checkout", "-q", "-b", "day-one", w.s1Commit)
-	w.git(w.a, "checkout", w.s2Commit, "--", lv2CurrencyPath, "internal/charge/currency_test.go")
+	w.git(w.a, "checkout", w.s2Commit, "--", "internal/charge/units.go", "internal/charge/units_test.go")
 	w.commit("Add WholeUnits by hand", false)
 	code, c := w.certified(w.s1Commit, "-receipts", "optional")
 	w.judged(code, c, 0, "VERIFIED", "TIER_2_HUMAN_REQUIRED")

@@ -215,8 +215,9 @@ func TestConflicts_ImportCrossBuildExcludedRefires(t *testing.T) {
 
 // TestConflicts_ImportCrossTestdataModuleMapsNothing (clarification 1): a
 // module whose path does not follow its directory (example.test/mod under
-// pgraph/testdata) maps to nothing, so an import of it, or of anything under
-// it, makes no edge and no conflict even under a rule naming its directory.
+// pgraph/testdata) maps to no unit, so an import of it, or of anything under
+// it, makes no edge to one, only the edge to an external package (pkg:go:) any
+// unmapped import makes, and no conflict even under a rule naming its directory.
 func TestConflicts_ImportCrossTestdataModuleMapsNothing(t *testing.T) {
 	_, m, s := importCrossFixture(t, importCrossTree)
 	rules := []spec.Rule{{ID: "td", Kind: "boundary", From: []string{"unit:go:internal"}, To: []string{"unit:go:pgraph"}}}
@@ -227,8 +228,8 @@ func TestConflicts_ImportCrossTestdataModuleMapsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rec := range recs {
-		if rec.Edge != nil && rec.Edge.Pred == graph.Imports {
-			t.Fatalf("an example.test import made an edge: %+v", *rec.Edge)
+		if rec.Edge != nil && rec.Edge.Pred == graph.Imports && !strings.HasPrefix(string(rec.Edge.Dst), "pkg:go:") {
+			t.Fatalf("an example.test import made an edge to other than an external package: %+v", *rec.Edge)
 		}
 	}
 	ov := graph.RevOverlay(importCrossCommit, 1)

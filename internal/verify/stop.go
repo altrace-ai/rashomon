@@ -265,7 +265,7 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	if run == nil {
 		run = &store.Run{}
 	}
-	var c classified
+	c := classified{checkScope: true, unitOf: in.UnitOf}
 	snap := evaluate(run, idx, sp, in.Key, in.Inferred, in.Root, pt, now, &c)
 	pinRequired(&snap, in.Required)
 	counted := c
@@ -425,7 +425,7 @@ func pendingView(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point,
 		inf := *inferred
 		inf.Pending, inferred = false, &inf
 	}
-	var c classified
+	c := classified{checkScope: true, unitOf: in.UnitOf}
 	snap := evaluate(run, idx, sp, in.Key, inferred, in.Root, pt, now, &c)
 	pinRequired(&snap, in.Required)
 	projects, wrote := turnProjects(run, in.PromptID, pt.Seq), turnWrote(run, in.PromptID, pt.Seq)

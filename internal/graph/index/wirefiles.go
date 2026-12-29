@@ -23,12 +23,13 @@ import (
 // The automatic index of a session's prompt (indexAutoBounded) does not call
 // it: each pass walks the tree again.
 func wireFiles(s *graph.Store, root string, rev graph.Rev, w walked) ([]graph.LeftDir, error) {
-	contracts, cut, err := lang.ContractRecords(root, rev)
+	reg := Wire()
+	contracts, cut, err := reg.ContractRecords(root, rev)
 	if err != nil {
 		return nil, err
 	}
 	bridges, short := lang.BridgeRecords(root, slices.Concat(w.files...), func() []graph.Node { return s.Nodes(rev) }, rev)
-	tables, some := Wire().StatementRecords(root, rev)
+	tables, some := reg.StatementRecords(root, rev)
 	cut = cut || short || some
 
 	out := func(rel string) bool {
@@ -52,7 +53,7 @@ func wireFiles(s *graph.Store, root string, rev graph.Rev, w walked) ([]graph.Le
 		}
 		_, from := s.Node(r.Edge.Src, rev)
 		_, to := s.Node(r.Edge.Dst, rev)
-		if from && to {
+		if (from || r.Edge.Tier == graph.Declared && !out(strings.TrimPrefix(string(r.Edge.Src), "file:"))) && to {
 			s.AssertEdge(*r.Edge)
 		}
 	}

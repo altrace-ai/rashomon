@@ -101,8 +101,14 @@ const (
 // run uses the n = 128 row); a run of exactly 40 or 64 hex characters
 // always is. The spec gives the shared definition to internal/mask (P-13),
 // which main does not have; this package is that one definition now, pinned
-// to REC-7's canaries by TestEntropyTestFlagsTheCanaries.
+// to REC-7's canaries by TestEntropyTestFlagsTheCanaries. An id this program
+// mints and a source name written in words are taken out of s first
+// (stripAllowedSpans), and what stands beside them is tested as it is.
 func highEntropy(s string) bool {
+	if isSchemaID(s) {
+		return false
+	}
+	s = stripAllowedSpans(s)
 	start := 0
 	for i := 0; i <= len(s); i++ {
 		if i == len(s) || s[i] == '.' || s[i] == ':' || s[i] == '@' {
@@ -221,6 +227,9 @@ func runHighEntropy(run string) bool {
 		return true
 	}
 	if snakeIdentifierShaped(run) {
+		return false
+	}
+	if allowedIdentifierRun(run) {
 		return false
 	}
 	m := entropyTable[min(n, entropyMaxRow)-entropyMinRun][alphabetIndex(run)]
@@ -380,9 +389,9 @@ func HighEntropy(s string) bool { return highEntropy(s) }
 
 // SymbolHighEntropy is the entropy test for a declared symbol's name (F, T
 // or T.M): HighEntropy, but a name whose every dotted part reads as camelCase
-// or snake_case words is a name, not a token. HighEntropy has no camelCase
-// exemption for a whole run, and refuses an ordinary long name such as
-// MarkFlagsRequiredTogether.
+// or snake_case words is a name, not a token. HighEntropy keeps a whole
+// camelCase run of letters alone (camelIdentifierShaped), and refuses a long
+// name that holds a digit, such as OAuth2Client3Refresh4.
 func SymbolHighEntropy(name string) bool {
 	if len(name) < entropyMinRun {
 		return false

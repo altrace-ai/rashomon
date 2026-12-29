@@ -80,15 +80,20 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 			refused = append(refused, graph.Refusal{Path: rel, Line: pe.Line, Reason: pe.Why})
 			continue
 		}
+		if r.Of == "ts" {
+			s.f.Contracts = append(s.f.Contracts, fileBasedRoutes(s.at.unit, s.rel, b, s.f.Decls)...)
+		}
 		kept = append(kept, s)
 	}
 	r.moveRust(sp, kept)
+	r.unifyCpp(sp, kept)
 	r.oneEach(sp, kept)
 	w := writer{r: r, sp: sp, rev: rev, conf: confRead}
 	bases := consumerBases(kept)
 	var x *symIndex
 	if sp.calls != nil {
 		x = r.index(sp, kept)
+		w.cpp = r.prepareCpp(sp, kept, x)
 	}
 	w.jvmPeers(kept, x, rt)
 	for _, s := range kept {
@@ -97,6 +102,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		w.contracts(s, bases)
 		if x != nil {
 			w.calls(s, x)
+			w.cppEdges(s, x)
 		}
 	}
 	if len(refused) > 0 {
@@ -119,6 +125,13 @@ func readReason(err error) string {
 // its contracts and calls, for an edit, which writes neither.
 func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanned, error) {
 	f, err := scanParts(rel, content, whole, whole)
+	if err != nil && r.Of == "cpp" {
+		if norm, ok := normalizeCppConds(content); ok {
+			if f2, err2 := scanParts(rel, norm, whole, whole); err2 == nil {
+				f, err = f2, nil
+			}
+		}
+	}
 	if err != nil {
 		return scanned{}, err
 	}
@@ -136,7 +149,10 @@ func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanne
 // its error is the ParseError. Unit membership, contracts, tables and calls
 // are the index's, and stand (OverlayCarried); so do the imports of a
 // language of the JVM, which end at what other files declare, some of them
-// another language's, and this file alone does not say which.
+// another language's, and this file alone does not say which. A C or C++
+// function or method with no body is marked as named only
+// (graph.NamedOnlyAttr): the index holds it under the file with its body
+// (unifyCpp), which this file does not say, or under this one where none has.
 func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
 	sp := specOf(r.Of)
 	if sp == nil || sp.suffix(rel) == "" {
@@ -192,7 +208,11 @@ func (r Resolver) oneEach(sp *spec, files []scanned) {
 // symbol is a declaration's id: its module within the unit, then its name
 // with those of what it lies in.
 func (r Resolver) symbol(sp *spec, at place, d Decl) graph.ID {
-	return graph.SymID(r.Of, at.unit, d.Kind, inUnit(sp, at.unit, at.stem)+"."+d.Qual)
+	stem := at.stem
+	if d.stem != "" {
+		stem = d.stem
+	}
+	return graph.SymID(r.Of, at.unit, d.Kind, inUnit(sp, at.unit, stem)+"."+d.Qual)
 }
 
 // writer writes the records of files at one revision.
@@ -204,6 +224,7 @@ type writer struct {
 	recs []graph.Record
 
 	peers *peersJVM // the files of other languages these name, nil for none
+	cpp   *cppIndex // C/C++ method and multi-backend targets, nil for other languages
 }
 
 // prov is the provenance of every record.
@@ -230,12 +251,17 @@ func (w *writer) file(s scanned) {
 	w.edge(id, graph.Declares, w.r.module(w.sp, s.at.unit, s.at.stem), w.conf, nil)
 	for _, d := range s.f.Decls {
 		sym := w.r.symbol(w.sp, s.at, d)
-		w.node(sym, "sym", w.conf, "", attrs(d))
+		a := attrs(d)
+		if w.r.Of == "cpp" && w.rev.Kind == graph.RevKindOverlay && !d.body && (d.Kind == "func" || d.Kind == "method") {
+			a[graph.NamedOnlyAttr] = "true"
+		}
+		w.node(sym, "sym", w.conf, "", a)
 		w.edge(id, graph.Declares, sym, w.conf, nil)
 	}
 	for _, to := range w.r.imported(w.sp, s.at, s.f) {
 		w.edge(id, graph.Imports, to, w.conf, nil)
 	}
+	w.writeExtImports(id, s)
 }
 
 // attrs is what a symbol's node holds past its id.

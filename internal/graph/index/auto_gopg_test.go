@@ -65,7 +65,7 @@ func TestBuildAutoInMemory_GoOver96FilesPreservesCrossPackageCalls(t *testing.T)
 	} else if e.Tier == graph.Proven {
 		t.Errorf("the call read from the source is %s", e.Tier)
 	}
-	if got := res.Header.Producers["go"]; got != "gosource/v1" {
+	if got := res.Header.Producers["go"]; got != "gosource/v2" {
 		t.Errorf("the header names %q as the reader of Go; want the source's", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestAutoIndex_CorruptOrUnvouchedPgraphFallsBackToSource(t *testing.T) {
 			} else if e.Tier == graph.Proven {
 				t.Errorf("the call read from the source is %s", e.Tier)
 			}
-			if got := res.Header.Producers["go"]; got != "gosource/v1" {
+			if got := res.Header.Producers["go"]; got != "gosource/v2" {
 				t.Errorf("the header names %q as the reader of Go; want the source's", got)
 			}
 		})
@@ -273,7 +273,7 @@ func TestAutoIndex_TheStoredSourceIsTheListedSource(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := held()
 			prod, err := gopg.Resolver{}.ExtractIntoStoreBounded(got, root, files, rev, read.deadline, read.focus)
-			if err != nil || prod != "gosource/v1" {
+			if err != nil || prod != "gosource/v2" {
 				t.Fatalf("producer %q, %v; want the source's and no error", prod, err)
 			}
 			if a, b := got.Nodes(rev), want.Nodes(rev); !reflect.DeepEqual(a, b) {

@@ -210,9 +210,11 @@ var plwCases = []struct {
 		{line: "go test ./...", dir: ".", outcome: store.ExecOK}, {line: "make test", dir: ".", outcome: store.ExecFailed}}, ObligationUnknown},
 	{"a red cd past the fold after a green cover", false, []plwRun{
 		{line: "go test ./...", dir: ".", outcome: store.ExecOK}, {line: "echo x; cd pkg && go test .", dir: ".", outcome: store.ExecFailed}}, ObligationUnknown},
+	// GOFLAGS on the line names no runner (shape.RulesVersion 38), so the edit
+	// is as open as after a -c.
+	{"GOFLAGS ahead of go test", false, []plwRun{{line: "GOFLAGS=-run=TestOther go test ./...", dir: ".", outcome: store.ExecOK}}, ObligationOpen},
+	{"export GOFLAGS, then go test", false, []plwRun{{line: "export GOFLAGS=-run=TestOther; go test ./...", dir: ".", outcome: store.ExecOK}}, ObligationOpen},
 	// Words ahead of the runner the runner digest leaves out (M3).
-	{"GOFLAGS ahead of go test", false, []plwRun{{line: "GOFLAGS=-run=TestOther go test ./...", dir: ".", outcome: store.ExecOK}}, ObligationUnknown},
-	{"export GOFLAGS, then go test", false, []plwRun{{line: "export GOFLAGS=-run=TestOther; go test ./...", dir: ".", outcome: store.ExecOK}}, ObligationUnknown},
 	{"a wrapper ahead of go test", false, []plwRun{{line: "timeout 60 go test ./...", dir: ".", outcome: store.ExecOK}}, ObligationUnknown},
 	{"cd ahead of go test", false, []plwRun{{line: "cd pkg && go test", dir: "pkg", outcome: store.ExecOK}}, ObligationUnknown},
 	{"a redirect after go test", false, []plwRun{{line: "go test ./... 2>&1 > out.txt", dir: ".", outcome: store.ExecOK}}, ObligationUnknown},

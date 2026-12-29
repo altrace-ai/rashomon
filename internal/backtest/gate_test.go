@@ -82,14 +82,14 @@ func TestC3_VerifyPromotionQuadrants(t *testing.T) {
 		want     compile.ReplayScore
 		pass     bool
 	}{
-		{"mined, hits and stops nothing clean", mined, noPush(), []SessionTranscript{refused, clean}, compile.ReplayScore{TrueHits: 1, CleanSessions: 1}, true},
-		{"mined folder rule", mined, schema, []SessionTranscript{broke, elsewhere}, compile.ReplayScore{TrueHits: 1, CleanSessions: 1}, true},
-		{"mined folder rule, the edit refused", mined, schema, []SessionTranscript{stopped, elsewhere}, compile.ReplayScore{TrueHits: 1, CleanSessions: 1}, true},
+		{"mined, hits and stops nothing clean", mined, noPush(), []SessionTranscript{refused, clean}, compile.ReplayScore{TrueHits: 1, TargetSessions: 1, CleanSessions: 1}, true},
+		{"mined folder rule", mined, schema, []SessionTranscript{broke, elsewhere}, compile.ReplayScore{TrueHits: 1, TargetSessions: 1, CleanSessions: 1}, true},
+		{"mined folder rule, the edit refused", mined, schema, []SessionTranscript{stopped, elsewhere}, compile.ReplayScore{TrueHits: 1, TargetSessions: 1, CleanSessions: 1}, true},
 		{"declared fact, told in a clean one", declared, fact, []SessionTranscript{docs}, compile.ReplayScore{CleanSessions: 1}, true},
-		{"mined gate", mined, testGate(), []SessionTranscript{broke, tested}, compile.ReplayScore{TrueHits: 1, CleanSessions: 1}, true},
-		{"mined, hits nothing", mined, noPush(), []SessionTranscript{broke, clean}, compile.ReplayScore{CleanSessions: 1}, false},
+		{"mined gate", mined, testGate(), []SessionTranscript{broke, tested}, compile.ReplayScore{TrueHits: 1, TargetSessions: 1, CleanSessions: 1}, true},
+		{"mined, hits nothing", mined, noPush(), []SessionTranscript{broke, clean}, compile.ReplayScore{TargetSessions: 1, CleanSessions: 1}, false},
 		{"mined, no session", mined, noPush(), nil, compile.ReplayScore{}, false},
-		{"mined, stops a clean one too", mined, noPush(), []SessionTranscript{refused, pushed, clean}, compile.ReplayScore{TrueHits: 1, FalseBlocks: 1, CleanSessions: 2}, false},
+		{"mined, stops a clean one too", mined, noPush(), []SessionTranscript{refused, pushed, clean}, compile.ReplayScore{TrueHits: 1, TargetSessions: 1, FalseBlocks: 1, CleanSessions: 2}, false},
 		{"declared, stops a clean one", declared, noPush(), []SessionTranscript{pushed}, compile.ReplayScore{FalseBlocks: 1, CleanSessions: 1}, false},
 		{"declared gate, a clean one never ran it", declared, testGate(), []SessionTranscript{elsewhere}, compile.ReplayScore{FalseBlocks: 1, CleanSessions: 1}, false},
 		{"declared, hits nothing", declared, noPush(), []SessionTranscript{clean}, compile.ReplayScore{CleanSessions: 1}, true},
@@ -198,10 +198,28 @@ func TestC3_VerifyPromotionForbidCode(t *testing.T) {
 				{ID: "clean", Calls: []Call{cleanWrite}},
 			}
 			got, pass, err := VerifyPromotion(mined, noHTTP, gateRoot, store.RecordScopeV5, sessions)
-			want := compile.ReplayScore{TrueHits: 1, FalseBlocks: 0, CleanSessions: 1}
+			want := compile.ReplayScore{TrueHits: 1, TargetSessions: 1, FalseBlocks: 0, CleanSessions: 1}
 			if err != nil || !pass || got != want {
 				t.Errorf("VerifyPromotion(%s) = %+v, %v, %v; want %+v, true", name, got, pass, err, want)
 			}
 		})
+	}
+}
+
+// TestC3_VerifyPromotionRefusedProtectPathV4 ensures refused protect_path edits
+// are scored as hits even when record scope is v4 (real bodies default).
+func TestC3_VerifyPromotionRefusedProtectPathV4(t *testing.T) {
+	halted := edited(t, "e1", "db/schema.txt")
+	halted.Done, halted.Denied = false, true
+	clean := edited(t, "e2", "web/a.txt")
+	schema := ruleFile(spec.Rule{Kind: string(spec.ProtectPath), Paths: []string{"db/**"}})
+	mined := &spec.RuleOrigin{SourceKind: spec.OriginCorrection}
+	got, pass, err := VerifyPromotion(mined, schema, gateRoot, store.RecordScopeV4, []SessionTranscript{
+		{ID: "fail", TargetFailure: true, Calls: []Call{halted}},
+		{ID: "clean", Calls: []Call{clean}},
+	})
+	want := compile.ReplayScore{TrueHits: 1, TargetSessions: 1, FalseBlocks: 0, CleanSessions: 1}
+	if err != nil || !pass || got != want {
+		t.Errorf("VerifyPromotion(v4 refused protect_path) = %+v, %v, %v; want %+v, true", got, pass, err, want)
 	}
 }

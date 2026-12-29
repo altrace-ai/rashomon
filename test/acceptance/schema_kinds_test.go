@@ -213,6 +213,8 @@ func verifyEnums() []enumRow {
 		// sourceLearned (gates.go:17) and SourceInferred.
 		{p + "gates/items/properties/source", "verify's gate sources",
 			[]string{"declared", "ci_commands", "learned", verify.SourceInferred}, false},
+		{p + "gates/items/properties/scope", "verify's GateScope constants", wordsOf([]verify.GateScope{
+			verify.ScopeFull, verify.ScopeBlastComplete, verify.ScopePartial, verify.ScopeDisjoint}), false},
 		{p + "claims/items/properties/source", "verify's ClaimSource constants", wordsOf([]verify.ClaimSource{
 			verify.SourceFinalMessage, verify.SourceSubagentStop, verify.SourceHandback}), false},
 		{p + "claims/items/properties/class", "verify.ClaimClasses", wordsOf(verify.ClaimClasses), false},
@@ -375,15 +377,18 @@ func fullSnapshot(n int) verify.Snapshot {
 // pinStop gives a built checkpoint what only a Stop gives one (card RC-8):
 // the stop object, which Cut copies from a snapshot EvaluateStop built and
 // fullSnapshot's literal cannot hold, and on its first green gate a tree pin
-// with every key of its state set, so that conforms reads each key the pins
-// can carry.
+// with every key of its state set and the six scope keys (GATE-BIND1), so that
+// conforms reads each key the pins and a gate can carry.
 func pinStop(cp *verify.Checkpoint) {
 	inferred := verify.InferredPin{Argv: strings.Repeat("ab", 32), Learned: true, Pending: true}
 	cp.Stop = &verify.StopPins{Row: string(verify.RowVerified), Inferred: &inferred, Indexed: true}
 	state := verify.StatePin{Changed: 1, Gone: 1, IgnoredChanged: 1, IgnoredGone: 1, Skipped: 1, SkippedRun: 1, SkippedNow: 1, CallSame: true}
+	flags := false
 	for i := range cp.Gates {
-		if cp.Gates[i].State == verify.Green {
-			cp.Gates[i].Tree = &verify.TreePin{State: &state, Bound: "met"}
+		if g := &cp.Gates[i]; g.State == verify.Green {
+			g.Tree = &verify.TreePin{State: &state, Bound: "met"}
+			g.Scope, g.ImpactedUnitsTotal, g.ImpactedUnitsTested = verify.ScopePartial, 2, 1
+			g.RequiredFlagsOK, g.NarrowedFilter, g.BlastConeComplete = &flags, true, true
 			return
 		}
 	}

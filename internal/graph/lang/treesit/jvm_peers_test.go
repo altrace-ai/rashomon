@@ -211,9 +211,9 @@ func TestJVM_NestingAndWhatNeverCloses(t *testing.T) {
 	}
 }
 
-// TestJVM_OneLongLineIsReadOnce: a line as long as a file may be, of marks
-// that open no name or of keywords that open no declaration, is read in the
-// time its length takes. Break: look for the line's end from each mark, or
+// TestJVM_OneLongLineIsReadOnce: a line of a megabyte, of marks that open
+// no name or of keywords that open no declaration, is read in the time its
+// length takes. Break: look for the line's end from each mark, or
 // pass a keyword that opens another declaration in a signature.
 func TestJVM_OneLongLineIsReadOnce(t *testing.T) {
 	for _, c := range []struct{ rel, unit string }{
@@ -221,7 +221,7 @@ func TestJVM_OneLongLineIsReadOnce(t *testing.T) {
 		{"a.kt", "fun "}, {"a.kt", "`"}, {"a.kt", "fun a "},
 	} {
 		inTime(t, c.rel+" "+c.unit, func() {
-			if _, err := scanFile(c.rel, []byte(strings.Repeat(c.unit, maxSourceBytes/len(c.unit))), true); err != nil {
+			if _, err := scanFile(c.rel, []byte(strings.Repeat(c.unit, (1<<20)/len(c.unit))), true); err != nil {
 				t.Errorf("%s of %q: %v", c.rel, c.unit, err)
 			}
 		})

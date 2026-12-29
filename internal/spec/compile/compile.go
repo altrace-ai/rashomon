@@ -21,12 +21,14 @@ import (
 
 // ReplayScore is what a candidate did when the sessions on record were
 // replayed with it: TrueHits, the sessions with the failure it is for that it
-// stopped; CleanSessions, the sessions without that failure that were
-// replayed; FalseBlocks, how many of those it stopped.
+// stopped; TargetSessions, how many sessions were marked as target failures;
+// CleanSessions, the sessions without that failure that were replayed;
+// FalseBlocks, how many of those it stopped.
 type ReplayScore struct {
-	TrueHits      int
-	FalseBlocks   int
-	CleanSessions int
+	TrueHits       int
+	TargetSessions int
+	FalseBlocks    int
+	CleanSessions  int
 }
 
 // PassesGate is the promotion gate (Q1): a candidate that stopped any clean

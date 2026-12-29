@@ -31,8 +31,9 @@ const parseByteBatch = 4 << 20
 
 // srcProv names the reader of the source as what a record of it is from:
 // neither pgraph's, whose facts are proven, nor the overlay's, which reads
-// no call.
-var srcProv = graph.Prov{Extractor: "gosource", Version: "v1"}
+// no call. The version moves when the records of one source do, and
+// lang.CurrentProducer with it.
+var srcProv = graph.Prov{Extractor: "gosource", Version: "v2"}
 
 // SourceProducer is srcProv as an index's header names a producer.
 func (Resolver) SourceProducer() string { return srcProv.Extractor + "/" + srcProv.Version }
@@ -48,8 +49,8 @@ func (Resolver) ToolRan(root string) bool {
 const srcCallConf = 0.9
 
 // maxSourceBytes bounds one source file read, as the other readers of a
-// language bound it.
-const maxSourceBytes = 1 << 20
+// language bound it (4 MiB, matching pylite and treesit).
+const maxSourceBytes = 4 << 20
 
 // budgetReached is why a file the deadline came before was not read.
 const budgetReached = "auto-index time budget reached"
@@ -76,6 +77,7 @@ func (r Resolver) ExtractInProcess(root string, files []string, rev graph.Rev) (
 // and the contracts its functions hold. Nothing of its syntax is kept.
 type srcFile struct {
 	rel, digest string
+	mayContract bool
 	pkg         *srcPkg
 	specs       []srcImport
 	imports     map[string]*srcPkg
@@ -208,7 +210,7 @@ func (s *source) parse(files []string, deadline time.Time) graph.Refusals {
 			refused = append(refused, unread(rel, err))
 			continue
 		}
-		s.addParsedWith(l, fset, syntax, rel, graph.ContentDigest(b))
+		s.addParsedBytes(l, fset, syntax, rel, graph.ContentDigest(b), mayHoldContract(b))
 		if parsedBytes += len(b); parsedBytes >= parseByteBatch {
 			parsedBytes = 0
 			runtime.GC()
@@ -246,7 +248,11 @@ func (s *source) addParsed(fset *token.FileSet, syntax *ast.File, rel, digest st
 }
 
 func (s *source) addParsedWith(l *lowering, fset *token.FileSet, syntax *ast.File, rel, digest string) *srcFile {
-	f := &srcFile{rel: rel, digest: digest}
+	return s.addParsedBytes(l, fset, syntax, rel, digest, true)
+}
+
+func (s *source) addParsedBytes(l *lowering, fset *token.FileSet, syntax *ast.File, rel, digest string, mayContract bool) *srcFile {
+	f := &srcFile{rel: rel, digest: digest, mayContract: mayContract}
 	f.contracts = pass1{source: s, fset: fset}.contracts(parsed{srcFile: f, syntax: syntax})
 	for _, spec := range syntax.Imports {
 		p, err := strconv.Unquote(spec.Path.Value)
@@ -304,6 +310,9 @@ type parsed struct {
 // that declares no function holds none and is not walked for them. The line
 // that reads them is the one the sweep's VD-1 mutant of the source takes out.
 func (s pass1) contracts(f parsed) []graph.Record {
+	if !f.mayContract {
+		return nil
+	}
 	var out []graph.Record
 	for _, d := range f.syntax.Decls {
 		if _, ok := d.(*ast.FuncDecl); ok {
@@ -406,6 +415,7 @@ func (s *source) link(f *srcFile) {
 			f.imports[q.name] = q
 		}
 	}
+	s.appendExtImports(f)
 	f.specs = nil
 }
 
@@ -569,6 +579,7 @@ func (s *source) records() []graph.Record {
 			out = append(out, f.contracts...)
 		}
 	}
+	reconcileConsumerBases(out)
 	return out
 }
 

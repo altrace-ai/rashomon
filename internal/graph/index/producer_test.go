@@ -2,9 +2,12 @@ package index
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/scip"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/treesit"
@@ -70,5 +73,68 @@ func TestProducerOf_AReaderOverAnotherIsNamedByItsOwnString(t *testing.T) {
 	}
 	if got, ok := producerOf(r, nil); ok {
 		t.Errorf("producerOf of no record = %q; want none", got)
+	}
+}
+
+// TestProducerOf_GoIsNamedByWhatWasRead: gopg states the string of the sync it
+// reads, and an index read from the source, for want of one, still names the
+// source's reader. Break: ask Versioned first, and an index with no proven
+// call says pgraph wrote it.
+func TestProducerOf_GoIsNamedByWhatWasRead(t *testing.T) {
+	r := gopg.Resolver{}
+	for _, want := range []string{r.Producer(), r.SourceProducer()} {
+		name, version, _ := strings.Cut(want, "/")
+		recs := []graph.Record{{Node: &graph.Node{ID: "f", Kind: "file", Prov: graph.Prov{Extractor: name, Version: version}}}}
+		if got, ok := producerOf(r, recs); !ok || got != want {
+			t.Errorf("producerOf = %q, %v; want %q", got, ok, want)
+		}
+	}
+}
+
+// TestCurrentProducer_IsWhatEachReaderStates: package lang writes out what
+// each reader of this build names itself, since the readers import it, and an
+// index by any other is not read as whole. Break: move a reader's version and
+// leave lang.CurrentProducer, and no index this build writes is current.
+func TestCurrentProducer_IsWhatEachReaderStates(t *testing.T) {
+	langs := Wire().Langs()
+	for _, l := range langs {
+		r, err := resolverFor(l, Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, ok := r.(lang.Versioned)
+		if !ok {
+			t.Errorf("the %s reader states no producer", l)
+			continue
+		}
+		if !lang.CurrentProducer(l, v.Producer()) {
+			t.Errorf("%s: this build writes %q, which reads as another build's", l, v.Producer())
+		}
+		if p, ok := r.(lang.InProcess); ok && !lang.CurrentProducer(l, p.SourceProducer()) {
+			t.Errorf("%s: this build writes %q from the source, which reads as another build's", l, p.SourceProducer())
+		}
+		for _, old := range []string{"", "pgraph/v0", "gosource/v1", "pylite/16", "scip/1+treesit/5", "scip/1+treesit/6", "treesit/5"} {
+			if lang.CurrentProducer(l, old) {
+				t.Errorf("%s: %q reads as this build's", l, old)
+			}
+		}
+	}
+	if lang.CurrentProducer("cobol", "pylite/17") {
+		t.Error("a language no reader is registered for has a current producer")
+	}
+	if len(langs) == 0 || lang.ProducersCurrent(nil) {
+		t.Errorf("%d languages; a header naming no producer reads as current: %v", len(langs), lang.ProducersCurrent(nil))
+	}
+}
+
+// TestFromSource_AtAnyVersion: an index an older build read from the source is
+// still one from the source, so it is built again the same way. Break: compare
+// the whole string, and the hook asks for a sync nobody made.
+func TestFromSource_AtAnyVersion(t *testing.T) {
+	for producer, want := range map[string]bool{"gosource/v1": true, gopg.Resolver{}.SourceProducer(): true,
+		"pgraph/v0": false, gopg.Resolver{}.Producer(): false, "gosourcery/v1": false, "": false} {
+		if got := FromSource(graph.Header{Producers: map[string]string{gopg.Lang: producer}}); got != want {
+			t.Errorf("FromSource of %q = %v, want %v", producer, got, want)
+		}
 	}
 }

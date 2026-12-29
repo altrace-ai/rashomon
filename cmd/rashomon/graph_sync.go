@@ -12,6 +12,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/consent"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
@@ -76,8 +77,10 @@ func graphSync(stdin io.Reader) error {
 
 // syncRoot is graphSync's step under root's lock. With an index at root and
 // .rashomon/graph.json beside it, it builds the graph again when HEAD's
-// commit is not the one in the index's header (indexHeader), by the reader
-// that header names (indexArgs); with the index
+// commit is not the one in the index's header (indexHeader), or a reader that
+// header names is not this build's (lang.ProducersCurrent; one that names
+// none holds no record to read again), by the reader the header names
+// (indexArgs); with the index
 // and no .rashomon/graph.json, whoever wrote that file, it switches the graph
 // off there (graphOff). With one above root, up to graph.MaxIndexDepth, it
 // does nothing: that index spans root. With none, it runs `rashomon graph
@@ -98,7 +101,8 @@ func syncRoot(root, rec string) error {
 			return err
 		}
 		commit, err := headCommit(root)
-		if err != nil || commit == h.Rev.Commit {
+		read := len(h.Producers) == 0 || lang.ProducersCurrent(h.Producers)
+		if err != nil || commit == h.Rev.Commit && read {
 			return err
 		}
 		return graphIndex(indexArgs(root, h), io.Discard)

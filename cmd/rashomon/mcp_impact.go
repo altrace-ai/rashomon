@@ -63,6 +63,9 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 		files, ok = v.symbols(&b, target)
 	}
 	if !ok {
+		files, ok = v.contractOrTable(&b, target)
+	}
+	if !ok {
 		return a, fmt.Errorf("%q is no file, package or symbol in the index (at commit %s); it may be new since, or not indexed",
 			target, shown(h.Rev.Commit))
 	}
@@ -71,10 +74,19 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 	return a, nil
 }
 
-// path answers a target that is an indexed file or package, tried from dir
-// and then from the index's root, an absolute one as it is spelled and then
-// with its links resolved, and gives the files it read about.
+// path answers a target that is an indexed file or package: by its node id,
+// file:PATH or unit:LANG:PATH as `rashomon graph impact` prints one, else as a
+// path tried from dir and then from the index's root, an absolute one as it is
+// spelled and then with its links resolved. It gives the files it read about.
 func (v impactView) path(b *strings.Builder, dir, target string) ([]string, bool) {
+	if rel, ok := strings.CutPrefix(target, "file:"); ok {
+		if _, ok := v.s.Node(graph.FileID(rel), v.rev); ok {
+			return v.file(b, rel), true
+		}
+	}
+	if n, ok := v.s.Node(graph.ID(target), v.rev); ok && n.Kind == "unit" {
+		return v.unit(b, n.ID), true
+	}
 	for i, from := range []string{dir, v.root} {
 		p, root := target, v.root
 		switch {
@@ -89,27 +101,58 @@ func (v impactView) path(b *strings.Builder, dir, target string) ([]string, bool
 		}
 		rel = filepath.ToSlash(rel)
 		if _, ok := v.s.Node(graph.FileID(rel), v.rev); ok {
-			unit := unitOf(v.s, v.rev, graph.FileID(rel))
-			fmt.Fprintf(b, "%s (file of package %s), from outside the file:\n", shown(v.rel(rel)), shown(unitPath(unit)))
-			v.uses(b, []string{rel}, []graph.ID{unit})
-			return []string{rel}, true
+			return v.file(b, rel), true
 		}
 		for _, n := range v.s.Nodes(v.rev) {
-			if n.Kind != "unit" || unitPath(n.ID) != rel {
-				continue
+			if n.Kind == "unit" && unitPath(n.ID) == rel {
+				return v.unit(b, n.ID), true
 			}
-			var files []string
-			for _, e := range v.s.Out(n.ID, v.rev, graph.Contains) {
-				if f, ok := strings.CutPrefix(string(e.Dst), "file:"); ok {
-					files = append(files, f)
-				}
-			}
-			fmt.Fprintf(b, "%s (package, %s), from outside the package:\n", shown(v.rel(rel)), counted(len(files), "file"))
-			v.uses(b, files, []graph.ID{n.ID})
-			return files, true
 		}
 	}
 	return nil, false
+}
+
+// file is path's answer for the indexed file at rel.
+func (v impactView) file(b *strings.Builder, rel string) []string {
+	unit := unitOf(v.s, v.rev, graph.FileID(rel))
+	fmt.Fprintf(b, "%s (file of package %s), from outside the file:\n", shown(v.rel(rel)), shown(unitPath(unit)))
+	v.uses(b, []string{rel}, []graph.ID{unit})
+	return []string{rel}
+}
+
+// unit is path's answer for the package id, and its files.
+func (v impactView) unit(b *strings.Builder, id graph.ID) []string {
+	var files []string
+	for _, e := range v.s.Out(id, v.rev, graph.Contains) {
+		if f, ok := strings.CutPrefix(string(e.Dst), "file:"); ok {
+			files = append(files, f)
+		}
+	}
+	fmt.Fprintf(b, "%s (package, %s), from outside the package:\n", shown(v.rel(unitPath(id))), counted(len(files), "file"))
+	v.uses(b, files, []graph.ID{id})
+	return files
+}
+
+// contractOrTable answers the node id of a contract or a table, in the words
+// of `rashomon graph impact` less its last line, which says what basis says
+// next. It gives the files its direct dependents are in.
+func (v impactView) contractOrTable(b *strings.Builder, target string) ([]string, bool) {
+	if !strings.HasPrefix(target, "tbl:") && !strings.HasPrefix(target, "contract:") {
+		return nil, false
+	}
+	g := readGraph{impactView: v, from: "the index at commit " + shown(v.hdr.Rev.Commit)}
+	blast, err := g.impact(target)
+	if err != nil {
+		return nil, false
+	}
+	b.WriteString(strings.TrimSuffix(string(g.impactText(blast)), "from "+g.from+"\n"))
+	var files []string
+	for _, d := range blast.Direct {
+		if f, ok := strings.CutPrefix(string(d.File), "file:"); ok {
+			files = append(files, f)
+		}
+	}
+	return files, true
 }
 
 // uses lists the callers of every symbol the files declare and the importers
@@ -134,8 +177,8 @@ func (v impactView) uses(b *strings.Builder, files []string, units []graph.ID) {
 	v.list(b, "package or module imported by", "", importers)
 }
 
-// symbols answers a symbol's name: the ones whose whole qualified name it
-// is, else the ones whose last part it is.
+// symbols answers a symbol's node id or its name: the ones whose id or whole
+// qualified name it is, else the ones whose last part it is.
 func (v impactView) symbols(b *strings.Builder, name string) ([]string, bool) {
 	var whole, part []graph.ID
 	for _, n := range v.s.Nodes(v.rev) {
@@ -143,7 +186,7 @@ func (v impactView) symbols(b *strings.Builder, name string) ([]string, bool) {
 			continue
 		}
 		switch _, q := symName(n.ID); {
-		case q == name:
+		case string(n.ID) == name || q == name:
 			whole = append(whole, n.ID)
 		case n.Attrs["name"] == name || strings.HasSuffix(q, "."+name):
 			part = append(part, n.ID)

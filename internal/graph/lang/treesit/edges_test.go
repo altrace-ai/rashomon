@@ -26,12 +26,12 @@ func TestImports_OutsideTheFilesOwnRoot(t *testing.T) {
 		"tests/Unit/UserTest.php": "<?php\nnamespace Tests\\Unit;\nuse App\\Models\\User;\nuse Vendor\\Pkg\\Thing;\n",
 		"app/Models/User.php":     "<?php\nnamespace App\\Models;\n",
 	})
-	eq(t, "php", edges(php, graph.Imports), []string{"file:tests/Unit/UserTest.php imports sym:php:.:mod:app/Models/User"})
+	eq(t, "php", edges(php, graph.Imports), []string{`file:tests/Unit/UserTest.php imports pkg:php:Vendor\Pkg`, "file:tests/Unit/UserTest.php imports sym:php:.:mod:app/Models/User"})
 	ts := extract(t, "ts", []string{"web"}, map[string]string{
 		"web/src/a.ts":     "import x from '@/lib/x';\nimport y from '@/y';\nimport z from '@/gone';\nimport w from 'y';\n",
 		"web/src/lib/x.ts": "", "web/y.ts": "",
 	})
-	eq(t, "ts", edges(ts, graph.Imports), []string{"file:web/src/a.ts imports sym:ts:web:mod:src/lib/x", "file:web/src/a.ts imports sym:ts:web:mod:y"})
+	eq(t, "ts", edges(ts, graph.Imports), []string{"file:web/src/a.ts imports pkg:ts:y", "file:web/src/a.ts imports sym:ts:web:mod:src/lib/x", "file:web/src/a.ts imports sym:ts:web:mod:y"})
 }
 
 // TestExtract_OneDeclarationPerSymbol: a header and its source are one

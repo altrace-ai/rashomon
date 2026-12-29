@@ -47,10 +47,12 @@ const graphUsage = `  rashomon graph index [--source] [DIR]
                                over 64 KiB, or when the index cannot be built;
                                --source reads Go from its files where pgraph
                                has not synced DIR, with no call proven
-  rashomon graph brief --prompt TEXT [--tf|--idf|--lessons] [DIR]
+  rashomon graph brief --prompt TEXT [--tf|--idf|--lessons] [--explain [--top N]] [DIR]
                                print the brief the prompt hook would deliver
-                               for TEXT from DIR, with its explanation; the
-                               flag picks the scorer (the hook reads
+                               for TEXT from DIR (--explain adds the scored
+                               scope and candidate tables, capped at --top N,
+                               default 50, --top 0 for all); the scorer flag
+                               picks tf, idf or lessons (the hook reads
                                RASHOMON_GRAPH_SCORER)
   rashomon graph knowledge import FILE...
                                write the decisions, lessons and requirements
@@ -113,7 +115,8 @@ func cmdGraph(args []string, stdout io.Writer) error {
 // before the index because an index with no configuration beside it is the
 // off switch (graphOff); so when the index then cannot be saved, the
 // configuration this run wrote is removed again (graphUnwrite), and only one
-// this run wrote. A configuration a racing writer put at the name between the
+// this run wrote; an index over its size cap keeps it, for the person to edit
+// (graphSaveFailure). A configuration a racing writer put at the name between the
 // inference and the write is read, never overwritten, and the index is built
 // again under it, so the index and the configuration beside it are the same.
 // A build that fails for want of a pgraph sync is a notSyncedError.
@@ -174,7 +177,7 @@ func graphIndex(args []string, stdout io.Writer) error {
 		}
 	}
 	if err := graph.SaveFile(root, r.Store, r.Header); err != nil {
-		return unwrite(err)
+		return graphSaveFailure(root, wrote, su.inf, stdout, err)
 	}
 	rev := graph.RevCommit(r.Header.Rev.Commit)
 	for _, f := range r.Refused[:min(len(r.Refused), graph.MaxRefusedNamed)] {
@@ -297,30 +300,12 @@ func graphKnowledge(args []string, stdout io.Writer) error {
 const knowIgnoreNote = "note: git ignores .rashomon/knowledge/, so git add leaves these rows out.\n" +
 	"To share them, remove the knowledge/ line from .rashomon/.gitignore.\n"
 
+// graphBriefCmd is `rashomon graph brief`: the brief the prompt hook would
+// deliver, and under --explain how it was chosen (writeGraphBrief).
 func graphBriefCmd(args []string, stdout io.Writer) error {
-	prompt, dirs := "", []string(nil)
-	opt := engine.Options{IDF: true}
-	for i := 0; i < len(args); i++ {
-		switch {
-		case args[i] == "--prompt" && i+1 < len(args):
-			prompt = args[i+1]
-			i++
-		case args[i] == "--prompt":
-			return errors.New("--prompt needs a value: the text of a request")
-		case args[i] == "--idf":
-			opt.IDF = true
-		case args[i] == "--tf":
-			opt.IDF = false
-		case args[i] == "--lessons":
-			opt.Lessons = true
-		case strings.HasPrefix(args[i], "-"):
-			return fmt.Errorf("unknown argument %q", args[i])
-		default:
-			dirs = append(dirs, args[i])
-		}
-	}
-	if prompt == "" {
-		return errors.New("graph brief needs --prompt")
+	prompt, dirs, opt, explain, top, err := parseBriefArgs(args)
+	if err != nil {
+		return err
 	}
 	root, err := oneDir("graph brief", dirs)
 	if err != nil {
@@ -356,22 +341,8 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	var rankErr error
 	opt.RankWeights, rankErr = liveRankWeights(root)
 	b := turnBrief(&index.RepoIndex{Root: root, Header: h, Rev: rev, Store: base}, s, prompt, opt)
-	fmt.Fprintf(stdout, "load: %d record(s) in %s; pipeline: %s\n\n", h.Records, loaded, b.Elapsed)
-	fmt.Fprintln(stdout, b.Explain())
-	lexiconLine(stdout, stale, lexErr)
-	if !opt.Lessons {
-		rankLine(stdout, opt.RankWeights != nil, rankErr)
-	}
-	if n := len(kh.Held) + len(kh.Changed); n > 0 {
-		fmt.Fprintf(stdout, "held: %d row(s) of .rashomon not trusted, so not in this brief; rashomon graph knowledge trust lists them\n", n)
-	}
-	fmt.Fprintln(stdout, "brief:")
-	if b.Empty() {
-		_, err = fmt.Fprintln(stdout, "(empty)")
-		return err
-	}
-	_, err = fmt.Fprintln(stdout, b.Text())
-	return err
+	return writeGraphBrief(stdout, b, typedBrief{opt: opt, records: h.Records, loaded: loaded, explain: explain, top: top,
+		stale: stale, lexErr: lexErr, rankErr: rankErr, held: len(kh.Held) + len(kh.Changed)})
 }
 
 // cmdBriefOrGraph is the dispatch for the two person-typed read-side

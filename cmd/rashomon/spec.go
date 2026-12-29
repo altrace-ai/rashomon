@@ -59,11 +59,14 @@ func cmdSpec(args []string, stdout io.Writer) error {
 	if len(args) > 0 && args[0] == "backtest" {
 		return cmdSpecBacktest(args[1:], stdout)
 	}
+	if len(args) > 0 && args[0] == "lock" {
+		return cmdSpecLock(args[1:], stdout)
+	}
 	if len(args) > 0 && args[0] != "trust" && args[0] != "untrust" {
 		return fmt.Errorf("unknown argument %q", args[0])
 	}
 	if len(args) == 0 || len(args) > 2 {
-		return errors.New("spec takes trust or untrust, and at most one PATH, or compile or backtest")
+		return errors.New("spec takes trust or untrust, and at most one PATH, or compile, backtest or lock")
 	}
 	path, err := specPath(args[1:])
 	if err != nil {

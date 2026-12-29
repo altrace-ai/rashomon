@@ -208,3 +208,51 @@ func TestInfer_AManifestSaysWhereModulesStart(t *testing.T) {
 		})
 	}
 }
+
+func TestBuild_IndexesStandaloneSchemaContractsInWireFiles(t *testing.T) {
+	files := wiredFiles()
+	files["prisma/schema.prisma"] = "model Account {\n  id Int @id\n  @@map(\"accounts\")\n}\n"
+	files["api/openapi.yaml"] = "openapi: 3.1.0\npaths:\n  /v1/accounts:\n    get:\n      summary: list\n"
+	files["api/schema.graphql"] = "type Query {\n  accounts: [String!]!\n}\n"
+	files["env/schema.prisma"] = "model HiddenAccount {\n  id Int @id\n}\n"
+	files["vendor/openapi.yaml"] = "openapi: 3.1.0\npaths:\n  /v1/vendored:\n    get:\n      summary: v\n"
+	root := wireRoot(t, files)
+	c, err := ReadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Build(root, "c1", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := graph.RevCommit("c1")
+	for _, want := range []struct {
+		src  graph.ID
+		pred graph.Pred
+		dst  graph.ID
+		kind string
+	}{
+		{"file:prisma/schema.prisma", graph.Declares, "tbl:accounts", "table"},
+		{"file:api/openapi.yaml", graph.Exposes, "contract:http:spec:openapi:GET:/v1/accounts", "contract"},
+		{"file:api/schema.graphql", graph.Exposes, "contract:rpc:spec:graphql:Query.accounts", "contract"},
+	} {
+		n, ok := r.Store.Node(want.dst, rev)
+		if !ok || n.Kind != want.kind {
+			t.Errorf("node %s = %+v, %v; want kind %s", want.dst, n, ok, want.kind)
+		}
+		if _, ok := r.Store.Edge(want.src, want.pred, want.dst, rev); !ok {
+			t.Errorf("missing schema edge %s -%s-> %s", want.src, want.pred, want.dst)
+		}
+	}
+	for _, excluded := range []graph.ID{
+		"tbl:HiddenAccount",
+		"contract:http:spec:openapi:GET:/v1/vendored",
+		"file:prisma/schema.prisma",
+		"file:api/openapi.yaml",
+		"file:api/schema.graphql",
+	} {
+		if n, ok := r.Store.Node(excluded, rev); ok {
+			t.Errorf("unexpected node %s = %+v", excluded, n)
+		}
+	}
+}

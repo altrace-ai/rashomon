@@ -44,6 +44,64 @@ import (
 // flagged, as it will be written. Truncated is therefore any *_omitted count
 // set, or the record, unflagged, over the budget.
 
+// CheckpointGate is a gate's state as the checkpoint keeps it (archive
+// 20.2.14): the seqs of its runs and writes, not the refs.
+type CheckpointGate struct {
+	Gate             string `json:"gate"`
+	Kind             string `json:"kind"`
+	Source           string `json:"source"`
+	Required         bool   `json:"required"`
+	State            State  `json:"state"`
+	Reason           Reason `json:"reason"`
+	LastRunSeq       *int64 `json:"last_run_seq"`
+	LastGreenSeq     *int64 `json:"last_green_seq"`
+	LastWriteSeq     *int64 `json:"last_write_seq"`
+	WritesSinceGreen int    `json:"writes_since_green"`
+	UnknownTarget    int    `json:"unknown_target_writes"`
+	// ProjectRoot is the gate's project root where it is not the
+	// checkpoint's own (Checkpoint.ProjectRoot), absent where it is; "" is
+	// a gate that covers every write (covers). A learned gate's root is its
+	// last run's call's Project (gateStates), and a declared or inferred
+	// gate's is the checkpoint's. Record scope v4 withholds every Project
+	// (store.GateDeclaration), so a v4 record gives every gate and the
+	// checkpoint "", and its checkpoint holds the key on no gate.
+	ProjectRoot *string `json:"project_root,omitempty"`
+	// Tree is the gate's tree pin (TreePin, card RC-8) where its last run is
+	// green, the one reading of the files its state rests on, absent on every
+	// other gate and on a record written before the pins.
+	Tree *TreePin `json:"tree,omitempty"`
+	// Scope and the five after it are what a green last run with other
+	// arguments than the gate's covers (gateScopeEval), absent on every other
+	// gate: a closed word, counts and flags, never a word of the run or the
+	// name of a unit.
+	Scope               GateScope `json:"scope,omitempty"`
+	ImpactedUnitsTotal  int       `json:"impacted_units_total,omitempty"`
+	ImpactedUnitsTested int       `json:"impacted_units_tested,omitempty"`
+	RequiredFlagsOK     *bool     `json:"required_flags_ok,omitempty"`
+	NarrowedFilter      bool      `json:"narrowed_filter,omitempty"`
+	BlastConeComplete   bool      `json:"blast_cone_complete,omitempty"`
+}
+
+// RootIn is g's project root in a checkpoint whose own root is root: the
+// ProjectRoot it holds, else root. A checkpoint written before the key holds
+// it on no gate, so RootIn reads each of its gates at root, a gate in
+// another project included.
+func (g *CheckpointGate) RootIn(root string) string {
+	if g.ProjectRoot != nil {
+		return *g.ProjectRoot
+	}
+	return root
+}
+
+// scoped sets g's scope keys from e, none where e names no scope.
+func (g *CheckpointGate) scoped(e *gateScopeEval) {
+	if e.scope == "" {
+		return
+	}
+	g.Scope, g.ImpactedUnitsTotal, g.ImpactedUnitsTested = e.scope, e.impactedUnitsTotal, e.impactedUnitsTested
+	g.RequiredFlagsOK, g.NarrowedFilter, g.BlastConeComplete = copyOf(e.requiredFlagsOK), e.narrowedFilter, e.blastConeComplete
+}
+
 // seqReserve is the room the store's seq takes over the "null" Cut measures:
 // the widest int64, 19 digits, less four bytes. The seq is the only field the
 // store fills, so this is the whole reserve.
@@ -166,6 +224,7 @@ func project(snap Snapshot) projected {
 		p.gates[i] = CheckpointGate{Gate: g.Gate, Kind: g.Kind, Source: g.Source, Required: g.Required, State: g.State,
 			Reason: g.Reason, LastRunSeq: seqInto(g.LastRun, &s[0]), LastGreenSeq: seqInto(g.LastGreen, &s[1]),
 			WritesSinceGreen: g.WritesSinceGreen, UnknownTarget: g.UnknownTarget}
+		p.gates[i].scoped(&g.scope)
 		if g.LastWrite != nil {
 			s[2] = g.LastWrite.Seq
 			p.gates[i].LastWriteSeq = &s[2]

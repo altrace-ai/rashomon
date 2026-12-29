@@ -44,10 +44,16 @@ func BuildFromSource(root, commit string, c Config) (Result, error) {
 }
 
 // FromSource reports whether h's index read a language from its source, for want
-// of what that language's tool writes.
+// of what that language's tool writes. Any version of the reader counts: an
+// index an older build read from the source is built again from the source.
 func FromSource(h graph.Header) bool {
 	for name, producer := range h.Producers {
-		if p, ok := inProcessOf(name); ok && p.SourceProducer() == producer {
+		p, ok := inProcessOf(name)
+		if !ok {
+			continue
+		}
+		reader, _, _ := strings.Cut(p.SourceProducer(), "/")
+		if strings.HasPrefix(producer, reader+"/") {
 			return true
 		}
 	}

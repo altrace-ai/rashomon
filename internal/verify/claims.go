@@ -540,10 +540,11 @@ func mapGates(r *claimRule, gates []GateState) mapping {
 // green run may have written files the record cannot name (D30), unless the
 // check by file state read every listed file as the run left it (item 10,
 // rule 8); or the green last run did not run what the failing one before it
-// ran (item 7, narrow; R4). RequiredNotGreen reads the same state, so the
-// gates that keep the done mark off are those a claim reads not green.
+// ran (item 7, narrow; R4), or is not shown to cover what the edits reach
+// (PartialScope). RequiredNotGreen reads the same state, so the gates that
+// keep the done mark off are those a claim reads not green.
 func claimState(g *GateState) State {
-	if g.UnnamedAfterGreen() || g.State == Green && g.Narrowed != nil {
+	if g.UnnamedAfterGreen() || g.State == Green && (g.Narrowed != nil || g.PartialScope()) {
 		return Unknown
 	}
 	return g.State

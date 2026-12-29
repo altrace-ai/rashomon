@@ -11,6 +11,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
@@ -130,7 +131,14 @@ func graphWriteConfig(root string, inf *index.Inferred, stdout io.Writer) (index
 // before. The result is cause with one clause saying what became of the
 // file, so the error stays the one that stopped the run (errors.Is,
 // errors.As). .rashomon/.gitignore stays, as graphWriteConfig says.
+//
+// An index refused over its size cap (regfile.ErrOverCap) takes nothing back:
+// the next run would infer the same units and be refused the same way, and
+// the file is where the person leaves some of them out.
 func graphUnwrite(root string, want []byte, cause error) error {
+	if errors.Is(cause, regfile.ErrOverCap) {
+		return fmt.Errorf("%w; %s was kept intact: edit its units to exclude vendored or generated directories, then run rashomon graph index again", cause, index.ConfigFile)
+	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return fmt.Errorf("%w; %s, written by this run, could not be taken back: %v", cause, index.ConfigFile, err)
@@ -150,6 +158,24 @@ func graphUnwrite(root string, want []byte, cause error) error {
 		return fmt.Errorf("%w; %s, written by this run, could not be removed: %v", cause, index.ConfigFile, err)
 	}
 	return fmt.Errorf("%w; the index was not saved, so %s, written by this run, was removed again", cause, index.ConfigFile)
+}
+
+// graphSaveFailure is graph index's error when the index was built and could
+// not be saved. The configuration this run wrote (wrote, from inf) is taken
+// back (graphUnwrite), and one that was there before is not touched. An index
+// over its size cap keeps either, and a line on stdout says what to edit.
+func graphSaveFailure(root string, wrote bool, inf *index.Inferred, stdout io.Writer, cause error) error {
+	over := errors.Is(cause, regfile.ErrOverCap)
+	if over {
+		fmt.Fprintf(stdout, "hint: %s was kept intact; edit its units to exclude vendored or generated directories, then run rashomon graph index again\n", index.ConfigFile)
+	}
+	switch {
+	case wrote && inf != nil:
+		return graphUnwrite(root, inf.Bytes, cause)
+	case over:
+		return fmt.Errorf("%w; edit %s to exclude vendored or generated directories, then run rashomon graph index again", cause, index.ConfigFile)
+	}
+	return cause
 }
 
 // rootHolds is whether name, under r, is a regular file holding exactly want.

@@ -105,22 +105,24 @@ func TestNL29_AWriteTheWalkCannotPlacePastTheRunIsNotVerified(t *testing.T) {
 			if !strings.Contains(line, "go test (inferred)") {
 				t.Errorf("Stop line %q, want it to name the go test gate", line)
 			}
-			if strings.Contains(line, "verified - ") {
-				t.Errorf("Stop line %q, want no verified: a write follows the run", line)
+			if strings.Contains(line, "verified - ") || strings.Contains(line, "scoped pass") {
+				t.Errorf("Stop line %q, want no pass, verified or scoped: a write follows the run", line)
 			}
 		})
 	}
 }
 
 // TestNL29_ALineWithNothingPastTheRunKeepsItsVerdict: the lines that read nil
-// or Unread in rules version 29 and must stay verified. Where nothing moved,
+// or Unread in rules version 29 and whose pass must stand. Each is a run in a
+// wrapper, so the pass is a scoped one and never verified: the record does not
+// hold what the wrapper ran. Where nothing moved,
 // an Unread counts for nothing (verify counts one only where the call's files
 // moved): a launch and then eval or case, two -c lines that run tests, a -c
 // line the shell expands, a here-document with the tests and an echo. Where a
 // file moved before the run (a write, then the run), nothing stands past it,
 // so the pass counts: a write then a -c line that runs the tests, and a trap,
 // a write, then a script. Where the script itself writes coverage.out, a lone
-// launch and the launch in an if stay verified too: what a script writes
+// launch and the launch in an if keep their pass too: what a script writes
 // itself is a known limit. A linter, a formatter or a plain build in front of
 // the tests is no run (its output holds no test result), so the write that
 // stands between it and the tests is before the run, and the pass counts.
@@ -152,8 +154,8 @@ func TestNL29_ALineWithNothingPastTheRunKeepsItsVerdict(t *testing.T) {
 			if !strings.Contains(line, "go test (inferred)") {
 				t.Errorf("Stop line %q, want it to name the go test gate", line)
 			}
-			if !strings.Contains(line, "verified - ") {
-				t.Errorf("Stop line %q, want verified: nothing stands past the run", line)
+			if !strings.Contains(line, "scoped pass -") || strings.Contains(line, "verified") {
+				t.Errorf("Stop line %q, want a scoped pass and never verified: nothing stands past the run, whose words are the wrapper's", line)
 			}
 		})
 	}

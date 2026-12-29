@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -137,6 +138,76 @@ func TestFIRSTRUN1_SyncRebuildsAtANewCommit(t *testing.T) {
 		t.Errorf("after HEAD moved the index is at %q, %v; want %q", h.Rev.Commit, err, want)
 	}
 	firstRunHas(t, rec, "")
+}
+
+// TestGSYNC_AnOlderReadersIndexIsBuiltAgain: at the commit an index was built
+// at, one whose header names a reader of another version is built again by the
+// same kind of reader, once: the run after leaves the new one as it is, as a
+// run does an index that names no reader. Break: compare the commit alone, and
+// what an older build read stands until the next commit; or read an older
+// source reader's index as pgraph's, and it is never built again.
+func TestGSYNC_AnOlderReadersIndexIsBuiltAgain(t *testing.T) {
+	rename := func(t *testing.T, root string, producers map[string]string) {
+		t.Helper()
+		st, h, err := graph.LoadFile(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Producers = producers
+		if err := graph.SaveFile(root, st, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, lang, older string
+		root              func(t *testing.T) string
+	}{
+		{"python", "py", "pylite/16", func(t *testing.T) string {
+			root, _, _ := firstRunRepo(t, firstRunHeadA)
+			firstRunIndex(t, root)
+			return root
+		}},
+		{"go from its source", "go", "gosource/v1", func(t *testing.T) string {
+			root := setupTree(t, map[string]string{".git/HEAD": firstRunHeadA})
+			shapesCopy(t, root, false)
+			if err := graphIndex([]string{flagSource, root}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			return root
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := c.root(t)
+			rec := graph.FirstRunRecord(t.TempDir(), root)
+			_, built := callOf(t, root)
+			if built.Producers[c.lang] == "" || built.Producers[c.lang] == c.older {
+				t.Fatalf("premise: this build's index is by %v", built.Producers)
+			}
+			rename(t, root, map[string]string{c.lang: c.older})
+			if err := syncRoot(root, rec); err != nil {
+				t.Fatal(err)
+			}
+			if _, h := callOf(t, root); h.Producers[c.lang] != built.Producers[c.lang] || h.Rev.Commit != built.Rev.Commit {
+				t.Errorf("the index is by %v at %s; want %v at %s", h.Producers, h.Rev.Commit, built.Producers, built.Rev.Commit)
+			}
+			idx := filepath.Join(root, filepath.FromSlash(graph.GraphFile))
+			for _, producers := range []map[string]string{built.Producers, nil} {
+				rename(t, root, producers)
+				b, err := os.ReadFile(idx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fi, err := os.Stat(idx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := syncRoot(root, rec); err != nil {
+					t.Fatal(err)
+				}
+				setupSame(t, idx, b, fi)
+			}
+		})
+	}
 }
 
 // firstRunBreak appends a record no reader accepts to the index at idx,

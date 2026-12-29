@@ -5,6 +5,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,10 @@ func w9PipeReads(st *Store, run, tmp string) []w9Read {
 			return w9Is(err, regfile.ErrNotRegular)
 		}},
 		{"copyBody", filepath.Join(tmp, "transcript.jsonl"), func() error {
-			return w9Is(copyBody(filepath.Join(tmp, "transcript.jsonl"), 1, tmp, filepath.Join(tmp, "copy.jsonl")), regfile.ErrNotRegular)
+			return w9Is(copyBody(filepath.Join(tmp, "transcript.jsonl"), tmp, filepath.Join(tmp, "copy.jsonl"), func(w io.Writer, r io.Reader) error {
+				_, err := io.CopyN(w, r, 1)
+				return err
+			}), regfile.ErrNotRegular)
 		}},
 		{"ChannelEvidence", st.evidencePath("Stop"), func() error {
 			_, shadowed := st.ChannelEvidence("Stop")
@@ -251,7 +255,10 @@ func TestW9_APresizeCountStopsAtItsLimit(t *testing.T) {
 			t.Errorf("countLinesCapped to %d = %d, %v; want %d", limit, n, err, want)
 		}
 	}
-	if err := copyBody(src, 4, dir, dst); err != nil {
+	if err := copyBody(src, dir, dst, func(w io.Writer, r io.Reader) error {
+		_, err := io.Copy(w, io.LimitReader(r, 4))
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(dst); err != nil || string(b) != "a\nb\n" {

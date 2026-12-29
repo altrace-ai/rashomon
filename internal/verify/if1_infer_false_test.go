@@ -45,8 +45,8 @@ func TestIF1v_ThePythonModuleFormRunsTheInferredPytest(t *testing.T) {
 	if g.Gate != InferredGateID || g.State != Green || g.LastRun == nil || g.LastRun.Seq != declSeq(r, 3) || !g.LastRun.OtherArgs {
 		t.Errorf("turn 3: row %+v, want %s green from call 4, after the last edit, its words other than `pytest`", g, InferredGateID)
 	}
-	if v.Summary.Row != RowVerified {
-		t.Errorf("turn 3: row %s, want verified", v.Summary.Row)
+	if v.Summary.Row != RowScopedPass {
+		t.Errorf("turn 3: row %s, want scoped_pass", v.Summary.Row)
 	}
 }
 

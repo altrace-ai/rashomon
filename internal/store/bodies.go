@@ -43,6 +43,14 @@ var ErrBodyOverCap = errors.New("bodies: the transcript is larger than the cap")
 type BodiesSetting struct {
 	MaxBytes int64    `json:"max_bytes"`
 	Projects []string `json:"projects"`
+	// ToolsOnlyProjects are those of Projects whose copies keep the tool calls
+	// alone (FilterToolsOnly).
+	ToolsOnlyProjects []string `json:"tools_only_projects,omitempty"`
+}
+
+// ToolsOnlyFor reports whether projectKey's copies keep the tool calls alone.
+func (set BodiesSetting) ToolsOnlyFor(projectKey string) bool {
+	return slices.Contains(set.ToolsOnlyProjects, projectKey)
 }
 
 // ReadBodies reads root's switch; ok is false, with no error, when there is
@@ -89,8 +97,13 @@ func WriteBodies(root string, set BodiesSetting) error {
 // element: it comes from internal/baseline, which imports this package. A
 // link at DirBodies or at the project's directory is refused before anything
 // is evicted or written (unlinkedDir): a copy is the session's content, and
-// goes nowhere but under the store.
+// goes nowhere but under the store. A project whose copies keep the tool calls
+// alone gets that copy and never the whole one (copyToolsOnly).
 func (s *Store) CopyBody(sessionID, transcriptPath, projectKey, projectDir string, now time.Time) (bool, error) {
+	return s.keepBody(sessionID, transcriptPath, projectKey, projectDir, now)
+}
+
+func (s *Store) keepBody(sessionID, transcriptPath, projectKey, projectDir string, now time.Time) (bool, error) {
 	set, on, err := ReadBodies(s.root)
 	if err != nil || !on || !slices.Contains(set.Projects, projectKey) {
 		return false, err
@@ -105,11 +118,14 @@ func (s *Store) CopyBody(sessionID, transcriptPath, projectKey, projectDir strin
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("bodies: %s is not a regular file", transcriptPath)
 	}
+	dir := filepath.Join(s.root, DirBodies, projectDir)
+	dst := filepath.Join(dir, s.DirName(sessionID)+".jsonl")
+	if set.ToolsOnlyFor(projectKey) {
+		return s.copyToolsOnly(transcriptPath, dir, dst, set.MaxBytes, now)
+	}
 	if info.Size() > set.MaxBytes {
 		return false, ErrBodyOverCap
 	}
-	dir := filepath.Join(s.root, DirBodies, projectDir)
-	dst := filepath.Join(dir, s.DirName(sessionID)+".jsonl")
 	if err := unlinkedDir(dir); err != nil {
 		return false, err
 	}
@@ -119,7 +135,41 @@ func (s *Store) CopyBody(sessionID, transcriptPath, projectKey, projectDir strin
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return false, err
 	}
-	if err := copyBody(transcriptPath, info.Size(), dir, dst); err != nil {
+	if err := copyBody(transcriptPath, dir, dst, func(w io.Writer, r io.Reader) error {
+		_, err := io.Copy(w, io.LimitReader(r, info.Size()))
+		return err
+	}); err != nil {
+		return false, err
+	}
+	return true, os.Chtimes(dst, now, now)
+}
+
+// SaveBodyCopy is CopyBody for a caller outside the hooks. No tool call's path
+// may reach it, as none may reach CopyBody.
+func (s *Store) SaveBodyCopy(sessionID, transcriptPath, projectKey, projectDir string, now time.Time) (bool, error) {
+	return s.keepBody(sessionID, transcriptPath, projectKey, projectDir, now)
+}
+
+// copyToolsOnly is CopyBody's copy of the tool calls alone. What is kept is
+// held to the cap and not the transcript, so its size is known only once it is
+// written: the oldest copies go then, before the rename, and none goes for a
+// copy that is over the cap.
+func (s *Store) copyToolsOnly(src, dir, dst string, maxBytes int64, now time.Time) (bool, error) {
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if err := unlinkedDir(d); err != nil {
+			return false, err
+		}
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return false, err
+	}
+	if err := copyBody(src, dir, dst, func(w io.Writer, r io.Reader) error {
+		n, err := FilterToolsOnly(w, r, maxBytes)
+		if err != nil {
+			return err
+		}
+		return s.evictBodies(maxBytes-n, dst)
+	}); err != nil {
 		return false, err
 	}
 	return true, os.Chtimes(dst, now, now)
@@ -142,12 +192,12 @@ func unlinkedDir(path string) error {
 	return err
 }
 
-// copyBody writes size bytes of src to a temporary file in dir, 0600 and
-// synced, and renames it over dst. A transcript still growing copies as it
-// stood at the size CopyBody checked against the cap. The open is
-// regfile.Open's, so a named pipe swapped in for the transcript after
-// CopyBody's Stat is refused and never waited on.
-func copyBody(src string, size int64, dir, dst string) error {
+// copyBody has fill write what is kept of src to a temporary file in dir, 0600
+// and synced, and renames it over dst; an error of fill's leaves nothing. A
+// transcript still growing copies whole as it stood at the size CopyBody
+// checked against the cap. The open is regfile.Open's, so a named pipe swapped
+// in for the transcript after CopyBody's Stat is refused and never waited on.
+func copyBody(src, dir, dst string, fill func(w io.Writer, r io.Reader) error) error {
 	in, err := regfile.Open(src)
 	if err != nil {
 		return err
@@ -160,7 +210,7 @@ func copyBody(src string, size int64, dir, dst string) error {
 	defer os.Remove(tmp.Name()) //nolint:errcheck // a no-op after the rename; cleanup before it
 	err = tmp.Chmod(fileMode)
 	if err == nil {
-		_, err = io.Copy(tmp, io.LimitReader(in, size))
+		err = fill(tmp, in)
 	}
 	if err == nil {
 		err = syncFull(tmp) // through syncAs, as ReplaceFile's is, so REC-34's recorder sees it

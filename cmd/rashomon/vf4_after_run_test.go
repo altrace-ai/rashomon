@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/digest"
@@ -87,7 +88,9 @@ func vf4Inferred(gates []verify.GateState) (verify.GateState, bool) {
 // the declaration's seq, before the runs, and their pass covered it, a false
 // "verified". The current reading's one group carries the sed as its
 // after_run, so the sed counts after the green run and the row is stale. The
-// control is the sed first, then the two runs: verified, its row green.
+// control is the sed first, then the two runs: its row green, and the line a
+// scoped pass, since the project has no index to say what the edit reaches
+// (GATE-BIND1).
 // Break: take the declaration's after_run from the reading as written.
 func TestVF4b_ATestPassBeforeAnEditOnItsLineIsNotVerified(t *testing.T) {
 	t.Run("edit-after-the-runs", func(t *testing.T) {
@@ -115,8 +118,8 @@ func TestVF4b_ATestPassBeforeAnEditOnItsLineIsNotVerified(t *testing.T) {
 		if !ok || g.State != verify.Green || g.WritesSinceGreen != 0 {
 			t.Errorf("the run's row %+v (%v), want it green with no write since: the sed came before the tests", g, ok)
 		}
-		if !vrSaysVerified(line) {
-			t.Errorf("want verified for an edit followed by two passing runs; line:\n%s", line)
+		if v.Summary.Row != verify.RowScopedPass || !strings.Contains(line, "scoped pass - ") || vrSaysVerified(line) {
+			t.Errorf("row %v, want a scoped pass for an edit followed by two passing runs; line:\n%s", v.Summary.Row, line)
 		}
 	})
 }
