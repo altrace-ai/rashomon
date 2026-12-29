@@ -219,12 +219,12 @@ func applyCorrections(ps []learn.CorrectionProposal, local bool, stdout io.Write
 		return err
 	}
 	byRule := correctionSessionsByRule()
-	f, blocked, accepted, err := gateCorrectionDrafts(rawRules, root, scope, sessions, byRule)
+	f, blocked, accepted, err := gateCorrectionDrafts(rawRules, root, scope, sessions, byRule, local)
 	if err != nil {
 		return err
 	}
 	if len(f.Rules) == 0 {
-		return reportRejectedCorrections(blocked, len(sessions), path, stdout)
+		return reportRejectedCorrections(blocked, path, stdout)
 	}
 	if err := upsertSpecFile(path, f); err != nil {
 		return err
@@ -233,7 +233,7 @@ func applyCorrections(ps []learn.CorrectionProposal, local bool, stdout io.Write
 	for _, r := range f.Rules {
 		fmt.Fprintf(stdout, "    %s (%s): %s\n", r.ID, r.Kind, r.Why)
 	}
-	if len(sessions) == 0 {
+	if len(f.Rules) > len(accepted) { // one with no session to replay
 		fmt.Fprintf(stdout, "warning: cold-start n=0 [evidence_status=%s, upper_fpr_95=%.3f]; staged untrusted — run rashomon bodies on and rashomon spec backtest before trusting\n",
 			backtest.EvidenceNoEvidence, backtest.UpperFPR95(0, 0))
 	}
@@ -256,37 +256,85 @@ type scoredCorrection struct {
 	score      compile.ReplayScore
 }
 
-func gateCorrectionDrafts(rules []spec.Rule, root, scope string, sessions []backtest.SessionTranscript, byRule map[string]map[string]bool) (spec.File, []scoredCorrection, []scoredCorrection, error) {
+// withV5Sessions is sessions, the transcript copies' own, with each session of
+// the project at root the store recorded and no copy holds, where its records
+// decide f (backtest.CanFastPathV5). Those records are of scope v5, so with one
+// the replay is at it: at v4 a scratch store would withhold the very paths.
+func withV5Sessions(f spec.File, root, scope string, sessions []backtest.SessionTranscript) ([]backtest.SessionTranscript, string, error) {
+	if !backtest.CanFastPathV5(f) {
+		return sessions, scope, nil
+	}
+	st, err := openStoreForRead()
+	if errors.Is(err, store.ErrNoStore) {
+		return sessions, scope, nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	recorded, err := backtest.LoadV5Sessions(st, root, f)
+	if err != nil {
+		return nil, "", err
+	}
+	have := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		have[s.ID] = true
+	}
+	all := slices.Clone(sessions)
+	for _, s := range recorded {
+		if !have[s.ID] {
+			have[s.ID] = true
+			all, scope = append(all, s), store.RecordScopeV5
+		}
+	}
+	return all, scope, nil
+}
+
+// gateCorrectionDrafts replays each rule alone over the sessions that decide it
+// and is the spec of those that pass. A rule for the repository passes as a
+// mined one does (compile.PassesGate). One for the person's local spec may
+// stop no clean session either, and where a session on record is the one it
+// was corrected in, it must stop that.
+func gateCorrectionDrafts(rules []spec.Rule, root, scope string, sessions []backtest.SessionTranscript, byRule map[string]map[string]bool, local bool) (spec.File, []scoredCorrection, []scoredCorrection, error) {
 	origin := spec.RuleOrigin{SourceKind: spec.OriginCorrection}
 	var drafts []compile.Candidate
 	var blocked, accepted []scoredCorrection
 	for i := range rules {
 		r := rules[i]
 		r.Origin = &origin
-		if len(sessions) == 0 {
+		single := spec.File{RashomonSpec: 1, Rules: []spec.Rule{r}}
+		ruleSessions, ruleScope, err := withV5Sessions(single, root, scope, slices.Clone(sessions))
+		if err != nil {
+			return spec.File{}, nil, nil, err
+		}
+		if len(ruleSessions) == 0 {
 			drafts = append(drafts, compile.Candidate{Rule: &r})
 			continue
 		}
-		ruleSessions := slices.Clone(sessions)
 		contrib := byRule[r.ID]
 		for j := range ruleSessions {
 			if contrib[ruleSessions[j].ID] {
 				ruleSessions[j].TargetFailure = true
 			}
 		}
-		single := spec.File{RashomonSpec: 1, Rules: []spec.Rule{r}}
-		score, err := backtest.ReplayCandidate(single, root, scope, ruleSessions)
+		score, err := backtest.ReplayCandidate(single, root, ruleScope, ruleSessions)
 		if err != nil {
 			return spec.File{}, nil, nil, err
 		}
 		a := backtest.AssessEvidence(score)
 		sc := scoredCorrection{id: r.ID, status: a.Status, upperFPR95: a.UpperFPR95, score: score}
 		c := compile.Candidate{Rule: &r, Origin: origin, Score: &score}
-		if !compile.PassesGate(&c.Origin, score) {
-			blocked = append(blocked, sc)
-		} else {
-			accepted = append(accepted, sc)
+		passes := compile.PassesGate(&c.Origin, score)
+		if local {
+			// The rule keeps its correction origin; the candidate names none,
+			// or BuildSpec would hold it to the repository's gate.
+			c.Origin = spec.RuleOrigin{}
+			passes = score.FalseBlocks == 0 && (score.TrueHits >= 1 || score.TargetSessions == 0)
 		}
+		if !passes {
+			blocked = append(blocked, sc)
+			continue
+		}
+		accepted = append(accepted, sc)
 		drafts = append(drafts, c)
 	}
 	f, err := compile.BuildSpec(drafts)
@@ -301,9 +349,10 @@ func warnStaleRule(path, id string, stdout io.Writer) {
 	}
 }
 
-func reportRejectedCorrections(blocked []scoredCorrection, total int, path string, stdout io.Writer) error {
-	conflicts := 0
+func reportRejectedCorrections(blocked []scoredCorrection, path string, stdout io.Writer) error {
+	conflicts, total := 0, 0
 	for _, b := range blocked {
+		total = max(total, b.score.TargetSessions+b.score.CleanSessions)
 		if b.score.FalseBlocks > 0 {
 			conflicts++
 		}

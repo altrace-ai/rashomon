@@ -171,9 +171,12 @@ type statusView struct {
 	// Unknown names the blocks status could not read: a null above is then
 	// "unknown", not "none". [] when every block read.
 	Unknown []string `json:"unknown"`
+	// ConfigError is why config.json, though there, does not read, which holds
+	// every steer note; absent when it reads or there is none.
+	ConfigError string `json:"config_error,omitempty"`
 
 	// The reads that failed, each said as unknown in the text.
-	runsErr, stopErr, harnessErr, consentErr error
+	runsErr, stopErr, harnessErr, consentErr, configErr error
 }
 
 // statusEvent is one installed event: whether it fired in the newest session
@@ -241,6 +244,9 @@ func statusOf(root string, st *store.Store, now time.Time) statusView {
 	}
 	v.HarnessMismatches, v.harnessErr = harnessMismatches(root)
 	v.Consent, v.consentErr = consentAgreed(root)
+	if _, err := store.ReadConfig(root); err != nil {
+		v.configErr, v.ConfigError = err, err.Error()
+	}
 	v.Unknown = []string{}
 	stopErr := v.stopErr
 	if v.runsErr != nil {
@@ -249,7 +255,7 @@ func statusOf(root string, st *store.Store, now time.Time) statusView {
 	for _, b := range []struct {
 		name string
 		err  error
-	}{{"events", v.runsErr}, {"last_stop", stopErr}, {"harness_mismatches", v.harnessErr}, {"consent", v.consentErr}} {
+	}{{"events", v.runsErr}, {"last_stop", stopErr}, {"harness_mismatches", v.harnessErr}, {"consent", v.consentErr}, {"config", v.configErr}} {
 		if b.err != nil {
 			v.Unknown = append(v.Unknown, b.name)
 		}
@@ -494,6 +500,9 @@ func (v statusView) text() string {
 	}
 	b.WriteString(v.stopLine())
 	b.WriteString(v.consentLine())
+	if v.configErr != nil {
+		fmt.Fprintf(&b, "config: unreadable (%s); steer notes are held until repaired (`rashomon steer on --repair`)\n", store.ConfigReason(v.configErr))
+	}
 	return b.String()
 }
 

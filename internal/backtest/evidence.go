@@ -1,6 +1,7 @@
 package backtest
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/altrace-ai/rashomon/v2/internal/spec/compile"
@@ -68,6 +69,26 @@ func UpperFPR95(falseBlocks, cleanSessions int) float64 {
 		}
 	}
 	return 0.5 * (lo + hi)
+}
+
+// MatureCleanSessions is how many clean sessions with no false block hold the
+// upper bound (UpperFPR95) under 10%.
+const MatureCleanSessions = 30
+
+// FormatSampleMaturity says how much a count of false blocks over cleanSessions
+// is worth, for the line beside the upper bound.
+func FormatSampleMaturity(falseBlocks, cleanSessions int) string {
+	switch {
+	case cleanSessions <= 0:
+		return fmt.Sprintf("0 / 0 false blocks (cold-start: n=0/%d clean sessions; no clean replay history yet)", MatureCleanSessions)
+	case falseBlocks > 0:
+		return fmt.Sprintf("%d / %d false blocks (conflict observed on clean history)", falseBlocks, cleanSessions)
+	case cleanSessions < MatureCleanSessions:
+		return fmt.Sprintf("0 / %d false blocks (gathering statistical power: n=%d/%d clean sessions for <10%% 95%%-CI)",
+			cleanSessions, cleanSessions, MatureCleanSessions)
+	}
+	return fmt.Sprintf("0 / %d false blocks (statistically mature: n=%d/>=%d clean sessions, <10%% 95%%-CI)",
+		cleanSessions, cleanSessions, MatureCleanSessions)
 }
 
 // binomCDF returns P(X <= k) for X ~ Binomial(n, p), computed in log-space to

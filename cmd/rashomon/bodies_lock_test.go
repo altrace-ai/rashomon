@@ -26,7 +26,7 @@ func TestBodies_ManyProjectsSwitchedAtOnceAreAllKept(t *testing.T) {
 	for i := range n {
 		key := fmt.Sprintf("/w/p%02d", i)
 		want = append(want, key)
-		wg.Go(func() { errs[i] = switchBodies(st.Root(), "on", key, 0) })
+		wg.Go(func() { errs[i] = switchBodies(st.Root(), "on", key, 0, false) })
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {

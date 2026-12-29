@@ -58,6 +58,8 @@ type specLockDoc struct {
 	Passed          bool     `json:"passed"`
 	EvidenceStatus  string   `json:"evidence_status"`
 	UpperFPR95      float64  `json:"upper_fpr_95"`
+	SampleMaturity  string   `json:"sample_maturity,omitempty"`
+	ScopeTier       string   `json:"scope_tier,omitempty"`
 	FailureSessions []string `json:"failure_sessions,omitempty"`
 	AutoSelected    bool     `json:"auto_selected,omitempty"`
 	Wrote           bool     `json:"wrote"`
@@ -278,8 +280,10 @@ func formatEvidenceCard(w io.Writer, rule spec.Rule, total int, doc specLockDoc)
 	fmt.Fprintf(w, "  evidence:       %s\n", doc.EvidenceStatus)
 	fmt.Fprintf(w, "  replay:         %d sessions (%d hit, %d false blocks, %d clean)\n",
 		total, doc.TrueHits, doc.FalseBlocks, doc.CleanSessions)
-	fmt.Fprintf(w, "  upper_fpr_95:   %.3f (one-sided 95%% Clopper-Pearson)\n", doc.UpperFPR95)
+	fmt.Fprintf(w, "  upper_fpr_95:   %.3f — %s (one-sided 95%% Clopper-Pearson)\n", doc.UpperFPR95,
+		backtest.FormatSampleMaturity(doc.FalseBlocks, doc.CleanSessions))
 	fmt.Fprintf(w, "  failure_target: %s\n", target)
+	fmt.Fprintf(w, "  target_spec:    %s (%s)\n", shown(doc.Path), doc.ScopeTier)
 	fmt.Fprintf(w, "  status:         %s\n", verdict)
 }
 
@@ -302,7 +306,7 @@ func cmdSpecLock(args []string, stdout io.Writer) error {
 	if len(f.Rules) == 0 {
 		return errors.New("a path or command word of the rule is shaped like a secret, so nothing was written")
 	}
-	root, sessions, scope, err := recordedSessions()
+	root, sessions, scope, err := recordedSessionsFor(&f)
 	if err != nil {
 		return err
 	}
@@ -332,6 +336,10 @@ func cmdSpecLock(args []string, stdout io.Writer) error {
 		FalseBlocks: bt.FalseBlocks, TrueHits: bt.TrueHits, TargetSessions: bt.TargetSessions,
 		CleanSessions: bt.CleanSessions, Passed: bt.Passed, EvidenceStatus: bt.EvidenceStatus,
 		UpperFPR95: bt.UpperFPR95, FailureSessions: failures, AutoSelected: autoSelected,
+		SampleMaturity: backtest.FormatSampleMaturity(bt.FalseBlocks, bt.CleanSessions), ScopeTier: "repository",
+	}
+	if opts.local {
+		doc.ScopeTier = "local"
 	}
 	return finishSpecLock(opts, f, path, len(sessions), doc, stdout)
 }
