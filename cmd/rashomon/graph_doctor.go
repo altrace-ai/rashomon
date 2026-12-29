@@ -18,8 +18,10 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
+	"github.com/altrace-ai/rashomon/v2/internal/vulnreach"
 )
 
 // doctorWalkCap is the most directory entries graph doctor's walk looks at;
@@ -75,11 +77,88 @@ type doctorReport struct {
 	TotalFiles       int     `json:"total_files"`
 	ImportPct        float64 `json:"import_connectivity_pct"`
 
-	Runtimes      []doctorRuntime `json:"runtimes"`
-	Manifests     []string        `json:"manifests"`
-	Lockfiles     []string        `json:"lockfiles"`
-	EnvDirs       []string        `json:"env_dirs"`
-	PreflightNote string          `json:"preflight_note,omitempty"`
+	Runtimes      []doctorRuntime       `json:"runtimes"`
+	Manifests     []string              `json:"manifests"`
+	Lockfiles     []string              `json:"lockfiles"`
+	EnvDirs       []string              `json:"env_dirs"`
+	PreflightNote string                `json:"preflight_note,omitempty"`
+	Security      *doctorSecurityReport `json:"security,omitempty"`
+}
+
+type doctorSecurityReport struct {
+	HarnessFindings []harnessaudit.Finding     `json:"harness_findings,omitempty"`
+	Stage0Hits      []vulnreach.Stage0Hit      `json:"stage0_hits,omitempty"`
+	IndexComplete   bool                       `json:"index_complete"`
+	IndexReason     string                     `json:"index_reason,omitempty"`
+	Advisories      []vulnreach.AdvisoryResult `json:"advisories,omitempty"`
+	OpenVEX         *vulnreach.Document        `json:"openvex,omitempty"`
+}
+
+type doctorSecurityOpts struct {
+	enabled    bool
+	advisories []string
+	openvex    bool
+	openvexOut string
+}
+
+func parseDoctorFlags(args []string) (rest []string, asJSON bool, sec doctorSecurityOpts, err error) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--json":
+			asJSON = true
+		case a == "--security":
+			sec.enabled = true
+		case a == "--advisories":
+			if i+1 >= len(args) {
+				return nil, false, sec, fmt.Errorf("--advisories needs a value")
+			}
+			sec.enabled = true
+			sec.advisories = append(sec.advisories, args[i+1])
+			i++
+		case strings.HasPrefix(a, "--advisories="):
+			val := strings.TrimPrefix(a, "--advisories=")
+			if val == "" {
+				return nil, false, sec, fmt.Errorf("--advisories needs a value")
+			}
+			sec.enabled = true
+			sec.advisories = append(sec.advisories, val)
+		case a == "--openvex-out":
+			sec.enabled = true
+			sec.openvex = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && isVexOutPathArg(args, i+1) {
+				sec.openvexOut = args[i+1]
+				i++
+			}
+		case strings.HasPrefix(a, "--openvex-out="):
+			sec.enabled = true
+			sec.openvex = true
+			val := strings.TrimPrefix(a, "--openvex-out=")
+			if val != "-" {
+				sec.openvexOut = val
+			}
+		case strings.HasPrefix(a, "-"):
+			return nil, false, sec, fmt.Errorf("unknown argument %q", a)
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, asJSON, sec, nil
+}
+
+func isVexOutPathArg(args []string, idx int) bool {
+	cand := args[idx]
+	if cand == "-" {
+		return true
+	}
+	if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+		return false
+	}
+	if idx+1 < len(args) && !strings.HasPrefix(args[idx+1], "-") {
+		return true
+	}
+	low := strings.ToLower(cand)
+	return strings.HasSuffix(low, ".json") || strings.HasSuffix(low, ".vex")
 }
 
 // doctorEco is one runtime the project has a sign of, and a source file of it
@@ -112,11 +191,9 @@ func (d doctorEcos) see(eco lang.Ecosystem, sample string) {
 // not load is a line of it and not an error; only arguments it does not take
 // and a DIR it cannot read are. It writes nothing.
 func graphDoctor(args []string, stdout io.Writer) error {
-	args, asJSON := takeFlag(args, "--json")
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			return fmt.Errorf("unknown argument %q", a)
-		}
+	args, asJSON, secOpts, err := parseDoctorFlags(args)
+	if err != nil {
+		return err
 	}
 	dir, err := oneDir("graph doctor", args)
 	if err != nil {
@@ -144,13 +221,72 @@ func graphDoctor(args []string, stdout io.Writer) error {
 		return err
 	}
 	r.readRuntimes(ecos)
+	if secOpts.enabled {
+		wroteOut, err := r.runSecurity(secOpts, asJSON, stdout)
+		if err != nil || wroteOut {
+			return err
+		}
+	}
 	if asJSON {
 		return writeIndented(stdout, r)
 	}
 	var b bytes.Buffer
 	r.print(&b, reg)
+	if r.Security != nil {
+		printDoctorSecurity(&b, r.Security)
+	}
 	_, err = stdout.Write(b.Bytes())
 	return err
+}
+
+func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout io.Writer) (bool, error) {
+	hRep, err := harnessaudit.Run(r.Root, harnessaudit.Options{})
+	if err != nil {
+		return false, err
+	}
+	vRep, err := vulnreach.Analyze(vulnreach.Options{
+		Root:          r.Root,
+		AdvisoryFiles: opts.advisories,
+		HarnessReport: &hRep,
+	})
+	if err != nil {
+		return false, err
+	}
+	r.Security = &doctorSecurityReport{
+		HarnessFindings: hRep.Findings,
+		Stage0Hits:      vRep.Stage0Hits,
+		IndexComplete:   vRep.Index.Complete,
+		IndexReason:     vRep.Index.Reason,
+		Advisories:      vRep.Results,
+		OpenVEX:         &vRep.VEX,
+	}
+	if !opts.openvex {
+		return false, nil
+	}
+	vexBytes, err := vulnreach.MarshalVEX(vRep.VEX)
+	if err != nil {
+		return false, err
+	}
+	if opts.openvexOut != "" && opts.openvexOut != "-" {
+		return false, writeShareFile(opts.openvexOut, vexBytes)
+	}
+	if asJSON {
+		return false, nil
+	}
+	_, err = stdout.Write(vexBytes)
+	return true, err
+}
+
+func printDoctorSecurity(w io.Writer, sec *doctorSecurityReport) {
+	fmt.Fprintf(w, "\nsecurity:\n  harness findings: %d\n", len(sec.HarnessFindings))
+	for _, f := range sec.HarnessFindings {
+		fmt.Fprintf(w, "    [%s] %s %s: %s\n", shown(string(f.Severity)), shown(f.Kind), shown(f.Path), shown(f.Detail))
+	}
+	fmt.Fprintf(w, "  stage0 startup/install hooks: %d\n", len(sec.Stage0Hits))
+	fmt.Fprintf(w, "  advisories evaluated: %d (index complete=%v)\n", len(sec.Advisories), sec.IndexComplete)
+	for _, a := range sec.Advisories {
+		fmt.Fprintf(w, "    %s: %s (%s)\n", shown(a.Advisory.ID), shown(string(a.Status)), shown(a.Stage))
+	}
 }
 
 // readIndex fills in what the index file and its records say. An index is
