@@ -1,17 +1,20 @@
 package vulnreach
 
 import (
+	"bytes"
 	"encoding/json"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
-const maxStage0ReadBytes = 2 << 20
+const maxStage0ReadBytes = 4 << 20
 
 // Stage0Hit is an execution-boundary startup or install lifecycle hook
 // surfaced by harnessaudit that executes outside normal Prod call paths.
@@ -71,15 +74,25 @@ func buildPthHit(root string, f harnessaudit.Finding) Stage0Hit {
 		addPkg(stem)
 	}
 	if root != "" {
-		abs := filepath.Join(root, filepath.FromSlash(f.Path))
-		if data, err := regfile.ReadCapped(abs, maxStage0ReadBytes); err == nil {
-			for line := range strings.Lines(string(data)) {
-				raw := strings.TrimRight(line, "\r\n")
-				if !strings.HasPrefix(raw, "import ") && !strings.HasPrefix(raw, "import\t") {
-					continue
-				}
-				for _, mod := range parseImportLineModules(raw[len("import"):]) {
-					addPkg(mod)
+		relClean := filepath.FromSlash(f.Path)
+		if filepath.IsLocal(relClean) {
+			abs := filepath.Join(root, relClean)
+			if data, err := regfile.ReadNoLink(abs, maxStage0ReadBytes); err == nil {
+				data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+				for line := range strings.Lines(string(data)) {
+					raw := strings.TrimRight(line, "\r\n")
+					if strings.HasPrefix(raw, "import ") || strings.HasPrefix(raw, "import\t") {
+						for _, mod := range parseImportLineModules(raw[len("import"):]) {
+							addPkg(mod)
+						}
+					} else if strings.HasPrefix(raw, "from ") {
+						rest := strings.TrimSpace(raw[len("from "):])
+						mod, _, _ := strings.Cut(rest, " ")
+						top, _, _ := strings.Cut(strings.TrimLeft(mod, "."), ".")
+						if top != "" {
+							addPkg(top)
+						}
+					}
 				}
 			}
 		}
@@ -135,28 +148,27 @@ func buildInstallHookHit(root string, f harnessaudit.Finding) Stage0Hit {
 		addPkg(nmPkg)
 	}
 	if root != "" {
-		abs := filepath.Join(root, filepath.FromSlash(f.Path))
-		if data, err := regfile.ReadCapped(abs, maxStage0ReadBytes); err == nil {
-			if f.Kind == "npm_lockfile_install_script" {
-				for _, p := range lockfileInstallPackages(data) {
-					addPkg(p)
-				}
-			} else if json.Valid(data) {
-				span := jsonscan.ValueSpan(data)
-				if nv, err := jsonscan.Lookup(data, span, "name"); err == nil && nv.Kind == jsonscan.String {
-					if s, err := jsonscan.DecodeString(data, nv); err == nil {
-						addPkg(s)
+		relClean := filepath.FromSlash(f.Path)
+		if filepath.IsLocal(relClean) {
+			abs := filepath.Join(root, relClean)
+			if data, err := regfile.ReadNoLink(abs, maxStage0ReadBytes); err == nil {
+				if f.Kind == "npm_lockfile_install_script" {
+					for _, p := range lockfileInstallPackages(data) {
+						addPkg(p)
 					}
-				}
-				for _, sec := range [...]string{"dependencies", "devDependencies", "optionalDependencies", "peerDependencies"} {
-					if dv, err := jsonscan.Lookup(data, span, sec); err == nil && dv.Kind == jsonscan.Object {
-						for _, k := range objectKeys(data, dv) {
-							addPkg(k)
+				} else if json.Valid(data) {
+					span := jsonscan.ValueSpan(data)
+					if nv, err := jsonscan.Lookup(data, span, "name"); err == nil && nv.Kind == jsonscan.String {
+						if s, err := jsonscan.DecodeString(data, nv); err == nil {
+							addPkg(s)
 						}
 					}
 				}
 			}
 		}
+	}
+	if len(pkgs) > 1 {
+		slices.Sort(pkgs[1:])
 	}
 	if len(pkgs) > 0 {
 		h.Package = pkgs[0]
@@ -186,7 +198,7 @@ func lockfileInstallPackages(data []byte) []string {
 	var out []string
 	var lastPkg string
 	for line := range strings.Lines(string(data)) {
-		if idx := strings.Index(line, "node_modules/"); idx >= 0 {
+		if idx := strings.LastIndex(line, "node_modules/"); idx >= 0 {
 			rest := line[idx+len("node_modules/"):]
 			if end := strings.IndexByte(rest, '"'); end > 0 {
 				lastPkg = rest[:end]
@@ -198,22 +210,7 @@ func lockfileInstallPackages(data []byte) []string {
 			}
 		}
 	}
-	return out
-}
-
-func objectKeys(data []byte, obj jsonscan.Span) []string {
-	if !obj.Present() || obj.Kind != jsonscan.Object {
-		return nil
-	}
-	raw := data[obj.Off : obj.Off+obj.Len]
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
+	slices.Sort(out)
 	return out
 }
 
@@ -227,16 +224,32 @@ func MatchStage0(adv Advisory, hits []Stage0Hit) (Stage0Hit, bool) {
 				continue
 			}
 			for _, candidate := range h.Packages {
-				if normPkgEqual(ecoName, candidate, aff.Package.Name) {
-					return h, true
+				if matchStage0Candidate(ecoName, candidate, aff.Package.Name) {
+					matched := h
+					matched.Package = aff.Package.Name
+					return matched, true
 				}
 			}
-			if h.Package != "" && normPkgEqual(ecoName, h.Package, aff.Package.Name) {
-				return h, true
+			if h.Package != "" && matchStage0Candidate(ecoName, h.Package, aff.Package.Name) {
+				matched := h
+				matched.Package = aff.Package.Name
+				return matched, true
 			}
 		}
 	}
 	return Stage0Hit{}, false
+}
+
+func matchStage0Candidate(ecoName, candidate, advPkg string) bool {
+	if normPkgEqual(ecoName, candidate, advPkg) {
+		return true
+	}
+	for _, alias := range lang.PackageImportAliases(ecoName, advPkg) {
+		if normPkgEqual(ecoName, candidate, alias) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsString(list []string, target string) bool {
@@ -252,7 +265,11 @@ func scanProdSymbols(absRoot string, prodFiles, symbols []string) []string {
 	var matched []string
 	limit := min(len(prodFiles), maxStage2Files)
 	for _, rel := range prodFiles[:limit] {
-		data, err := regfile.ReadCapped(filepath.Join(absRoot, filepath.FromSlash(rel)), maxStage2FileBytes)
+		relClean := filepath.FromSlash(rel)
+		if !filepath.IsLocal(relClean) {
+			continue
+		}
+		data, err := regfile.ReadNoLink(filepath.Join(absRoot, relClean), maxStage2FileBytes)
 		if err != nil {
 			continue
 		}

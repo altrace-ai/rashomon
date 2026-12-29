@@ -437,7 +437,7 @@ func TestABIX_RegfileDiskReadsAndFIFORefusal(t *testing.T) {
 func TestABIX_RES2NoStdlibZipElfGzipImports(t *testing.T) {
 	banned := []string{"archive/zip", "debug/elf", "compress/gzip", "net", "net/http", "os/exec"}
 	fset := token.NewFileSet()
-	for _, name := range []string{"abix_jvm.go", "abix_elf.go", "abix_whl.go"} {
+	for _, name := range []string{"abix_jvm.go", "abix_elf.go", "abix_whl.go", "abix_zip.go"} {
 		f, err := parser.ParseFile(fset, name, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatal(err)

@@ -302,85 +302,7 @@ func PkgNodeID(ecosystem, pkgName, purl string) (graph.ID, bool) {
 	return graph.ID("pkg:" + gl + ":" + name), true
 }
 
-// MatchVersion reports whether rawVer/ver is affected by aff and returns the earliest fixed version if known.
-func MatchVersion(aff Affected, ver toolchain.Version, rawVer string) (matched bool, fixed string) {
-	fixed = firstFixedVersion(aff)
-	rawNorm := strings.TrimPrefix(strings.TrimSpace(rawVer), "v")
-	for _, v := range aff.Versions {
-		vn := strings.TrimPrefix(strings.TrimSpace(v), "v")
-		if rawNorm != "" && strings.EqualFold(rawNorm, vn) {
-			return true, fixed
-		}
-		if pv, ok := toolchain.ParseVersion(v); ok && ver.Parts > 0 && exactVersionEqual(ver, pv) {
-			return true, fixed
-		}
-	}
-	if ver.Parts == 0 {
-		return false, fixed
-	}
-	for _, r := range aff.Ranges {
-		if !strings.EqualFold(r.Type, "SEMVER") && !strings.EqualFold(r.Type, "ECOSYSTEM") {
-			continue
-		}
-		if rangeContains(r.Events, ver) {
-			return true, fixed
-		}
-	}
-	return false, fixed
-}
-
-func firstFixedVersion(aff Affected) string {
-	for _, r := range aff.Ranges {
-		for _, ev := range r.Events {
-			if ev.Fixed != "" {
-				return ev.Fixed
-			}
-		}
-	}
-	return ""
-}
-
-func rangeContains(events []Event, ver toolchain.Version) bool {
-	inRange := false
-	for _, ev := range events {
-		if ev.Introduced != "" {
-			if ev.Introduced == "0" {
-				inRange = true
-			} else if iv, ok := toolchain.ParseVersion(ev.Introduced); ok {
-				inRange = cmpFullVersion(ver, iv) >= 0
-			}
-		}
-		if inRange && ev.Fixed != "" {
-			if fv, ok := toolchain.ParseVersion(ev.Fixed); ok && cmpFullVersion(ver, fv) >= 0 {
-				inRange = false
-			}
-		}
-		if inRange && ev.LastAffected != "" {
-			if lv, ok := toolchain.ParseVersion(ev.LastAffected); ok && cmpFullVersion(ver, lv) > 0 {
-				inRange = false
-			}
-		}
-	}
-	return inRange
-}
-
-func cmpFullVersion(a, b toolchain.Version) int {
-	ax := [3]int{a.Major, a.Minor, a.Patch}
-	bx := [3]int{b.Major, b.Minor, b.Patch}
-	for i := range 3 {
-		if ax[i] < bx[i] {
-			return -1
-		}
-		if ax[i] > bx[i] {
-			return 1
-		}
-	}
-	return 0
-}
-
-func exactVersionEqual(a, b toolchain.Version) bool {
-	return cmpFullVersion(a, b) == 0 && a.Parts == b.Parts
-}
+// Version matching lives in osv_version.go.
 
 // JoinDependencies resolves each advisory's package via toolchain.NewDepResolver and joins against importedNodeIDs.
 func JoinDependencies(t toolchain.Tree, dir string, advs []Advisory, importedNodeIDs []graph.ID) []DepMatch {
@@ -410,9 +332,14 @@ func JoinDependencies(t toolchain.Tree, dir string, advs []Advisory, importedNod
 			matchedBy := ""
 			fixed := firstFixedVersion(aff)
 			if resolved {
-				vuln, fixed = MatchVersion(aff, dep.Version, dep.RawSpec)
-				if vuln {
+				st, f := EvaluateVersion(aff, dep.Version, dep.RawSpec)
+				fixed = f
+				if st == VersionAffected {
+					vuln = true
 					matchedBy = dep.Kind.String() + ":" + path.Clean(dep.Source)
+				} else if st == VersionUnknown {
+					vuln = true
+					matchedBy = "unverified_range:" + dep.Kind.String() + ":" + path.Clean(dep.Source)
 				}
 			} else if inGraph {
 				vuln = true
