@@ -438,3 +438,10 @@ func weakenedStageChanges(toks []token, stageNarrowed map[string]bool) (id strin
 	}
 	return weakenedStage(toks), false
 }
+
+// ClearedEnvGate reports GateEnvNarrow when a Bash call clears a previously
+// narrowed environment variable (e.g. `go env -u GOFLAGS`, `unset GOFLAGS`).
+func ClearedEnvGate(toolName string, toolInput json.RawMessage) string {
+	_, removed := WeakenedGateChanges(toolName, toolInput)
+	return removed
+}

@@ -428,7 +428,7 @@ func TestAdversarialP19AndP112_AMIOverflowKernelAndStage0Attribution(t *testing.
 		prev = cur
 	}
 	pkgNodes := collectPkgNodes(sTrunc, rev)
-	wTrunc := runStage1Walk(sTrunc, rev, pkgNodes, Advisory{
+	wTrunc := runStage1Walk(sTrunc, rev, pkgNodes, nil, lockIndex{}, Advisory{
 		ID:       "CVE-TRUNC",
 		Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "deeppkg"}}},
 	})

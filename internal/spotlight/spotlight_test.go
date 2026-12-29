@@ -445,8 +445,8 @@ func TestP2_SpotlightRegressions(t *testing.T) {
 	many := make([]Anchor, 522)
 	for i := range many {
 		tmpl := fmt.Sprintf("unique static anchor message number %04d", i)
-		a, ok := buildAnchor("f.go", i+1, "", "slog.Info", tmpl, SevInfo, nil)
-		if !ok {
+		a := buildAnchor("f.go", i+1, "", "slog.Info", tmpl, SevInfo, nil)
+		if a.ID == "" {
 			t.Fatalf("buildAnchor %d failed", i)
 		}
 		many[i] = a
