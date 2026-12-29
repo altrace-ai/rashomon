@@ -22,11 +22,15 @@ func rederive(t *testing.T, p *Program) []Triple {
 	t.Helper()
 	var out []Triple
 	nm := newNamer(p)
+	roots := make(map[string]bool, len(p.pkgs))
+	for _, pkg := range p.pkgs {
+		roots[pkg.PkgPath] = true
+	}
 	var concretes, ifaces []*types.Named
 	for _, pkg := range p.pkgs {
 		out = append(out, oracleCalls(pkg, nm)...)
 		out = append(out, oracleDecls(pkg, nm)...)
-		out = append(out, oracleEmbeds(pkg, nm)...)
+		out = append(out, oracleEmbeds(pkg, nm, roots)...)
 		for _, obj := range pkg.TypesInfo.Defs {
 			tn, ok := obj.(*types.TypeName)
 			if !ok || tn.IsAlias() || tn.Parent() != pkg.Types.Scope() {
@@ -175,7 +179,7 @@ func oracleDecls(pkg *packages.Package, nm *namer) []Triple {
 	return out
 }
 
-func oracleEmbeds(pkg *packages.Package, nm *namer) []Triple {
+func oracleEmbeds(pkg *packages.Package, nm *namer, roots map[string]bool) []Triple {
 	var out []Triple
 	sc := pkg.Types.Scope()
 	for _, name := range sc.Names() {
@@ -264,7 +268,7 @@ func oracleEmbeds(pkg *packages.Package, nm *namer) []Triple {
 			continue
 		}
 		named, ok := types.Unalias(tn.Type()).(*types.Named)
-		if !ok || named.Obj().Pkg() == nil {
+		if !ok || named.Obj().Pkg() == nil || !roots[named.Obj().Pkg().Path()] {
 			continue
 		}
 		subj, skip, ok := ownerAt(id.Pos())
