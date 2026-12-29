@@ -190,9 +190,10 @@ func ClassifyRunnerArgv(runnerName string, argv []string) TargetInfo {
 	return t
 }
 
-// flag reads one flag and its value; a boolean set to false is not given.
+// flag reads one flag and its value; a boolean set to false is not given, and
+// a flag that takes a value holds the word false as any other.
 func (t *TargetInfo) flag(f, val string, has bool, raw []string) {
-	if has && val == "false" {
+	if has && val == "false" && !takesValue(t.Runner, f) {
 		return
 	}
 	full := f

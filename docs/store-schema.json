@@ -3513,6 +3513,36 @@
                     "type": "string"
                   }
                 }
+              },
+              "scope": {
+                "description": "What the last run of a green gate covers where it ran with other arguments than the gate's: full (the whole suite, the gate's required flags kept and nothing narrowed), blast_complete (every unit the edits reach, on the same terms), partial (less than either, or not known to be more) or disjoint (none of the units the edits reach). A required gate at partial or disjoint backs no record_green. Absent on every other gate, as are the five keys after it, and on a record written before the key.",
+                "type": "string",
+                "enum": [
+                  "full",
+                  "blast_complete",
+                  "partial",
+                  "disjoint"
+                ]
+              },
+              "impacted_units_total": {
+                "description": "How many units the edits the run answers for reach, never their names; absent where it is 0.",
+                "type": "integer"
+              },
+              "impacted_units_tested": {
+                "description": "How many of those units the run is known to have tested; absent where it is 0.",
+                "type": "integer"
+              },
+              "required_flags_ok": {
+                "description": "Whether the run kept each flag the gate requires; absent where that is not known.",
+                "type": "boolean"
+              },
+              "narrowed_filter": {
+                "description": "True where the run is known to leave tests of its targets out by a filter the gate does not have; absent where it is not.",
+                "type": "boolean"
+              },
+              "blast_cone_complete": {
+                "description": "True where the units the edits reach are all known; absent where they are not.",
+                "type": "boolean"
               }
             }
           }
@@ -3899,7 +3929,7 @@
           ],
           "properties": {
             "row": {
-              "description": "The row of the line the Stop printed, one word of the binary's own closed list (unknown, red, masked, backgrounded, ran_only, unverified, no_gate, unnamed_write, verified or findings), or empty where the line had no row. A replay compares it with its own row.",
+              "description": "The row of the line the Stop printed, one word of the binary's own closed list (unknown, red, masked, backgrounded, ran_only, unverified, no_gate, unnamed_write, verified, scoped_pass or findings), or empty where the line had no row. A replay compares it with its own row.",
               "type": "string"
             },
             "inferred": {

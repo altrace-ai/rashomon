@@ -304,10 +304,18 @@ func (m reading) extractAuto(s *graph.Store, res lang.Resolver, root string, fil
 	return nil
 }
 
+// claimedAuto is claimed's walk within maxWalk entries, maxClaimed files and
+// deadline. It names what it leaves out by the same rules, the directories an
+// explicit configuration omits (omittedTracker) included, and where it stopped.
 func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxClaimed int, deadline time.Time) (walked, error) {
 	cl := claimsOf(ps)
 	leavers := append(cl.reg.Leavers(), unopened)
 	w := walked{files: make([][]string, len(ps))}
+	trackOmitted := unopened == nil
+	var omitted omittedTracker
+	if trackOmitted {
+		omitted = newOmittedTracker(ps)
+	}
 	seen := 0
 	capped := false
 	var walk func(rel string)
@@ -367,10 +375,13 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 				}
 				w.files[i] = append(w.files[i], at)
 				w.total++
+			} else if trackOmitted {
+				omitted.see(root, at, e.Type())
 			}
 		}
 	}
 	walk("")
+	w.left = append(w.left, omitted.dirs...)
 	for i := range w.files {
 		sort.Strings(w.files[i])
 	}

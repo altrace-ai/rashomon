@@ -139,6 +139,12 @@ var updateEntries = []UpdateEntry{
 
 	{Kind: KindField, Key: "Checkpoint.gates.project_root", First: 10, Class: UpdateCovered, Cite: `ruling 56; screen 5's "the working directory, the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Checkpoint.gates.tree", First: 19, Class: UpdateCovered, Cite: `rulings 214 item 4 and 217 item 5 (words table A8: no screen word moves); "At each turn end: the state of each test or build check"`},
+	{Kind: KindField, Key: "Checkpoint.gates.scope", First: 22, Class: UpdateCovered, Cite: `card GATE-BIND1: one closed word for what a green run with other arguments covers; "At each turn end: the state of each test or build check"`},
+	{Kind: KindField, Key: "Checkpoint.gates.impacted_units_total", First: 22, Class: UpdateCovered, Cite: `card GATE-BIND1: a count, never a unit's name; "At each turn end: the state of each test or build check"`},
+	{Kind: KindField, Key: "Checkpoint.gates.impacted_units_tested", First: 22, Class: UpdateCovered, Cite: `card GATE-BIND1: a count, never a unit's name; "At each turn end: the state of each test or build check"`},
+	{Kind: KindField, Key: "Checkpoint.gates.required_flags_ok", First: 22, Class: UpdateCovered, Cite: `card GATE-BIND1: one bit, never a flag's words; "At each turn end: the state of each test or build check"`},
+	{Kind: KindField, Key: "Checkpoint.gates.narrowed_filter", First: 22, Class: UpdateCovered, Cite: `card GATE-BIND1: one bit, never a filter's words; "At each turn end: the state of each test or build check"`},
+	{Kind: KindField, Key: "Checkpoint.gates.blast_cone_complete", First: 22, Class: UpdateCovered, Cite: `card GATE-BIND1: one bit; "At each turn end: the state of each test or build check"`},
 	{Kind: KindField, Key: "Checkpoint.stop", First: 19, Class: UpdateCovered, Cite: `rulings 214 item 4 and 217 item 5: the Stop's pins (RC-8), which hold the row word below and the test command's digest and bits entered above; "At each turn end: the state of each test or build check"`},
 	{Kind: KindField, Key: "Checkpoint.stop.row", First: 19, Class: UpdateCovered, Cite: `ruling 25 and the pm's item 14 of 12-02 (words table A8); "At each turn end: the state of each test or build check"`},
 	{Kind: KindField, Key: "Checkpoint.written", First: 19, Class: UpdateCovered, Cite: `rulings 38, 40, 97, 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},

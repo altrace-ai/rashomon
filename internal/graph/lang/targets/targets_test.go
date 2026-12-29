@@ -15,7 +15,8 @@ import (
 // A run is full only over the whole suite with the gate's required flags and
 // nothing narrowed, and blast-complete only where the cone is whole and each
 // of its units ran on the same terms. Break: read a kept flag as optional, a
-// filter as none, or a cone not known to be whole as whole.
+// filter as none, a cone not known to be whole as whole, or the value false of
+// a flag that takes one (-run, -k, -tags) as a boolean not given.
 func TestCompareGateTargets(t *testing.T) {
 	const goGate, pyGate, rsGate = "go test ./... -count=1 -race", "pytest --strict-markers", "cargo test --workspace --locked"
 	ab := []string{"pkgA", "pkgB"}
@@ -32,6 +33,10 @@ func TestCompareGateTargets(t *testing.T) {
 		{"go: the suite, -race=false", goGate, "go test -race=false ./...", ab, true, "partial", 2, false, false},
 		{"go: the suite under -short", goGate, "go test -race -short ./...", ab, true, "partial", 2, true, true},
 		{"go: the suite under -test.run", goGate, "go test -race ./... -args -test.run=X", ab, true, "partial", 2, true, true},
+		{"go: the suite, -short=false", goGate, "go test -race -short=false ./...", ab, true, "full", 2, true, false},
+		{"go: the suite under -run=false", goGate, "go test -race -run=false ./...", ab, true, "partial", 2, true, true},
+		{"go: the suite under -run false", goGate, "go test -race -run false ./...", ab, true, "partial", 2, true, true},
+		{"go: the suite without -tags=false", "go test -tags=false ./...", "go test ./...", ab, true, "partial", 2, false, false},
 		{"go: one unit of two", goGate, "go test -race ./pkgA", ab, true, "partial", 1, true, false},
 		{"go: both units", goGate, "go test -race ./pkgA ./pkgB", ab, true, "blast_complete", 2, true, false},
 		{"go: both units, no whole cone", goGate, "go test -race ./pkgA ./pkgB", ab, false, "partial", 2, true, false},
@@ -45,6 +50,7 @@ func TestCompareGateTargets(t *testing.T) {
 		{"pytest: the suite", pyGate, "python3 -m pytest --strict-markers .", ab, false, "full", 2, true, false},
 		{"pytest: without the flag", pyGate, "pytest", ab, true, "partial", 2, false, false},
 		{"pytest: -k", pyGate, "pytest --strict-markers -k core", ab, true, "partial", 2, true, true},
+		{"pytest: -k false", pyGate, "pytest --strict-markers -k false", ab, true, "partial", 2, true, true},
 		{"pytest: one test", pyGate, "pytest --strict-markers pkgA/test_a.py::test_x", []string{"pkgA"}, true, "disjoint", 0, true, true},
 		{"pytest: one file of a unit", pyGate, "pytest --strict-markers pkgA/test_a.py", []string{"pkgA"}, true, "disjoint", 0, true, false},
 		{"pytest: the units", pyGate, "pytest --strict-markers pkgA ./pkgB", ab, true, "blast_complete", 2, true, false},

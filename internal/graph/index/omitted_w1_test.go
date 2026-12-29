@@ -42,10 +42,8 @@ object Exec {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if name != "BuildFullInMemory" {
-				if r.Header.LeftOut == 0 || !slices.ContainsFunc(r.Header.LeftOutDirs, func(d graph.LeftDir) bool { return d.Path == "sql" }) {
-					t.Errorf("%s: Header.LeftOut=%d LeftOutDirs=%+v, want omitted 'sql' recorded", name, r.Header.LeftOut, r.Header.LeftOutDirs)
-				}
+			if r.Header.LeftOut == 0 || !slices.ContainsFunc(r.Header.LeftOutDirs, func(d graph.LeftDir) bool { return d.Path == "sql" }) {
+				t.Errorf("%s: Header.LeftOut=%d LeftOutDirs=%+v, want omitted 'sql' recorded", name, r.Header.LeftOut, r.Header.LeftOutDirs)
 			}
 			if !slices.Contains(r.Header.Unclaimed, graph.UnclaimedLang{Ext: ".scala", Files: 1}) {
 				t.Errorf("%s: Header.Unclaimed=%+v, want .scala=1 recorded for explicit config omitting scala", name, r.Header.Unclaimed)
@@ -78,6 +76,40 @@ object Exec {
 	cppImpact := impactOf(t, cppRes.Store, cppRes.Header, graph.RevCommit("c1"), "sym:cpp:src:func:core.core_register", (treesit.Resolver{Of: "cpp"}).Uses())
 	if cppImpact.FanIn.InclusiveKnown {
 		t.Errorf("cpp FanIn=%+v; want InclusiveKnown=false when plugins/ directory was omitted", cppImpact.FanIn)
+	}
+}
+
+// TestClaimedAuto_NamesTheDirectoriesAnExplicitConfigurationOmits: the bounded
+// walk names a same-language directory no configured unit holds, once and by
+// its shallowest path, as Build's walk does; a configuration of the whole root
+// omits none. Break: leave claimedAuto without the omittedTracker.
+func TestClaimedAuto_NamesTheDirectoriesAnExplicitConfigurationOmits(t *testing.T) {
+	for _, c := range []struct {
+		unit string
+		want []string
+	}{{"src", []string{"plugins"}}, {".", nil}} {
+		root := wireRoot(t, map[string]string{
+			ConfigFile:            `{"units":[{"path":"` + c.unit + `","lang":"cpp"}]}`,
+			"src/core.c":          "int core_register(void) { return 1; }\n",
+			"plugins/plug.c":      "int plug(void) { return 2; }\n",
+			"plugins/deep/more.c": "int more(void) { return 3; }\n",
+		})
+		for name, build := range map[string]func() (Result, error){
+			"BuildInMemory":     func() (Result, error) { return BuildInMemory(root, "c1") },
+			"BuildFullInMemory": func() (Result, error) { return BuildFullInMemory(root, "c1", time.Minute) },
+		} {
+			r, err := build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, d := range r.Header.LeftOutDirs {
+				got = append(got, d.Path)
+			}
+			if !slices.Equal(got, c.want) || r.Header.LeftOut != len(c.want) {
+				t.Errorf("unit %q, %s: left out %d, named %q; want %q", c.unit, name, r.Header.LeftOut, got, c.want)
+			}
+		}
 	}
 }
 

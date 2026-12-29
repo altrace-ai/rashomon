@@ -78,7 +78,8 @@ const gi1Workflow = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    s
 // TestGI1a_AFirstSessionNamesTheProjectsOwnTestCommand: a first session
 // with no spec, an edit and no test run names the inferred command by its
 // runner, the CI's before a manifest's; a run of its runner with other
-// arguments binds it. Control: a project with nothing to infer keeps the
+// arguments binds it, and where they narrow it (-short) the line is a scoped
+// pass (GATE-BIND1). Control: a project with nothing to infer keeps the
 // no-gate line. Break: leave the Stop's inference unwired, or read the
 // manifest before the CI.
 func TestGI1a_AFirstSessionNamesTheProjectsOwnTestCommand(t *testing.T) {
@@ -92,7 +93,7 @@ func TestGI1a_AFirstSessionNamesTheProjectsOwnTestCommand(t *testing.T) {
 		{"CI before go.mod", map[string]string{"go.mod": "module m\n", ".github/workflows/ci.yml": gi1Workflow}, nil,
 			"pytest (inferred) not run after the last edit."},
 		{"go.mod, a run with other arguments", map[string]string{"go.mod": "module m\n"}, []string{"go test -short ./..."},
-			"verified - go test (inferred) ran with other arguments and passed."},
+			"scoped pass -\n            go test (inferred) ran with other arguments and passed."},
 		{"go.mod, go test -count=1 is its own words (28)", map[string]string{"go.mod": "module m\n"}, []string{"go test -count=1 ./..."},
 			"verified - go test (inferred) passed"},
 		{"control: nothing to infer", map[string]string{"main.go": "package main\n"}, nil,
