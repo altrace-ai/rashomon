@@ -46,7 +46,8 @@ func turnBrief(ri *index.RepoIndex, view graph.FilteredReader, prompt string, op
 func heldView(s graph.View, rev graph.Rev, repo func() string, rows func() []knowledge.Row, trust func() *hook.KnowBindings) (graph.FilteredReader, hook.KnowHold) {
 	var h hook.KnowHold
 	trusted := map[graph.ID]bool{}
-	if ids := s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) }); len(ids) > 0 {
+	knowIDs := s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) })
+	if len(knowIDs) > 0 {
 		h.Any = true
 		var disk []knowledge.Row
 		if rows != nil {
@@ -92,7 +93,7 @@ func heldView(s graph.View, rev graph.Rev, repo func() string, rows func() []kno
 		return graph.FilteredReader{Store: s}, h
 	}
 	if len(held) == 0 &&
-		!slices.ContainsFunc(s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) }), func(id graph.ID) bool { return !trusted[id] }) &&
+		!slices.ContainsFunc(knowIDs, func(id graph.ID) bool { return !trusted[id] }) &&
 		!slices.ContainsFunc(s.EdgesByPred(rev, graph.AppliesTo), func(e graph.Edge) bool { return !trusted[e.Src] }) {
 		return graph.FilteredReader{Store: s}, h
 	}

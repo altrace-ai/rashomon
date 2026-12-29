@@ -85,7 +85,7 @@ sql:
 	// Upstream producers exist for lake-prod-v2, orders_v2, billing_v2, NOT for lake-legacy-v1 or shadow-partner-export.
 	assertEdge("sym:go:infra:func:Buckets", graph.Exposes, "contract:s3:s3://lake-prod-v2/{tenant}")
 	assertEdge("sym:go:infra:func:DDB", graph.Writes, "contract:ddb:orders_v2")
-	assertEdge("sym:go:infra:func:Schema", graph.Migrates, "tbl:billing_v2")
+	assertEdge("sym:go:infra:func:Schema", graph.Migrates, "contract:sql:postgres://db.internal:5432/billing_v2")
 
 	for _, srcPath := range []string{cfgDir, tarPath} {
 		rep, err := Reconcile(Options{

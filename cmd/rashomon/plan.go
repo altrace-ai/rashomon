@@ -40,6 +40,13 @@ type planNames struct {
 	// that is. For a plan's text it is empty, and planUnread fills it.
 	Unread []string
 	raw    graph.View
+	owned  bool
+}
+
+func (n planNames) close() {
+	if n.owned && n.raw != nil {
+		_ = graph.CloseView(n.raw)
+	}
 }
 
 // planSymbolMatches is how many symbols of one name a plan's text is read as
@@ -188,14 +195,14 @@ func planIndex(cwd string, trust func() *hook.KnowBindings) (planNames, graph.He
 	if cwd == "" {
 		return planNames{}, graph.Header{}, false
 	}
-	s, h, root, ok := loadPlanGraph(cwd)
+	s, h, root, owned, ok := loadPlanGraph(cwd)
 	if !ok {
 		return planNames{}, graph.Header{}, false
 	}
 	rev := graph.RevCommit(h.Rev.Commit)
 	view, kh := heldView(s, rev, func() string { return baseline.Key(root) }, knowRowsAt(root), trust)
 	return planNames{Store: view, Repo: h.Repo, Root: root, Rows: kh.Rows, Held: len(kh.Held) + len(kh.Changed),
-		Diff: engine.Diff{Rev: rev}, raw: s}, h, true
+		Diff: engine.Diff{Rev: rev}, raw: s, owned: owned}, h, true
 }
 
 // configuredUnit is the unit of rel, a file on disk the index has not read
@@ -296,9 +303,7 @@ func planFacts(plan []byte, cwd string, sp *spec.Compiled, trust func() *hook.Kn
 	if !ok {
 		return nil, false
 	}
-	if n.raw != nil && graph.FindIndex(cwd) != "" {
-		defer graph.CloseView(n.raw) //nolint:errcheck // read only
-	}
+	defer n.close()
 	facts, _ := factsOf(n, sp)
 	return facts, len(facts) > 0
 }

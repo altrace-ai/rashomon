@@ -167,18 +167,42 @@ func (r *RidxReader) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
 	return out, ok
 }
 
+const ridxScanChunk = 256
+
 // ForEachNode calls fn with every node asserted at rev, ordered by ID.
+// Nodes are decoded in bounded batches under the reader lock and fault guard;
+// fn runs outside both so caller panics propagate and re-entrant reads never
+// deadlock with Close.
 func (r *RidxReader) ForEachNode(at Rev, fn func(Node)) {
+	var total uint32
+	var admitted bool
 	r.guardRead(func() {
-		if !r.admits(at) {
-			return
-		}
-		for ord := uint32(0); ord < r.hdrBin.NodeCount; ord++ {
-			if n, exists := r.unpackNode(ord, true); exists && n.Status != Retracted {
-				fn(n)
-			}
+		if r.admits(at) {
+			admitted = true
+			total = r.hdrBin.NodeCount
 		}
 	})
+	if !admitted || r.Err() != nil {
+		return
+	}
+	buf := make([]Node, 0, min(int(total), ridxScanChunk))
+	for base := uint32(0); base < total; base += ridxScanChunk {
+		end := min(total, base+ridxScanChunk)
+		buf = buf[:0]
+		r.guardRead(func() {
+			for ord := base; ord < end; ord++ {
+				if n, exists := r.unpackNode(ord, true); exists && n.Status != Retracted {
+					buf = append(buf, n)
+				}
+			}
+		})
+		if r.Err() != nil {
+			return
+		}
+		for i := range buf {
+			fn(buf[i])
+		}
+	}
 }
 
 // Nodes returns every node asserted at rev, ordered by ID.
@@ -227,14 +251,36 @@ func (r *RidxReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
 }
 
 // NodeIDs returns every sorted ID with a version keep reports (asked without Attrs).
+// keep runs outside the reader lock and fault guard so caller panics propagate
+// and re-entrant reads never deadlock with Close.
 func (r *RidxReader) NodeIDs(keep func(Node) bool) []ID {
-	var out []ID
+	var total uint32
 	r.guardRead(func() {
-		for ord := uint32(0); ord < r.hdrBin.NodeCount; ord++ {
-			if n, exists := r.unpackNode(ord, false); exists && keep(n) {
-				out = append(out, n.ID)
+		total = r.hdrBin.NodeCount
+	})
+	if total == 0 || r.Err() != nil {
+		return nil
+	}
+	var out []ID
+	buf := make([]Node, 0, min(int(total), ridxScanChunk))
+	for base := uint32(0); base < total; base += ridxScanChunk {
+		end := min(total, base+ridxScanChunk)
+		buf = buf[:0]
+		r.guardRead(func() {
+			for ord := base; ord < end; ord++ {
+				if n, exists := r.unpackNode(ord, false); exists {
+					buf = append(buf, n)
+				}
+			}
+		})
+		if r.Err() != nil {
+			return out
+		}
+		for i := range buf {
+			if keep(buf[i]) {
+				out = append(out, buf[i].ID)
 			}
 		}
-	})
+	}
 	return out
 }

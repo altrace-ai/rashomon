@@ -3,6 +3,7 @@ package graph
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -21,14 +22,63 @@ func (r *RidxReader) lookupOrd(key string) (uint32, bool) {
 }
 
 // StratumOf returns the Stratum stored for id (StratumUnknown if absent).
+// If the index was written by a different stratum classifier version, it
+// recomputes the stratum from the node so .ridx and JSONL views agree.
 func (r *RidxReader) StratumOf(id ID) Stratum {
 	var out Stratum
 	r.guardRead(func() {
-		if ord, ok := r.lookupOrd(string(id)); ok {
+		ord, ok := r.lookupOrd(string(id))
+		if !ok {
+			return
+		}
+		if (r.hdrBin.Flags & ridxFlagStratumMask) == StratumClassifierVersion {
 			out = Stratum(r.strata[ord])
+			return
+		}
+		if n, exists := r.unpackNode(ord, true); exists {
+			out = DefaultNodeStratum(n)
+		} else {
+			out = DefaultNodeStratum(Node{ID: id})
 		}
 	})
 	return out
+}
+
+func (r *RidxReader) buildNodeMetaCache() {
+	if r.nmCount == 0 || r.nmCount > ridxMaxMetaCacheCount {
+		return
+	}
+	cache := make([]Node, r.nmCount)
+	for mIdx := uint32(0); mIdx < r.nmCount; mIdx++ {
+		off := uint64(mIdx) * ridxNodeMetaSize
+		cache[mIdx] = Node{
+			Kind:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
+			Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
+			Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.nodeMetas[off:])),
+			Status: Status(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
+			Rev:    RevCommit(r.commit),
+			Prov: Prov{
+				Extractor: r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
+				Version:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
+				Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:])),
+			},
+		}
+	}
+	r.nodeMetaCache = cache
+}
+
+// hasNodeMatching reports in O(1) whether id exists and is not dropped by drop.
+func (r *RidxReader) hasNodeMatching(id ID, drop func(Node) bool) bool {
+	var n Node
+	var exists bool
+	r.guardRead(func() {
+		ord, found := r.lookupOrd(string(id))
+		if !found {
+			return
+		}
+		n, exists = r.unpackNode(ord, false)
+	})
+	return exists && !drop(n)
 }
 
 func (r *RidxReader) unpackEvidence(evOff, evLen uint32) []string {
@@ -60,19 +110,28 @@ func (r *RidxReader) unpackNode(ord uint32, withAttrs bool) (Node, bool) {
 	if mIdx == ridxAbsentMeta {
 		return Node{}, false
 	}
-	off := uint64(mIdx) * ridxNodeMetaSize
-	n := Node{
-		ID:     r.idAt(ord),
-		Kind:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
-		Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
-		Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.nodeMetas[off:])),
-		Status: Status(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
-		Rev:    RevCommit(r.commit),
-		Prov: Prov{
-			Extractor: r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
-			Version:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
-			Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:])),
-		},
+	var n Node
+	if int(mIdx) < len(r.nodeMetaCache) {
+		n = r.nodeMetaCache[mIdx]
+		n.ID = r.idAt(ord)
+		if withAttrs && len(n.Prov.Evidence) > 0 {
+			n.Prov.Evidence = slices.Clone(n.Prov.Evidence)
+		}
+	} else {
+		off := uint64(mIdx) * ridxNodeMetaSize
+		n = Node{
+			ID:     r.idAt(ord),
+			Kind:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
+			Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
+			Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.nodeMetas[off:])),
+			Status: Status(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
+			Rev:    RevCommit(r.commit),
+			Prov: Prov{
+				Extractor: r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
+				Version:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
+				Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:])),
+			},
+		}
 	}
 	if withAttrs {
 		n.Attrs = r.unpackAttrs(binary.LittleEndian.Uint32(r.nodeAttr[ord*4:]), binary.LittleEndian.Uint32(r.nodeAttr[ord*4+4:]))

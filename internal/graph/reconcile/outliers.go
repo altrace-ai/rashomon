@@ -38,7 +38,7 @@ type valBucket struct {
 type keyGroupAccum struct {
 	key        string
 	targetKind string
-	total      int
+	seen       map[string]bool
 	buckets    map[string]*valBucket
 }
 
@@ -52,7 +52,14 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 	groups := map[string]*keyGroupAccum{}
 	for _, tc := range configs {
 		for _, e := range tc.Entries {
+			if e.Redacted {
+				continue
+			}
 			if isPerTenantIdentityKey(e.Key) && e.Kind == "" {
+				continue
+			}
+			val := outlierValue(e)
+			if val == "" {
 				continue
 			}
 			nk := normalizeConfigKey(e.Key)
@@ -61,6 +68,7 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 				g = &keyGroupAccum{
 					key:        e.Key,
 					targetKind: e.Kind,
+					seen:       map[string]bool{},
 					buckets:    map[string]*valBucket{},
 				}
 				groups[nk] = g
@@ -68,14 +76,7 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 			if g.targetKind == "" && e.Kind != "" {
 				g.targetKind = e.Kind
 			}
-			val := e.Template
-			if val == "" {
-				val = e.Value
-			}
-			if val == "" {
-				continue
-			}
-			g.total++
+			g.seen[tc.Tenant] = true
 			b, ok := g.buckets[val]
 			if !ok {
 				b = &valBucket{display: val}
@@ -96,8 +97,23 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 	return out
 }
 
+func outlierValue(e ConfigEntry) string {
+	val := e.Template
+	if val == "" {
+		val = e.Value
+	}
+	if val == "" {
+		return ""
+	}
+	if e.Kind == "ddb" && (e.Region != "" || e.Account != "") {
+		return e.Region + ":" + e.Account + ":" + val
+	}
+	return val
+}
+
 func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
-	if g.total < 2 || len(g.buckets) < 2 {
+	total := len(g.seen)
+	if total < 2 || len(g.buckets) < 2 {
 		return OutlierGroup{}, false
 	}
 	cands := make([]OutlierCandidate, 0, len(g.buckets))
@@ -106,8 +122,8 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 		cands = append(cands, OutlierCandidate{
 			Value:   b.display,
 			Count:   len(b.tenants),
-			Total:   g.total,
-			Wilson:  WilsonScore95(len(b.tenants), g.total),
+			Total:   total,
+			Wilson:  WilsonScore95(len(b.tenants), total),
 			Tenants: b.tenants,
 		})
 	}
@@ -129,7 +145,7 @@ func evaluateOutlierGroup(g *keyGroupAccum) (OutlierGroup, bool) {
 	return OutlierGroup{
 		ConfigKey:     g.key,
 		TargetKind:    g.targetKind,
-		TotalTenants:  g.total,
+		TotalTenants:  total,
 		MajorityValue: majority.Value,
 		MajorityCount: majority.Count,
 		HasOutliers:   true,

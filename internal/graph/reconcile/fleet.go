@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"cmp"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,26 +16,62 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 )
 
-const fleetWalkCap = 4096
+const (
+	fleetWalkCap = 4096
+	fleetDirCap  = 256
+)
 
 // BuildFleetMatrix summarizes cross-repo runtime, Spark, .abix ABI, and AMI
 // alignment across the discovered workspace or explicit repository roots.
 func BuildFleetMatrix(repoRoot string, extraRoots []string, configs []TenantConfig) FleetMatrix {
-	roots := discoverFleetRoots(repoRoot, extraRoots)
-	var fm FleetMatrix
+	roots, warnings := discoverFleetRoots(repoRoot, extraRoots)
+	fm := FleetMatrix{Warnings: warnings}
 	for _, r := range roots {
-		fm.Repos = append(fm.Repos, inspectRepoABI(r))
+		ra := inspectRepoABI(r)
+		if ra.Truncated {
+			fm.Warnings = append(fm.Warnings, fmt.Sprintf("artifact walk truncated at %d entries in %s", fleetWalkCap, ra.Name))
+		}
+		fm.Repos = append(fm.Repos, ra)
 	}
-	if len(fm.Repos) == 0 && len(configs) > 0 {
-		fm.Repos = fleetFromConfigs(configs)
+	if len(configs) > 0 && !fleetHasAnyPins(fm.Repos) {
+		if cfgRepos := fleetFromConfigs(configs); len(cfgRepos) > 0 {
+			fm.Repos = cfgRepos
+		}
 	}
+	disambiguateRepoNames(fm.Repos)
 	fm.Drifts = computeFleetDrifts(fm.Repos)
 	return fm
 }
 
-func discoverFleetRoots(repoRoot string, extraRoots []string) []string {
+func fleetHasAnyPins(repos []RepoABI) bool {
+	for _, r := range repos {
+		if len(r.Runtimes) > 0 || r.JVMMaxMajor > 0 || r.SparkVersion != "" ||
+			r.GLIBCRequired != "" || r.AMI != "" || r.BaseImage != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func disambiguateRepoNames(repos []RepoABI) {
+	counts := map[string]int{}
+	for _, r := range repos {
+		counts[r.Name]++
+	}
+	for i := range repos {
+		if counts[repos[i].Name] < 2 || repos[i].Path == "" {
+			continue
+		}
+		parent := filepath.Base(filepath.Dir(repos[i].Path))
+		if parent != "" && parent != "." && parent != string(filepath.Separator) {
+			repos[i].Name = parent + "/" + repos[i].Name
+		}
+	}
+}
+
+func discoverFleetRoots(repoRoot string, extraRoots []string) ([]string, []string) {
 	seen := map[string]bool{}
-	var out []string
+	var out, warnings []string
 	add := func(p string) {
 		if p == "" {
 			return
@@ -62,7 +99,10 @@ func discoverFleetRoots(repoRoot string, extraRoots []string) []string {
 				} else {
 					add(abs)
 				}
-			} else if children := childRepoDirs(abs); len(children) > 0 {
+			} else if children, trunc := childRepoDirs(abs); len(children) > 0 || trunc {
+				if trunc {
+					warnings = append(warnings, fmt.Sprintf("child directory scan truncated at %d entries in %s", fleetDirCap, filepath.Base(abs)))
+				}
 				for _, c := range children {
 					add(c)
 				}
@@ -75,18 +115,25 @@ func discoverFleetRoots(repoRoot string, extraRoots []string) []string {
 		add(er)
 	}
 	slices.Sort(out)
-	return out
+	return out, warnings
 }
 
-func childRepoDirs(parent string) []string {
+func childRepoDirs(parent string) ([]string, bool) {
 	d, err := regfile.OpenDir(parent)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer d.Close() //nolint:errcheck // read-only
-	entries, err := d.ReadDir(256)
+	entries, err := d.ReadDir(-1)
 	if err != nil && len(entries) == 0 {
-		return nil
+		return nil, false
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int {
+		return cmp.Compare(a.Name(), b.Name())
+	})
+	truncated := len(entries) > fleetDirCap
+	if truncated {
+		entries = entries[:fleetDirCap]
 	}
 	var out []string
 	for _, e := range entries {
@@ -98,7 +145,7 @@ func childRepoDirs(parent string) []string {
 			out = append(out, sub)
 		}
 	}
-	return out
+	return out, truncated
 }
 
 func looksLikeRepoDir(dir string) bool {
@@ -229,6 +276,7 @@ func scanRepoArtifacts(root string, repo *RepoABI) {
 			return nil
 		}
 		if seen++; seen > fleetWalkCap {
+			repo.Truncated = true
 			return fs.SkipAll
 		}
 		name := d.Name()

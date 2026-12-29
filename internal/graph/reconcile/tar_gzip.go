@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"path"
 	"strconv"
 	"strings"
@@ -55,8 +56,9 @@ func gunzipBounded(raw []byte, maxOut int) ([]byte, error) {
 			}
 			return nil, errBadArchive
 		}
+		wantCRC := binary.LittleEndian.Uint32(inf.in[0:4])
 		wantSize := binary.LittleEndian.Uint32(inf.in[4:8])
-		if uint32(len(inf.out)) != wantSize {
+		if crc32.ChecksumIEEE(inf.out) != wantCRC || uint32(len(inf.out)) != wantSize {
 			return nil, errBadArchive
 		}
 		out = append(out, inf.out...)
@@ -100,12 +102,20 @@ func stripGzipHeader(raw []byte) ([]byte, bool) {
 }
 
 func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
+	if len(raw) < 512 {
+		return nil, errBadArchive
+	}
 	var out []tarEntry
 	var paxPath, gnuLongName string
+	sawZeroBlock := false
 	for off := 0; off+512 <= len(raw); {
 		hdr := raw[off : off+512]
 		if isZeroBlock(hdr) {
+			sawZeroBlock = true
 			break
+		}
+		if !verifyTarChecksum(hdr) {
+			return nil, errBadArchive
 		}
 		off += 512
 		size, err := parseTarSize(hdr[124:136])
@@ -146,14 +156,38 @@ func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
 			return nil, errArchiveLimit
 		}
 		clean := path.Clean(strings.TrimPrefix(name, "./"))
-		if clean == "." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") {
+		if clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
 			return nil, fmt.Errorf("reconcile: invalid archive path %q", name)
 		}
 		cp := make([]byte, size)
 		copy(cp, payload)
 		out = append(out, tarEntry{Name: clean, Data: cp})
 	}
+	if !sawZeroBlock {
+		return nil, errBadArchive
+	}
 	return out, nil
+}
+
+func verifyTarChecksum(hdr []byte) bool {
+	raw := strings.TrimSpace(strings.TrimRight(string(hdr[148:156]), "\x00 "))
+	if raw == "" {
+		return false
+	}
+	want, err := strconv.ParseInt(raw, 8, 64)
+	if err != nil {
+		return false
+	}
+	var unsignedSum, signedSum int64
+	for i := 0; i < 512; i++ {
+		b := hdr[i]
+		if i >= 148 && i < 156 {
+			b = ' '
+		}
+		unsignedSum += int64(b)
+		signedSum += int64(int8(b))
+	}
+	return want == unsignedSum || want == signedSum
 }
 
 func isZeroBlock(b []byte) bool {
@@ -212,12 +246,19 @@ func parseTarSize(b []byte) (int, error) {
 }
 
 func parsePAXPath(payload []byte) string {
-	for _, line := range strings.Split(string(payload), "\n") {
-		_, kv, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
+	rest := payload
+	for len(rest) > 0 {
+		sp := bytes.IndexByte(rest, ' ')
+		if sp <= 0 {
+			break
 		}
-		if k, v, ok := strings.Cut(kv, "="); ok && k == "path" {
+		recLen, err := strconv.Atoi(string(rest[:sp]))
+		if err != nil || recLen <= sp+1 || recLen > len(rest) || rest[recLen-1] != '\n' {
+			break
+		}
+		rec := string(rest[sp+1 : recLen-1])
+		rest = rest[recLen:]
+		if k, v, ok := strings.Cut(rec, "="); ok && k == "path" {
 			return v
 		}
 	}
