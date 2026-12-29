@@ -1,12 +1,11 @@
 package steer
 
 import (
+	"bufio"
 	"bytes"
 	"io"
-	"strings"
 	"time"
 
-	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
@@ -59,8 +58,6 @@ type Needle struct {
 	At   time.Time
 }
 
-var attachmentType = []byte(`"hook_additional_context"`)
-
 // ScanTranscript looks for each needle in the text of the hook_additional_context
 // attachments of the transcript at path, within lim, counting only an
 // attachment recorded at or after the needle's At. found[i] is true when
@@ -100,21 +97,64 @@ func ScanTranscript(path, sessionID string, needles []Needle, lim ScanLimits) (f
 	if size > lim.MaxBytes {
 		off = size - lim.MaxBytes
 	}
-	sc := linescan.New(io.NewSectionReader(f, off, size-off), scanBuffer, lim.MaxLine)
-	s := scan{needles: needles, found: found, left: len(needles), session: sessionID}
-	skipFirst := off > 0 // the window starts inside a line
-	for sc.Scan() {
-		if skipFirst {
-			skipFirst = false
-			continue
+	br := bufio.NewReaderSize(io.NewSectionReader(f, off, size-off), scanBuffer)
+	if off > 0 {
+		if err := linescan.SkipRest(br); err != nil && err != io.EOF {
+			return found, false
+		}
+	}
+	s := scan{
+		needles:      needles,
+		found:        found,
+		left:         len(needles),
+		session:      sessionID,
+		sessionBytes: []byte(sessionID),
+		lineState:    newEvidenceLine(needles),
+	}
+	sc, err := s.streamer()
+	if err != nil {
+		return found, false
+	}
+	var lr linescan.LineReader
+	for {
+		b, err := br.Peek(1)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return found, false
 		}
 		if !lim.Deadline.IsZero() && time.Now().After(lim.Deadline) {
 			return found, false
 		}
-		if sc.TooLong() {
+		if b[0] == '\n' {
+			_, _ = br.Discard(1)
 			continue
 		}
-		done := s.line(sc.Bytes(), off > 0)
+		if b[0] != '{' {
+			if err := linescan.SkipRest(br); err != nil {
+				if err == io.EOF {
+					break
+				}
+				return found, false
+			}
+			continue
+		}
+		s.lineState.reset()
+		lr.Reset(br, int64(lim.MaxLine))
+		_, serr := sc.One(&lr)
+		if lr.Err != nil && lr.Err != io.EOF {
+			return found, false
+		}
+		if !lr.AtEnd {
+			if err := linescan.SkipRest(br); err != nil && err != io.EOF {
+				return found, false
+			}
+		}
+		if lr.Over || serr != nil {
+			continue
+		}
+		done := s.commit(off > 0)
 		if s.mismatch {
 			return make([]bool, len(needles)), false
 		}
@@ -122,7 +162,7 @@ func ScanTranscript(path, sessionID string, needles []Needle, lim ScanLimits) (f
 			return found, true
 		}
 	}
-	if sc.Err() != nil {
+	if s.cut {
 		return found, false
 	}
 	if s.last.IsZero() || s.last.Before(newest.Add(evidenceSlack)) {
@@ -133,12 +173,16 @@ func ScanTranscript(path, sessionID string, needles []Needle, lim ScanLimits) (f
 
 // scan is ScanTranscript's state across lines.
 type scan struct {
-	needles []Needle
-	found   []bool
-	session string
+	needles      []Needle
+	found        []bool
+	session      string
+	sessionBytes []byte
 	// mismatch is set when a record names another session.
 	mismatch bool
-	left     int
+	// cut is set when a hook_additional_context attachment's content was cut
+	// at its capture limit, making a non-match unreadable rather than absent.
+	cut  bool
+	left int
 	// last is the time of the newest record that has one, in file order: the
 	// time the transcript has been written up to.
 	last time.Time
@@ -146,47 +190,41 @@ type scan struct {
 	// file, tried over stampLines records.
 	first time.Time
 	tried int
+
+	lineState evidenceLine
 }
 
-// line reads one transcript line and reports whether every needle is found.
-// Every record's time and session are read; its content only when it is an
-// attachment of the type. The attachment's content is the list of strings
-// Claude Code writes, or one string.
-func (s *scan) line(b []byte, windowed bool) bool {
-	if len(b) == 0 || b[0] != '{' {
-		return false
-	}
+// commit commits one valid JSON record's streamed fields and reports whether
+// every needle is found.
+func (s *scan) commit(windowed bool) bool {
 	needTime := windowed && s.first.IsZero() && s.tried < stampLines
 	if needTime {
 		s.tried++
 	}
-	isAttachment := bytes.Contains(b, attachmentType)
-	recKeys, attKeys := recordKeys()
-	var rec [3]jsonscan.Span // timestamp, attachment, sessionId
-	var att [2]jsonscan.Span // type, content
-	if jsonscan.Top(b, recKeys, rec[:]) != nil {
+	if s.otherSession() {
 		return false
 	}
-	if s.otherSession(b, rec[2]) {
-		return false
-	}
-	at, ok := parseStamp(b, rec[0])
-	if ok {
-		s.last = at
-		if needTime {
-			s.first = at
+	var at time.Time
+	var ok bool
+	if s.lineState.hasTime {
+		at, ok = parseStampBytes(s.lineState.timestamp)
+		if ok {
+			s.last = at
+			if needTime {
+				s.first = at
+			}
 		}
 	}
-	if !isAttachment || !ok || rec[1].Kind != jsonscan.Object || jsonscan.Field(b, rec[1], attKeys, att[:]) != nil ||
-		textOf(b, att[0]) != "hook_additional_context" {
+	if !s.lineState.hasType || !bytes.Equal(s.lineState.attType, attHookContext) || !ok {
 		return false
 	}
-	for _, text := range stringsOf(b, att[1]) {
-		for i, n := range s.needles {
-			if !s.found[i] && !at.Before(n.At) && strings.Contains(text, n.Text) {
-				s.found[i] = true
-				s.left--
-			}
+	if s.lineState.cut {
+		s.cut = true
+	}
+	for i, n := range s.needles {
+		if !s.found[i] && !at.Before(n.At) && s.lineState.matched[i] {
+			s.found[i] = true
+			s.left--
 		}
 	}
 	return s.left == 0
@@ -194,40 +232,9 @@ func (s *scan) line(b []byte, windowed bool) bool {
 
 // otherSession records, and reports, that a record's sessionId is not the
 // session's. A record with no sessionId says nothing either way.
-func (s *scan) otherSession(b []byte, sp jsonscan.Span) bool {
-	if s.session != "" && sp.Kind == jsonscan.String && textOf(b, sp) != s.session {
+func (s *scan) otherSession() bool {
+	if s.session != "" && s.lineState.hasSession && !bytes.Equal(s.lineState.sessionID, s.sessionBytes) {
 		s.mismatch = true
 	}
 	return s.mismatch
-}
-
-// parseStamp is a record's timestamp span as a time. The form Claude Code
-// writes, 2006-01-02T15:04:05.000Z, is read in place, so a record costs no
-// string; any other is left to time.Parse.
-func parseStamp(b []byte, sp jsonscan.Span) (time.Time, bool) {
-	raw := sp.Raw(b)
-	if sp.Kind == jsonscan.String && len(raw) == 26 && raw[11] == 'T' && raw[5] == '-' && raw[8] == '-' && raw[14] == ':' &&
-		raw[17] == ':' && raw[20] == '.' && raw[24] == 'Z' {
-		d := func(i, n int) (v int, ok bool) {
-			for _, c := range raw[i : i+n] {
-				if c < '0' || c > '9' {
-					return 0, false
-				}
-				v = v*10 + int(c-'0')
-			}
-			return v, true
-		}
-		y, ok1 := d(1, 4)
-		mo, ok2 := d(6, 2)
-		dd, ok3 := d(9, 2)
-		h, ok4 := d(12, 2)
-		mi, ok5 := d(15, 2)
-		se, ok6 := d(18, 2)
-		ms, ok7 := d(21, 3)
-		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && mo >= 1 && mo <= 12 && dd >= 1 && dd <= 28 && h < 24 && mi < 60 && se < 60 {
-			return time.Date(y, time.Month(mo), dd, h, mi, se, ms*int(time.Millisecond), time.UTC), true
-		}
-	}
-	t, err := time.Parse(time.RFC3339Nano, textOf(b, sp))
-	return t, err == nil
 }

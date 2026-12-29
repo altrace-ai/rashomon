@@ -22,7 +22,7 @@ m("CE-1 a single-string attachment is not read", J, "\t\tif s := textOf(b, sp); 
   "TestCE1_SeenAbsentUnreadable")
 m("CE-1 an exclusion on the line is not read", E, "stringsOf(b, out[nkExcluded])", "nil", "TestCE1b_OnlyATrustedVersionShadows")
 m("CE-1 any attachment counts, not only hook_additional_context", S,
-  "textOf(b, att[0]) != \"hook_additional_context\"", "false", "TestCE1a_")
+  "!bytes.Equal(s.lineState.attType, attHookContext)", "false", "TestCE1a_")
 
 # Who is judged, and once.
 m("CE-1 a subagent's note is judged", E, "textOf(b, out[nkAgent]) != \"\"", "false", "TestCE1d_ASubagentsNoteIsNotJudged")

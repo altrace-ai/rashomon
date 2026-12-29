@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 )
 
 // ctx1Cap is a read cap far over every transcript these tests write.
@@ -257,21 +259,21 @@ func TestCTX1_TheCapIsOnTheTextNotTheLine(t *testing.T) {
 func TestCTX1_ALineOverTheCapIsReadPastToItsEnd(t *testing.T) {
 	long := strings.Repeat("x", 40) + "\nnext line\n"
 	br := bufio.NewReaderSize(strings.NewReader(long), 16)
-	capped := lineReader{br: br, max: 16}
-	if _, err := io.ReadAll(&capped); !errors.Is(err, errLineCap) || !capped.over || capped.atEnd {
-		t.Fatalf("a line of 41 bytes with a cap of 16: %v, over %v, at its end %v; want errLineCap, over, not at its end", err, capped.over, capped.atEnd)
+	capped := linescan.LineReader{Br: br, Max: 16}
+	if _, err := io.ReadAll(&capped); !errors.Is(err, linescan.ErrLineCap) || !capped.Over || capped.AtEnd {
+		t.Fatalf("a line of 41 bytes with a cap of 16: %v, over %v, at its end %v; want ErrLineCap, over, not at its end", err, capped.Over, capped.AtEnd)
 	}
-	if err := skipRest(br); err != nil {
-		t.Fatalf("skipRest: %v", err)
+	if err := linescan.SkipRest(br); err != nil {
+		t.Fatalf("SkipRest: %v", err)
 	}
 	if rest, err := br.ReadString('\n'); err != nil || rest != "next line\n" {
-		t.Errorf("after skipRest the reader holds %q, %v; want the next line", rest, err)
+		t.Errorf("after SkipRest the reader holds %q, %v; want the next line", rest, err)
 	}
 	short := bufio.NewReaderSize(strings.NewReader("short\nnext line\n"), 16)
-	whole := lineReader{br: short, max: 16}
+	whole := linescan.LineReader{Br: short, Max: 16}
 	got, err := io.ReadAll(&whole)
-	if err != nil || string(got) != "short\n" || !whole.atEnd || whole.over {
-		t.Errorf("a line under the cap reads %q, %v, at its end %v, over %v; want the line and its line feed", got, err, whole.atEnd, whole.over)
+	if err != nil || string(got) != "short\n" || !whole.AtEnd || whole.Over {
+		t.Errorf("a line under the cap reads %q, %v, at its end %v, over %v; want the line and its line feed", got, err, whole.AtEnd, whole.Over)
 	}
 	if rest, err := short.ReadString('\n'); err != nil || rest != "next line\n" {
 		t.Errorf("after the short line the reader holds %q, %v; want the next line", rest, err)
