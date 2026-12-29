@@ -205,6 +205,10 @@ func invisible(c rune) bool {
 	return true
 }
 
+// IsInvisibleRune reports whether c is a BiDi embedding/override/isolate,
+// zero-width space, word joiner, BOM, tag character, or Zl/Zp separator.
+func IsInvisibleRune(c rune) bool { return invisible(c) }
+
 func (r *reader) plain(n *node) string { return r.text(n, 0) }
 func (r *reader) why(n *node) string   { return r.text(n, MaxWhyRunes) }
 func (r *reader) alt(n *node) string   { return r.text(n, MaxAlternativeRunes) }

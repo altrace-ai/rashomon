@@ -17,7 +17,7 @@ var res5Dirs = []string{
 	"internal/hook", "internal/shape", "internal/verify", "internal/steer",
 	"internal/harness", "internal/learn", "cmd/rashomon", "internal/intent", "internal/receipt",
 	"internal/directive", "internal/graph/index", "internal/graph/lexicon", "internal/graph/knowledge",
-	"internal/hookio",
+	"internal/hookio", "internal/shield", "internal/harnessaudit", "internal/graph/lang/guardrails",
 }
 
 // res5Allowed are the decodes a hook path may still make, named by package

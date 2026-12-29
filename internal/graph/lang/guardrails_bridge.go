@@ -19,6 +19,7 @@ const (
 	DatabaseReset = guardrails.DatabaseReset
 	StackDestroy  = guardrails.StackDestroy
 	ApprovalGiven = guardrails.ApprovalGiven
+	ExecBoundary  = guardrails.ExecBoundary
 )
 
 // MaxGeneratedHead is how much of a file's start GeneratedSource reads.
@@ -57,3 +58,20 @@ func Lockfile(rel string) (writer string, ok bool) { return guardrails.Lockfile(
 func BoundarySilenced(rel string, before, after []string) (how string, ok bool) {
 	return guardrails.BoundarySilenced(rel, before, after)
 }
+
+func BoundaryHint(tool, input []byte) bool { return guardrails.BoundaryHint(tool, input) }
+
+func BoundaryRuling(words []string, line string) (ShieldRuling, bool) {
+	return guardrails.BoundaryRuling(words, line)
+}
+
+func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
+	return guardrails.BoundaryEdit(rel, before, after)
+}
+
+func IsPythonStartupFile(base string) bool       { return guardrails.IsPythonStartupFile(base) }
+func IsNPMPackageFile(base string) bool          { return guardrails.IsNPMPackageFile(base) }
+func IsNPMLockFile(base string) bool             { return guardrails.IsNPMLockFile(base) }
+func IsNPMInstallHook(name string) bool          { return guardrails.IsNPMInstallHook(name) }
+func IsRemoteBaseURLValue(name, val string) bool { return guardrails.IsRemoteBaseURLValue(name, val) }
+func UnpinnedActionRef(line string) string       { return guardrails.UnpinnedActionRef(line) }
