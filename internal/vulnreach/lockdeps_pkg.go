@@ -27,7 +27,7 @@ func (idx *lockIndex) parseNpmLock(ecoName, rel string, data []byte) {
 		pkg := pkgFromNodeModulesPath(key)
 		if pkg == "" && key == "" {
 			for dep := range entry.Dependencies {
-				idx.addPkg(ecoName, dep, "", rel, false)
+				idx.markManifestDep(ecoName, rel, dep, false)
 			}
 			continue
 		}

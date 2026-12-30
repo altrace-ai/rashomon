@@ -35,10 +35,11 @@ type lockIndex struct {
 }
 
 type pinnedDep struct {
-	name    string
-	version string
-	source  string
-	exact   bool
+	name     string
+	version  string
+	source   string
+	exact    bool
+	fromLock bool
 }
 
 func buildLockIndex(absRoot string) lockIndex {
@@ -122,11 +123,24 @@ func (idx *lockIndex) addPkg(ecoName, pkg, ver, src string, exact bool) {
 		idx.recordDirPkg(idx.lockedPkgs, ecoName, src, pkg)
 	}
 	idx.pkgs[ecoName][norm] = append(idx.pkgs[ecoName][norm], pinnedDep{
-		name:    pkg,
-		version: v,
-		source:  src,
-		exact:   exact,
+		name:     pkg,
+		version:  v,
+		source:   src,
+		exact:    exact,
+		fromLock: idx.curIsLock,
 	})
+}
+
+func (idx *lockIndex) hasExactLockInDir(ecoName, dir, pkgName string) bool {
+	if !idx.closureLockDirs[ecoName][dir] {
+		return false
+	}
+	for _, p := range idx.lookup(ecoName, pkgName) {
+		if p.fromLock && p.exact && path.Dir(p.source) == dir {
+			return true
+		}
+	}
+	return false
 }
 
 func (idx *lockIndex) addEdge(ecoName, parent, child string) {

@@ -773,4 +773,76 @@ func TestVulnReach_P0AndP1Regressions(t *testing.T) {
 			t.Errorf("A4-2c composer.lock packages-dev misclassified")
 		}
 	})
+
+	t.Run("Pass6_A4_1_closure_lock_overrides_non_exact_manifest", func(t *testing.T) {
+		// A4-1: package.json "^4.17.20" + package-lock.json "4.17.21" -> StatusNotAffected via Analyze!
+		dir := t.TempDir()
+		putTestFiles(t, dir, map[string]string{
+			"app/index.js":      "const _ = require('lodash');\n",
+			"package.json":      `{"name":"app","dependencies":{"lodash":"^4.17.20"}}`,
+			"package-lock.json": `{"name":"app","lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"^4.17.20"}},"node_modules/lodash":{"version":"4.17.21"}}}`,
+		})
+		commit := gitInitCommit(t, dir)
+		rev := graph.RevCommit(commit)
+		s := graph.NewStore()
+		s.AssertNode(graph.Node{ID: "file:app/index.js", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertNode(graph.Node{ID: "pkg:ts:lodash", Kind: "pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		s.AssertEdge(graph.Edge{Src: "file:app/index.js", Pred: graph.Imports, Dst: "pkg:ts:lodash", Tier: graph.Algorithmic, Conf: 1, Rev: rev})
+		saveIndexAt(t, dir, commit, s, nil)
+
+		adv := Advisory{
+			ID: "GHSA-pass6-a4-1",
+			Affected: []Affected{{
+				Package: Package{Ecosystem: "npm", Name: "lodash"},
+				Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "4.17.21"}}}},
+			}},
+		}
+		rep, err := Analyze(Options{
+			Root:          dir,
+			Advisories:    []Advisory{adv},
+			HarnessReport: &harnessaudit.Report{Root: dir},
+		})
+		if err != nil {
+			t.Fatalf("Analyze: %v", err)
+		}
+		if len(rep.Results) != 1 || rep.Results[0].Status != StatusNotAffected {
+			t.Fatalf("A4-1 Analyze got %+v, want StatusNotAffected (4.17.21 pinned in package-lock.json)", rep.Results)
+		}
+
+		// Also check go.mod + go.sum and composer.json + composer.lock return safe=true,
+		// while lock-less package.json "^4.17.20" STILL fails closed (safe=false).
+		goDir := t.TempDir()
+		putTestFiles(t, goDir, map[string]string{
+			"go.mod": "module example.com/app\nrequire github.com/pkg/foo v1.2.3\n",
+			"go.sum": "github.com/pkg/foo v1.2.3 h1:abc=\n",
+		})
+		goAdv := Advisory{Affected: []Affected{{
+			Package: Package{Ecosystem: "Go", Name: "github.com/pkg/foo"},
+			Ranges:  []Range{{Type: "SEMVER", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3"}}}},
+		}}}
+		if safe, _, _, _ := checkResolvedVersions(nil, buildLockIndex(goDir), reachWalk{}, goAdv); !safe {
+			t.Errorf("A4-1 go.mod + go.sum v1.2.3 failed to resolve safe=true")
+		}
+
+		compDir := t.TempDir()
+		putTestFiles(t, compDir, map[string]string{
+			"composer.json": `{"require":{"monolog/monolog":"^2.0.0"}}`,
+			"composer.lock": `{"packages":[{"name":"monolog/monolog","version":"2.1.0"}]}`,
+		})
+		compAdv := Advisory{Affected: []Affected{{
+			Package: Package{Ecosystem: "Packagist", Name: "monolog/monolog"},
+			Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.1.0"}}}},
+		}}}
+		if safe, _, _, _ := checkResolvedVersions(nil, buildLockIndex(compDir), reachWalk{}, compAdv); !safe {
+			t.Errorf("A4-1 composer.json + composer.lock 2.1.0 failed to resolve safe=true")
+		}
+
+		unlockedDir := t.TempDir()
+		putTestFiles(t, unlockedDir, map[string]string{
+			"package.json": `{"dependencies":{"lodash":"^4.17.21"}}`,
+		})
+		if safe, _, _, _ := checkResolvedVersions(nil, buildLockIndex(unlockedDir), reachWalk{}, adv); safe {
+			t.Errorf("A4-1 lock-less package.json ^4.17.21 wrongly returned safe=true")
+		}
+	})
 }

@@ -499,7 +499,6 @@ func shellStartupWrite(words []string, line string) bool {
 			"sitecustomize/__init__.py", "usercustomize/__init__.py",
 			".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings",
 			".git/hooks", ".git/config", ".gitconfig",
-			"package.json", "binding.gyp", ".github/workflows/",
 		} {
 			if strings.Contains(low, pat) {
 				hasTarget = true
@@ -508,7 +507,7 @@ func shellStartupWrite(words []string, line string) bool {
 		}
 	}
 	if !hasTarget {
-		return false
+		return hasBuildTargetRef(low) && buildTargetWriteInLine(line, low)
 	}
 	if hasNonNullOutputRedirect(line) {
 		return true

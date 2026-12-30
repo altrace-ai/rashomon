@@ -1,6 +1,8 @@
 package vulnreach
 
 import (
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -222,7 +224,13 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 						ver = dep.Version.String()
 					}
 					if dep.Kind.String() == "manifest" && !isExactManifestSpec(ecoName, ver) {
-						unpinned = true
+						srcDir := "."
+						if dep.Source != "" {
+							srcDir = path.Dir(filepath.ToSlash(dep.Source))
+						}
+						if !lockIdx.hasExactLockInDir(ecoName, srcDir, pkgName) {
+							unpinned = true
+						}
 						continue
 					}
 					ver = strings.TrimPrefix(strings.TrimPrefix(ver, "=="), "=")
@@ -233,6 +241,9 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 	}
 	for _, p := range lockIdx.lookup(ecoName, pkgName) {
 		if !p.exact {
+			if !p.fromLock && lockIdx.hasExactLockInDir(ecoName, path.Dir(p.source), pkgName) {
+				continue
+			}
 			unpinned = true
 			continue
 		}
