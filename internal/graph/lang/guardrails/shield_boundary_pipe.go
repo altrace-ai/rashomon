@@ -68,7 +68,7 @@ func subshellDownloadToExec(line string) bool {
 	if !hasSub {
 		return false
 	}
-	for _, seg := range splitShellSegments(line) {
+	for _, seg := range expandGroupSegments(line) {
 		fields := shellFields(seg)
 		prog := unwrapStageProgram(fields)
 		if isShellInterpreter(prog) || prog == "eval" || prog == "source" || prog == "." {
@@ -101,7 +101,7 @@ func hasDownloadSubstitution(low, tool string) bool {
 // downloadThenExec detects downloading to a file (curl -o/--output/> or wget -O/>)
 // and executing that file in a subsequent segment of the same command line.
 func downloadThenExec(line string) bool {
-	segs := splitShellSegments(line)
+	segs := expandGroupSegments(line)
 	if len(segs) < 2 {
 		return false
 	}
@@ -184,20 +184,21 @@ func isShellInterpreter(prog string) bool {
 // (sudo, env, doas, nohup, nice, time, command, exec, xargs) along with their
 // flags to return the base name of the actual executed command.
 func unwrapStageProgram(fields []string) string {
+	prog, _ := unwrapStageAt(fields)
+	return prog
+}
+
+func unwrapStageAt(fields []string) (string, []string) {
 	i := 0
 	for i < len(fields) && i < maxLaunch {
 		w := strings.Trim(fields[i], `"'(){};`)
-		if w == "" {
-			i++
-			continue
-		}
-		if isEnvAssignmentToken(w) {
+		if w == "" || isEnvAssignmentToken(w) || isShellCmdKeyword(w) || w == "{" {
 			i++
 			continue
 		}
 		b := path.Base(w)
 		if !isStageLauncher(b) {
-			return b
+			return b, fields[i+1:]
 		}
 		i++
 		for i < len(fields) {
@@ -220,7 +221,7 @@ func unwrapStageProgram(fields []string) string {
 			i++
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func isStageLauncher(b string) bool {
@@ -281,104 +282,113 @@ func splitShellSegments(line string) []string {
 func splitShellSegmentsMode(line string, trackBraces bool) ([]string, bool) {
 	var out []string
 	var quote byte
-	subDepth := 0
-	braceDepth := 0
-	cmdPos := true
-	start := 0
+	subDepth, braceDepth, paramDepth := 0, 0, 0
+	cmdPos, tokStart, start := true, -1, 0
+	emit := func(end int) {
+		if s := strings.TrimSpace(line[start:end]); s != "" {
+			out = append(out, s)
+		}
+	}
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if quote == '\'' {
-			if c == '\'' {
-				quote = 0
-			}
+		if quote != 0 {
+			quote, i = stepQuotedByte(line, i, quote)
 			continue
 		}
 		if c == '\\' && i+1 < len(line) {
-			cmdPos = false
-			i++
+			if tokStart < 0 && cmdPos {
+				tokStart = i
+			}
+			cmdPos, i = false, i+1
 			continue
 		}
-		if quote == '"' {
-			if c == '"' {
-				quote = 0
-			}
+		if paramDepth > 0 {
+			paramDepth, quote, i = stepParamExpansion(line, i, paramDepth, quote)
+			continue
+		}
+		if c == '#' && (i == 0 || isShellCommentLead(line[i-1])) {
+			i = skipToEOL(line, i)
+			continue
+		}
+		if c == '$' && i+1 < len(line) && line[i+1] == '{' {
+			paramDepth, cmdPos, tokStart = paramDepth+1, false, -1
+			i++
 			continue
 		}
 		switch c {
 		case '\'', '"':
-			quote = c
-			cmdPos = false
+			quote, cmdPos, tokStart = c, false, -1
 		case ' ', '\t', '\r':
+			if tokStart >= 0 && isShellCmdKeyword(line[tokStart:i]) {
+				cmdPos = true
+			}
+			tokStart = -1
 		case '(':
-			subDepth++
-			cmdPos = true
+			subDepth, cmdPos, tokStart = subDepth+1, true, -1
 		case ')':
 			if subDepth > 0 {
 				subDepth--
 			}
-			cmdPos = false
+			cmdPos, tokStart = false, -1
 		case '{':
-			if trackBraces && cmdPos && (i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t' || line[i+1] == '\n' || line[i+1] == '(') {
-				braceDepth++
-				cmdPos = true
+			if trackBraces && cmdPos && isBraceGroupOpen(line, i) {
+				braceDepth, cmdPos = braceDepth+1, true
 			} else {
 				cmdPos = false
 			}
+			tokStart = -1
 		case '}':
 			if trackBraces && braceDepth > 0 {
 				braceDepth--
 			}
-			cmdPos = false
+			cmdPos, tokStart = false, -1
 		case ';', '\n':
 			if subDepth == 0 && braceDepth == 0 {
-				if s := strings.TrimSpace(line[start:i]); s != "" {
-					out = append(out, s)
-				}
+				emit(i)
 				start = i + 1
 			}
-			cmdPos = true
+			cmdPos, tokStart = true, -1
 		case '&':
 			if subDepth == 0 && braceDepth == 0 {
-				if i > 0 && (line[i-1] == '>' || line[i-1] == '<' || line[i-1] == '|') {
-					cmdPos = true
-					continue
+				var split, nextCmd bool
+				var nextStart int
+				if split, nextStart, nextCmd = scanAmpSeparator(line, i); split {
+					emit(i)
+					start, i = nextStart, nextStart-1
 				}
-				if i+1 < len(line) && (line[i+1] == '&' || line[i+1] == '>') {
-					if line[i+1] == '>' {
-						cmdPos = false
-						continue
-					}
-					if s := strings.TrimSpace(line[start:i]); s != "" {
-						out = append(out, s)
-					}
-					i++
-					start = i + 1
-					cmdPos = true
-					continue
-				}
-				if s := strings.TrimSpace(line[start:i]); s != "" {
-					out = append(out, s)
-				}
-				start = i + 1
-				cmdPos = true
+				cmdPos, tokStart = nextCmd, -1
+			} else {
+				cmdPos, tokStart = true, -1
 			}
 		case '|':
 			if subDepth == 0 && braceDepth == 0 && i+1 < len(line) && line[i+1] == '|' {
-				if s := strings.TrimSpace(line[start:i]); s != "" {
-					out = append(out, s)
-				}
+				emit(i)
 				i++
 				start = i + 1
 			}
-			cmdPos = true
+			cmdPos, tokStart = true, -1
 		default:
+			if tokStart < 0 && cmdPos {
+				tokStart = i
+			}
 			cmdPos = false
 		}
 	}
-	if s := strings.TrimSpace(line[start:]); s != "" {
-		out = append(out, s)
+	emit(len(line))
+	return out, braceDepth == 0 && paramDepth == 0
+}
+
+func scanAmpSeparator(line string, i int) (split bool, nextStart int, cmdPos bool) {
+	if i > 0 && (line[i-1] == '>' || line[i-1] == '<' || line[i-1] == '|') {
+		return false, 0, true
 	}
-	return out, braceDepth == 0
+	if i+1 < len(line) && line[i+1] == '>' {
+		return false, 0, false
+	}
+	if i+1 < len(line) && line[i+1] == '&' {
+		return true, i + 2, true
+	}
+	return true, i + 1, true
 }
 
 // splitPipelineStages splits a single command segment on unquoted single `|`

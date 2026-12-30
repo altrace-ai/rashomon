@@ -345,3 +345,85 @@ func isDigits(s string) bool {
 func isHexOrAlnum(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
+
+func stripJDBCSecrets(s string) string {
+	after := strings.TrimSpace(s[len("jdbc:"):])
+	if hasLeadingURLScheme(after) {
+		return stripURLSecrets(after, true)
+	}
+	if strings.HasPrefix(strings.ToLower(after), "sqlite:") {
+		return stripDSNUserinfo(after)
+	}
+	// A5-1c: Oracle thin/oci URLs place user/pass before '@' even if the password contains ';' or ':'.
+	if strings.HasPrefix(strings.ToLower(s), "jdbc:oracle:") {
+		if at := strings.LastIndexByte(s, '@'); at >= 0 {
+			head, tail := s[:at], s[at:]
+			if semi := strings.IndexByte(tail, ';'); semi >= 0 {
+				tail = stripSemicolonSecrets(tail)
+			}
+			if q := strings.IndexByte(tail, '?'); q >= 0 {
+				tail = tail[:q]
+			}
+			if col := oracleDriverColonEnd(head); col >= 0 {
+				return head[:col+1] + tail
+			}
+			return tail
+		}
+	}
+	at := strings.LastIndexByte(s, '@')
+	if at < 0 || hasJDBCPropAssignBeforeAt(s[:at]) {
+		if semi := strings.IndexByte(s, ';'); semi >= 0 {
+			s = stripSemicolonSecrets(s)
+		}
+		s = stripTrailingJDBCColonKV(s)
+		at = strings.LastIndexByte(s, '@')
+	}
+	if at >= 0 {
+		head, tail := s[:at], s[at:]
+		if semi := strings.IndexByte(tail, ';'); semi >= 0 {
+			tail = stripSemicolonSecrets(tail)
+		}
+		if q := strings.IndexByte(tail, '?'); q >= 0 {
+			tail = tail[:q]
+		}
+		if col := oracleDriverColonEnd(head); col >= 0 {
+			return head[:col+1] + tail
+		}
+		return tail
+	}
+	return s
+}
+
+func hasJDBCPropAssignBeforeAt(prefix string) bool {
+	for i := 0; i < len(prefix); i++ {
+		if (prefix[i] == ';' || prefix[i] == ':') && hasKVAssignPrefix(prefix[i+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripTrailingJDBCColonKV(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] == ':' && hasKVAssignPrefix(s[i+1:]) {
+			eq := strings.IndexByte(s[i+1:], '=')
+			if eq > 0 && !strings.ContainsRune(s[i+1:i+1+eq], '@') {
+				return s[:i]
+			}
+		}
+	}
+	return s
+}
+
+func oracleDriverColonEnd(head string) int {
+	colons := 0
+	for i := 0; i < len(head); i++ {
+		if head[i] == ':' {
+			colons++
+			if colons == 3 {
+				return i
+			}
+		}
+	}
+	return strings.LastIndexByte(head, ':')
+}

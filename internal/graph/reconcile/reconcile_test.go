@@ -726,6 +726,23 @@ prod:
 			{"pg_slash_q_in_pw", "postgres://app:Ab/9x?z@db.internal/tenant_a", []string{"app", "Ab/9x", "?z"}},
 			{"pg_q_eq_in_pw", "postgres://app:Sup3r?S3=cret@db:5432/prod", []string{"app", "Sup3r", "S3=cret"}},
 			{"pg_q_in_pw_with_query", "postgres://app:Sup3r?S3=cret@db:5432/prod?sslmode=require", []string{"app", "Sup3r", "S3=cret"}},
+			// Pass 7 REG-P7-A5-1: query/semicolon params with '@', plus Oracle thin ';' in pw and DB2 pw-first.
+			{"jtds_at_in_pw", "jdbc:jtds:sqlserver://db.internal:1433/prod;user=sa;password=P@ssw0rd", []string{"sa", "P@ssw0rd", "ssw0rd"}},
+			{"sqlserver_at_in_pw", "sqlserver://db.internal:1433;database=prod;user=sa;password=P@ssw0rd;encrypt=true", []string{"sa", "P@ssw0rd", "ssw0rd", "encrypt"}},
+			{"jdbc_mysql_query_at", "jdbc:mysql://db:3306/app?user=root&password=P@ssw0rd&serverTimezone=America/New_York", []string{"root", "P@ssw0rd", "ssw0rd", "New_York"}},
+			{"pg_query_user_at", "postgres://db.internal:5432/prod?user=admin@corp&password=Zm9v/YmFy", []string{"admin", "corp", "Zm9v", "YmFy"}},
+			{"mysql_no_path_query_at", "mysql://db.internal:3306?user=root&password=p@ss", []string{"root", "p@ss", "@ss"}},
+			{"oracle_thin_semi_in_pw", "jdbc:oracle:thin:scott/ti;ger@db:1521/orcl", []string{"scott", "ti;ger", "ti"}},
+			{"db2_pw_first", "jdbc:db2:SAMPLE:password=P@ss;user=u;", []string{"P@ss", "@ss", "user=u"}},
+			{"pg_slash_q_eq_in_pw", "postgres://app:Ab/9x?z=1@db.internal", []string{"app", "Ab/9x", "z=1"}},
+			// Pass 8 REG-P7-A5-1: multi-host, IPv6, digit-pw+;k=v, Oracle :/;, username@+query password=@.
+			{"mysql_multihost_pw_at", "jdbc:mysql://h1:3306,h2:3306/app?user=root&password=P@ssw0rd", []string{"root", "P@ssw0rd", "ssw0rd"}},
+			{"sqlserver_ipv6_pw_at", "jdbc:sqlserver://[::1]:1433;user=sa;password=P@ssw0rd", []string{"sa", "P@ssw0rd", "ssw0rd"}},
+			{"pg_digit_pw_semi_kv", "postgres://app:123;k=v@db.internal/prod", []string{"app", "123", "k=v"}},
+			{"oracle_thin_colon_eq_in_pw", "jdbc:oracle:thin:scott/a:b=c@db:1521/orcl", []string{"scott", "a:b=c", "b=c"}},
+			{"oracle_thin_semi_eq_in_pw", "jdbc:oracle:thin:scott/ti;g=er@db:1521/orcl", []string{"scott", "ti;g=er", "g=er"}},
+			{"mysql_user_and_query_pw_at", "jdbc:mysql://root@db:3306/app?password=P@ssw0rd&serverTimezone=America/New_York", []string{"root", "P@ssw0rd", "ssw0rd", "New_York"}},
+			{"pg_user_and_query_pw_at", "postgres://app@db:5432?password=P@ssw0rd", []string{"app", "P@ssw0rd", "ssw0rd"}},
 		} {
 			kind, tmpl, _, _, _ := classifyResource("dsn", tc.val, "t1", false)
 			if kind != "sql" {

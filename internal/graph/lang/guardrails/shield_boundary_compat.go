@@ -433,11 +433,39 @@ func stageHasShellSink(st string) bool {
 }
 
 func stageSubcommands(st string) []string {
-	t := strings.TrimSpace(st)
+	t := stripLeadingGroupKeywords(st)
 	for (strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")")) || (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) {
-		t = strings.TrimSpace(t[1 : len(t)-1])
+		t = stripLeadingGroupKeywords(t[1 : len(t)-1])
 	}
 	return splitShellSegments(t)
+}
+
+func stripLeadingGroupKeywords(s string) string {
+	t := strings.TrimSpace(s)
+	for {
+		i := 0
+		for i < len(t) && t[i] != ' ' && t[i] != '\t' && t[i] != '\n' {
+			i++
+		}
+		if i > 0 && isShellCmdKeyword(t[:i]) {
+			t = strings.TrimSpace(t[i:])
+			continue
+		}
+		return t
+	}
+}
+
+func expandGroupSegments(line string) []string {
+	var out []string
+	for _, seg := range splitShellSegments(line) {
+		t := stripLeadingGroupKeywords(seg)
+		if (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) || (strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")")) {
+			out = append(out, expandGroupSegments(t[1:len(t)-1])...)
+			continue
+		}
+		out = append(out, seg)
+	}
+	return out
 }
 
 func isKnownReadOnlyViewer(prog string) bool {
@@ -446,61 +474,6 @@ func isKnownReadOnlyViewer(prog string) bool {
 		"ls", "stat", "file", "wc", "diff", "git", "jq", "bat", "view",
 		"md5", "md5sum", "shasum", "sha256sum", "readlink", "realpath", "dirname", "basename", "echo", "printf", "test", "[":
 		return true
-	}
-	return false
-}
-
-func hasBuildTargetRef(low string) bool {
-	return strings.Contains(low, "package.json") || strings.Contains(low, "binding.gyp") || strings.Contains(low, ".github/workflows/")
-}
-
-func buildTargetWriteInLine(line, low string) bool {
-	if hasRedirectToBuildTarget(low) {
-		return true
-	}
-	for _, seg := range splitShellSegments(line) {
-		for _, st := range splitPipelineStages(seg) {
-			if !hasBuildTargetRef(strings.ToLower(strings.ReplaceAll(st, `\`, "/"))) {
-				continue
-			}
-			if isKnownBuildFileWriter(shellFields(st)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func hasRedirectToBuildTarget(low string) bool {
-	for i := 0; i < len(low); i++ {
-		if low[i] != '>' || isDevNullRedirect(low, i) {
-			continue
-		}
-		rest := strings.TrimLeft(low[i+1:], ">| \t")
-		end := strings.IndexAny(rest, " \t\r\n;|&)")
-		tok := rest
-		if end >= 0 {
-			tok = rest[:end]
-		}
-		if hasBuildTargetRef(strings.Trim(tok, `"'`)) {
-			return true
-		}
-	}
-	return false
-}
-
-func isKnownBuildFileWriter(fields []string) bool {
-	prog := unwrapStageProgram(fields)
-	switch prog {
-	case "cp", "mv", "install", "ln", "tee", "dd", "truncate", "touch", "sponge", "chmod", "chown":
-		return true
-	case "sed", "perl", "ruby":
-		for _, f := range fields {
-			t := strings.Trim(f, `"'`)
-			if strings.HasPrefix(t, "-i") || strings.HasPrefix(t, "-I") || t == "--in-place" {
-				return true
-			}
-		}
 	}
 	return false
 }
