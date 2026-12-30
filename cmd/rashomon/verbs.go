@@ -42,6 +42,8 @@ func verbNamed(name string) func(args []string, stdout io.Writer) error {
 		return cmdWrap
 	case "mcp":
 		return cmdMCP
+	case "client-audit":
+		return cmdClientAudit
 	}
 	return nil
 }
@@ -66,7 +68,8 @@ const tier2Usage = reportUsage +
 	scorecardUsage +
 	whyUsage +
 	digestUsage +
-	receiptUsage
+	receiptUsage +
+	clientAuditUsage
 
 const tier3AgentUsage = mcpUsage +
 	wrapUsage +
