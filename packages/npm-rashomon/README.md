@@ -1,6 +1,6 @@
 # @altrace/rashomon
 
-Zero-network coding agent flight recorder, 9-language blast-radius graph (`24ms–213ms`), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison`, `.venv` `.pth` hooks, planted binaries, BiDi prompt rules), and `<4ms` `AutoSteer` engine — shipped as pure-Go static binaries via npm `optionalDependencies` (**zero `postinstall` network scripts**).
+Zero-network coding agent flight recorder, 9-language blast-radius graph (`24ms–213ms`), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison`, `.venv` `.pth` hooks, `Shai-Hulud` `package.json` `preinstall`/`postinstall` & CI/OIDC hooks, planted binaries, `Trojan Source / BiDi Unicode` prompt rules), and `<4ms` `AutoSteer` engine — shipped as pure-Go static binaries via npm `optionalDependencies` (**zero `postinstall` network scripts**).
 
 ## First 60 Seconds
 
@@ -38,7 +38,7 @@ Native Windows hook registration is refused cleanly with WSL2 guidance because P
 
 ```bash
 # Stage binaries from a GoReleaser dist/ directory after verifying checksums.txt
-scripts/stage_from_goreleaser.sh /path/to/dist 2.0.0
+scripts/stage_from_goreleaser.sh /path/to/dist 2.1.0
 
 # Test the JS shims without copying multi-MB binaries into this repo
 scripts/test_npx_shim.sh

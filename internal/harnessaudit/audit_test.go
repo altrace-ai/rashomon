@@ -120,7 +120,7 @@ func TestHarnessAudit_PythonNPMGitActionsBiDi(t *testing.T) {
 		case "venv/benign.pth", "sub/package.json", ".git/hooks/pre-commit.sample", ".github/workflows/benign.yml", "docs/benign.md":
 			t.Errorf("unexpected false positive on benign file %s: %+v", f.Path, f)
 		}
-		if strings.Contains(f.Detail, "AI-Hulud") {
+		if strings.Contains(f.Detail, "AI-"+"Hulud") {
 			t.Errorf("forbidden legacy term in detail: %+v", f)
 		}
 	}

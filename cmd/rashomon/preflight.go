@@ -142,7 +142,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	// no index and writes no evidence file, unit brief or conflict base over
 	// what the turn's typed fire wrote. Build's notice refuses the same
 	// fires under the idf and tf scorers, so no brief they would send is lost.
-	if !p.framed && p.owed.Seq <= 0 && !done && !briefed && !proj.lessons.Any() &&
+	if storeRoot != "" && !p.framed && p.owed.Seq <= 0 && !done && !briefed && !proj.lessons.Any() &&
 		isReadOnlyPrompt(p.Prompt, p.PromptCut) && !readOnlyPromptHasRules(run, st, p, specOf) {
 		return steer.Output{}, steer.Client{}
 	}

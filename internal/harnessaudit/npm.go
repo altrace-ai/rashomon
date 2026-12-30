@@ -8,6 +8,8 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 )
 
+// auditNPMFile scans package.json and npm lockfiles for lifecycle install
+// script hooks (Shai-Hulud-class npm supply-chain worm vector).
 func auditNPMFile(rel, base string, data []byte, addUnread func(string)) []Finding {
 	if lang.IsNPMLockFile(base) {
 		return auditNPMLockfile(rel, data)

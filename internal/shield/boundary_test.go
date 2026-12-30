@@ -116,7 +116,7 @@ func TestShieldBoundary_EditsAndNegativeControls(t *testing.T) {
 			continue
 		}
 		said(t, c.rel, f)
-		if strings.Contains(f.Clause, "AI-Hulud") {
+		if strings.Contains(f.Clause, "AI-"+"Hulud") {
 			t.Errorf("%s: forbidden legacy term in clause: %q", c.name, f.Clause)
 		}
 		if strings.Contains(f.Clause, "evil.example") {

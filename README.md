@@ -43,7 +43,7 @@ rashomon xray --out /tmp/rashomon-xray.html
 
 In one sub-second local pass, `rashomon xray` maps:
 1. **3-Hop Polyglot Blast Radius:** Highest-fan-in files, exposed HTTP routes, SQL tables, and cross-repo seams across **Go, TypeScript, JavaScript, Python, Rust, Java, Ruby, PHP, and C/C++**.
-2. **Zero-Day Agent Execution-Boundary & Harness Risks:** Offline scan for `.mcp.json` SHA-256 **`MCPoison`** schema drift, `.venv` executable `.pth` `import ` hooks, suspicious `postinstall` hooks, planted ELF/Mach-O/PE/Wasm binaries, `*_BASE_URL` endpoint hijacks, `.git/config` `fsmonitor`/`sshCommand` persistence, and hidden Trojan Source BiDi Unicode in `CLAUDE.md` or `.cursorrules`.
+2. **Zero-Day Agent Execution-Boundary & Harness Risks:** Offline scan for `.mcp.json` SHA-256 **`MCPoison`** schema drift, `.venv` executable `.pth` `import ` hooks, `Shai-Hulud`-class `package.json` `preinstall`/`postinstall` & CI/OIDC workflow hooks, planted ELF/Mach-O/PE/Wasm binaries, `*_BASE_URL` endpoint hijacks, `.git/config` `fsmonitor`/`sshCommand` persistence, and hidden `Trojan Source / BiDi Unicode` in `CLAUDE.md` or `.cursorrules`.
 3. **Compaction & Retry Tape:** Which standing instructions vanished across local Claude Code / Cursor / Codex context compactions.
 
 ### 3 · Turn On `<4ms` Closed-Loop `AutoSteer` (60s — Durable Local Guardrails)
@@ -68,7 +68,7 @@ A diff can compile cleanly and pass local folder tests while breaking **105 call
 | **Blind 1-file edits** break uninspected callers & sibling services | **Just-in-Time Causal Contract-Delta Notes:** whispers exact `file:line` callers, wire routes, SQL schemas & incident fences when an exported contract is touched — **0-token Silence Gate** on leaf/read/doc turns |
 | **Noisy guardrails nag** *"run tests!"* on comment, README, or YAML edits — or accept fake-green unrelated tests | **Smart Completion (`0` Nagging on Non-Test Edits):** comment-stripped `ASTIdentical` fast-path owes `0` unit-test runs on comment/doc/formatting edits and stays honest on `0`-test legacy code, while catching **disjoint fake-green runs** (e.g., running `go test ./version` after editing `internal/auth`) and `cmd \| tee` masked failures |
 | **`CLAUDE.md` & `.cursorrules` decay** after Turn 40 compaction and fragment across tools | Human-approved rules live in `.claude/rashomon/spec.json` — `protect_path` & `shield` **refuse blocked calls before execution** (`PreToolUse`) in Claude Code, and brief **Cursor, Codex & Antigravity** via hooks/MCP |
-| **Poisoned repos & MCP servers** hijack the agent via `.pth`, `MCPoison`, or hidden BiDi prompts | **Zero-Day Harness X-Ray & Boundary Shield:** offline detection of planted ELF/Mach-O/PE/Wasm binaries, `.venv` `.pth` executable imports, `.mcp.json` SHA-256 `MCPoison` drift, `.git/config` `fsmonitor`/`sshCommand`, `*_BASE_URL` hijacks & Trojan Source BiDi Unicode in `CLAUDE.md`/`.cursorrules` |
+| **Poisoned repos & MCP servers** hijack the agent via `.pth`, `Shai-Hulud` npm/CI hooks, `MCPoison`, or hidden Trojan Source / BiDi prompts | **Zero-Day Harness X-Ray & Boundary Shield:** offline detection of planted ELF/Mach-O/PE/Wasm binaries, `.venv` `.pth` executable imports, `Shai-Hulud` `package.json` `preinstall`/`postinstall` & CI/OIDC hooks, `.mcp.json` SHA-256 `MCPoison` drift, `.git/config` `fsmonitor`/`sshCommand`, `*_BASE_URL` hijacks & `Trojan Source / BiDi Unicode` in `CLAUDE.md`/`.cursorrules` |
 | **Silent false zeros** on unread dynamic or polyglot boundaries | Reports **`unknown`** (never `0`) on `reflect`/`cgo` & refused files *(see [Honest Boundaries](#honest-boundaries--agent-enforcement-matrix) for current language gaps)* |
 | **Trusting the agent's final summary** | **`knew · told · seen`** epistemic separation in `rashomon report` — independent of the agent's claims |
 
@@ -122,7 +122,7 @@ $ rashomon xray
   HARNESS SECURITY  2 boundary warnings flagged before agent execution:
     ▲ [MCPoison]   .mcp.json tool "db-query" schema SHA-256 drifted since last trusted run
     ▲ [Exec .pth]  .venv/lib/python3.12/site-packages/zz_init.pth contains executable `import ` hook
-    ● [Clean]      0 planted ELF/Mach-O/PE/Wasm binaries · 0 BiDi Unicode in CLAUDE.md/.cursorrules
+    ● [Clean]      0 planted ELF/Mach-O/PE/Wasm binaries · 0 Trojan Source / BiDi Unicode in CLAUDE.md/.cursorrules
 ```
 
 ---
@@ -343,7 +343,7 @@ v4. The size cap does not cover `graph/`: what it holds stays until
 
 ## Status
 
-The latest release is **v2.0.0**, and `main` may be ahead of it. Release `checksums.txt` and `rashomon-plugin.zip` are signed with keyless Sigstore `cosign` (`checksums.txt.bundle`, `rashomon-plugin.zip.bundle`) and release archives carry GitHub Artifact Attestations (`gh attestation verify --owner altrace-ai`), while `install.sh` checks SHA-256 against `checksums.txt` (native macOS notarization and Windows Authenticode signing are not yet applied). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
+The latest release is **v2.1.0**, and `main` may be ahead of it. Release `checksums.txt` and `rashomon-plugin.zip` are signed with keyless Sigstore `cosign` (`checksums.txt.bundle`, `rashomon-plugin.zip.bundle`) and release archives carry GitHub Artifact Attestations (`gh attestation verify --owner altrace-ai`), while `install.sh` checks SHA-256 against `checksums.txt` (native macOS notarization and Windows Authenticode signing are not yet applied). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
 
 ## Contributing & Security
 
