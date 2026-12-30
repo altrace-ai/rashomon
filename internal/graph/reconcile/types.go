@@ -183,6 +183,7 @@ type Report struct {
 	Summary            Summary             `json:"summary"`
 	Tenants            []string            `json:"tenants"`
 	Skipped            []SkippedFile       `json:"skipped,omitempty"`
+	TenantMismatches   []string            `json:"tenant_mismatches,omitempty"`
 	Bindings           []Binding           `json:"bindings"`
 	UnresolvedUpstream []UpstreamDiscovery `json:"unresolved_upstream"`
 	Outliers           []OutlierGroup      `json:"outliers"`

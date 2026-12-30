@@ -96,6 +96,47 @@ func auditWellKnownBoundaries(absRoot string, opts Options, rep *Report, mcpTrac
 			walkBoundedBoundaryDir(absRoot, p, dirRel, opts, rep, mcpTrack, addUnread, seen, 0)
 		}
 	}
+	auditStartupFilesPrepass(absRoot, opts, rep, mcpTrack, addUnread, seen)
+}
+
+func auditStartupFilesPrepass(absRoot string, opts Options, rep *Report, mcpTrack *mcpTracker, addUnread func(string), seen map[string]bool) {
+	walked := 0
+	const maxStartupPrepassEntries = 20000
+	for _, rootSub := range [...]string{".venv", "venv", "site-packages", "dist-packages", "lib", ".tox"} {
+		dir := filepath.Join(absRoot, rootSub)
+		if _, err := os.Lstat(dir); err != nil {
+			continue
+		}
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if walked++; walked > maxStartupPrepassEntries {
+				return fs.SkipAll
+			}
+			relOS, rerr := filepath.Rel(absRoot, p)
+			if rerr != nil {
+				return nil
+			}
+			rel := filepath.ToSlash(relOS)
+			if d.Type()&fs.ModeSymlink != 0 {
+				if lang.IsPythonStartupFile(rel) {
+					auditSymlinkAlias(absRoot, p, rel, opts, rep, mcpTrack, addUnread, seen)
+				}
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() || !d.Type().IsRegular() || !lang.IsPythonStartupFile(rel) || seen[rel] {
+				return nil
+			}
+			seen[rel] = true
+			rep.FilesScanned++
+			auditFile(p, rel, opts, rep, mcpTrack, addUnread)
+			return nil
+		})
+	}
 }
 
 // auditSymlinkAlias checks whether a symlink at p (alias rel) resolves strictly

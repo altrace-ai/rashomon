@@ -29,10 +29,16 @@ func isSecretConfigKey(key string) bool {
 	}
 	for _, tok := range splitCredentialTokens(key) {
 		switch tok {
-		case "password", "passwd", "pass", "pwd", "secret", "token", "apikey",
+		case "password", "passwd", "pass", "pwd", "pw", "secret", "token", "apikey",
 			"passphrase", "credential", "credentials", "auth", "cookie", "pat",
-			"private", "secretkey", "accesskey", "sessionkey", "key":
+			"private", "secretkey", "accesskey", "sessionkey", "key",
+			"user", "username", "usr", "uid":
 			return true
+		}
+		for _, suf := range [...]string{"pass", "pwd", "pw", "auth", "key", "secret", "token", "passwd", "password"} {
+			if strings.HasSuffix(tok, suf) {
+				return true
+			}
 		}
 	}
 	return false
@@ -140,17 +146,22 @@ func stripDSNUserinfo(raw string) string {
 	}
 	if hasLeadingURLScheme(s) {
 		scheme, rest, _ := strings.Cut(s, "://")
+		rest, queryPart := splitRealQuery(rest)
+		rest, colonProps := splitColonKVProps(rest)
+		rest, semiProps := splitSemiKVProps(rest)
 		rest = stripAuthorityUserinfo(rest)
-		if q := strings.IndexByte(rest, '?'); q >= 0 {
-			kept := stripQuerySecrets(rest[q+1:])
-			if kept != "" {
-				rest = rest[:q] + "?" + kept
-			} else {
-				rest = rest[:q]
+		if colonProps != "" {
+			if kept := stripSemicolonSecrets("h;" + colonProps); strings.HasPrefix(kept, "h;") {
+				rest += ":" + strings.TrimPrefix(kept, "h;")
 			}
 		}
-		if semi := strings.IndexByte(rest, ';'); semi >= 0 {
-			rest = stripSemicolonSecrets(rest)
+		if semiProps != "" {
+			rest = stripSemicolonSecrets(rest + ";" + semiProps)
+		}
+		if queryPart != "" {
+			if kept := stripQuerySecrets(queryPart); kept != "" {
+				rest += "?" + kept
+			}
 		}
 		return scheme + "://" + rest
 	}
@@ -169,6 +180,57 @@ func stripDSNUserinfo(raw string) string {
 	return s
 }
 
+func splitRealQuery(rest string) (head, query string) {
+	seenSlash := false
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '/' {
+			seenSlash = true
+			continue
+		}
+		if rest[i] == '?' {
+			after := rest[i+1:]
+			at := strings.IndexByte(after, '@')
+			eq := strings.IndexByte(after, '=')
+			if seenSlash || at < 0 || (eq >= 0 && eq < at) {
+				return rest[:i], after
+			}
+		}
+	}
+	return rest, ""
+}
+
+func splitColonKVProps(rest string) (head, props string) {
+	slash := strings.IndexByte(rest, '/')
+	if slash < 0 {
+		return rest, ""
+	}
+	tail := rest[slash+1:]
+	for i := 0; i < len(tail); i++ {
+		if tail[i] == ':' && hasKVAssignPrefix(tail[i+1:]) {
+			return rest[:slash+1+i], tail[i+1:]
+		}
+	}
+	return rest, ""
+}
+
+func splitSemiKVProps(rest string) (head, props string) {
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == ';' && hasKVAssignPrefix(rest[i+1:]) {
+			return rest[:i], rest[i+1:]
+		}
+	}
+	return rest, ""
+}
+
+func hasKVAssignPrefix(s string) bool {
+	eq := strings.IndexByte(s, '=')
+	if eq <= 0 {
+		return false
+	}
+	k := strings.TrimSpace(s[:eq])
+	return k != "" && !strings.ContainsAny(k, "/@?;")
+}
+
 func stripGoMySQLTail(rest string) string {
 	if q := strings.IndexByte(rest, '?'); q >= 0 {
 		if kept := stripQuerySecrets(rest[q+1:]); kept != "" {
@@ -180,19 +242,10 @@ func stripGoMySQLTail(rest string) string {
 }
 
 func stripAuthorityUserinfo(rest string) string {
-	// Strip through the LAST '@' in authority/head BEFORE query params ('?<k>=')
-	// so passwords containing '@', '/', or '?' never leak.
-	head := rest
-	if q := strings.IndexByte(head, '?'); q >= 0 {
-		afterQ := head[q+1:]
-		if !(!strings.ContainsRune(afterQ, '=') && strings.ContainsRune(afterQ, '@')) {
-			head = head[:q]
-		}
-	}
-	slash := strings.IndexByte(head, '/')
-	colon := strings.IndexByte(head, ':')
-	if at := strings.LastIndexByte(head, '@'); at >= 0 && len(head) > 0 && head[0] != '/' &&
-		(slash < 0 || at < slash || (colon >= 0 && colon < slash) || strings.ContainsRune(head[:at], '?')) {
+	slash := strings.IndexByte(rest, '/')
+	colon := strings.IndexByte(rest, ':')
+	if at := strings.LastIndexByte(rest, '@'); at >= 0 && len(rest) > 0 && rest[0] != '/' &&
+		(slash < 0 || at < slash || (colon >= 0 && colon < slash) || strings.ContainsRune(rest[:at], '?')) {
 		return rest[at+1:]
 	}
 	return rest
@@ -238,7 +291,7 @@ func stripJDBCSecrets(s string) string {
 	if hasLeadingURLScheme(after) || strings.HasPrefix(strings.ToLower(after), "sqlite:") {
 		return stripDSNUserinfo(after)
 	}
-	// e.g. jdbc:oracle:thin:user/pass@host:1521/sid
+	// e.g. jdbc:oracle:thin:scott/ti:ger@db:1521/orcl -> keep jdbc:oracle:thin: + tail
 	if at := strings.LastIndexByte(s, '@'); at >= 0 {
 		head := s[:at]
 		tail := s[at:]
@@ -248,7 +301,7 @@ func stripJDBCSecrets(s string) string {
 		if q := strings.IndexByte(tail, '?'); q >= 0 {
 			tail = tail[:q]
 		}
-		if col := strings.LastIndexByte(head, ':'); col >= 0 {
+		if col := oracleDriverColonEnd(head); col >= 0 {
 			return head[:col+1] + tail
 		}
 		return tail
@@ -257,6 +310,19 @@ func stripJDBCSecrets(s string) string {
 		return stripSemicolonSecrets(s)
 	}
 	return s
+}
+
+func oracleDriverColonEnd(head string) int {
+	colons := 0
+	for i := 0; i < len(head); i++ {
+		if head[i] == ':' {
+			colons++
+			if colons == 3 {
+				return i
+			}
+		}
+	}
+	return strings.LastIndexByte(head, ':')
 }
 
 func isKeyValueDSN(s string) bool {

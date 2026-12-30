@@ -162,8 +162,8 @@ func checkResolvedVersions(tcTree *toolchain.Tree, lockIdx lockIndex, walk reach
 		if ecoName == "" || lockIdx.incompleteEco[ecoName] {
 			return false, fixed, resolvedVer, resolvedSrc
 		}
-		versions := resolveAllCandidates(tcTree, lockIdx, ecoName, aff.Package.Name, samples)
-		if len(versions) == 0 {
+		versions, unpinned := resolveAllCandidates(tcTree, lockIdx, ecoName, aff.Package.Name, samples)
+		if unpinned || len(versions) == 0 {
 			return false, fixed, resolvedVer, resolvedSrc
 		}
 		for _, cand := range versions {
@@ -199,8 +199,9 @@ func collectVersionSamples(walk reachWalk) []string {
 	return samples
 }
 
-func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pkgName string, samples []string) []pinnedDep {
+func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pkgName string, samples []string) ([]pinnedDep, bool) {
 	var out []pinnedDep
+	var unpinned bool
 	seen := map[string]bool{}
 	add := func(ver, src string) {
 		if ver == "" {
@@ -221,6 +222,7 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 						ver = dep.Version.String()
 					}
 					if dep.Kind.String() == "manifest" && !isExactManifestSpec(ecoName, ver) {
+						unpinned = true
 						continue
 					}
 					ver = strings.TrimPrefix(strings.TrimPrefix(ver, "=="), "=")
@@ -231,11 +233,12 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 	}
 	for _, p := range lockIdx.lookup(ecoName, pkgName) {
 		if !p.exact {
+			unpinned = true
 			continue
 		}
 		add(p.version, p.source)
 	}
-	return out
+	return out, unpinned
 }
 
 func isExactManifestSpec(ecoName, raw string) bool {
@@ -329,7 +332,8 @@ func nonProdCouldPullFromProd(view graph.View, rev graph.Rev, walk reachWalk, pr
 				}
 			}
 		}
-		if hasProdInEco && !lockIdx.hasEdgedLockCoverage(ecoName) && !lockIdx.isExclusivelyTestDeclared(ecoName, targetKey) {
+		testExempt := lockIdx.hasCompleteLockCoverage(ecoName) && lockIdx.isExclusivelyTestDeclared(ecoName, targetKey)
+		if hasProdInEco && !lockIdx.hasEdgedLockCoverage(ecoName) && !testExempt {
 			return true
 		}
 	}

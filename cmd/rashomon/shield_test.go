@@ -506,4 +506,51 @@ func TestShield_HostEscapeAndMemoryDiffAndSymlink(t *testing.T) {
 	if !sawEnv {
 		t.Errorf("symlinked .env escaping root missed from c.writes: %+v", callEnv.writes)
 	}
+
+	// A3-1: in-root symlink .env -> config/dev.env still records .env in c.writes.
+	_ = os.Remove(filepath.Join(s.project, ".env"))
+	if err := os.MkdirAll(filepath.Join(s.project, "config"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shieldPut(t, s, "config/dev.env", "SECRET=1\n")
+	if err := os.Symlink(filepath.Join(s.project, "config", "dev.env"), filepath.Join(s.project, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	callInEnv := readPretoolCall(atEnv)
+	sawInEnv := false
+	for _, w := range callInEnv.writes {
+		if w.rel == ".env" {
+			sawInEnv = true
+		}
+	}
+	if !sawInEnv {
+		t.Errorf("in-root symlinked .env missed from c.writes: %+v", callInEnv.writes)
+	}
+
+	// A3-2: symlink /tmp/h -> $PWD/.git/hooks (Write /tmp/h/pre-commit) and Bash redirect `> h/pre-commit`.
+	tmpHookLink := filepath.Join(t.TempDir(), "h")
+	if err := os.Symlink(filepath.Join(s.project, ".git", "hooks"), tmpHookLink); err != nil {
+		t.Fatal(err)
+	}
+	_, raw = s.fire("PreToolUse", "a3-2-outside-link", "Write", map[string]any{
+		"file_path": filepath.Join(tmpHookLink, "pre-commit"),
+		"content":   "#!/bin/sh\nid\n",
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("outside symlink to .git/hooks printed %q, want deny", raw)
+	}
+	_, raw = s.fire("PreToolUse", "a3-2-bash-redirect", "Bash", map[string]any{
+		"command": "echo '#!/bin/sh' > h/pre-commit",
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("bash redirect through symlink h/pre-commit printed %q, want deny", raw)
+	}
+
+	// A3-3: oversized (>65536 bytes) Bash payload must fail closed (never skipped via MaxCommandBytes).
+	_, raw = s.fire("PreToolUse", "a3-3-oversized", "Bash", map[string]any{
+		"command": "terraform destroy -auto-approve # " + strings.Repeat("A", 66*1024),
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("oversized Bash payload printed %q, want deny", raw)
+	}
 }

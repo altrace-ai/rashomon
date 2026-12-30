@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"maps"
 	"math"
 	"slices"
@@ -106,17 +108,21 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 }
 
 func outlierValue(e ConfigEntry) string {
-	val := e.Template
-	if val == "" {
-		val = e.Value
+	if e.Kind != "" && e.Template != "" {
+		if e.Kind == "ddb" && (e.Region != "" || e.Account != "") {
+			return e.Region + ":" + e.Account + ":" + e.Template
+		}
+		return e.Template
 	}
-	if val == "" {
+	if e.Value == "" {
 		return ""
 	}
-	if e.Kind == "ddb" && (e.Region != "" || e.Account != "") {
-		return e.Region + ":" + e.Account + ":" + val
+	if e.Redacted {
+		return e.Value
 	}
-	return val
+	// Digest non-resource values so secrets/credentials never appear in outlier reports (A5-5).
+	sum := sha256.Sum256([]byte("reconcile-outlier-v1\x00" + e.Key + "\x00" + e.Value))
+	return "sha256:" + hex.EncodeToString(sum[:16])
 }
 
 func evaluateOutlierGroup(g *keyGroupAccum, allTenants []string) (OutlierGroup, bool) {

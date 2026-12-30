@@ -365,3 +365,87 @@ func hasActiveCmdSub(line string) bool {
 	}
 	return false
 }
+
+func nestedScriptArg(fields []string) (string, bool) {
+	i := 0
+	for i < len(fields) && i < maxLaunch {
+		w := strings.Trim(fields[i], `"'(){};`)
+		if w == "" || isEnvAssignmentToken(w) {
+			i++
+			continue
+		}
+		b := path.Base(w)
+		if isStageLauncher(b) {
+			i++
+			for i < len(fields) {
+				arg := strings.Trim(fields[i], `"'(){};`)
+				if arg == "--" {
+					i++
+					break
+				}
+				if isEnvAssignmentToken(arg) {
+					i++
+					continue
+				}
+				if !strings.HasPrefix(arg, "-") || arg == "-" {
+					break
+				}
+				if launcherFlagTakesValue(b, arg) {
+					i += 2
+					continue
+				}
+				i++
+			}
+			continue
+		}
+		if !isShellInterpreter(b) {
+			return "", false
+		}
+		for j := i + 1; j < len(fields)-1; j++ {
+			flag := strings.Trim(fields[j], `"'`)
+			if len(flag) > 1 && flag[0] == '-' && flag[1] != '-' && strings.ContainsRune(flag[1:], 'c') {
+				return fields[j+1], true
+			}
+		}
+		return "", false
+	}
+	return "", false
+}
+
+func stageHasDownloader(st string) bool {
+	for _, sub := range stageSubcommands(st) {
+		prog := unwrapStageProgram(shellFields(sub))
+		if prog == "curl" || prog == "wget" {
+			return true
+		}
+	}
+	return false
+}
+
+func stageHasShellSink(st string) bool {
+	for _, sub := range stageSubcommands(st) {
+		sink := unwrapStageProgram(shellFields(sub))
+		if isShellInterpreter(sink) {
+			return true
+		}
+	}
+	return false
+}
+
+func stageSubcommands(st string) []string {
+	t := strings.TrimSpace(st)
+	for (strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")")) || (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) {
+		t = strings.TrimSpace(t[1 : len(t)-1])
+	}
+	return splitShellSegments(t)
+}
+
+func isKnownReadOnlyViewer(prog string) bool {
+	switch prog {
+	case "cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+		"ls", "stat", "file", "wc", "diff", "git", "jq", "bat", "view",
+		"md5", "md5sum", "shasum", "sha256sum", "readlink", "realpath", "dirname", "basename", "echo", "printf", "test", "[":
+		return true
+	}
+	return false
+}
