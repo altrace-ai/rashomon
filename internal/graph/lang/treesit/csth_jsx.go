@@ -96,7 +96,7 @@ func (l *csthLex) scanJSXOpenTagRest() bool {
 		if c == '/' && l.i+1 < len(l.src) && l.src[l.i+1] == '>' {
 			l.h.Put(lang.TokPunct, []byte("/>"))
 			l.i += 2
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = false, false, true, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = false, false, true, false, false, false, false
 			return true
 		}
 		if c == '>' {
@@ -113,7 +113,7 @@ func (l *csthLex) scanJSXOpenTagRest() bool {
 			if !l.pushNest(nestJSXAttrExpr) {
 				return false
 			}
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = true, false, false, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = true, false, false, false, false, false, false
 			return true
 		}
 		if c == '"' || c == '\'' {
@@ -154,7 +154,7 @@ func (l *csthLex) scanJSXChildren() bool {
 			if !l.pushNest(nestJSXExpr) {
 				return false
 			}
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = true, false, false, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = true, false, false, false, false, false, false
 			return true
 		}
 		if c == '<' {
@@ -165,7 +165,7 @@ func (l *csthLex) scanJSXChildren() bool {
 				if l.nestTop > 0 && l.nest[l.nestTop-1] == nestJSXElem {
 					continue
 				}
-				l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = false, false, true, false, false, false
+				l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = false, false, true, false, false, false, false
 				return true
 			}
 			if l.i+1 < len(l.src) && l.src[l.i+1] == '>' {

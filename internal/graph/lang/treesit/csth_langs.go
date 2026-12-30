@@ -251,7 +251,7 @@ func (l *csthLex) scanQuoted(q byte) bool {
 		if c == q {
 			l.i++
 			l.h.Put(lang.TokStr, l.src[start:l.i])
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = false, false, true, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = false, false, true, false, false, false, false
 			return true
 		}
 		l.i++
@@ -303,7 +303,7 @@ func (l *csthLex) scanJSRegex() bool {
 				l.i++
 			}
 			l.h.Put(lang.TokRegex, l.src[start:l.i])
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.afterAmbig = false, false, true, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.afterAmbig, l.afterNL = false, false, true, false, false, false
 			return true
 		}
 		l.i++
@@ -339,13 +339,13 @@ func (l *csthLex) scanJSTemplateTail(start int) bool {
 			if !l.pushNest(nestTpl) {
 				return false
 			}
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = true, false, false, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = true, false, false, false, false, false, false
 			return true
 		}
 		if c == '`' {
 			l.i++
 			l.h.Put(lang.TokStr, l.src[start:l.i])
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = false, false, true, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig, l.afterNL = false, false, true, false, false, false, false
 			return true
 		}
 		l.i++
