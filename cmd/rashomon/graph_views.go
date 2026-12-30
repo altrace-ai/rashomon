@@ -219,10 +219,12 @@ func writeGraphBrief(stdout io.Writer, b engine.Brief, p typedBrief) error {
 }
 
 // readGraph is a repository's graph as a verb reads it, and where it came
-// from: the saved index at or above dir, or, with none, the source read now.
+// from: the saved index at or above dir (with any live uncommitted working-tree
+// edits overlaid in memory), or, with none, the source read now.
 type readGraph struct {
 	impactView
-	from string
+	from  string
+	dirty index.DirtyOverlay
 }
 
 // graphAt reads the graph of the project dir is in. It writes nothing.
@@ -232,8 +234,12 @@ func graphAt(dir string) (readGraph, error) {
 		if err != nil {
 			return readGraph{}, err
 		}
-		return readGraph{impactView{s, h, graph.RevCommit(h.Rev.Commit), root, relTo(dir, root)},
-			"the index at commit " + shown(h.Rev.Commit)}, nil
+		liveView, rev, dirty := index.OverlayWorkingTree(root, s, h.Rev.Commit, index.DefaultDirtyOverlayBudget)
+		from := "the index at commit " + shown(h.Rev.Commit)
+		if dirty.Total() > 0 {
+			from += fmt.Sprintf(" + %d live working-tree overlay(s)", dirty.Total())
+		}
+		return readGraph{impactView{liveView, h, rev, root, relTo(dir, root)}, from, dirty}, nil
 	}
 	root, ok := briefRoot(dir)
 	if !ok {
@@ -248,7 +254,7 @@ func graphAt(dir string) (readGraph, error) {
 		return readGraph{}, err
 	}
 	return readGraph{impactView{r.Store, r.Header, graph.RevCommit(commit), root, relTo(dir, root)},
-		"the source as it reads now, with no saved index"}, nil
+		"the source as it reads now, with no saved index", index.DirtyOverlay{}}, nil
 }
 
 // graphImpact is `rashomon graph impact`: engine.Impact in words. The proven

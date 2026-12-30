@@ -129,6 +129,8 @@ type Result struct {
 	// UnconfiguredManifests counts project manifests encountered outside the
 	// units of an explicit .rashomon/graph.json configuration.
 	UnconfiguredManifests int
+	// Incremental holds SHA-256 content-digest reuse counts when built incrementally.
+	Incremental IncrementalStats
 }
 
 // Skipped is how many directories Build's walk skipped by name, by kind: a

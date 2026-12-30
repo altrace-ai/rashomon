@@ -68,3 +68,24 @@ m("POLY-1 nested Python manifest false-positives as unconfigured after refresh",
   "\t\tif dir == \".\" && p != \"\" {\n",
   "TestPolyglot_RefreshConfigPreservesServiceMapKnowledgeAndPrunesDeletedUnits")
 
+m("POLY-1 incremental build fails to reuse untouched language subgraphs", "internal/graph/index/incremental.go",
+  "\t\tif !dirtyLang[l] && len(w.files[i]) > 0 && prevHdr.Producers[l] != \"\" {\n",
+  "\t\tif false && !dirtyLang[l] && len(w.files[i]) > 0 && prevHdr.Producers[l] != \"\" {\n",
+  "TestPolyglot_GraphUpdateIncrementalLiveOverlayAndArchitectureReportEndToEnd")
+
+m("POLY-1 live working-tree overlay ignores uncommitted modified files", "internal/graph/index/dirty.go",
+  "\t\tif dig := graph.ContentDigest(content); dig != tf.digest {\n",
+  "\t\tif dig := graph.ContentDigest(content); false && dig != tf.digest {\n",
+  "TestPolyglot_GraphUpdateIncrementalLiveOverlayAndArchitectureReportEndToEnd")
+
+m("POLY-1 live working-tree overlay fails to retract deleted files", "internal/graph/index/dirty.go",
+  "\t\tif ed.deleted {\n",
+  "\t\tif false && ed.deleted {\n",
+  "TestPolyglot_GraphUpdateIncrementalLiveOverlayAndArchitectureReportEndToEnd")
+
+m("POLY-1 Tarjan SCC drops circular community dependencies", "internal/graph/archreport/cycles.go",
+  "\t\t\tif len(scc) >= 2 {\n",
+  "\t\t\tif len(scc) >= 999 {\n",
+  "TestPolyglot_ArchReportCommunitiesGodNodesBridgesAndTarjanCycles")
+
+

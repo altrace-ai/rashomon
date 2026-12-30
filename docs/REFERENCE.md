@@ -188,10 +188,15 @@ above need no setup; to add this, index the repository once:
 
 That writes `.rashomon/graph.jsonl` and `.rashomon/graph.ridx` in the repository,
 and `.rashomon/graph.json`, the configuration it inferred from your repository's
-projects across all covered languages, when none is there. When a repository
-later adds new subprojects or services, re-discover and merge new units into an
-existing `.rashomon/graph.json` (while preserving `service_map` and `knowledge`)
-with:
+projects across all covered languages, when none is there. For zero-flag dynamic
+project evolution, incremental SHA-256 file-digest updates, and architectural
+community/hub reporting (`GRAPH_REPORT.md`), run:
+
+    rashomon graph update
+    rashomon graph report --out GRAPH_REPORT.md
+
+Or refresh `.rashomon/graph.json` units directly during `graph index` (while
+preserving `service_map` and `knowledge`) with:
 
     rashomon graph index --refresh
 With the plugin, once consent to this build is on file, a hook does this for

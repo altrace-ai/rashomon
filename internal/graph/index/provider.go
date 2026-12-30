@@ -99,6 +99,7 @@ type OpenRequest struct {
 	AllowAuto                 func(storeRoot, root string) bool
 	HeadCommit                func(root string) (string, error)
 	ExactRoot, FullRepo       bool
+	LiveWorkingTree           bool
 	FocusDir                  string
 }
 
@@ -191,7 +192,11 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 			if err != nil {
 				return nil, err
 			}
-			ri := &RepoIndex{Root: at, Header: h, Rev: graph.RevCommit(h.Rev.Commit), Store: s}
+			rev := graph.RevCommit(h.Rev.Commit)
+			if req.LiveWorkingTree && len(req.OverlayGroups) == 0 {
+				s, rev, _ = OverlayWorkingTree(at, s, h.Rev.Commit, DefaultDirtyOverlayBudget)
+			}
+			ri := &RepoIndex{Root: at, Header: h, Rev: rev, Store: s}
 			ri.replay(req)
 			return ri, nil
 		}
