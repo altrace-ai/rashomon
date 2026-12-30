@@ -179,6 +179,14 @@ func (l *csthLex) scanCppPreproc() bool {
 			l.i++
 			continue
 		}
+		if l.i == start || !isCppIdentByte(l.src[l.i-1]) {
+			if qPos := cppRawQuotePos(l.src, l.i); qPos >= 0 {
+				if !l.advanceCppRawPreproc(qPos) {
+					return false
+				}
+				continue
+			}
+		}
 		if c == '"' || c == '\'' {
 			if c == '\'' && cppInvalidQuotePrefix(l.src, l.i) {
 				return false
@@ -342,16 +350,57 @@ func (l *csthLex) scanJSTemplateTail(start int) bool {
 	return false
 }
 
-func (l *csthLex) scanCppSpecial(c byte) (ok, handled bool) {
-	qPos := -1
+func isCppIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
+}
+
+func cppRawQuotePos(src []byte, i int) int {
+	c := src[i]
 	switch {
-	case c == 'R' && l.i+1 < len(l.src) && l.src[l.i+1] == '"':
-		qPos = l.i + 1
-	case (c == 'u' || c == 'U' || c == 'L') && l.i+2 < len(l.src) && l.src[l.i+1] == 'R' && l.src[l.i+2] == '"':
-		qPos = l.i + 2
-	case c == 'u' && l.i+3 < len(l.src) && l.src[l.i+1] == '8' && l.src[l.i+2] == 'R' && l.src[l.i+3] == '"':
-		qPos = l.i + 3
+	case c == 'R' && i+1 < len(src) && src[i+1] == '"':
+		return i + 1
+	case (c == 'u' || c == 'U' || c == 'L') && i+2 < len(src) && src[i+1] == 'R' && src[i+2] == '"':
+		return i + 2
+	case c == 'u' && i+3 < len(src) && src[i+1] == '8' && src[i+2] == 'R' && src[i+3] == '"':
+		return i + 3
 	}
+	return -1
+}
+
+func (l *csthLex) advanceCppRawPreproc(quotePos int) bool {
+	delimStart := quotePos + 1
+	j := delimStart
+	for j < len(l.src) && j-delimStart <= 16 {
+		b := l.src[j]
+		if b == '(' {
+			break
+		}
+		if b == ')' || b == '\\' || b == ' ' || b == '\t' || b == '\v' || b == '\f' || b == '\r' || b == '\n' {
+			return false
+		}
+		j++
+	}
+	if j >= len(l.src) || l.src[j] != '(' || j-delimStart > 16 {
+		return false
+	}
+	delim := l.src[delimStart:j]
+	k := j + 1
+	for k < len(l.src) {
+		if l.src[k] == '\n' {
+			return false // fail closed on multiline raw string inside preprocessor directive
+		}
+		if l.src[k] == ')' && k+1+len(delim) < len(l.src) &&
+			bytes.Equal(l.src[k+1:k+1+len(delim)], delim) && l.src[k+1+len(delim)] == '"' {
+			l.i = k + 2 + len(delim)
+			return true
+		}
+		k++
+	}
+	return false
+}
+
+func (l *csthLex) scanCppSpecial(c byte) (ok, handled bool) {
+	qPos := cppRawQuotePos(l.src, l.i)
 	if qPos < 0 {
 		return true, false
 	}

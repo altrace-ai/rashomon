@@ -53,9 +53,10 @@ func ClassifyDeclarative(rel string) DeclDomain {
 	if strings.Contains("/"+norm+"/", "/.claude/rashomon/") {
 		return DeclNone
 	}
-	if hasDirSegment(norm, ".claude") || hasDirSegment(norm, ".altrace") ||
+	outsideProj := strings.HasPrefix(norm, "/") || norm == ".." || strings.HasPrefix(norm, "../") || (len(norm) >= 2 && norm[1] == ':')
+	if (!outsideProj && (hasDirSegment(norm, ".claude") || hasDirSegment(norm, ".altrace") ||
 		hasDirSegment(norm, ".gemini") || hasDirSegment(norm, ".rashomon") ||
-		hasDirSegment(norm, ".claude-plugin") ||
+		hasDirSegment(norm, ".claude-plugin"))) ||
 		slices.Contains(harnessBaseNames, base) ||
 		strings.HasSuffix(norm, "/.vscode/mcp.json") || norm == ".vscode/mcp.json" ||
 		strings.HasSuffix(norm, "/.github/copilot-instructions.md") || norm == ".github/copilot-instructions.md" ||

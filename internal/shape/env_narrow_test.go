@@ -2,6 +2,7 @@ package shape
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -60,5 +61,20 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 	}
 	if got := WeakenedGate("Bash", weakenedInput(t, "other env -w GOFLAGS=-v")); got != "" {
 		t.Errorf("WeakenedGate(other env -w ...) = %q, want empty", got)
+	}
+
+	// NEW-P3-R3-N5-A & N5-B: collect markers across all compound stages and split multi-var `go env -w`.
+	for _, tc := range []struct {
+		cmd  string
+		want []string
+	}{
+		{"export NODE_OPTIONS=x && go env -w GOFLAGS=-run=NONE", []string{GateEnvNarrowSession, GateEnvNarrowGOFLAGS}},
+		{"export NODE_OPTIONS=x && git commit --no-verify", []string{GateEnvNarrowSession, GateSkipFlag}},
+		{"go env -w GOFLAGS=-run=NONE GOTOOLCHAIN=local", []string{GateEnvNarrowGOFLAGS, GateEnvNarrowGOTOOLCHAIN}},
+		{"go env -w GOTOOLCHAIN=local && go env -w GOFLAGS=-run=NONE", []string{GateEnvNarrowGOTOOLCHAIN, GateEnvNarrowGOFLAGS}},
+	} {
+		if got := WeakenedGates("Bash", weakenedInput(t, tc.cmd)); !slices.Equal(got, tc.want) {
+			t.Errorf("NEW-P3-R3-N5: WeakenedGates(%q) = %v, want %v", tc.cmd, got, tc.want)
+		}
 	}
 }

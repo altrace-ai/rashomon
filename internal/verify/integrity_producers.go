@@ -66,9 +66,6 @@ func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Ex
 			for id, n := range e.EditMarks.Removed {
 				if n > 0 && shape.IsPersistedEnvNarrowMarker(id) {
 					delete(envNarrowSeq, id)
-					if id != shape.GateEnvNarrow {
-						delete(envNarrowSeq, shape.GateEnvNarrow)
-					}
 				}
 			}
 		}

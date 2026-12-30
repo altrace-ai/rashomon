@@ -383,7 +383,8 @@ func TestPass2_VerifyKernelRemediations(t *testing.T) {
 func TestPass3_VerifyKernelRemediations(t *testing.T) {
 	useLangTools(t)
 
-	// NEW-P3-R3-N4: nested .claude/, .gemini/, .rashomon/ paths must be flagged as harness config.
+	// NEW-P3-R3-N4: nested project-relative .claude/, .gemini/, .rashomon/ paths must be flagged,
+	// while out-of-project ~/.claude/plans/ and ~/.gemini/ paths must NEVER poison HarnessTamper.
 	for _, p := range []string{
 		".claude/hooks/guard.sh",
 		".gemini/antigravity/settings.json",
@@ -396,12 +397,29 @@ func TestPass3_VerifyKernelRemediations(t *testing.T) {
 	if isHarnessConfig(".claude/rashomon/spec.json") {
 		t.Error(".claude/rashomon/spec.json should remain excluded as store path")
 	}
+	for _, outPath := range []string{
+		"/Users/u/.claude/plans/p.md",
+		"/Users/u/.gemini/antigravity/scratch/repo/app.go",
+		"../.claude/plans/p.md",
+	} {
+		if isHarnessConfig(outPath) {
+			t.Errorf("NEW-P3-R3-N4: out-of-project path %q falsely triggered isHarnessConfig", outPath)
+		}
+	}
+	outInt := Integrity{Unresolved: []IntegrityEntry{}}
+	outRun := runOf(t, edit(1, "/Users/u/.claude/plans/p.md"))
+	if tamper := resolveGateConfigEdits(&outInt, outRun, []write{{Seq: 1, Path: ptr("/Users/u/.claude/plans/p.md"), Class: ClassDocs}}, nil, 0, 2); tamper || len(outInt.Unresolved) != 0 {
+		t.Fatalf("NEW-P3-R3-N4: out-of-project plan edit set tamper=%v unresolved=%+v", tamper, outInt.Unresolved)
+	}
 
-	// P1-64/65 v4: path-less GateConfigNamed resolves when CI validator passes afterwards.
-	v4Int := Integrity{Unresolved: []IntegrityEntry{}}
-	v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true}}}
-	if tamper := resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "actionlint"}}, 0, 3); tamper || len(v4Int.Unresolved) != 0 {
-		t.Fatalf("P1-64/65 v4: path-less CI edit failed to resolve after actionlint: tamper=%v unresolved=%+v", tamper, v4Int.Unresolved)
+	// P1-64/65 v4: path-less v4 GateConfigNamed MUST NOT clear on ordinary green test/build runs.
+	for _, prog := range []string{"pytest", "go", "cargo", "tsc", "actionlint"} {
+		v4Int := Integrity{Unresolved: []IntegrityEntry{}}
+		v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true}}}
+		resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: prog}}, 0, 3)
+		if len(v4Int.Unresolved) != 1 {
+			t.Fatalf("P1-64/65 v4: path-less v4 GateConfigNamed was cleared by %q: %+v", prog, v4Int.Unresolved)
+		}
 	}
 
 	// NEW-P3-R3-N5: go env -u GOTOOLCHAIN does NOT clear go env -w GOFLAGS; export NODE_OPTIONS does NOT poison.

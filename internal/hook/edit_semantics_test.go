@@ -7,6 +7,7 @@ import (
 
 	_ "github.com/altrace-ai/rashomon/v2/internal/graph/lang/gopg"
 	_ "github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -76,5 +77,11 @@ func TestHook_EditSemanticsAndSchema14Persistence(t *testing.T) {
 	wtHarness := filepath.Join(projCheckout, ".claude", "settings.json")
 	if !isGateConfigWrittenAt(projCheckout, projCheckout, &wtHarness, nil) {
 		t.Fatal("NEW-R3-K3: real harness config inside checkout was not flagged")
+	}
+
+	// NEW-P3-R3-N5-A/B: gateMarks records all stage/var markers on compound Bash calls.
+	gm := gateMarks("Bash", []byte(`{"command":"export NODE_OPTIONS=x && go env -w GOFLAGS=-run=NONE GOTOOLCHAIN=local && git commit --no-verify"}`))
+	if gm == nil || gm.Added[shape.GateEnvNarrowSession] != 1 || gm.Added[shape.GateEnvNarrowGOFLAGS] != 1 || gm.Added[shape.GateEnvNarrowGOTOOLCHAIN] != 1 || gm.Added[shape.GateSkipFlag] != 1 {
+		t.Fatalf("NEW-P3-R3-N5: gateMarks missed compound markers: %+v", gm)
 	}
 }

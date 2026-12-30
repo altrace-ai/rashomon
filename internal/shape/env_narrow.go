@@ -94,13 +94,21 @@ func hasNarrowEnvPrefix(w string) bool {
 // runner-narrowing environment setting (`go env -w`, `export`, `declare -x`,
 // or `eval` containing a narrowing env assignment).
 func weakenedEnvStage(prog string, args []token) string {
-	if len(args) == 0 {
+	ids := weakenedEnvStages(prog, args)
+	if len(ids) == 0 {
 		return ""
 	}
-	// `<go> env -w KEY=VAL` (persistent across subshells until `-u`)
+	return ids[0]
+}
+
+func weakenedEnvStages(prog string, args []token) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	var out []string
+	// `<go> env -w KEY=VAL ...` (persistent across subshells until `-u`)
 	if prog == buildCommands[2][0] && len(args) >= 3 && !args[0].meta && args[0].text == "env" {
 		writing := false
-		var hit string
 		for _, a := range args[1:] {
 			if a.meta {
 				continue
@@ -110,34 +118,30 @@ func weakenedEnvStage(prog string, args []token) string {
 				continue
 			}
 			if writing {
-				m := goPersistMarkerForAssign(a.text)
-				if m != "" {
-					if hit != "" && hit != m {
-						return GateEnvNarrow
-					}
-					hit = m
+				if m := goPersistMarkerForAssign(a.text); m != "" {
+					out = append(out, m)
 				}
 			}
 		}
-		if hit != "" {
-			return hit
+		if len(out) > 0 {
+			return out
 		}
 	}
 	switch prog {
 	case "export", "declare":
 		for _, a := range args {
 			if !a.meta && hasNarrowEnvPrefix(a.text) {
-				return GateEnvNarrowSession
+				return []string{GateEnvNarrowSession}
 			}
 		}
 	case "eval":
 		for _, a := range args {
 			if !a.meta && containsNarrowEnvAssign(a.text) {
-				return GateEnvNarrowSession
+				return []string{GateEnvNarrowSession}
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 func goPersistMarkerForAssign(assign string) string {
@@ -171,23 +175,34 @@ func containsNarrowEnvAssign(s string) bool {
 // ClearedEnvGate reports GateEnvNarrow when a Bash call unsets or resets
 // a narrowing environment variable (`go env -u GOFLAGS`, `unset GOFLAGS`, etc.).
 func ClearedEnvGate(tool string, input []byte) string {
-	if tool != "Bash" {
+	ids := ClearedEnvGates(tool, input)
+	if len(ids) == 0 {
 		return ""
+	}
+	return ids[0]
+}
+
+// ClearedEnvGates returns all persisted Go env narrowing markers cleared via
+// `go env -u <VAR>` across every command in a Bash call.
+func ClearedEnvGates(tool string, input []byte) []string {
+	if tool != "Bash" {
+		return nil
 	}
 	line, ok := CommandLine(tool, input, len(input)*3+1)
 	if !ok {
-		return ""
+		return nil
 	}
 	cmds, _ := CommandsEvery(line)
+	var out []string
 	for _, c := range cmds {
-		if len(c.Words) < 2 {
+		if len(c.Words) < 3 {
 			continue
 		}
 		prog := c.Words[0]
 		if i := strings.LastIndexByte(prog, '/'); i >= 0 {
 			prog = prog[i+1:]
 		}
-		if prog == buildCommands[2][0] && len(c.Words) >= 3 && c.Words[1] == "env" {
+		if prog == buildCommands[2][0] && c.Words[1] == "env" {
 			unsetting := false
 			for _, w := range c.Words[2:] {
 				if w == "-u" {
@@ -196,13 +211,13 @@ func ClearedEnvGate(tool string, input []byte) string {
 				}
 				if unsetting {
 					if m := goPersistMarkerForName(w); m != "" {
-						return m
+						out = append(out, m)
 					}
 				}
 			}
 		}
 	}
-	return ""
+	return out
 }
 
 func isNarrowEnvName(name string) bool {

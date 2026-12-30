@@ -468,3 +468,53 @@ func TestPass3_CSTH_And_DeclGatesRemediations(t *testing.T) {
 		}
 	}
 }
+
+func TestPass4_CSTH_Remediations(t *testing.T) {
+	// NEW-P0-L1: C++ raw string in #define fails closed on multiline /* ... */ and does not desync inStr.
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("#define U R\"(\")\" /* a\n// */ +evil()\n")); ok {
+		t.Error("NEW-P0-L1: #define U R\"(\")\" /* a\\n// */ +evil() did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("#define U R\"(ok)\"\nint x = 1;\n")); !ok {
+		t.Error("NEW-P0-L1: single-line C++ raw string in #define was rejected")
+	}
+
+	// NEW-P3-L1: Private class fields .#default / .#in / .#of / .#new / .#delete / .#return do not trigger regex mode.
+	for _, field := range []string{"#default", "#in", "#of", "#new", "#delete", "#return"} {
+		a := []byte("n = this." + field + " / a; s = \"/ // \"; evil();\n")
+		b := []byte("n = this." + field + " / a; s = \"/ // \"; good();\n")
+		if lang.TokensIdentical("a.ts", a, b) {
+			t.Errorf("NEW-P3-L1: this.%s / a triggered regex mode and dropped evil()", field)
+		}
+	}
+
+	// NEW-P3-L2-A: for..of <A>...</A> in .jsx/.tsx keeps tryJSXOpen enabled.
+	for _, ext := range []string{"a.jsx", "a.tsx"} {
+		ja := []byte("for (const c of <A>/*{evil()}*/</A>/1) {}\n")
+		jb := []byte("for (const c of <A>/*{good()}*/</A>/1) {}\n")
+		if lang.TokensIdentical(ext, ja, jb) {
+			t.Errorf("NEW-P3-L2-A (%s): for..of JSX skipped tryJSXOpen and stripped /*{evil()}*/", ext)
+		}
+	}
+
+	// NEW-P3-L2-B: identifier `of / a` fails closed / never enters regex mode.
+	for _, ext := range []string{"a.js", "a.ts"} {
+		oa := []byte("let of=8,a=2,n,s; n = of / a; s = \"/ // \"; evil();\n")
+		ob := []byte("let of=8,a=2,n,s; n = of / a; s = \"/ // \"; good();\n")
+		if lang.TokensIdentical(ext, oa, ob) {
+			t.Errorf("NEW-P3-L2-B (%s): of / a lexed division as regex and dropped evil()", ext)
+		}
+	}
+
+	// NEW-P0-L1-B: non-ASCII letter in C++ pp-number before ' fails closed.
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("F(1\u00e9'0' // ' +evil())\n")); ok {
+		t.Error("NEW-P0-L1-B: non-ASCII letter before ' in C++ number did not fail closed")
+	}
+
+	// NEW-P3-R3-N4: out-of-project ~/.claude/plans and ~/.gemini checkouts do not classify as DeclHarness.
+	if got := lang.DeclKind("/Users/u/.claude/plans/p.md"); got != 0 {
+		t.Errorf("NEW-P3-R3-N4: out-of-project plans path classified as %d, want 0", got)
+	}
+	if lang.IsHarnessFile("/Users/u/.gemini/antigravity/scratch/proj/app.go") {
+		t.Error("NEW-P3-R3-N4: out-of-project .gemini path flagged as harness file")
+	}
+}

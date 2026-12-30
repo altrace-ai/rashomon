@@ -351,18 +351,6 @@ func isTestPath(p string) bool {
 		hasDirSegment(path.Dir(low), "__tests__")
 }
 
-// IsV4GateConfigRunner reports whether prog is a known CI/gate-config runner
-// allowed to resolve path-less v4 GateConfigNamed entries.
-func IsV4GateConfigRunner(prog string) bool {
-	switch path.Base(prog) {
-	case "actionlint", "zizmor", "yamllint", "pytest", "tox", "nox",
-		"jest", "vitest", "mocha", "golangci-lint", "ruff", "mypy",
-		"phpunit", "pre-commit", "tsc":
-		return true
-	}
-	return false
-}
-
 // DeclProbeSpec returns the candidate validator verbs and wrapper-unwrap
 // settings for prog so verify can match HMAC command digests cleanly.
 func DeclProbeSpec(prog string) (verbs []string, wrapPrefix string, subs []string) {

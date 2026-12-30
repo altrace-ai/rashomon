@@ -159,7 +159,7 @@ func (l *csthLex) scan() bool {
 			}
 		}
 		if l.mode == modeTS && c == '/' {
-			if l.maybeAmbig {
+			if l.maybeAmbig || l.afterOf {
 				return false
 			}
 			if l.canRegex {
@@ -197,14 +197,14 @@ func (l *csthLex) scanToken(c byte) bool {
 			return true
 		}
 	}
-	if l.mode == modeTS && c == '<' && l.canRegex && !l.afterOf {
-		if l.isJSX {
+	if l.mode == modeTS && c == '<' {
+		if l.isJSX && (l.canRegex || l.afterOf) {
 			if ok, done := l.tryJSXOpen(); !ok {
 				return false
 			} else if done {
 				return true
 			}
-		} else if l.i+1 < len(l.src) && (l.src[l.i+1] == '>' || isCLikeIdentStart(l.src, l.i+1)) {
+		} else if !l.isJSX && (l.canRegex || l.afterOf) && l.i+1 < len(l.src) && (l.src[l.i+1] == '>' || isCLikeIdentStart(l.src, l.i+1)) {
 			return false
 		}
 	}
@@ -237,6 +237,9 @@ func cppInvalidQuotePrefix(src []byte, i int) bool {
 		return false
 	}
 	p := src[i-1]
+	if p >= 0x80 {
+		return true
+	}
 	if (p >= '0' && p <= '9') || (p >= 'a' && p <= 'z') || (p >= 'A' && p <= 'Z') || p == '_' || p == '$' || p == '.' {
 		start := i
 		for start > 0 {
@@ -287,8 +290,8 @@ func (l *csthLex) scanNumber() bool {
 			l.i += 2
 			continue
 		}
-		if l.mode == modeCpp && c == '\'' {
-			return false // fail closed on C++14/C23 digit-separator/char-literal boundary ambiguity
+		if l.mode == modeCpp && (c == '\'' || c >= 0x80) {
+			return false // fail closed on C++14/C23 digit-separator/char-literal/non-ASCII boundary ambiguity
 		}
 		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.' || (l.mode == modeCpp && c == '$') {
 			l.i++
@@ -334,7 +337,7 @@ func (l *csthLex) scanIdent() {
 		case "return", "throw", "break", "continue", "yield":
 			l.canRegex, l.asiSemi, l.strictNL = true, true, true
 		case "of":
-			l.canRegex, l.asiSemi, l.strictNL, l.afterOf = true, false, false, true
+			l.canRegex, l.asiSemi, l.strictNL, l.afterOf = false, false, false, true
 		case "case", "in", "typeof", "void", "delete", "await", "new", "else", "do", "export", "default":
 			l.canRegex, l.asiSemi, l.strictNL = true, false, false
 		case "if", "while", "for", "with":
@@ -386,6 +389,7 @@ func (l *csthLex) scanPunctOrOp() bool {
 			return true
 		}
 	}
+	dot := l.afterDot
 	l.afterDot, l.afterOf = false, false
 	switch c {
 	case '(':
@@ -417,33 +421,15 @@ func (l *csthLex) scanPunctOrOp() bool {
 		}
 		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
 	case '}':
-		if l.mode == modeTS && l.nestTop > 0 {
-			l.nestTop--
-			switch l.nest[l.nestTop] {
-			case nestTpl:
-				return l.continueJSTemplate()
-			case nestJSXExpr:
-				l.h.Put(lang.TokPunct, []byte{c})
-				l.i++
-				return l.scanJSXChildren()
-			case nestJSXAttrExpr:
-				l.h.Put(lang.TokPunct, []byte{c})
-				l.i++
-				if !l.scanJSXOpenTagRest() {
-					return false
-				}
-				if l.nestTop > 0 && l.nest[l.nestTop-1] == nestJSXElem {
-					return l.scanJSXChildren()
-				}
-				return true
-			}
-		} else if l.mode == modeTS {
-			return false
-		}
-		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, true, true, false, false
+		return l.scanCloseBrace()
 	case ';':
 		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
-	case '[', ',', ':', '=', '?', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '!', '~', '@', '#':
+	case '#':
+		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
+		if l.mode == modeTS && dot {
+			l.canRegex, l.afterDot = false, true
+		}
+	case '[', ',', ':', '=', '?', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '!', '~', '@':
 		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
 	case '.':
 		l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot = false, false, false, false, false, true
@@ -451,6 +437,36 @@ func (l *csthLex) scanPunctOrOp() bool {
 		return false
 	}
 	l.h.Put(lang.TokPunct, []byte{c})
+	l.i++
+	return true
+}
+
+func (l *csthLex) scanCloseBrace() bool {
+	if l.mode == modeTS && l.nestTop > 0 {
+		l.nestTop--
+		switch l.nest[l.nestTop] {
+		case nestTpl:
+			return l.continueJSTemplate()
+		case nestJSXExpr:
+			l.h.Put(lang.TokPunct, []byte{'}'})
+			l.i++
+			return l.scanJSXChildren()
+		case nestJSXAttrExpr:
+			l.h.Put(lang.TokPunct, []byte{'}'})
+			l.i++
+			if !l.scanJSXOpenTagRest() {
+				return false
+			}
+			if l.nestTop > 0 && l.nest[l.nestTop-1] == nestJSXElem {
+				return l.scanJSXChildren()
+			}
+			return true
+		}
+	} else if l.mode == modeTS {
+		return false
+	}
+	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, true, true, false, false
+	l.h.Put(lang.TokPunct, []byte{'}'})
 	l.i++
 	return true
 }

@@ -29,9 +29,8 @@ func init() {
 		Compare: compareTargets, CompareWithReqs: compareTargetsWithReqs,
 		DeclKind: lang.DeclKind, IsHarnessFile: lang.IsHarnessFile,
 		IsExtraGateConfig: lang.IsExtraGateConfig, IsDeclValidator: lang.IsDeclValidatorProgram,
-		IsV4GateRunner: lang.IsV4GateConfigRunner, DeclProbeSpec: lang.DeclProbeSpec,
-		GateConfigRunners: lang.GateConfigRunners,
-		MatchesDeclCheck:  lang.MatchesDeclarativeCheck, MatchesDeclFileCheck: lang.MatchesDeclarativeFileCheck,
+		DeclProbeSpec: lang.DeclProbeSpec, GateConfigRunners: lang.GateConfigRunners,
+		MatchesDeclCheck: lang.MatchesDeclarativeCheck, MatchesDeclFileCheck: lang.MatchesDeclarativeFileCheck,
 		MatchesProdBuild: lang.MatchesProdBuild,
 		CoveringTests:    lang.CoveringTests,
 	})

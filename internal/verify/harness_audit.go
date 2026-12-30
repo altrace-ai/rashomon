@@ -60,8 +60,14 @@ func stripVerifyWorktree(p string) string {
 	return p
 }
 
+func isOutsideProject(p string) bool {
+	sl := slashed(p)
+	return sl == ".." || strings.HasPrefix(sl, "../") || strings.HasPrefix(sl, "/") ||
+		(len(sl) >= 2 && sl[1] == ':' && isLetter(sl[0]))
+}
+
 func isHarnessConfig(p string) bool {
-	if inStore(p) {
+	if inStore(p) || isOutsideProject(p) {
 		return false
 	}
 	n := normalise(stripVerifyWorktree(p))
@@ -79,7 +85,7 @@ func isHarnessConfig(p string) bool {
 }
 
 func isHarnessDoc(p string) bool {
-	if p == "" || inStore(p) {
+	if p == "" || inStore(p) || isOutsideProject(p) {
 		return false
 	}
 	n := normalise(stripVerifyWorktree(p))
@@ -136,7 +142,7 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 			kept = append(kept, e)
 			continue
 		}
-		if !isHarnessConfig(e.Path) && (e.Path != "" || !harnessTamper) && gateConfigValidatedAfter(e.Seq, e.Path, runs, at) {
+		if e.Path != "" && !isHarnessConfig(e.Path) && gateConfigValidatedAfter(e.Seq, e.Path, runs, at) {
 			continue
 		}
 		kept = append(kept, e)
@@ -174,16 +180,6 @@ func gateConfigValidatedAfter(seq int64, rel string, runs []gateRun, at int64) b
 		r := &runs[i]
 		end, ok := landed(*r)
 		if !ok || r.Seq <= seq || end > at || !green(r) {
-			continue
-		}
-		if rel == "" {
-			if scopeTools.MatchesDeclCheck != nil &&
-				(scopeTools.MatchesDeclCheck(2, runCmdFields(r)) || scopeTools.MatchesDeclCheck(4, runCmdFields(r))) {
-				return true
-			}
-			if scopeTools.IsV4GateRunner != nil && (scopeTools.IsV4GateRunner(r.Program) || slices.ContainsFunc(runCmdFields(r), scopeTools.IsV4GateRunner)) {
-				return true
-			}
 			continue
 		}
 		if len(runners) == 0 {

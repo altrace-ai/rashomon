@@ -45,23 +45,45 @@ var weakHints = [...]string{"no-verify", "HUSKY=", "SKIP=", "skipTests", "test.s
 // "": a line a shell's -c runs, a flag in a combined short option (`make
 // -ki`) or set off the line, and a program the search cannot name.
 func WeakenedGate(toolName string, toolInput json.RawMessage) string {
-	if toolName != "Bash" || !weakHinted(toolInput) {
+	ids := WeakenedGates(toolName, toolInput)
+	if len(ids) == 0 {
 		return ""
+	}
+	return ids[0]
+}
+
+// WeakenedGates returns all gate-weakening marker ids across every stage of a
+// Bash command line, never stopping at the first matching stage so an earlier
+// `export` never hides a later `go env -w` or `--no-verify`.
+func WeakenedGates(toolName string, toolInput json.RawMessage) []string {
+	if toolName != "Bash" || !weakHinted(toolInput) {
+		return nil
 	}
 	cmd, ok := commandField(toolInput)
 	if !ok || controlByte(cmd) {
-		return ""
+		return nil
 	}
-	// A reading that stops early still vouches for the tokens before the stop.
 	toks, _ := tokenizeList(cmd)
+	var out []string
+	add := func(id string) {
+		if id == "" {
+			return
+		}
+		for _, prev := range out {
+			if prev == id {
+				return
+			}
+		}
+		out = append(out, id)
+	}
 	for s := 0; s < len(toks); {
 		e, next := stageEnd(toks, s)
-		if id := weakenedStage(toks[s:e]); id != "" {
-			return id
+		for _, id := range weakenedStageAll(toks[s:e]) {
+			add(id)
 		}
 		s = next
 	}
-	return ""
+	return out
 }
 
 func weakHinted(input []byte) bool {
@@ -76,16 +98,24 @@ func weakHinted(input []byte) bool {
 // weakenedStage is WeakenedGate over one command: its program is the one a
 // time limit or a launcher runs, and its arguments end at a --.
 func weakenedStage(toks []token) string {
+	ids := weakenedStageAll(toks)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
+}
+
+func weakenedStageAll(toks []token) []string {
 	for len(toks) > 0 && !toks[0].meta && toks[0].quotedAt < 0 && reservedWord(toks[0].text) {
 		toks = toks[1:]
 	}
 	p, ok := programToken(toks, false)
 	if !ok {
-		return ""
+		return nil
 	}
 	i, prog, ok := runnerPrefix(toks, p, path.Base(toks[p].text))
 	if !ok {
-		return ""
+		return nil
 	}
 	i, prog = unwrapped(toks, i, prog, len(toks))
 	args := toks[i+1:]
@@ -95,11 +125,9 @@ func weakenedStage(toks []token) string {
 			break
 		}
 	}
-	if id := weakenedEnvStage(prog, args); id != "" {
-		return id
-	}
+	out := weakenedEnvStages(prog, args)
 	if envSkips(toks[:p], args, prog) || flagSkips(args, prog) {
-		return GateSkipFlag
+		out = append(out, GateSkipFlag)
 	}
 	for k := range args {
 		w := args[k].text
@@ -107,10 +135,11 @@ func weakenedStage(toks []token) string {
 			w = mavenWord(args, k)
 		}
 		if hidingFlag(w, prog) {
-			return GateHideFlag
+			out = append(out, GateHideFlag)
+			break
 		}
 	}
-	return ""
+	return out
 }
 
 // envSkips reports a variable that turns hooks off: HUSKY=0 assigned before
