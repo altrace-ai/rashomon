@@ -37,7 +37,7 @@ func (r *RidxReader) predMask(preds []Pred) ([]bool, bool) {
 func (r *RidxReader) Node(id ID, at Rev) (Node, bool) {
 	var out Node
 	var ok bool
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if !r.admits(at) {
 			return
 		}
@@ -49,28 +49,32 @@ func (r *RidxReader) Node(id ID, at Rev) (Node, bool) {
 		if exists && n.Status != Retracted {
 			out, ok = n, true
 		}
-	})
+	}) {
+		return Node{}, false
+	}
 	return out, ok
 }
 
 // HasNode reports whether the index holds a node version for id.
 func (r *RidxReader) HasNode(id ID) bool {
 	var ok bool
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		ord, found := r.lookupOrd(string(id))
 		if !found {
 			return
 		}
 		mIdx := binary.LittleEndian.Uint32(r.nodeMeta[ord*4:])
 		ok = mIdx != ridxAbsentMeta
-	})
+	}) {
+		return false
+	}
 	return ok
 }
 
 // Out returns outgoing edges from id at rev matching preds, sorted by edgeLess.
 func (r *RidxReader) Out(id ID, at Rev, preds ...Pred) []Edge {
 	var out []Edge
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if !r.admits(at) {
 			return
 		}
@@ -92,14 +96,16 @@ func (r *RidxReader) Out(id ID, at Rev, preds ...Pred) []Edge {
 				out = append(out, e)
 			}
 		}
-	})
+	}) {
+		return nil
+	}
 	return out
 }
 
 // In returns incoming edges into id at rev matching preds, sorted by edgeLess.
 func (r *RidxReader) In(id ID, at Rev, preds ...Pred) []Edge {
 	var out []Edge
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if !r.admits(at) {
 			return
 		}
@@ -122,7 +128,9 @@ func (r *RidxReader) In(id ID, at Rev, preds ...Pred) []Edge {
 				out = append(out, e)
 			}
 		}
-	})
+	}) {
+		return nil
+	}
 	return out
 }
 
@@ -130,7 +138,7 @@ func (r *RidxReader) In(id ID, at Rev, preds ...Pred) []Edge {
 func (r *RidxReader) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
 	var out Edge
 	var ok bool
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if !r.admits(at) {
 			return
 		}
@@ -163,7 +171,9 @@ func (r *RidxReader) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
 		if e := r.unpackEdge(eOrd); e.Status != Retracted {
 			out, ok = e, true
 		}
-	})
+	}) {
+		return Edge{}, false
+	}
 	return out, ok
 }
 
@@ -176,27 +186,25 @@ const ridxScanChunk = 256
 func (r *RidxReader) ForEachNode(at Rev, fn func(Node)) {
 	var total uint32
 	var admitted bool
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if r.admits(at) {
 			admitted = true
 			total = r.hdrBin.NodeCount
 		}
-	})
-	if !admitted || r.Err() != nil {
+	}) || !admitted {
 		return
 	}
 	buf := make([]Node, 0, min(int(total), ridxScanChunk))
 	for base := uint32(0); base < total; base += ridxScanChunk {
 		end := min(total, base+ridxScanChunk)
 		buf = buf[:0]
-		r.guardRead(func() {
+		if !r.guardRead(func() {
 			for ord := base; ord < end; ord++ {
 				if n, exists := r.unpackNode(ord, true); exists && n.Status != Retracted {
 					buf = append(buf, n)
 				}
 			}
-		})
-		if r.Err() != nil {
+		}) {
 			return
 		}
 		for i := range buf {
@@ -208,7 +216,7 @@ func (r *RidxReader) ForEachNode(at Rev, fn func(Node)) {
 // Nodes returns every node asserted at rev, ordered by ID.
 func (r *RidxReader) Nodes(at Rev) []Node {
 	var out []Node
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if !r.admits(at) {
 			return
 		}
@@ -218,7 +226,9 @@ func (r *RidxReader) Nodes(at Rev) []Node {
 				out = append(out, n)
 			}
 		}
-	})
+	}) {
+		return nil
+	}
 	return out
 }
 
@@ -230,7 +240,7 @@ func (r *RidxReader) Edges(at Rev) []Edge {
 // EdgesByPred returns edges matching preds (all when empty) at rev, ordered by edgeLess.
 func (r *RidxReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
 	var out []Edge
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		if !r.admits(at) {
 			return
 		}
@@ -246,7 +256,9 @@ func (r *RidxReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
 				out = append(out, e)
 			}
 		}
-	})
+	}) {
+		return nil
+	}
 	return out
 }
 
@@ -255,10 +267,9 @@ func (r *RidxReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
 // and re-entrant reads never deadlock with Close.
 func (r *RidxReader) NodeIDs(keep func(Node) bool) []ID {
 	var total uint32
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		total = r.hdrBin.NodeCount
-	})
-	if total == 0 || r.Err() != nil {
+	}) || total == 0 {
 		return nil
 	}
 	var out []ID
@@ -266,15 +277,14 @@ func (r *RidxReader) NodeIDs(keep func(Node) bool) []ID {
 	for base := uint32(0); base < total; base += ridxScanChunk {
 		end := min(total, base+ridxScanChunk)
 		buf = buf[:0]
-		r.guardRead(func() {
+		if !r.guardRead(func() {
 			for ord := base; ord < end; ord++ {
 				if n, exists := r.unpackNode(ord, false); exists {
 					buf = append(buf, n)
 				}
 			}
-		})
-		if r.Err() != nil {
-			return out
+		}) {
+			return nil
 		}
 		for i := range buf {
 			if keep(buf[i]) {
@@ -283,4 +293,30 @@ func (r *RidxReader) NodeIDs(keep func(Node) bool) []ID {
 		}
 	}
 	return out
+}
+
+func (r FilteredReader) hasVisibleNode(v View, id ID) bool {
+	if v == nil || ViewErr(v) != nil {
+		return false
+	}
+	switch x := v.(type) {
+	case *Store:
+		slot, ok := x.nodes[id]
+		if !ok {
+			return false
+		}
+		return x.anyNode(slot, func(n Node) bool { return !r.dropNode(n) })
+	case *RidxReader:
+		return x.hasNodeMatching(id, r.dropNode)
+	case *Layered:
+		if x.Overlay != nil && r.hasVisibleNode(x.Overlay, id) {
+			return true
+		}
+		return r.hasVisibleNode(x.Base, id)
+	default:
+		if !v.HasNode(id) {
+			return false
+		}
+		return slices.Contains(v.NodeIDs(func(n Node) bool { return n.ID == id && !r.dropNode(n) }), id)
+	}
 }

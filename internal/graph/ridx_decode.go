@@ -25,7 +25,7 @@ func (r *RidxReader) lookupOrd(key string) (uint32, bool) {
 // recomputes the stratum from the node so .ridx and JSONL views agree.
 func (r *RidxReader) StratumOf(id ID) Stratum {
 	var out Stratum
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		ord, ok := r.lookupOrd(string(id))
 		if !ok {
 			return
@@ -39,8 +39,49 @@ func (r *RidxReader) StratumOf(id ID) Stratum {
 		} else {
 			out = DefaultNodeStratum(Node{ID: id})
 		}
-	})
+	}) {
+		return StratumUnknown
+	}
 	return out
+}
+
+func (r *RidxReader) internStr(idx uint32) string {
+	if s, ok := r.strIntern[idx]; ok {
+		return s
+	}
+	s := r.strAt(idx)
+	if len(r.strIntern) < 1<<18 || len(s) > 64 {
+		r.strIntern[idx] = s
+	}
+	return s
+}
+
+func (r *RidxReader) internEv(evOff, evLen uint32) []string {
+	if evLen == ridxNilEvidence {
+		return nil
+	}
+	if evLen == 0 {
+		return []string{}
+	}
+	k := uint64(evOff)<<32 | uint64(evLen)
+	if ev, ok := r.evIntern[k]; ok {
+		return ev
+	}
+	ev := make([]string, evLen)
+	for i := uint32(0); i < evLen; i++ {
+		ev[i] = r.internStr(binary.LittleEndian.Uint32(r.evBytes[uint64(evOff+i)*4:]))
+	}
+	if len(r.evIntern) < 1<<16 {
+		r.evIntern[k] = ev
+	}
+	return ev
+}
+
+func (r *RidxReader) buildCaches() {
+	r.strIntern = make(map[uint32]string)
+	r.evIntern = make(map[uint64][]string)
+	r.buildNodeMetaCache()
+	r.buildEdgeMetaAndIDCache()
 }
 
 func (r *RidxReader) buildNodeMetaCache() {
@@ -51,15 +92,15 @@ func (r *RidxReader) buildNodeMetaCache() {
 	for mIdx := uint32(0); mIdx < r.nmCount; mIdx++ {
 		off := uint64(mIdx) * ridxNodeMetaSize
 		cache[mIdx] = Node{
-			Kind:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
-			Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
+			Kind:   r.internStr(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
+			Tier:   Tier(r.internStr(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
 			Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.nodeMetas[off:])),
-			Status: Status(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
+			Status: Status(r.internStr(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
 			Rev:    RevCommit(r.commit),
 			Prov: Prov{
-				Extractor: r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
-				Version:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
-				Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:])),
+				Extractor: r.internStr(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
+				Version:   r.internStr(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
+				Evidence:  r.internEv(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:])),
 			},
 		}
 	}
@@ -72,14 +113,14 @@ func (r *RidxReader) buildEdgeMetaAndIDCache() {
 		for mIdx := uint32(0); mIdx < r.emCount; mIdx++ {
 			off := uint64(mIdx) * ridxEdgeMetaSize
 			cache[mIdx] = Edge{
-				Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+8:]))),
+				Tier:   Tier(r.internStr(binary.LittleEndian.Uint32(r.edgeMetas[off+8:]))),
 				Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.edgeMetas[off:])),
-				Status: Status(r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+12:]))),
+				Status: Status(r.internStr(binary.LittleEndian.Uint32(r.edgeMetas[off+12:]))),
 				Rev:    RevCommit(r.commit),
 				Prov: Prov{
-					Extractor: r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+16:])),
-					Version:   r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+20:])),
-					Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.edgeMetas[off+24:]), binary.LittleEndian.Uint32(r.edgeMetas[off+28:])),
+					Extractor: r.internStr(binary.LittleEndian.Uint32(r.edgeMetas[off+16:])),
+					Version:   r.internStr(binary.LittleEndian.Uint32(r.edgeMetas[off+20:])),
+					Evidence:  r.internEv(binary.LittleEndian.Uint32(r.edgeMetas[off+24:]), binary.LittleEndian.Uint32(r.edgeMetas[off+28:])),
 				},
 			}
 		}
@@ -97,11 +138,17 @@ func (r *RidxReader) buildEdgeMetaAndIDCache() {
 		for i := uint32(0); i < r.apCount; i++ {
 			off := uint64(i) * 8
 			attrs[i] = ridxAttrKV{
-				k: r.strAt(binary.LittleEndian.Uint32(r.attrPairs[off:])),
-				v: r.strAt(binary.LittleEndian.Uint32(r.attrPairs[off+4:])),
+				k: r.internStr(binary.LittleEndian.Uint32(r.attrPairs[off:])),
+				v: r.internStr(binary.LittleEndian.Uint32(r.attrPairs[off+4:])),
 			}
 		}
 		r.decodedAttrs = attrs
+	} else if r.apCount > 0 {
+		for i := uint32(0); i < r.apCount; i++ {
+			off := uint64(i) * 8
+			r.internStr(binary.LittleEndian.Uint32(r.attrPairs[off:]))
+			r.internStr(binary.LittleEndian.Uint32(r.attrPairs[off+4:]))
+		}
 	}
 }
 
@@ -109,13 +156,15 @@ func (r *RidxReader) buildEdgeMetaAndIDCache() {
 func (r *RidxReader) hasNodeMatching(id ID, drop func(Node) bool) bool {
 	var n Node
 	var exists bool
-	r.guardRead(func() {
+	if !r.guardRead(func() {
 		ord, found := r.lookupOrd(string(id))
 		if !found {
 			return
 		}
 		n, exists = r.unpackNode(ord, false)
-	})
+	}) {
+		return false
+	}
 	return exists && !drop(n)
 }
 
@@ -123,9 +172,12 @@ func (r *RidxReader) unpackEvidence(evOff, evLen uint32) []string {
 	if evLen == ridxNilEvidence {
 		return nil
 	}
+	if ev, ok := r.evIntern[uint64(evOff)<<32|uint64(evLen)]; ok {
+		return ev
+	}
 	out := make([]string, evLen)
 	for i := uint32(0); i < evLen; i++ {
-		out[i] = r.strAt(binary.LittleEndian.Uint32(r.evBytes[(evOff+i)*4:]))
+		out[i] = r.internedStrAt(binary.LittleEndian.Uint32(r.evBytes[(evOff+i)*4:]))
 	}
 	return out
 }
@@ -141,8 +193,8 @@ func (r *RidxReader) unpackAttrs(lo, hi uint32) map[string]string {
 			out[kv.k] = kv.v
 			continue
 		}
-		k := r.strAt(binary.LittleEndian.Uint32(r.attrPairs[i*8:]))
-		v := r.strAt(binary.LittleEndian.Uint32(r.attrPairs[i*8+4:]))
+		k := r.internedStrAt(binary.LittleEndian.Uint32(r.attrPairs[uint64(i)*8:]))
+		v := r.internedStrAt(binary.LittleEndian.Uint32(r.attrPairs[uint64(i)*8+4:]))
 		out[k] = v
 	}
 	return out
@@ -164,14 +216,14 @@ func (r *RidxReader) unpackNode(ord uint32, withAttrs bool) (Node, bool) {
 		off := uint64(mIdx) * ridxNodeMetaSize
 		n = Node{
 			ID:     r.idAt(ord),
-			Kind:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
-			Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
+			Kind:   r.internedStrAt(binary.LittleEndian.Uint32(r.nodeMetas[off+8:])),
+			Tier:   Tier(r.internedStrAt(binary.LittleEndian.Uint32(r.nodeMetas[off+12:]))),
 			Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.nodeMetas[off:])),
-			Status: Status(r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
+			Status: Status(r.internedStrAt(binary.LittleEndian.Uint32(r.nodeMetas[off+16:]))),
 			Rev:    RevCommit(r.commit),
 			Prov: Prov{
-				Extractor: r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
-				Version:   r.strAt(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
+				Extractor: r.internedStrAt(binary.LittleEndian.Uint32(r.nodeMetas[off+20:])),
+				Version:   r.internedStrAt(binary.LittleEndian.Uint32(r.nodeMetas[off+24:])),
 				Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:])),
 			},
 		}
@@ -201,13 +253,13 @@ func (r *RidxReader) unpackEdge(eOrd uint32) Edge {
 			Pred:   r.preds[pIdx],
 			Dst:    r.idAt(dst),
 			Attrs:  r.unpackAttrs(binary.LittleEndian.Uint32(r.edgeAttr[eOrd*4:]), binary.LittleEndian.Uint32(r.edgeAttr[eOrd*4+4:])),
-			Tier:   Tier(r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+8:]))),
+			Tier:   Tier(r.internedStrAt(binary.LittleEndian.Uint32(r.edgeMetas[off+8:]))),
 			Conf:   math.Float64frombits(binary.LittleEndian.Uint64(r.edgeMetas[off:])),
-			Status: Status(r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+12:]))),
+			Status: Status(r.internedStrAt(binary.LittleEndian.Uint32(r.edgeMetas[off+12:]))),
 			Rev:    RevCommit(r.commit),
 			Prov: Prov{
-				Extractor: r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+16:])),
-				Version:   r.strAt(binary.LittleEndian.Uint32(r.edgeMetas[off+20:])),
+				Extractor: r.internedStrAt(binary.LittleEndian.Uint32(r.edgeMetas[off+16:])),
+				Version:   r.internedStrAt(binary.LittleEndian.Uint32(r.edgeMetas[off+20:])),
 				Evidence:  r.unpackEvidence(binary.LittleEndian.Uint32(r.edgeMetas[off+24:]), binary.LittleEndian.Uint32(r.edgeMetas[off+28:])),
 			},
 		}

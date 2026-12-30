@@ -397,17 +397,13 @@ func LoadView(root string) (View, Header, error) {
 }
 
 func openVerifiedRidx(root string, h Header) (*RidxReader, error) {
-	ridx, err := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+	ridx, err := openRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes, true)
 	if err != nil {
 		return nil, err
 	}
 	if ridx.HeaderDigest() != h.Ridx || ridx.Header().Rev.Commit != h.Rev.Commit {
 		_ = ridx.Close()
 		return nil, errors.New("graph: ridx digest mismatch")
-	}
-	if err := ridx.VerifyIfUncached(); err != nil {
-		_ = ridx.Close()
-		return nil, err
 	}
 	return ridx, nil
 }

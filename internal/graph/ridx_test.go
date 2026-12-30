@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -446,5 +448,75 @@ func TestRidxSecurityAndInvariants_P0_1_And_P1(t *testing.T) {
 	}
 	if HasIgnoreWithoutRidx(igRoot) {
 		t.Error("HasIgnoreWithoutRidx returned true when .gitignore holds '*'")
+	}
+
+	// 10. P1-1: FilteredReader returns empty/false across all methods once underlying reader faults.
+	frBase := FilteredReader{Store: rxBase, DropNode: func(n Node) bool { return n.Kind == "lesson" }}
+	if _, ok := frBase.Edge("file:x.go", Calls, "file:y.go", seq2); ok {
+		t.Error("FilteredReader.Edge returned ok after fault")
+	}
+	if frBase.HasNode("file:x.go") {
+		t.Error("FilteredReader.HasNode returned true after fault")
+	}
+	if got := frBase.EdgesByPred(seq2); len(got) != 0 {
+		t.Errorf("FilteredReader.EdgesByPred returned %d edges after fault", len(got))
+	}
+	if got := frBase.Nodes(seq2); len(got) != 0 {
+		t.Errorf("FilteredReader.Nodes returned %d nodes after fault", len(got))
+	}
+
+	// 11. P2: SectionCount > ridxMaxSecCount rejected.
+	secCapPath := filepath.Join(t.TempDir(), "seccap.ridx")
+	secBlob := buildTestRidxBlob(t, nil)
+	binary.LittleEndian.PutUint32(secBlob[64:68], ridxMaxSecCount+1)
+	if err := os.WriteFile(secCapPath, secBlob, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := OpenRidx(secCapPath, MaxRidxFileBytes); err == nil {
+		_ = r.Close()
+		t.Fatal("OpenRidx accepted SectionCount > ridxMaxSecCount")
+	}
+}
+
+func TestP0_1_60kNodesRepeated4MiBAttrBoundedMemory(t *testing.T) {
+	const count = 60000
+	bigDoc := strings.Repeat("x", 4<<20)
+	rev := RevCommit("C1")
+	s := NewStore()
+	for i := 0; i < count; i++ {
+		s.AssertNode(Node{
+			ID:     ID(fmt.Sprintf("file:n%05d.go", i)),
+			Kind:   "file",
+			Tier:   Algorithmic,
+			Conf:   1,
+			Rev:    rev,
+			Attrs:  map[string]string{"doc": bigDoc},
+			Prov:   Prov{Extractor: "t", Version: "1", Evidence: []string{"ev"}},
+			Status: Asserted,
+		})
+	}
+	root := t.TempDir()
+	if err := SaveFile(root, s, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}); err != nil {
+		t.Fatal(err)
+	}
+	s = nil
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	v, _, err := LoadView(root)
+	if err != nil {
+		t.Fatalf("LoadView failed: %v", err)
+	}
+	defer func() { _ = CloseView(v) }()
+	n, ok := v.Node("file:n00042.go", rev)
+	if !ok || len(n.Attrs["doc"]) != len(bigDoc) {
+		t.Fatalf("Node lookup got (%v, len=%d), want ok and 4MiB doc", ok, len(n.Attrs["doc"]))
+	}
+	runtime.ReadMemStats(&after)
+	allocDelta := after.TotalAlloc - before.TotalAlloc
+	// Without string interning, LoadView would attempt 60,000 * 4 MiB = 240 GiB.
+	if allocDelta > 256<<20 {
+		t.Fatalf("LoadView allocated %d MiB (expected bounded <= 256 MiB via interning)", allocDelta>>20)
 	}
 }

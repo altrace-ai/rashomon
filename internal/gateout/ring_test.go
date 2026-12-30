@@ -2,6 +2,7 @@ package gateout
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -329,5 +330,22 @@ func TestHeadTailBuffer_UTF8BoundaryPreserved(t *testing.T) {
 	got := b.Bytes()
 	if !utf8.Valid(got) {
 		t.Errorf("Bytes() split UTF-8 rune: %x", got)
+	}
+}
+
+type zeroProgressReader struct{}
+
+func (zeroProgressReader) Read([]byte) (int, error) { return 0, nil }
+
+func TestClassifyStreamWithin_ZeroProgressAndNilClock(t *testing.T) {
+	if _, err := ClassifyStreamWithin("test", "go", zeroProgressReader{}, time.Time{}, nil); !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("zeroProgressReader got %v, want io.ErrNoProgress", err)
+	}
+	out, err := ClassifyStreamWithin("test", "go", strings.NewReader("ok\tpkg\t0.01s\n"), time.Now().Add(-time.Second), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Kind != "unread" || out.Reason == nil || *out.Reason != ReasonBudget {
+		t.Errorf("nil clock past deadline got %+v, want unread/budget", out)
 	}
 }
