@@ -145,25 +145,7 @@ func stripDSNUserinfo(raw string) string {
 		return stripJDBCSecrets(s)
 	}
 	if hasLeadingURLScheme(s) {
-		scheme, rest, _ := strings.Cut(s, "://")
-		rest, queryPart := splitRealQuery(rest)
-		rest, colonProps := splitColonKVProps(rest)
-		rest, semiProps := splitSemiKVProps(rest)
-		rest = stripAuthorityUserinfo(rest)
-		if colonProps != "" {
-			if kept := stripSemicolonSecrets("h;" + colonProps); strings.HasPrefix(kept, "h;") {
-				rest += ":" + strings.TrimPrefix(kept, "h;")
-			}
-		}
-		if semiProps != "" {
-			rest = stripSemicolonSecrets(rest + ";" + semiProps)
-		}
-		if queryPart != "" {
-			if kept := stripQuerySecrets(queryPart); kept != "" {
-				rest += "?" + kept
-			}
-		}
-		return scheme + "://" + rest
+		return stripURLSecrets(s, false)
 	}
 	if strings.HasPrefix(low, "sqlite:") {
 		return "sqlite://" + s[len("sqlite:"):]
@@ -178,6 +160,59 @@ func stripDSNUserinfo(raw string) string {
 		return stripKeyValueDSNSecrets(s)
 	}
 	return s
+}
+
+func stripURLSecrets(s string, fromJDBC bool) string {
+	scheme, rest, _ := strings.Cut(s, "://")
+	lowScheme := strings.ToLower(scheme)
+	jdbcPropsFirst := fromJDBC && (lowScheme == "sqlserver" || lowScheme == "db2" || lowScheme == "jtds" || lowScheme == "h2" || lowScheme == "derby" || lowScheme == "as400")
+	var queryPart, colonProps, semiProps string
+	if jdbcPropsFirst {
+		rest, queryPart = splitRealQuery(rest)
+		rest, colonProps = splitColonKVProps(rest)
+		rest, semiProps = splitSemiKVProps(rest)
+		rest = stripAuthorityUserinfo(rest)
+	} else {
+		rest = stripAuthorityUserinfoFirst(rest)
+		rest, queryPart = splitRealQuery(rest)
+		rest, colonProps = splitColonKVProps(rest)
+		rest, semiProps = splitSemiKVProps(rest)
+	}
+	if colonProps != "" {
+		if kept := stripSemicolonSecrets("h;" + colonProps); strings.HasPrefix(kept, "h;") {
+			rest += ":" + strings.TrimPrefix(kept, "h;")
+		}
+	}
+	if semiProps != "" {
+		rest = stripSemicolonSecrets(rest + ";" + semiProps)
+	}
+	if queryPart != "" {
+		if kept := stripQuerySecrets(queryPart); kept != "" {
+			rest += "?" + kept
+		}
+	}
+	return scheme + "://" + rest
+}
+
+func stripAuthorityUserinfoFirst(rest string) string {
+	if len(rest) == 0 || rest[0] == '/' {
+		return rest
+	}
+	for end := len(rest); end > 0; {
+		at := strings.LastIndexByte(rest[:end], '@')
+		if at < 0 {
+			return rest
+		}
+		// Skip '@' inside a real ?query=value@domain tail after host/path.
+		slash := strings.IndexByte(rest[:at], '/')
+		qmark := strings.IndexByte(rest[:at], '?')
+		if slash >= 0 && qmark > slash && hasKVAssignPrefix(rest[qmark+1:at]) && !strings.ContainsAny(rest[at+1:], "/:") {
+			end = at
+			continue
+		}
+		return rest[at+1:]
+	}
+	return rest
 }
 
 func splitRealQuery(rest string) (head, query string) {
@@ -288,16 +323,22 @@ func isDSNAllowedParam(lk string) bool {
 
 func stripJDBCSecrets(s string) string {
 	after := strings.TrimSpace(s[len("jdbc:"):])
-	if hasLeadingURLScheme(after) || strings.HasPrefix(strings.ToLower(after), "sqlite:") {
+	if hasLeadingURLScheme(after) {
+		return stripURLSecrets(after, true)
+	}
+	if strings.HasPrefix(strings.ToLower(after), "sqlite:") {
 		return stripDSNUserinfo(after)
 	}
+	// Strip ;k=v and trailing :k=v properties BEFORE splitting on @ so passwords
+	// containing '@' inside properties never masquerade as authority userinfo (A5-1).
+	if semi := strings.IndexByte(s, ';'); semi >= 0 {
+		s = stripSemicolonSecrets(s)
+	}
+	s = stripTrailingJDBCColonKV(s)
 	// e.g. jdbc:oracle:thin:scott/ti:ger@db:1521/orcl -> keep jdbc:oracle:thin: + tail
 	if at := strings.LastIndexByte(s, '@'); at >= 0 {
 		head := s[:at]
 		tail := s[at:]
-		if semi := strings.IndexByte(tail, ';'); semi >= 0 {
-			tail = stripSemicolonSecrets(tail)
-		}
 		if q := strings.IndexByte(tail, '?'); q >= 0 {
 			tail = tail[:q]
 		}
@@ -306,8 +347,14 @@ func stripJDBCSecrets(s string) string {
 		}
 		return tail
 	}
-	if semi := strings.IndexByte(s, ';'); semi >= 0 {
-		return stripSemicolonSecrets(s)
+	return s
+}
+
+func stripTrailingJDBCColonKV(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] == ':' && hasKVAssignPrefix(s[i+1:]) && !strings.ContainsRune(s[i+1:], '@') {
+			return s[:i]
+		}
 	}
 	return s
 }
