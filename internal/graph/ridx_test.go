@@ -520,3 +520,69 @@ func TestP0_1_60kNodesRepeated4MiBAttrBoundedMemory(t *testing.T) {
 		t.Fatalf("LoadView allocated %d MiB (expected bounded <= 256 MiB via interning)", allocDelta>>20)
 	}
 }
+
+func TestP0_1_Over4096NodeAndEdgeMetasInternedBoundedMemory(t *testing.T) {
+	const count = 4100 // > ridxMaxMetaCacheCount (4096)
+	longMeta := strings.Repeat("m", int(ridxMaxMetaStr))
+	ev := make([]string, ridxMaxMetaEv)
+	for i := range ev {
+		ev[i] = fmt.Sprintf("ev-%02d-%s", i, strings.Repeat("e", int(ridxMaxMetaStr)-8))
+	}
+	rev := RevCommit("C1")
+	s := NewStore()
+	for i := 0; i < count; i++ {
+		id := ID(fmt.Sprintf("file:m%04d.go", i))
+		conf := 0.5 + float64(i)/100000.0 // distinct conf per record -> 4100 distinct node/edge metas
+		s.AssertNode(Node{
+			ID:     id,
+			Kind:   "file",
+			Tier:   Algorithmic,
+			Conf:   conf,
+			Rev:    rev,
+			Status: Asserted,
+			Prov:   Prov{Extractor: longMeta, Version: longMeta, Evidence: ev},
+		})
+		s.AssertEdge(Edge{
+			Src:    "file:m0000.go",
+			Pred:   Calls,
+			Dst:    id,
+			Tier:   Algorithmic,
+			Conf:   conf,
+			Rev:    rev,
+			Status: Asserted,
+			Prov:   Prov{Extractor: longMeta, Version: longMeta, Evidence: ev},
+		})
+	}
+	root := t.TempDir()
+	if err := SaveFile(root, s, Header{Repo: "r", Rev: HeaderRev{Commit: "C1"}}); err != nil {
+		t.Fatal(err)
+	}
+	s = nil
+	v, _, err := LoadView(root)
+	if err != nil {
+		t.Fatalf("LoadView failed: %v", err)
+	}
+	defer func() { _ = CloseView(v) }()
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for iter := 0; iter < 5; iter++ {
+		edges := v.EdgesByPred(rev, Calls)
+		if len(edges) != count {
+			t.Fatalf("EdgesByPred len = %d, want %d", len(edges), count)
+		}
+		if len(edges[count-1].Prov.Version) != len(longMeta) || len(edges[count-1].Prov.Evidence) != int(ridxMaxMetaEv) {
+			t.Fatalf("edge metadata truncated: ver=%d ev=%d", len(edges[count-1].Prov.Version), len(edges[count-1].Prov.Evidence))
+		}
+	}
+	nodes := v.Nodes(rev)
+	if len(nodes) != count {
+		t.Fatalf("Nodes len = %d, want %d", len(nodes), count)
+	}
+	runtime.ReadMemStats(&after)
+	allocDelta := after.TotalAlloc - before.TotalAlloc
+	// Without interning fallback for >4096 metas, 5x EdgesByPred + Nodes copies ~6.5 GiB.
+	if allocDelta > 128<<20 {
+		t.Fatalf("EdgesByPred+Nodes allocated %d MiB (expected bounded <= 128 MiB via interning)", allocDelta>>20)
+	}
+}

@@ -269,12 +269,21 @@ func isEnvAssignmentToken(w string) bool {
 	return true
 }
 
-// splitShellSegments splits line on unquoted ;, &&, ||, and newlines.
+// splitShellSegments splits line on unquoted ;, &&, ||, &, and newlines.
 func splitShellSegments(line string) []string {
+	out, balanced := splitShellSegmentsMode(line, true)
+	if !balanced {
+		out, _ = splitShellSegmentsMode(line, false)
+	}
+	return out
+}
+
+func splitShellSegmentsMode(line string, trackBraces bool) ([]string, bool) {
 	var out []string
 	var quote byte
 	subDepth := 0
 	braceDepth := 0
+	cmdPos := true
 	start := 0
 	for i := 0; i < len(line); i++ {
 		c := line[i]
@@ -285,6 +294,7 @@ func splitShellSegments(line string) []string {
 			continue
 		}
 		if c == '\\' && i+1 < len(line) {
+			cmdPos = false
 			i++
 			continue
 		}
@@ -297,18 +307,28 @@ func splitShellSegments(line string) []string {
 		switch c {
 		case '\'', '"':
 			quote = c
+			cmdPos = false
+		case ' ', '\t', '\r':
 		case '(':
 			subDepth++
+			cmdPos = true
 		case ')':
 			if subDepth > 0 {
 				subDepth--
 			}
+			cmdPos = false
 		case '{':
-			braceDepth++
+			if trackBraces && cmdPos && (i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t' || line[i+1] == '\n' || line[i+1] == '(') {
+				braceDepth++
+				cmdPos = true
+			} else {
+				cmdPos = false
+			}
 		case '}':
-			if braceDepth > 0 {
+			if trackBraces && braceDepth > 0 {
 				braceDepth--
 			}
+			cmdPos = false
 		case ';', '\n':
 			if subDepth == 0 && braceDepth == 0 {
 				if s := strings.TrimSpace(line[start:i]); s != "" {
@@ -316,13 +336,16 @@ func splitShellSegments(line string) []string {
 				}
 				start = i + 1
 			}
+			cmdPos = true
 		case '&':
 			if subDepth == 0 && braceDepth == 0 {
 				if i > 0 && (line[i-1] == '>' || line[i-1] == '<' || line[i-1] == '|') {
+					cmdPos = true
 					continue
 				}
 				if i+1 < len(line) && (line[i+1] == '&' || line[i+1] == '>') {
 					if line[i+1] == '>' {
+						cmdPos = false
 						continue
 					}
 					if s := strings.TrimSpace(line[start:i]); s != "" {
@@ -330,12 +353,14 @@ func splitShellSegments(line string) []string {
 					}
 					i++
 					start = i + 1
+					cmdPos = true
 					continue
 				}
 				if s := strings.TrimSpace(line[start:i]); s != "" {
 					out = append(out, s)
 				}
 				start = i + 1
+				cmdPos = true
 			}
 		case '|':
 			if subDepth == 0 && braceDepth == 0 && i+1 < len(line) && line[i+1] == '|' {
@@ -345,12 +370,15 @@ func splitShellSegments(line string) []string {
 				i++
 				start = i + 1
 			}
+			cmdPos = true
+		default:
+			cmdPos = false
 		}
 	}
 	if s := strings.TrimSpace(line[start:]); s != "" {
 		out = append(out, s)
 	}
-	return out
+	return out, braceDepth == 0
 }
 
 // splitPipelineStages splits a single command segment on unquoted single `|`

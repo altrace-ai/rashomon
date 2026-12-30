@@ -151,6 +151,7 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindField, Key: "Checkpoint.written_omitted", First: 19, Class: UpdateCovered, Cite: `rulings 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Checkpoint.written_unknown", First: 19, Class: UpdateCovered, Cite: `rulings 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Declaration.gate_config_named", First: 23, Class: UpdateCovered, Cite: `one bit beside store_named (no path); "the state of each command of the kinds named above"`},
+	{Kind: KindField, Key: "Declaration.harness_config_named", First: 23, Class: UpdateCovered, Cite: `one bit beside gate_config_named (no path); "the state of each command of the kinds named above"`},
 	{Kind: KindField, Key: "Config.edit_marks", First: 19, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.continue_untested", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.steer_headless", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},

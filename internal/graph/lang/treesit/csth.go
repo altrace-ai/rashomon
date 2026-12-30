@@ -68,7 +68,7 @@ func cppRawMode(ext string) uint8 {
 	switch ext {
 	case ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx":
 		return 1
-	case ".h":
+	case ".c", ".h":
 		return 2
 	}
 	return 0
@@ -106,7 +106,7 @@ type csthLex struct {
 	h          *lang.TokenHasher
 	mode       csthMode
 	isJSX      bool
-	cppRaw     uint8 // 0 = off (.c), 1 = C++11 raw strings, 2 = header fail-closed on R"
+	cppRaw     uint8 // 0 = off, 1 = C++11 raw strings, 2 = C/header fail-closed on R"
 	canRegex   bool
 	maybeAmbig bool // true right after '}' in JS/TS where '/' can be regex or div
 	asiSemi    bool
@@ -115,6 +115,7 @@ type csthLex struct {
 	afterDot   bool // true immediately after '.' or '?.' in JS/TS
 	afterOf    bool // true immediately after identifier 'of' in JS/TS
 	afterAmbig bool // true after JS/TS await, yield, or prefix ++/-- where '/' is ambiguous
+	afterNL    bool // true after newline/multiline comment before next JS/TS token
 	nest       [maxCSTHNestDepth]nestKind
 	nestTop    int
 	parenCtrl  [maxCSTHNestDepth]bool
@@ -122,6 +123,7 @@ type csthLex struct {
 }
 
 func (l *csthLex) onNewline() {
+	l.afterNL = true
 	if l.mode == modeTS && (l.strictNL || l.asiSemi) {
 		if l.strictNL {
 			l.h.Put(lang.TokSemi, []byte{';'})
@@ -211,18 +213,21 @@ func (l *csthLex) scanToken(c byte) bool {
 		}
 	}
 	if l.mode == modeTS && c == '<' {
-		if l.isJSX && (l.canRegex || l.afterOf || l.afterAmbig || l.maybeAmbig) {
+		if l.maybeAmbig && l.i+1 < len(l.src) && (l.src[l.i+1] == '>' || isCLikeIdentStart(l.src, l.i+1)) {
+			return false
+		}
+		if l.isJSX && (l.canRegex || l.afterOf || l.afterAmbig) {
 			if ok, done := l.tryJSXOpen(); !ok {
 				return false
 			} else if done {
 				return true
 			}
-		} else if !l.isJSX && (l.canRegex || l.afterOf || l.afterAmbig || l.maybeAmbig) && l.i+1 < len(l.src) && (l.src[l.i+1] == '>' || isCLikeIdentStart(l.src, l.i+1)) {
+		} else if !l.isJSX && (l.canRegex || l.afterOf || l.afterAmbig) && l.i+1 < len(l.src) && (l.src[l.i+1] == '>' || isCLikeIdentStart(l.src, l.i+1)) {
 			return false
 		}
 	}
 	if l.mode == modeTS && c == '`' {
-		l.afterDot, l.afterOf, l.afterAmbig = false, false, false
+		l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = false, false, false, false
 		return l.scanJSTemplate()
 	}
 	if l.mode == modeJava && c == '"' && l.i+2 < len(l.src) && l.src[l.i+1] == '"' && l.src[l.i+2] == '"' {
@@ -232,7 +237,7 @@ func (l *csthLex) scanToken(c byte) bool {
 		if l.mode == modeCpp && c == '\'' && cppInvalidQuotePrefix(l.src, l.i) {
 			return false
 		}
-		l.afterDot, l.afterOf, l.afterAmbig = false, false, false
+		l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = false, false, false, false
 		return l.scanQuoted(c)
 	}
 	if (c >= '0' && c <= '9') || (c == '.' && l.i+1 < len(l.src) && l.src[l.i+1] >= '0' && l.src[l.i+1] <= '9') {
@@ -313,7 +318,7 @@ func (l *csthLex) scanNumber() bool {
 		break
 	}
 	l.h.Put(lang.TokNum, l.src[start:l.i])
-	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig = false, false, true, false, false, false, false, false
+	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = false, false, true, false, false, false, false, false, false
 	return true
 }
 
@@ -342,6 +347,7 @@ func (l *csthLex) scanIdent() {
 	l.afterDot = false
 	l.afterOf = false
 	l.afterAmbig = false
+	l.afterNL = false
 	if l.mode == modeTS {
 		if dot {
 			l.canRegex, l.asiSemi, l.strictNL = false, true, false
@@ -383,7 +389,7 @@ func (l *csthLex) scanPunctOrOp() bool {
 			bytes.Equal(tri, []byte("<<=")) || bytes.Equal(tri, []byte(">>=")) || bytes.Equal(tri, []byte("...")) {
 			l.h.Put(lang.TokOp, tri)
 			l.i += 3
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig = true, false, false, false, false, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = true, false, false, false, false, false, false, false, false
 			return true
 		}
 	}
@@ -391,26 +397,26 @@ func (l *csthLex) scanPunctOrOp() bool {
 		two := l.src[l.i : l.i+2]
 		switch string(two) {
 		case "++", "--":
-			prefix := l.canRegex || l.afterOf || l.afterAmbig || l.maybeAmbig
+			prefix := l.canRegex || l.afterOf || l.afterAmbig || l.maybeAmbig || (l.mode == modeTS && l.afterNL)
 			l.h.Put(lang.TokOp, two)
 			l.i += 2
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig =
-				false, false, !prefix, !prefix, false, false, false, l.mode == modeTS && prefix
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig, l.afterNL =
+				false, false, !prefix, !prefix, false, false, false, l.mode == modeTS && prefix, false
 			return true
 		case "?.":
 			l.h.Put(lang.TokOp, two)
 			l.i += 2
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig = false, false, false, false, false, true, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = false, false, false, false, false, true, false, false, false
 			return true
 		case "==", "!=", "<=", ">=", "&&", "||", "??", "=>", "::", "->", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "**":
 			l.h.Put(lang.TokOp, two)
 			l.i += 2
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig = true, false, false, false, false, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = true, false, false, false, false, false, false, false, false
 			return true
 		}
 	}
 	dot := l.afterDot
-	l.afterDot, l.afterOf, l.afterAmbig = false, false, false
+	l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = false, false, false, false
 	switch c {
 	case '(':
 		if l.mode == modeTS {
@@ -485,7 +491,7 @@ func (l *csthLex) scanCloseBrace() bool {
 	} else if l.mode == modeTS {
 		return false
 	}
-	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig = false, true, true, false, false, false, false, false
+	l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterDot, l.afterOf, l.afterAmbig, l.afterNL = false, true, true, false, false, false, false, false, false
 	l.h.Put(lang.TokPunct, []byte{'}'})
 	l.i++
 	return true

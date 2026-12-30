@@ -711,4 +711,31 @@ prod:
 			t.Errorf("A5-6 Report.TenantMismatches empty for tenants/evil.yaml declaring tenant=victim")
 		}
 	})
+
+	t.Run("Pass6_A5_1_and_A5_2", func(t *testing.T) {
+		// A5-1: non-:// JDBC URLs with '@' inside ;password= or :password= properties.
+		for _, tc := range []struct {
+			name, val string
+			forbidden []string
+		}{
+			{"h2_at_in_pw", "jdbc:h2:~/db;USER=sa;PASSWORD=P@ssw0rd", []string{"sa", "P@ssw0rd", "ssw0rd"}},
+			{"db2_no_slashes", "jdbc:db2:SAMPLE:user=u;password=P@ss;", []string{"user=u", "P@ss", "@ss"}},
+			{"derby_at_in_pw", "jdbc:derby:db;user=u;password=P@ss", []string{"user=u", "P@ss", "@ss"}},
+			// A5-2: RFC-3986 scheme://user:pass@host/db where pass contains ';', '/', '?', '=' before '@'.
+			{"pg_semi_eq_in_pw", "postgres://app:S3cr;t=1@db.internal/tenant_a", []string{"app", "S3cr", "t=1"}},
+			{"pg_slash_q_in_pw", "postgres://app:Ab/9x?z@db.internal/tenant_a", []string{"app", "Ab/9x", "?z"}},
+			{"pg_q_eq_in_pw", "postgres://app:Sup3r?S3=cret@db:5432/prod", []string{"app", "Sup3r", "S3=cret"}},
+			{"pg_q_in_pw_with_query", "postgres://app:Sup3r?S3=cret@db:5432/prod?sslmode=require", []string{"app", "Sup3r", "S3=cret"}},
+		} {
+			kind, tmpl, _, _, _ := classifyResource("dsn", tc.val, "t1", false)
+			if kind != "sql" {
+				t.Errorf("%s: kind=%q, want sql (tmpl=%q)", tc.name, kind, tmpl)
+			}
+			for _, bad := range tc.forbidden {
+				if strings.Contains(tmpl, bad) {
+					t.Errorf("%s: tmpl %q leaked %q", tc.name, tmpl, bad)
+				}
+			}
+		}
+	})
 }
