@@ -23,11 +23,13 @@ type peerResolver interface {
 // peer-language source files omitted by an explicit on-disk configuration.
 // The zero value is ready, and wires nothing until a tracked extension is met.
 type unclaimedCounts struct {
-	reg        *lang.Registry
-	by         map[string]int
-	explicit   bool
-	explicitCl claims
-	relevant   map[string]bool
+	reg                   *lang.Registry
+	by                    map[string]int
+	explicit              bool
+	explicitCl            claims
+	relevant              map[string]bool
+	manifestLangs         map[string][]string
+	unconfiguredManifests int
 }
 
 // see counts rel, a file's slash path relative to root, where it is a regular
@@ -52,6 +54,32 @@ func (u *unclaimedCounts) see(root, rel string, mode fs.FileMode) {
 	}
 }
 
+// seeBuildManifest records unconfigured project manifests encountered during
+// full on-disk index builds (Build / BuildFromSource), without touching the
+// bounded Turn-1 auto-index hot path.
+func (u *unclaimedCounts) seeBuildManifest(root, rel string, mode fs.FileMode) {
+	if !mode.IsRegular() || !lang.IsProjectManifestName(path.Base(rel)) || ignoredOmittedPath(rel) {
+		return
+	}
+	if u.reg == nil {
+		u.init(root)
+	}
+	if !u.explicit {
+		return
+	}
+	langs := u.manifestLangs[path.Base(rel)]
+	if len(langs) == 0 {
+		return
+	}
+	dir := path.Dir(rel)
+	for _, l := range langs {
+		if i, ok := u.explicitCl.at[l]; ok && coversManifestDir(dir, u.explicitCl.ps[i].paths) {
+			return
+		}
+	}
+	u.unconfiguredManifests++
+}
+
 func (u *unclaimedCounts) init(root string) {
 	u.reg, u.by = Wire(), map[string]int{}
 	c, err := ReadConfig(root)
@@ -65,6 +93,31 @@ func (u *unclaimedCounts) init(root string) {
 	u.explicit = true
 	u.explicitCl = claimsOf(ps)
 	u.relevant = relevantLangs(ps)
+	u.manifestLangs = map[string][]string{}
+	for _, inf := range u.reg.Inferrers() {
+		res, ok := inf.(lang.Resolver)
+		if !ok {
+			continue
+		}
+		l := res.Lang()
+		for _, m := range inf.Manifests() {
+			if !slices.Contains(u.manifestLangs[m], l) {
+				u.manifestLangs[m] = append(u.manifestLangs[m], l)
+			}
+		}
+	}
+}
+
+func coversManifestDir(dir string, paths []string) bool {
+	if under(dir, paths) {
+		return true
+	}
+	for _, p := range paths {
+		if dir == "." || strings.HasPrefix(p, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // relevantLangs is the set of configured languages in ps and their direct
@@ -124,7 +177,7 @@ func (o *omittedTracker) see(root, rel string, mode fs.FileMode) {
 		return
 	}
 	o.seen[at] = true
-	o.dirs = append(o.dirs, graph.LeftDir{Path: at, Why: "auto-index omitted: " + lang.LeftNoProject})
+	o.dirs = append(o.dirs, graph.LeftDir{Path: at, Why: "auto-index omitted: outside configured units"})
 }
 
 func (o *omittedTracker) shallowestDir(rel string) string {

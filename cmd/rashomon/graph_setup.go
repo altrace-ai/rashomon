@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
@@ -30,6 +32,7 @@ const maxLeftNamed = 20
 type setup struct {
 	cfg index.Config
 	inf *index.Inferred
+	ref *index.Refreshed
 }
 
 // graphConfig is the configuration graph index builds root under, and it
@@ -71,6 +74,76 @@ func graphConfig(root string, stdout io.Writer) (setup, error) {
 		return setup{}, err
 	}
 	return setup{cfg: inf.Config, inf: &inf}, nil
+}
+
+// graphRefreshConfig discovers project units across all covered languages and
+// merges new units into an existing .rashomon/graph.json (or prepares a fresh
+// configuration when none exists yet), printing added/pruned units and left-out
+// paths without writing to disk before Build succeeds.
+func graphRefreshConfig(root string, stdout io.Writer) (setup, error) {
+	ref, err := index.RefreshConfig(root)
+	if ref.Created {
+		inf := index.Inferred{Config: ref.Config, Bytes: ref.Bytes, Units: ref.Added, Left: ref.Left}
+		for _, u := range inf.Units {
+			fmt.Fprintf(stdout, "inferred unit %s (%s) from %s: %s\n", shown(u.Path), u.Lang, shown(u.From), u.Rule)
+		}
+		printLeftSample(ref.Left, stdout)
+		if err != nil {
+			return setup{}, err
+		}
+		return setup{cfg: inf.Config, inf: &inf}, nil
+	}
+	for _, u := range ref.Added {
+		fmt.Fprintf(stdout, "added unit %s (%s) from %s: %s\n", shown(u.Path), u.Lang, shown(u.From), u.Rule)
+	}
+	for _, u := range ref.Pruned {
+		fmt.Fprintf(stdout, "pruned missing unit %s (%s)\n", shown(u.Path), u.Lang)
+	}
+	printLeftSample(ref.Left, stdout)
+	if err != nil {
+		return setup{}, err
+	}
+	return setup{cfg: ref.Config, ref: &ref}, nil
+}
+
+func printLeftSample(left []lang.Left, stdout io.Writer) {
+	for _, l := range left[:min(len(left), maxLeftNamed)] {
+		fmt.Fprintf(stdout, "left out %s: %s\n", shown(l.Path), shown(l.Why))
+	}
+	if n := len(left) - maxLeftNamed; n > 0 {
+		fmt.Fprintf(stdout, "left out %d more path(s)\n", n)
+	}
+}
+
+func graphWriteRefreshedConfig(root string, ref *index.Refreshed, stdout io.Writer) (index.Config, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return index.Config{}, err
+	}
+	defer r.Close() //nolint:errcheck // the root holds no write of its own
+	if err := graph.EnsureIgnore(r); err != nil {
+		return index.Config{}, err
+	}
+	existing, rerr := rootio.ReadRegular(r, filepath.FromSlash(index.ConfigFile), index.MaxConfigBytes)
+	if rerr == nil && bytes.Equal(existing, ref.Bytes) {
+		fmt.Fprintf(stdout, "%s is up to date: %d unit(s)\n", index.ConfigFile, len(ref.Config.Units))
+		return index.ReadConfig(root)
+	}
+	if err := index.WriteRefreshedConfig(r, ref.Bytes); err != nil {
+		return index.Config{}, err
+	}
+	fmt.Fprintf(stdout, "updated %s: %d unit(s) (+%d added, -%d pruned); review it, then commit it\n",
+		index.ConfigFile, len(ref.Config.Units), len(ref.Added), len(ref.Pruned))
+	return index.ReadConfig(root)
+}
+
+func hasOmittedUnits(left []graph.LeftDir) bool {
+	for _, d := range left {
+		if strings.HasPrefix(d.Why, "auto-index omitted:") {
+			return true
+		}
+	}
+	return false
 }
 
 // graphWriteConfig writes what graphConfig inferred, once the index has been

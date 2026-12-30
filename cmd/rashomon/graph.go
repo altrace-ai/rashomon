@@ -32,7 +32,7 @@ import (
 
 // graphUsage is the graph verb's lines on the usage screen (TRU2c: every
 // sub-command and flag a disclosure paragraph names is a word here).
-const graphUsage = `  rashomon graph index [--source] [DIR]
+const graphUsage = `  rashomon graph index [--source] [--refresh] [DIR]
                                build DIR/.rashomon/graph.jsonl (default the
                                working directory) from DIR/.rashomon/graph.json:
                                the units' files through each language's
@@ -46,8 +46,12 @@ const graphUsage = `  rashomon graph index [--source] [DIR]
                                name, when DIR/.rashomon is a link, when no unit
                                is inferred, when the configuration would be
                                over 64 KiB, or when the index cannot be built;
-                               --source reads Go from its files where pgraph
-                               has not synced DIR, with no call proven
+                               --refresh re-discovers units across all covered
+                               languages and merges new units into an existing
+                               DIR/.rashomon/graph.json while preserving
+                               service_map and knowledge; --source reads Go
+                               from its files where pgraph has not synced DIR,
+                               with no call proven
   rashomon graph brief --prompt TEXT [--tf|--idf|--lessons] [--explain [--top N]] [DIR]
                                print the brief the prompt hook would deliver
                                for TEXT from DIR (--explain adds the scored
@@ -130,6 +134,7 @@ func cmdGraph(args []string, stdout io.Writer) error {
 func graphIndex(args []string, stdout io.Writer) error {
 	dir, build := ".", index.Build
 	args, source := takeFlag(args, flagSource)
+	args, refresh := takeFlag(args, "--refresh")
 	if source {
 		build = index.BuildFromSource
 	}
@@ -145,7 +150,12 @@ func graphIndex(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	su, err := graphConfig(root, stdout)
+	var su setup
+	if refresh {
+		su, err = graphRefreshConfig(root, stdout)
+	} else {
+		su, err = graphConfig(root, stdout)
+	}
 	if err != nil {
 		return err
 	}
@@ -161,12 +171,13 @@ func graphIndex(args []string, stdout io.Writer) error {
 	}
 	wrote := false
 	unwrite := func(cause error) error {
-		if wrote {
+		if wrote && su.inf != nil {
 			return graphUnwrite(root, su.inf.Bytes, cause)
 		}
 		return cause
 	}
-	if su.inf != nil {
+	switch {
+	case su.inf != nil:
 		var read index.Config
 		read, wrote, err = graphWriteConfig(root, su.inf, stdout)
 		if err != nil {
@@ -178,10 +189,25 @@ func graphIndex(args []string, stdout io.Writer) error {
 				return unwrite(indexError(root, err))
 			}
 		}
+	case su.ref != nil:
+		read, rerr := graphWriteRefreshedConfig(root, su.ref, stdout)
+		if rerr != nil {
+			return rerr
+		}
+		if !reflect.DeepEqual(read, cfg) {
+			cfg = read
+			if r, err = build(root, commit, cfg); err != nil {
+				return indexError(root, err)
+			}
+		}
 	}
 	if err := graph.SaveFile(root, r.Store, r.Header); err != nil {
 		return graphSaveFailure(root, wrote, su.inf, stdout, err)
 	}
+	return reportGraphIndex(root, dir, start, su, cfg, r, stdout)
+}
+
+func reportGraphIndex(root, dir string, start time.Time, su setup, cfg index.Config, r index.Result, stdout io.Writer) error {
 	if graph.HasIgnoreWithoutRidx(root) {
 		fmt.Fprintln(stdout, "note: .rashomon/.gitignore does not list graph.ridx; add it to ignore the binary index.")
 	}
@@ -198,6 +224,9 @@ func graphIndex(args []string, stdout io.Writer) error {
 	if n := len(r.Left) - graph.MaxRefusedNamed; n > 0 {
 		fmt.Fprintf(stdout, "warning: %d more dir(s) not indexed\n", n)
 	}
+	if su.inf == nil && su.ref == nil && (hasOmittedUnits(r.Left) || r.UnconfiguredManifests > 0) {
+		fmt.Fprintf(stdout, "hint: %s omits project directories; run 'rashomon graph index --refresh' to discover and add new units.\n", index.ConfigFile)
+	}
 	skippedLines(stdout, r.Skipped)
 	unclaimedLines(stdout, r.Header.Unclaimed)
 	for _, k := range cfg.Knowledge {
@@ -212,7 +241,7 @@ func graphIndex(args []string, stdout io.Writer) error {
 	if len(r.Refused) > 0 {
 		refused = fmt.Sprintf(", %d refused", len(r.Refused))
 	}
-	_, err = fmt.Fprintf(stdout, "indexed %d file(s)%s: %d node(s), %d edge(s) at %s in %s -> %s; repo %s\n",
+	_, err := fmt.Fprintf(stdout, "indexed %d file(s)%s: %d node(s), %d edge(s) at %s in %s -> %s; repo %s\n",
 		r.Files, refused, len(r.Store.Nodes(rev)), len(r.Store.Edges(rev)), rev, time.Since(start).Round(time.Millisecond), graph.GraphFile, shown(r.Header.Repo))
 	return errors.Join(err, sourceNote(stdout, r.Header, dir))
 }

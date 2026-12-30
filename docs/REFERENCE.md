@@ -186,8 +186,14 @@ above need no setup; to add this, index the repository once:
 
     rashomon graph index
 
-That writes `.rashomon/graph.jsonl` in the repository, and `.rashomon/graph.json`,
-the configuration it inferred from your manifest files, when none is there.
+That writes `.rashomon/graph.jsonl` and `.rashomon/graph.ridx` in the repository,
+and `.rashomon/graph.json`, the configuration it inferred from your repository's
+projects across all covered languages, when none is there. When a repository
+later adds new subprojects or services, re-discover and merge new units into an
+existing `.rashomon/graph.json` (while preserving `service_map` and `knowledge`)
+with:
+
+    rashomon graph index --refresh
 With the plugin, once consent to this build is on file, a hook does this for
 you in the background at session start and each time Claude finishes a reply,
 in a Git repository holding a project in a language the index reads (a Go

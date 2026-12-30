@@ -63,6 +63,7 @@ func (r Resolver) InferAmong(files, others []string) lang.Inferred {
 // manifest a caller read, by its path in files, says where a project's
 // modules lie (ParseManifestHints), they start there. It reads no file.
 func (r Resolver) InferWithManifests(files, others []string, manifests map[string][]byte) lang.Inferred {
+	files = filterInferredFiles(files)
 	strong, weak := map[string]string{}, map[string]string{} // a directory: its first manifest of the kind
 	for _, f := range files {
 		name := path.Base(f)
@@ -80,12 +81,15 @@ func (r Resolver) InferWithManifests(files, others []string, manifests map[strin
 	from := maps.Clone(strong) // a project's directory: the manifest that marks it
 	near := holders(strong)    // each directory at or above one holding a manifest no fallback
 	for _, d := range slices.SortedFunc(maps.Keys(weak), shallowFirst) {
-		if _, ok := projectAt(path.Dir(d), from); near[d] || ok && d != "." {
+		if _, ok := projectAt(path.Dir(d), from); ok && d != "." {
+			continue
+		}
+		if near[d] && !hasUnownedPy(d, files, from) {
 			continue
 		}
 		from[d] = weak[d]
 	}
-	if r.bare(files, others) {
+	if from["."] == "" && (r.bare(files, others) || r.polyglotBare(files)) {
 		from["."] = fromBare
 	}
 	owned := map[string][]string{} // a project's directory: the files it owns
@@ -103,12 +107,15 @@ func (r Resolver) InferWithManifests(files, others []string, manifests map[strin
 		}
 		units = append(units, inferProject(p, m, owned[p], strong[p] == "", r.hintsAt(p, manifests))...)
 	}
+	if from["."] == "" {
+		units = append(units, unownedGoRootPackages(files, from)...)
+	}
 	units, skipped := pytestOut(units)
 	units, taken := guard(units)
 	got.Units = units
 	got.Left = append(got.Left, skipped...)
 	got.Left = append(got.Left, taken...)
-	got.Left = append(got.Left, r.noProject(files, from, weak, others)...)
+	got.Left = append(got.Left, r.noProject(files, from, weak, others, units)...)
 	slices.SortFunc(got.Units, func(a, b lang.Unit) int { return strings.Compare(a.Path, b.Path) })
 	slices.SortFunc(got.Left, func(a, b lang.Left) int {
 		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Why, b.Why))
@@ -426,8 +433,13 @@ const (
 // project would put the path in it, so no other than a fallback is there,
 // and a fallback one there marks none only for one below it that is no
 // fallback: the words say which holds.
-func (r Resolver) noProject(files []string, from, weak map[string]string, others []string) []lang.Left {
+func (r Resolver) noProject(files []string, from, weak map[string]string, others []string, kept []lang.Unit) []lang.Left {
 	marked := maps.Clone(from) // each directory holding a project of a language the index reads
+	for _, u := range kept {
+		if _, ok := marked[u.Path]; !ok {
+			marked[u.Path] = ""
+		}
+	}
 	for _, d := range others {
 		if _, ok := marked[d]; !ok {
 			marked[d] = ""
@@ -437,7 +449,7 @@ func (r Resolver) noProject(files []string, from, weak map[string]string, others
 	seen := map[string]bool{}
 	var out []lang.Left
 	for _, f := range files {
-		if _, ok := projectAt(path.Dir(f), from); ok || !strings.HasSuffix(f, ".py") {
+		if _, ok := projectAt(path.Dir(f), from); ok || claimedByUnits(f, kept) || !strings.HasSuffix(f, ".py") {
 			continue
 		}
 		at, top := f, path.Dir(f) // the path named, and the directory its words look from

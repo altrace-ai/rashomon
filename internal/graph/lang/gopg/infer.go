@@ -33,11 +33,12 @@ func (Resolver) Infer(files []string) lang.Inferred {
 // modRule is the words of Go's rule, for the line that names a unit.
 const modRule = "a go.mod is a module, a unit at its directory"
 
-// skippedByGo reports whether the go tool leaves a module at dir, a slash
-// path, out of ./...: a component named testdata or starting with _.
+// skippedByGo reports whether the go tool or repository vendoring leaves a
+// module at dir, a slash path, out of first-party inference: a component named
+// testdata, vendor, deps, thirdparty, or starting with _.
 func skippedByGo(dir string) bool {
 	for _, c := range strings.Split(dir, "/") {
-		if c == "testdata" || strings.HasPrefix(c, "_") {
+		if c == "testdata" || c == "vendor" || c == "deps" || c == "thirdparty" || strings.HasPrefix(c, "_") {
 			return true
 		}
 	}

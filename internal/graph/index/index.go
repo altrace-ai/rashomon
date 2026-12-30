@@ -126,6 +126,9 @@ type Result struct {
 	Left []graph.LeftDir
 	// Skipped counts the directories the walk skipped by name (skipDir).
 	Skipped Skipped
+	// UnconfiguredManifests counts project manifests encountered outside the
+	// units of an explicit .rashomon/graph.json configuration.
+	UnconfiguredManifests int
 }
 
 // Skipped is how many directories Build's walk skipped by name, by kind: a
@@ -225,7 +228,8 @@ func (m reading) index(root, commit string, c Config, f found) (Result, error) {
 		Refused: len(refused), RefusedFiles: slices.Clone(refused[:min(len(refused), graph.MaxRefusedNamed)]),
 		LeftOut: len(w.left), LeftOutDirs: slices.Clone(w.left[:min(len(w.left), graph.MaxRefusedNamed)]),
 		Unclaimed: sortUnclaimed(w.unclaimed.by)}
-	return Result{Store: s, Header: h, Files: w.total, Refused: refused, Left: w.left, Skipped: w.skipped}, nil
+	return Result{Store: s, Header: h, Files: w.total, Refused: refused, Left: w.left, Skipped: w.skipped,
+		UnconfiguredManifests: w.unclaimed.unconfiguredManifests}, nil
 }
 
 // producer is one declared language's resolver and its units' paths.
@@ -473,6 +477,7 @@ func claimed(root string, ps []producer, unopened notOpened) (walked, error) {
 			omitted.see(root, rel, d.Type())
 		}
 		w.unclaimed.see(root, rel, d.Type())
+		w.unclaimed.seeBuildManifest(root, rel, d.Type())
 		return nil
 	})
 	w.left = append(w.left, omitted.dirs...)
