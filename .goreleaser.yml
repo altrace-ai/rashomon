@@ -110,4 +110,4 @@ changelog:
 release:
   draft: true
   name_template: "Rashomon {{ .Version }}"
-  header: "Rashomon 2.1.0 by Altrace. The README in the repository has the install steps."
+  header: "Rashomon 2.1.1 by Altrace. The README in the repository has the install steps."
