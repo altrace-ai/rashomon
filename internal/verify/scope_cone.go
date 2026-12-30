@@ -334,28 +334,10 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 	return gateScopeEval{scope: ScopePartial}
 }
 
-func (s *scoper) noEditsBetween(from, to int64) bool {
-	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
-		return false
-	}
-	for _, w := range s.writes {
-		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, &w) {
-			continue
-		}
-		if w.Path == nil || Relevant(w.Class) {
-			return false
-		}
-		if rel, ok := placed(s.root, &w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
-			return false
-		}
-	}
-	return true
-}
-
+// evalLast is the scope of the gate's last run r. Where the gate was
+// established at from, nothing failed since and nothing it answers for was
+// written since, that pass still stands, whatever part of the suite r ran.
 func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
-	if from > 0 && !red && s.noEditsBetween(from, r.Seq) {
-		return gateScopeEval{scope: ScopeFull}
-	}
 	v, known := s.judge(r, from, true)
 	e := gateScopeEval{scope: GateScope(v.Scope), impactedUnitsTotal: v.ImpactedUnitsTotal, impactedUnitsTested: v.ImpactedUnitsTested,
 		narrowedFilter: v.NarrowedFilter, blastConeComplete: v.BlastConeComplete, untestedUnits: v.UntestedUnits}
@@ -365,6 +347,10 @@ func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
 	}
 	if e.scope == ScopeBlastComplete && red {
 		e.scope = ScopePartial
+	}
+	if from > 0 && !red && e.scope != ScopeFull && s.untouchedSince(from, r.Seq) {
+		e.scope, e.blastConeComplete = ScopeBlastComplete, true
+		e.impactedUnitsTotal, e.impactedUnitsTested, e.untestedUnits = 0, 0, nil
 	}
 	return e
 }
