@@ -375,7 +375,7 @@ func containsPthFileRef(low string) bool {
 
 func isShellTokenSep(b byte) bool {
 	switch b {
-	case ' ', '\t', '\r', '\n', '\'', '"', ';', '&', '|', ')', '>', '<':
+	case ' ', '\t', '\r', '\n', '\'', '"', '`', '}', ';', '&', '|', ')', '>', '<':
 		return true
 	}
 	return false
@@ -383,20 +383,26 @@ func isShellTokenSep(b byte) bool {
 
 func hostEscapeInLine(line string) bool {
 	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
-	for _, pat := range [...]string{
-		"/.ssh", "~/.ssh", "$home/.ssh", "${home}/.ssh",
-		"launchagents", "/.local/bin", "~/.local/bin", "$home/.local/bin", "${home}/.local/bin",
-		"~/.claude/", "$home/.claude/", "${home}/.claude/",
-		"~/.cursor/", "$home/.cursor/", "${home}/.cursor/",
-		"~/.vscode/", "$home/.vscode/", "${home}/.vscode/",
-		"~/.config/", "library/python/",
-		"~/.gitconfig", "~/.zshrc", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.zprofile", "~/.profile",
-	} {
-		if strings.Contains(low, pat) {
+	normQ := strings.NewReplacer(`"`, "", `'`, "").Replace(low)
+	for _, pat := range [...]string{"/.ssh", "launchagents", "/.local/bin", "library/python/"} {
+		if strings.Contains(normQ, pat) {
 			return true
 		}
 	}
-	return hasUserHomeDotDir(low, ".claude/") || hasUserHomeDotDir(low, ".cursor/") || hasUserHomeDotDir(low, ".vscode/")
+	for _, rel := range [...]string{
+		".ssh", ".local/bin", ".claude/", ".cursor/", ".vscode/", ".config/",
+		".gitconfig", ".zshrc", ".zshenv", ".bashrc", ".bash_profile", ".zprofile", ".profile",
+	} {
+		for _, pfx := range [...]string{"~/", "$home/", "${home}/"} {
+			if strings.Contains(normQ, pfx+rel) {
+				return true
+			}
+		}
+		if hasUserHomeDotDir(normQ, rel) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasUserHomeDotDir(low, dotDir string) bool {

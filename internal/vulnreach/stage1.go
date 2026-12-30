@@ -332,7 +332,7 @@ func nonProdCouldPullFromProd(view graph.View, rev graph.Rev, walk reachWalk, pr
 				}
 			}
 		}
-		if hasProdInEco && !lockIdx.hasEdgedLockCoverage(ecoName) && !lockIdx.testDeclared[ecoName][targetKey] {
+		if hasProdInEco && !lockIdx.hasEdgedLockCoverage(ecoName) && !lockIdx.isExclusivelyTestDeclared(ecoName, targetKey) {
 			return true
 		}
 	}

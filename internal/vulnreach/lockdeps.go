@@ -24,8 +24,12 @@ type lockIndex struct {
 	manifestDirs    map[string]map[string]bool
 	closureLockDirs map[string]map[string]bool
 	edgedLockDirs   map[string]map[string]bool
+	manifestPkgs    map[string]map[string]map[string]bool
+	lockedPkgs      map[string]map[string]map[string]bool
+	curIsLock       bool
 	hasPyProject    bool
 	testDeclared    map[string]map[string]bool
+	runtimeDeclared map[string]map[string]bool
 	incompleteEco   map[string]bool
 	walkTruncated   bool
 }
@@ -47,7 +51,10 @@ func buildLockIndex(absRoot string) lockIndex {
 		manifestDirs:    map[string]map[string]bool{},
 		closureLockDirs: map[string]map[string]bool{},
 		edgedLockDirs:   map[string]map[string]bool{},
+		manifestPkgs:    map[string]map[string]map[string]bool{},
+		lockedPkgs:      map[string]map[string]map[string]bool{},
 		testDeclared:    map[string]map[string]bool{},
+		runtimeDeclared: map[string]map[string]bool{},
 		incompleteEco:   map[string]bool{},
 	}
 	if absRoot == "" {
@@ -111,6 +118,9 @@ func (idx *lockIndex) addPkg(ecoName, pkg, ver, src string, exact bool) {
 	if idx.pkgs[ecoName] == nil {
 		idx.pkgs[ecoName] = map[string][]pinnedDep{}
 	}
+	if idx.curIsLock {
+		idx.recordDirPkg(idx.lockedPkgs, ecoName, src, pkg)
+	}
 	idx.pkgs[ecoName][norm] = append(idx.pkgs[ecoName][norm], pinnedDep{
 		name:    pkg,
 		version: v,
@@ -147,8 +157,47 @@ func (idx *lockIndex) recordDir(m map[string]map[string]bool, ecoName, rel strin
 	m[ecoName][path.Dir(rel)] = true
 }
 
+func (idx *lockIndex) recordDirPkg(m map[string]map[string]map[string]bool, ecoName, rel, pkg string) {
+	norm := canonicalPkgKey(ecoName, pkg)
+	if norm == "" {
+		return
+	}
+	dir := path.Dir(rel)
+	if m[ecoName] == nil {
+		m[ecoName] = map[string]map[string]bool{}
+	}
+	if m[ecoName][dir] == nil {
+		m[ecoName][dir] = map[string]bool{}
+	}
+	m[ecoName][dir][norm] = true
+}
+
+func (idx *lockIndex) markManifestDep(ecoName, rel, pkg string, isTest bool) {
+	if isTest {
+		idx.markTestDeclared(ecoName, pkg)
+		return
+	}
+	idx.markRuntimeDeclared(ecoName, pkg)
+	idx.recordDirPkg(idx.manifestPkgs, ecoName, rel, pkg)
+}
+
 func (idx *lockIndex) hasCompleteLockCoverage(ecoName string) bool {
-	return idx.allManifestDirsCoveredBy(ecoName, idx.closureLockDirs[ecoName])
+	locks := idx.closureLockDirs[ecoName]
+	if !idx.allManifestDirsCoveredBy(ecoName, locks) {
+		return false
+	}
+	// Every non-test manifest dependency in dir must be present in dir's lockfiles
+	// so an out-of-sync root lockfile (e.g. uv.lock listing only click alongside
+	// requirements.txt listing requests) cannot vouch absence.
+	for dir, deps := range idx.manifestPkgs[ecoName] {
+		locked := idx.lockedPkgs[ecoName][dir]
+		for dep := range deps {
+			if !locked[dep] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (idx *lockIndex) hasEdgedLockCoverage(ecoName string) bool {
@@ -163,18 +212,7 @@ func (idx *lockIndex) allManifestDirsCoveredBy(ecoName string, locks map[string]
 		return false
 	}
 	for dir := range idx.manifestDirs[ecoName] {
-		covered := false
-		for cur := dir; ; {
-			if locks[cur] {
-				covered = true
-				break
-			}
-			if cur == "." || cur == "/" || cur == "" {
-				break
-			}
-			cur = path.Dir(cur)
-		}
-		if !covered {
+		if !locks[dir] {
 			return false
 		}
 	}
@@ -243,6 +281,7 @@ func (idx *lockIndex) isTransitivelyReachedFrom(ecoName, rootPkg, targetPkg stri
 }
 
 func (idx *lockIndex) recordFileDirs(ecoName, rel string, closure, edged bool) {
+	idx.curIsLock = closure
 	idx.hasEcoFile[ecoName] = true
 	idx.recordDir(idx.manifestDirs, ecoName, rel)
 	if closure {
@@ -439,6 +478,21 @@ func (idx *lockIndex) markTestDeclared(ecoName, pkg string) {
 		idx.testDeclared[ecoName] = map[string]bool{}
 	}
 	idx.testDeclared[ecoName][norm] = true
+}
+
+func (idx *lockIndex) markRuntimeDeclared(ecoName, pkg string) {
+	norm := canonicalPkgKey(ecoName, pkg)
+	if norm == "" {
+		return
+	}
+	if idx.runtimeDeclared[ecoName] == nil {
+		idx.runtimeDeclared[ecoName] = map[string]bool{}
+	}
+	idx.runtimeDeclared[ecoName][norm] = true
+}
+
+func (idx *lockIndex) isExclusivelyTestDeclared(ecoName, targetKey string) bool {
+	return idx.testDeclared[ecoName][targetKey] && !idx.runtimeDeclared[ecoName][targetKey]
 }
 
 func trimQuotes(s string) string {

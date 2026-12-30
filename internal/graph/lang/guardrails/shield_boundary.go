@@ -313,6 +313,9 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 	sub := ""
 	for i := 1; i < len(words); i++ {
 		w := words[i]
+		if w == "--output" || strings.HasPrefix(w, "--output=") {
+			return false
+		}
 		if w == "-C" || w == "--git-dir" || w == "--work-tree" {
 			i++
 			continue
@@ -320,11 +323,10 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 		if w == "-c" || strings.HasPrefix(w, "-c") || strings.HasPrefix(w, "--config-env") {
 			return false
 		}
-		if strings.HasPrefix(w, "-") {
+		if sub != "" || strings.HasPrefix(w, "-") {
 			continue
 		}
 		sub = w
-		break
 	}
 	switch sub {
 	case "commit", "log", "show", "tag", "grep", "diff", "status":

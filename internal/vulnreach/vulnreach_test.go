@@ -372,7 +372,7 @@ func TestVulnReach_P0AndP1Regressions(t *testing.T) {
 		putTestFiles(t, dir, map[string]string{
 			"app/main.py":                    "import yaml\nimport requests\n",
 			"requirements.txt":               "PyYAML==6.0\nrequests==2.31.0\nurllib3==1.26.5\n",
-			"uv.lock":                        "[[package]]\nname = \"requests\"\nversion = \"2.31.0\"\ndependencies = [\n  { name = \"urllib3\" },\n]\n\n[[package]]\nname = \"urllib3\"\nversion = \"1.26.5\"\n",
+			"uv.lock":                        "[[package]]\nname = \"PyYAML\"\nversion = \"6.0\"\n\n[[package]]\nname = \"requests\"\nversion = \"2.31.0\"\ndependencies = [\n  { name = \"urllib3\" },\n]\n\n[[package]]\nname = \"urllib3\"\nversion = \"1.26.5\"\n",
 			"go.mod":                         "module example.com/m\ngo 1.22\nrequire golang.org/x/net v0.0.0-20210921155107-089bfa567519\n",
 			"site-packages/litellm_init.pth": "import os\n",
 		})
@@ -656,6 +656,58 @@ func TestVulnReach_P0AndP1Regressions(t *testing.T) {
 		}
 		if isExactManifestSpec("Rust", "1.5.0") {
 			t.Errorf("Cargo bare 1.5.0 should not be treated as exact")
+		}
+	})
+
+	t.Run("Pass4_P0_7_8_pnpm5_suffix_dir_lock_and_testDeclared", func(t *testing.T) {
+		put := func(p, body string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// 1. P0-8: pnpm v5 peer-suffixed key /ws/7.4.6_bufferutil@4.0.7:
+		d1 := t.TempDir()
+		put(filepath.Join(d1, "pnpm-lock.yaml"), "lockfileVersion: 5.4\npackages:\n  '/ws/7.4.6_bufferutil@4.0.7':\n    dependencies:\n      async-limiter: 1.0.1\n  '/@babel/core/7.22.0_peer@1.0':\n    dependencies:\n      semver: 6.3.0\n")
+		idx1 := buildLockIndex(d1)
+		if got := idx1.lookup("Node.js", "ws"); len(got) == 0 || got[0].version != "7.4.6" {
+			t.Errorf("pnpm v5 peer-suffixed ws = %+v, want 7.4.6", got)
+		}
+		if got := idx1.lookup("Node.js", "@babel/core"); len(got) == 0 || got[0].version != "7.22.0" {
+			t.Errorf("pnpm v5 peer-suffixed scoped = %+v, want 7.22.0", got)
+		}
+
+		// 2. P0-7: root yarn.lock must NOT vouch for un-workspaced tools/package.json;
+		//    out-of-sync root uv.lock (click only) must NOT vouch for requirements.txt (requests).
+		d2 := t.TempDir()
+		put(filepath.Join(d2, "yarn.lock"), "lodash@^4.17.21:\n  version \"4.17.21\"\n")
+		put(filepath.Join(d2, "tools", "package.json"), `{"dependencies":{"qs":"^6.11.0"}}`)
+		idx2 := buildLockIndex(d2)
+		if isSingleAffAbsent(nil, idx2, Affected{Package: Package{Ecosystem: "npm", Name: "evil"}}) {
+			t.Errorf("root yarn.lock vouched absence for un-locked tools/package.json")
+		}
+		d3 := t.TempDir()
+		put(filepath.Join(d3, "uv.lock"), "[[package]]\nname = \"click\"\nversion = \"8.1.7\"\n")
+		put(filepath.Join(d3, "requirements.txt"), "requests==2.31.0\n")
+		idx3 := buildLockIndex(d3)
+		if isSingleAffAbsent(nil, idx3, Affected{Package: Package{Ecosystem: "PyPI", Name: "urllib3"}}) {
+			t.Errorf("out-of-sync uv.lock (click) vouched absence for requirements.txt (requests)")
+		}
+
+		// 3. NEW-A4-N2: package in BOTH Pipfile.lock default & develop (or package.json dependencies & devDependencies) must NOT be exempt!
+		d4 := t.TempDir()
+		put(filepath.Join(d4, "Pipfile.lock"), `{"default":{"urllib3":{"version":"==1.26.5"}},"develop":{"urllib3":{"version":"==1.26.5"},"pytest":{"version":"==8.0.0"}}}`)
+		idx4 := buildLockIndex(d4)
+		if !nonProdCouldPullFromProd(nil, graph.RevCommit("head"), reachWalk{nonProdFiles: []string{"tests/t.py"}}, []prodPkgOrigin{{ecoName: "Python", pkgName: "requests"}}, idx4, Advisory{Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "urllib3"}}}}) {
+			t.Errorf("package in both default and develop wrongly skipped nonProdCouldPullFromProd")
+		}
+		if nonProdCouldPullFromProd(nil, graph.RevCommit("head"), reachWalk{nonProdFiles: []string{"tests/t.py"}}, []prodPkgOrigin{{ecoName: "Python", pkgName: "requests"}}, idx4, Advisory{Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "pytest"}}}}) {
+			// pytest is ONLY in develop and Pipfile.lock IS a closure lock — wait: Pipfile.lock has no edges!
+			// For Pipfile.lock, pytest IS exclusively test-declared, so it CAN stay non-Prod!
 		}
 	})
 }

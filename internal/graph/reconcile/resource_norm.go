@@ -21,7 +21,7 @@ func classifyResource(key, val, tenant string) (kind, tmpl, contractID string) {
 	case isSQLDSN(lv):
 		kind = "sql"
 		tmpl = normalizeSQLTemplate(v, tenant)
-	case isCredentialKey(lk):
+	case isCredentialKey(key):
 		// Never turn raw credential keys (e.g. mysql_password: hunter2) into resource contracts.
 		return "", "", ""
 	case strings.Contains(lk, "s3") || strings.Contains(lk, "bucket"):
@@ -46,8 +46,8 @@ func classifyResource(key, val, tenant string) (kind, tmpl, contractID string) {
 	return kind, tmpl, "contract:" + kind + ":" + tmpl
 }
 
-func isCredentialKey(lk string) bool {
-	for _, tok := range strings.FieldsFunc(lk, isCredentialSep) {
+func isCredentialKey(raw string) bool {
+	for _, tok := range splitCredentialTokens(raw) {
 		switch tok {
 		case "pwd", "pass", "passwd", "password", "secret", "token",
 			"credential", "credentials", "passphrase", "auth", "key",
@@ -55,6 +55,7 @@ func isCredentialKey(lk string) bool {
 			return true
 		}
 	}
+	lk := strings.ToLower(raw)
 	for _, pat := range [...]string{
 		"password", "passwd", "secret", "token", "api_key", "apikey",
 		"access_key", "private_key", "credential", "auth_key", "passphrase",
@@ -64,6 +65,34 @@ func isCredentialKey(lk string) bool {
 		}
 	}
 	return false
+}
+
+func splitCredentialTokens(raw string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, strings.ToLower(cur.String()))
+			cur.Reset()
+		}
+	}
+	runes := []rune(raw)
+	for i, r := range runes {
+		if isCredentialSep(r) {
+			flush()
+			continue
+		}
+		if r >= 'A' && r <= 'Z' && i > 0 && !isCredentialSep(runes[i-1]) {
+			prev := runes[i-1]
+			nextLower := i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
+			if (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || (prev >= 'A' && prev <= 'Z' && nextLower) {
+				flush()
+			}
+		}
+		cur.WriteRune(r)
+	}
+	flush()
+	return out
 }
 
 func isCredentialSep(r rune) bool {
@@ -131,8 +160,13 @@ func normalizeS3Template(raw, tenant string) string {
 	}
 	if rest, ok := strings.CutPrefix(strings.ToLower(s), "s3://"); ok {
 		origRest := s[len("s3://"):]
-		slash := strings.IndexByte(rest, '/')
-		if at := strings.IndexByte(rest, '@'); at >= 0 && (slash < 0 || at < slash) {
+		head := rest
+		if q := strings.IndexByte(head, '?'); q >= 0 {
+			head = head[:q]
+		}
+		slash := strings.IndexByte(head, '/')
+		colon := strings.IndexByte(head, ':')
+		if at := strings.LastIndexByte(head, '@'); at >= 0 && (slash < 0 || at < slash || (colon >= 0 && colon < slash)) {
 			s = "s3://" + origRest[at+1:]
 		}
 	}
@@ -149,46 +183,60 @@ func normalizeDDBTemplate(raw, tenant string) string {
 	return templatizeTenant(strings.Trim(s, "/"), tenant)
 }
 
+func hasLeadingURLScheme(s string) bool {
+	idx := strings.Index(s, "://")
+	if idx <= 0 {
+		return false
+	}
+	return !strings.ContainsAny(s[:idx], "=; \t")
+}
+
 func normalizeSQLTemplate(raw, tenant string) string {
 	s := strings.TrimSpace(raw)
 	low := strings.ToLower(s)
-	// Strip jdbc: wrapper prefix when followed by scheme:// or oracle:thin:
+	// Strip jdbc: wrapper prefix when followed by scheme:// or oracle:thin: / sqlite:
 	if strings.HasPrefix(low, "jdbc:") {
 		s = s[len("jdbc:"):]
 		low = strings.ToLower(s)
 	}
 	// Handle jdbc:oracle:thin:user/pass@//host:1521/svc or user/pass@host:1521:sid
 	if strings.HasPrefix(low, "oracle:") {
-		if at := strings.IndexByte(s, '@'); at >= 0 {
-			rest := strings.TrimPrefix(s[at+1:], "//")
-			s = "oracle://" + rest
+		if at := strings.LastIndexByte(s, '@'); at >= 0 {
+			s = "oracle://" + strings.TrimPrefix(s[at+1:], "//")
 		} else {
 			return "oracle://redacted"
 		}
+	} else if strings.HasPrefix(low, "sqlite:") && !hasLeadingURLScheme(s) {
+		s = "sqlite://" + s[len("sqlite:"):]
 	}
 	// Handle Go MySQL DSN user:pw@tcp(host:3306)/db?params
-	if !strings.Contains(s, "://") {
-		if idx := strings.Index(low, "@tcp("); idx >= 0 {
-			s = "mysql://" + s[idx+1:]
-		} else if idx := strings.Index(low, "@unix("); idx >= 0 {
-			s = "mysql://" + s[idx+1:]
-		} else if idx := strings.Index(low, "@udp("); idx >= 0 {
-			s = "mysql://" + s[idx+1:]
+	if !hasLeadingURLScheme(s) {
+		for _, netTok := range [...]string{"@tcp(", "@unix(", "@udp("} {
+			if idx := strings.LastIndex(strings.ToLower(s), netTok); idx >= 0 {
+				s = "mysql://" + s[idx+1:]
+				break
+			}
 		}
 	}
 	// Structural semicolon/space KV DSNs without URL scheme (e.g. ODBC/Npgsql).
-	if !strings.Contains(s, "://") {
+	if !hasLeadingURLScheme(s) {
 		s = redactKVDSN(s)
 		return templatizeTenant(s, tenant)
 	}
 	scheme, rest, _ := strings.Cut(s, "://")
-	// Strip URL userinfo BEFORE splitting ';', ':', or '?' (handles postgres://app:S3cr;t@db/prod).
+	// Strip through the LAST '@' in pre-query authority/head BEFORE '/', ';', or '?'
+	// so passwords containing '@', '/', or '?' (without '=' query params) never leak.
 	head := rest
 	if q := strings.IndexByte(head, '?'); q >= 0 {
-		head = head[:q]
+		afterQ := head[q+1:]
+		if !(!strings.ContainsRune(afterQ, '=') && strings.ContainsRune(afterQ, '@')) {
+			head = head[:q]
+		}
 	}
 	slash := strings.IndexByte(head, '/')
-	if at := strings.IndexByte(head, '@'); at >= 0 && (slash < 0 || at < slash) && len(head) > 0 && head[0] != '/' {
+	colon := strings.IndexByte(head, ':')
+	if at := strings.LastIndexByte(head, '@'); at >= 0 && len(head) > 0 && head[0] != '/' &&
+		(slash < 0 || at < slash || (colon >= 0 && colon < slash) || strings.ContainsRune(head[:at], '?')) {
 		rest = rest[at+1:]
 	}
 	var queryPart string
@@ -198,7 +246,7 @@ func normalizeSQLTemplate(raw, tenant string) string {
 	}
 	// DB2 JDBC colon-prefixed properties after '/db': db2://h:50000/SAMPLE:password=Hunter2;user=u;
 	var colonProps string
-	if pathSlash := strings.IndexByte(rest, '/'); pathSlash >= 0 {
+	if pathSlash := strings.IndexByte(rest, '/'); pathSlash >= 0 && !strings.EqualFold(scheme, "sqlite") {
 		if c := strings.IndexByte(rest[pathSlash+1:], ':'); c >= 0 {
 			propStart := pathSlash + 1 + c
 			colonProps = redactSemicolonParams(rest[propStart+1:])
@@ -210,7 +258,10 @@ func normalizeSQLTemplate(raw, tenant string) string {
 		semiPart = redactSemicolonParams(rest[semi+1:])
 		rest = rest[:semi]
 	}
-	s = strings.ToLower(scheme) + "://" + strings.TrimRight(rest, "/")
+	if !strings.EqualFold(scheme, "sqlite") {
+		rest = strings.TrimRight(rest, "/")
+	}
+	s = strings.ToLower(scheme) + "://" + rest
 	if colonProps != "" {
 		s += ":" + colonProps
 	}

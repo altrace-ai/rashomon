@@ -581,4 +581,62 @@ prod:
 			t.Errorf("fleetFromConfigs got %+v, want ghcr.io/org/app@sha256:deadbeef", repos)
 		}
 	})
+
+	t.Run("Pass4_P0_10_REG_P3_A5_1_NEW_A5_10d_and_P2s", func(t *testing.T) {
+		// P0-10: '@' and '/' and '?' inside passwords, plus sqlite/KV edge cases.
+		for _, tc := range []struct {
+			name, val string
+			forbidden []string
+		}{
+			{"at_in_pw", "postgres://app:p@ssw0rd@db.internal/tenant_a", []string{"app", "ssw0rd", "p@"}},
+			{"slash_in_pw", "postgres://app:Ab/9x@db.internal/tenant_a", []string{"app", "Ab/9x"}},
+			{"qmark_in_pw", "postgres://u:pa?ss@db.internal/tenant_a", []string{"pa?ss", "u:"}},
+			{"pw_before_url_kv", "Password=Hunter2;Server=tcp://db.internal;Database=tenant_a", []string{"Hunter2", "Password"}},
+		} {
+			kind, tmpl, _ := classifyResource("dsn", tc.val, "tenant_a")
+			if kind != "sql" {
+				t.Errorf("%s: kind=%q, want sql (tmpl=%q)", tc.name, kind, tmpl)
+			}
+			for _, bad := range tc.forbidden {
+				if strings.Contains(tmpl, bad) {
+					t.Errorf("%s: tmpl %q leaked %q", tc.name, tmpl, bad)
+				}
+			}
+		}
+		if kind, tmpl, _ := classifyResource("bucket", "s3://AKIAEXAMPLE:wJalr/XUtnFEMI@tenant_a-data/logs", "tenant_a"); kind != "s3" || strings.Contains(tmpl, "AKIA") || strings.Contains(tmpl, "XUtn") {
+			t.Errorf("s3 slash-in-password leaked: kind=%q tmpl=%q", kind, tmpl)
+		}
+		if kind, tmpl, _ := classifyResource("dsn", "jdbc:sqlite:///C:/var/data/app.db", "t1"); kind != "sql" || tmpl == "" {
+			t.Errorf("jdbc:sqlite empty template: kind=%q tmpl=%q", kind, tmpl)
+		}
+
+		// NEW-A5-10d: camelCase credential keys rejected.
+		for _, k := range []string{"s3Pass", "s3Key", "s3Pwd", "bucketAuth"} {
+			if kind, _, _ := classifyResource(k, "hunter2-val", "t1"); kind != "" {
+				t.Errorf("camelCase %s classified as %q, want empty", k, kind)
+			}
+		}
+
+		// REG-P3-A5-1: envs/prod/{acme,globex}.yaml keep distinct stems; clients/evil/victim.yaml records mismatch.
+		if tc, ok, err := parseTenantConfigChecked("envs/prod/acme.yaml", []byte("bucket: s3://b/1\n")); err != nil || !ok || tc.Tenant != "acme" || tc.TenantMismatch != "" {
+			t.Errorf("envs/prod/acme.yaml = %+v, err=%v", tc, err)
+		}
+		if tc, ok, err := parseTenantConfigChecked("envs/prod/globex.yaml", []byte("bucket: s3://b/2\n")); err != nil || !ok || tc.Tenant != "globex" || tc.TenantMismatch != "" {
+			t.Errorf("envs/prod/globex.yaml = %+v, err=%v", tc, err)
+		}
+		if tc, ok, err := parseTenantConfigChecked("clients/evil/victim.yaml", []byte("bucket: s3://b/3\n")); err != nil || !ok || tc.Tenant != "evil" || tc.TenantMismatch != "victim" {
+			t.Errorf("clients/evil/victim.yaml = %+v, err=%v", tc, err)
+		}
+
+		// P2: cleanFleetImage with '/' in password before '@'.
+		repos := fleetFromConfigs([]TenantConfig{{
+			Tenant: "t1",
+			Entries: []ConfigEntry{
+				{Key: "base_image", Value: "ci:p/w99@ghcr.io/org/app@sha256:deadbeef"},
+			},
+		}})
+		if len(repos) != 1 || repos[0].BaseImage != "ghcr.io/org/app@sha256:deadbeef" {
+			t.Errorf("cleanFleetImage slash-in-pw = %+v", repos)
+		}
+	})
 }

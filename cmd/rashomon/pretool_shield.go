@@ -93,7 +93,7 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
 		return b
 	}
-	if raw := rawEditPath(at.tool, at.input); shieldConcerns(p) || (raw != "" && isSymlinkEdit(at.CWD, raw)) {
+	if raw := rawEditPath(at.tool, at.input); shieldConcerns(p) || (raw != "" && isSymlinkEdit(at.root, at.CWD, raw)) {
 		if b := shieldNote(st, &at); len(b) > 0 {
 			return b
 		}
@@ -309,7 +309,9 @@ func mvSources(cmds []shape.Command) []string {
 func (c *pretoolCall) write(at *pretoolAt, name string, shell bool) {
 	rel, ok := projectRel(at.root, at.CWD, name)
 	if !ok {
-		return
+		if rel, ok = shield.DeclaredProjectRel(at.root, resolveFilePath(at.root), at.CWD, baseline.Resolve(at.CWD), name); !ok {
+			return
+		}
 	}
 	w := pretoolWrite{rel, "modify"}
 	info, err := os.Lstat(filepath.Join(at.root, filepath.FromSlash(rel)))
@@ -408,16 +410,21 @@ func projectRel(root, cwd, name string) (string, bool) {
 }
 
 func resolveSymlinkTarget(abs string) string {
-	if fi, err := os.Lstat(abs); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		if resolved := baseline.Resolve(abs); resolved != "" && resolved != abs {
-			return resolved
+	clean := filepath.Clean(abs)
+	if resolved := baseline.Resolve(clean); resolved != "" && resolved != clean {
+		return resolved
+	}
+	if dirRes := resolveFilePath(clean); dirRes != "" && dirRes != clean {
+		return dirRes
+	}
+	if res, ok := shield.WalkReadlink(clean, func(cur string) (string, bool) {
+		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			link, rerr := os.Readlink(cur)
+			return link, rerr == nil
 		}
-		if link, rerr := os.Readlink(abs); rerr == nil && link != "" {
-			if !filepath.IsAbs(link) {
-				link = filepath.Join(filepath.Dir(abs), link)
-			}
-			return filepath.Clean(link)
-		}
+		return "", false
+	}); ok {
+		return res
 	}
 	return resolveFilePath(abs)
 }
@@ -537,10 +544,13 @@ func rawEditPath(tool string, input []byte) string {
 	return spanText(input, sp[0])
 }
 
-func isSymlinkEdit(cwd, raw string) bool {
+func isSymlinkEdit(root, cwd, raw string) bool {
 	home, _ := os.UserHomeDir()
-	fi, err := os.Lstat(filepath.FromSlash(lang.ExpandHostPath(home, cwd, raw)))
-	return err == nil && fi.Mode()&os.ModeSymlink != 0
+	exp := filepath.FromSlash(lang.ExpandHostPath(home, cwd, raw))
+	return shield.HasSymlinkComponent(exp, []string{root, resolveFilePath(root), cwd, home}, func(p string) bool {
+		fi, err := os.Lstat(p)
+		return err == nil && fi.Mode()&os.ModeSymlink != 0
+	})
 }
 
 // readForShield is the shield's reader (shield.Reader): a regular file, whole,

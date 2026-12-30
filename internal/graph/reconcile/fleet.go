@@ -273,7 +273,7 @@ func fleetFromConfigs(configs []TenantConfig) []RepoABI {
 		var ami, spark, baseImg string
 		for _, e := range tc.Entries {
 			lk := strings.ToLower(e.Key)
-			if isCredentialKey(lk) {
+			if isCredentialKey(e.Key) {
 				continue
 			}
 			switch {
@@ -318,10 +318,12 @@ func cleanFleetImage(raw string) string {
 			s = rest
 		}
 	}
-	// Strip userinfo (user:pass@registry/img) when '@' appears before the first '/',
-	// preserving content-addressable digests like repo/img@sha256:...
-	slash := strings.IndexByte(s, '/')
-	if at := strings.IndexByte(s, '@'); at >= 0 && (slash < 0 || at < slash) {
+	// Strip userinfo (ci:p/w99@ghcr.io/org/app) before @sha256:/@sha512: digest suffix.
+	authPart := s
+	if dIdx := strings.Index(s, "@sha"); dIdx >= 0 {
+		authPart = s[:dIdx]
+	}
+	if at := strings.LastIndexByte(authPart, '@'); at >= 0 {
 		s = s[at+1:]
 	}
 	return s
