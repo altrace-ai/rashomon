@@ -75,6 +75,7 @@ func (idx *lockIndex) parseNpmManifest(ecoName, rel string, data []byte) {
 	for _, m := range []map[string]string{doc.Dependencies, doc.OptionalDependencies, doc.PeerDependencies} {
 		for k, v := range m {
 			idx.addPkg(ecoName, k, v, rel, false)
+			idx.markManifestDep(ecoName, rel, k, false)
 		}
 	}
 	for k, v := range doc.DevDependencies {
@@ -120,22 +121,23 @@ func parsePnpmKey(raw string) (pkg, ver string) {
 	if k == "" || strings.HasPrefix(k, "lockfileVersion") || k == "packages" || k == "importers" || k == "dependencies" || k == "devDependencies" {
 		return "", ""
 	}
+	// pnpm v5 format: /express/4.18.2, /@babel/core/7.22.0, or /ws/7.4.6_bufferutil@4.0.7.
+	// Check /<digit>... BEFORE splitting on '@' so peer-suffixed v5 keys don't mangle pkg name.
+	for i := 0; i < len(k)-1; i++ {
+		if k[i] == '/' && k[i+1] >= '0' && k[i+1] <= '9' && i > 0 {
+			ver = k[i+1:]
+			if cut := strings.IndexAny(ver, "_("); cut > 0 {
+				ver = ver[:cut]
+			}
+			return k[:i], ver
+		}
+	}
 	// pnpm v6-v8 peer suffix: /ws@8.13.0(bufferutil@4.0.7) or /@babel/core@7.22.0(...)
 	if pIdx := strings.IndexByte(k, '('); pIdx > 0 {
 		k = k[:pIdx]
 	}
 	if at := strings.LastIndexByte(k, '@'); at > 0 {
 		return k[:at], k[at+1:]
-	}
-	// pnpm v5 format: /express/4.18.2 or /@babel/core/7.22.0 or /express/4.18.2_peer
-	if slash := strings.LastIndexByte(k, '/'); slash > 0 {
-		pkg, ver = k[:slash], k[slash+1:]
-		if u := strings.IndexByte(ver, '_'); u > 0 {
-			ver = ver[:u]
-		}
-		if ver != "" && ver[0] >= '0' && ver[0] <= '9' {
-			return pkg, ver
-		}
 	}
 	return "", ""
 }
@@ -199,6 +201,7 @@ func (idx *lockIndex) parseGoMod(ecoName, rel string, data []byte) {
 		t = strings.TrimPrefix(t, "require ")
 		if f := strings.Fields(t); len(f) >= 2 && (inReq || strings.Contains(f[0], ".")) {
 			idx.addPkg(ecoName, f[0], f[1], rel, false)
+			idx.markRuntimeDeclared(ecoName, f[0])
 		}
 	}
 }
@@ -218,6 +221,7 @@ func (idx *lockIndex) parseGoSum(ecoName, rel string, data []byte) {
 
 func (idx *lockIndex) parseCargoToml(ecoName, rel string, data []byte) {
 	inDeps := false
+	isCargoDev := false
 	subPkg := ""
 	for line := range strings.Lines(string(data)) {
 		t := strings.TrimSpace(line)
@@ -225,11 +229,13 @@ func (idx *lockIndex) parseCargoToml(ecoName, rel string, data []byte) {
 			hdr := strings.Trim(t, "[] \t")
 			inDeps = hdr == "dependencies" || hdr == "dev-dependencies" || hdr == "build-dependencies" ||
 				strings.HasSuffix(hdr, ".dependencies") || strings.HasSuffix(hdr, ".dev-dependencies") || strings.HasSuffix(hdr, ".build-dependencies")
+			isCargoDev = strings.Contains(hdr, "dev-dependencies") || strings.Contains(hdr, "build-dependencies")
 			subPkg = ""
 			if !inDeps {
 				for _, pfx := range [...]string{"dependencies.", "dev-dependencies.", "build-dependencies.", ".dependencies.", ".dev-dependencies.", ".build-dependencies."} {
 					if idxP := strings.Index(hdr, pfx); idxP == 0 || (strings.HasPrefix(pfx, ".") && idxP > 0) {
 						inDeps = true
+						isCargoDev = strings.Contains(pfx, "dev-") || strings.Contains(pfx, "build-")
 						subPkg = trimQuotes(strings.TrimSpace(hdr[idxP+len(pfx):]))
 						break
 					}
@@ -247,6 +253,7 @@ func (idx *lockIndex) parseCargoToml(ecoName, rel string, data []byte) {
 				if key == "version" {
 					exact := strings.HasPrefix(val, "=") && !strings.HasPrefix(val, "==")
 					idx.addPkg(ecoName, subPkg, strings.TrimPrefix(val, "="), rel, exact)
+					idx.markManifestDep(ecoName, rel, subPkg, isCargoDev)
 				}
 				continue
 			}
@@ -256,6 +263,7 @@ func (idx *lockIndex) parseCargoToml(ecoName, rel string, data []byte) {
 			// Cargo bare versions are caret ranges unless prefixed with '='.
 			exact := strings.HasPrefix(val, "=") && !strings.HasPrefix(val, "==")
 			idx.addPkg(ecoName, key, strings.TrimPrefix(val, "="), rel, exact)
+			idx.markManifestDep(ecoName, rel, key, isCargoDev)
 		}
 	}
 }

@@ -27,9 +27,7 @@ func isSecretConfigKey(key string) bool {
 	if secretshape.SecretNamed(leaf) {
 		return true
 	}
-	for _, tok := range strings.FieldsFunc(strings.ToLower(key), func(r rune) bool {
-		return r == '_' || r == '.' || r == '-' || r == '/' || r == ':'
-	}) {
+	for _, tok := range splitCredentialTokens(key) {
 		switch tok {
 		case "password", "passwd", "pass", "pwd", "secret", "token", "apikey",
 			"passphrase", "credential", "credentials", "auth", "cookie", "pat",
@@ -38,6 +36,35 @@ func isSecretConfigKey(key string) bool {
 		}
 	}
 	return false
+}
+
+func splitCredentialTokens(raw string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, strings.ToLower(cur.String()))
+			cur.Reset()
+		}
+	}
+	isSep := func(r rune) bool { return r == '_' || r == '.' || r == '-' || r == '/' || r == ':' }
+	runes := []rune(raw)
+	for i, r := range runes {
+		if isSep(r) {
+			flush()
+			continue
+		}
+		if r >= 'A' && r <= 'Z' && i > 0 && !isSep(runes[i-1]) {
+			prev := runes[i-1]
+			nextLower := i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
+			if (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || (prev >= 'A' && prev <= 'Z' && nextLower) {
+				flush()
+			}
+		}
+		cur.WriteRune(r)
+	}
+	flush()
+	return out
 }
 
 // sanitizeConfigValue strips credentials from DSNs and redacts secret-named
@@ -100,9 +127,19 @@ func redactResourceURI(s string) string {
 // stripDSNUserinfo removes embedded credentials from URI-style DSNs (handling
 // passwords containing '?' before '@'), JDBC Oracle/SQLServer forms, and
 // key=value DSN strings.
+func hasLeadingURLScheme(s string) bool {
+	idx := strings.Index(s, "://")
+	return idx > 0 && !strings.ContainsAny(s[:idx], "=; \t")
+}
+
 func stripDSNUserinfo(raw string) string {
 	s := strings.TrimSpace(raw)
-	if scheme, rest, ok := strings.Cut(s, "://"); ok {
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "jdbc:") {
+		return stripJDBCSecrets(s)
+	}
+	if hasLeadingURLScheme(s) {
+		scheme, rest, _ := strings.Cut(s, "://")
 		rest = stripAuthorityUserinfo(rest)
 		if q := strings.IndexByte(rest, '?'); q >= 0 {
 			kept := stripQuerySecrets(rest[q+1:])
@@ -117,31 +154,14 @@ func stripDSNUserinfo(raw string) string {
 		}
 		return scheme + "://" + rest
 	}
-	if at := strings.Index(s, "@tcp("); at >= 0 {
-		rest := s[at+1:]
-		if q := strings.IndexByte(rest, '?'); q >= 0 {
-			if kept := stripQuerySecrets(rest[q+1:]); kept != "" {
-				rest = rest[:q] + "?" + kept
-			} else {
-				rest = rest[:q]
-			}
-		}
-		return rest
+	if strings.HasPrefix(low, "sqlite:") {
+		return "sqlite://" + s[len("sqlite:"):]
 	}
-	if at := strings.Index(s, "@unix("); at >= 0 {
-		rest := s[at+1:]
-		if q := strings.IndexByte(rest, '?'); q >= 0 {
-			if kept := stripQuerySecrets(rest[q+1:]); kept != "" {
-				rest = rest[:q] + "?" + kept
-			} else {
-				rest = rest[:q]
-			}
-		}
-		return rest
+	if at := strings.LastIndex(low, "@tcp("); at >= 0 {
+		return stripGoMySQLTail(s[at+1:])
 	}
-	low := strings.ToLower(s)
-	if strings.HasPrefix(low, "jdbc:") {
-		return stripJDBCSecrets(s)
+	if at := strings.LastIndex(low, "@unix("); at >= 0 {
+		return stripGoMySQLTail(s[at+1:])
 	}
 	if isKeyValueDSN(s) {
 		return stripKeyValueDSNSecrets(s)
@@ -149,14 +169,30 @@ func stripDSNUserinfo(raw string) string {
 	return s
 }
 
-func stripAuthorityUserinfo(rest string) string {
-	// Password may contain '?' or ';' (e.g. u:p;w@h/db), whereas '/' begins
-	// the path after host[:port]. Only stop authority search at '/'.
-	authEnd := len(rest)
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		authEnd = slash
+func stripGoMySQLTail(rest string) string {
+	if q := strings.IndexByte(rest, '?'); q >= 0 {
+		if kept := stripQuerySecrets(rest[q+1:]); kept != "" {
+			return rest[:q] + "?" + kept
+		}
+		return rest[:q]
 	}
-	if at := strings.LastIndexByte(rest[:authEnd], '@'); at >= 0 {
+	return rest
+}
+
+func stripAuthorityUserinfo(rest string) string {
+	// Strip through the LAST '@' in authority/head BEFORE query params ('?<k>=')
+	// so passwords containing '@', '/', or '?' never leak.
+	head := rest
+	if q := strings.IndexByte(head, '?'); q >= 0 {
+		afterQ := head[q+1:]
+		if !(!strings.ContainsRune(afterQ, '=') && strings.ContainsRune(afterQ, '@')) {
+			head = head[:q]
+		}
+	}
+	slash := strings.IndexByte(head, '/')
+	colon := strings.IndexByte(head, ':')
+	if at := strings.LastIndexByte(head, '@'); at >= 0 && len(head) > 0 && head[0] != '/' &&
+		(slash < 0 || at < slash || (colon >= 0 && colon < slash) || strings.ContainsRune(head[:at], '?')) {
 		return rest[at+1:]
 	}
 	return rest
@@ -198,8 +234,12 @@ func isDSNAllowedParam(lk string) bool {
 }
 
 func stripJDBCSecrets(s string) string {
+	after := strings.TrimSpace(s[len("jdbc:"):])
+	if hasLeadingURLScheme(after) || strings.HasPrefix(strings.ToLower(after), "sqlite:") {
+		return stripDSNUserinfo(after)
+	}
 	// e.g. jdbc:oracle:thin:user/pass@host:1521/sid
-	if at := strings.IndexByte(s, '@'); at >= 0 {
+	if at := strings.LastIndexByte(s, '@'); at >= 0 {
 		head := s[:at]
 		tail := s[at:]
 		if semi := strings.IndexByte(tail, ';'); semi >= 0 {

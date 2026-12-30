@@ -150,8 +150,13 @@ func normalizeS3Template(raw, tenant string, tenantInferred bool) string {
 	if _, svc, _, _, res, ok := parseAWSARN(s); ok && svc == "s3" {
 		s = "s3://" + res
 	} else if after, ok := cutPrefixFold(s, "s3://"); ok {
-		slash := strings.IndexByte(after, '/')
-		if at := strings.IndexByte(after, '@'); at >= 0 && (slash < 0 || at < slash) {
+		head := after
+		if q := strings.IndexByte(head, '?'); q >= 0 {
+			head = head[:q]
+		}
+		slash := strings.IndexByte(head, '/')
+		colon := strings.IndexByte(head, ':')
+		if at := strings.LastIndexByte(head, '@'); at >= 0 && (slash < 0 || at < slash || (colon >= 0 && colon < slash)) {
 			after = after[at+1:]
 		}
 		s = "s3://" + after
@@ -189,10 +194,16 @@ func normalizeDDBTemplate(raw, tenant string, tenantInferred bool) (tmpl, region
 
 func normalizeSQLTemplate(raw, tenant string, tenantInferred bool) string {
 	s := stripDSNUserinfo(raw)
-	if scheme, rest, ok := strings.Cut(s, "://"); ok {
-		s = strings.ToLower(scheme) + "://" + rest
+	if scheme, rest, ok := strings.Cut(s, "://"); ok && hasLeadingURLScheme(s) {
+		low := strings.ToLower(scheme)
+		if low != "sqlite" {
+			rest = strings.TrimRight(rest, "/")
+		}
+		s = low + "://" + rest
+	} else {
+		s = strings.TrimRight(s, "/")
 	}
-	return templatizeTenant(strings.TrimRight(s, "/"), tenant, tenantInferred)
+	return templatizeTenant(s, tenant, tenantInferred)
 }
 
 func templatizeTenant(val, tenant string, tenantInferred bool) string {

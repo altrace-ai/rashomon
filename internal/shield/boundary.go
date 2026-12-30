@@ -96,6 +96,83 @@ func EditHostTarget(home, cwd, raw string, resolve func(string) string) (string,
 	return "", false
 }
 
+// DeclaredProjectRel returns the slash-relative path inside root for an
+// unresolved target path (preserving protect_path checks on symlinked entries).
+func DeclaredProjectRel(root, resolvedRoot, cwd, resolvedCwd, name string) (string, bool) {
+	if root == "" || name == "" {
+		return "", false
+	}
+	abs := name
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(cwd, name)
+	}
+	abs = filepath.Clean(abs)
+	for _, r := range [...]string{root, resolvedRoot} {
+		if r != "" {
+			if rel, err := filepath.Rel(r, abs); err == nil && rel != "." && filepath.IsLocal(rel) {
+				return filepath.ToSlash(rel), true
+			}
+		}
+	}
+	if in, err := filepath.Rel(cwd, abs); err == nil && filepath.IsLocal(in) && resolvedCwd != "" {
+		if rel, err := filepath.Rel(root, filepath.Join(resolvedCwd, in)); err == nil && rel != "." && filepath.IsLocal(rel) {
+			return filepath.ToSlash(rel), true
+		}
+	}
+	return "", false
+}
+
+// HasSymlinkComponent reports whether exp or any directory segment under bases is a symlink.
+func HasSymlinkComponent(exp string, bases []string, isLink func(string) bool) bool {
+	if isLink(exp) {
+		return true
+	}
+	cleanTarget := filepath.Clean(exp)
+	for _, base := range bases {
+		if base == "" {
+			continue
+		}
+		rel, err := filepath.Rel(base, cleanTarget)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			continue
+		}
+		cur := base
+		for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+			cur = filepath.Join(cur, part)
+			if isLink(cur) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// WalkReadlink resolves dangling leaf or parent directory symlinks component-wise.
+func WalkReadlink(clean string, readLink func(string) (string, bool)) (string, bool) {
+	vol := filepath.VolumeName(clean)
+	rest := strings.TrimPrefix(clean, vol)
+	cur := vol
+	if strings.HasPrefix(rest, string(filepath.Separator)) {
+		cur += string(filepath.Separator)
+		rest = strings.TrimLeft(rest, string(filepath.Separator))
+	}
+	changed := false
+	for _, part := range strings.Split(rest, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		if link, ok := readLink(cur); ok && link != "" {
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(cur), link)
+			}
+			cur = filepath.Clean(link)
+			changed = true
+		}
+	}
+	return cur, changed
+}
+
 // EditDiff builds memory-applied before/after slices for Edit/MultiEdit when
 // existing file bytes match all from hunks, falling back to the raw hunks.
 func EditDiff(existing []byte, readOK, whole bool, from, to []string) (before, after []string) {

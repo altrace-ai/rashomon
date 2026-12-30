@@ -96,6 +96,7 @@ func (idx *lockIndex) parseGemfile(ecoName, rel string, data []byte) {
 		}
 		exact := strings.HasPrefix(ver, "= ") || (ver != "" && !strings.ContainsAny(ver, "~><!"))
 		idx.addPkg(ecoName, name, strings.TrimPrefix(ver, "= "), rel, exact)
+		idx.markManifestDep(ecoName, rel, name, false)
 	}
 }
 
@@ -139,6 +140,7 @@ func (idx *lockIndex) parseComposerJSON(ecoName, rel string, data []byte) {
 	}
 	for k, v := range doc.Require {
 		idx.addPkg(ecoName, k, v, rel, false)
+		idx.markManifestDep(ecoName, rel, k, false)
 	}
 	for k, v := range doc.RequireDev {
 		idx.addPkg(ecoName, k, v, rel, false)
@@ -329,13 +331,18 @@ func (idx *lockIndex) parseRequirements(ecoName, rel string, data []byte) {
 			pkg, _, _ = strings.Cut(pkg, "[")
 			ver, _, _ = strings.Cut(ver, ";")
 			ver = strings.TrimSpace(ver)
-			idx.addPkg(ecoName, strings.TrimSpace(pkg), ver, rel, ver != "")
+			pName := strings.TrimSpace(pkg)
+			idx.addPkg(ecoName, pName, ver, rel, ver != "")
+			idx.markManifestDep(ecoName, rel, pName, false)
 			continue
 		}
 		if idxSep := strings.IndexAny(t, "<>!~;[ "); idxSep > 0 {
-			idx.addPkg(ecoName, strings.TrimSpace(t[:idxSep]), t[idxSep:], rel, false)
+			pName := strings.TrimSpace(t[:idxSep])
+			idx.addPkg(ecoName, pName, t[idxSep:], rel, false)
+			idx.markManifestDep(ecoName, rel, pName, false)
 		} else {
 			idx.addPkg(ecoName, t, "", rel, false)
+			idx.markManifestDep(ecoName, rel, t, false)
 		}
 	}
 }
@@ -356,6 +363,7 @@ func (idx *lockIndex) parsePipfileLock(ecoName, rel string, data []byte) {
 	for k, v := range doc.Default {
 		ver := strings.TrimPrefix(v.Version, "==")
 		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
+		idx.markRuntimeDeclared(ecoName, k)
 	}
 	for k, v := range doc.Develop {
 		ver := strings.TrimPrefix(v.Version, "==")
@@ -397,9 +405,7 @@ func (idx *lockIndex) parsePyManifest(ecoName, rel string, data []byte) {
 				val := trimQuotes(strings.TrimSpace(v))
 				exact := strings.HasPrefix(val, "==") && !strings.ContainsAny(val, ", *")
 				idx.addPkg(ecoName, pkg, strings.TrimPrefix(val, "=="), rel, exact)
-				if isTestSec {
-					idx.markTestDeclared(ecoName, pkg)
-				}
+				idx.markManifestDep(ecoName, rel, pkg, isTestSec)
 				continue
 			}
 		}
@@ -416,8 +422,6 @@ func addPyDepListTokens(idx *lockIndex, ecoName, rel, line string, isTest bool) 
 			continue
 		}
 		idx.addPkg(ecoName, tok, "", rel, false)
-		if isTest {
-			idx.markTestDeclared(ecoName, tok)
-		}
+		idx.markManifestDep(ecoName, rel, tok, isTest)
 	}
 }

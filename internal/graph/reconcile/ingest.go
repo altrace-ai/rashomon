@@ -339,9 +339,9 @@ func isGenericTenantStem(stem string) bool {
 	return false
 }
 
-func isTenantContainerDir(dir string) bool {
+func isNonTenantDir(dir string) bool {
 	switch strings.ToLower(dir) {
-	case "tenants", "configs", "envs", "environments":
+	case "", ".", "tenants", "configs", "config", "conf", "clients", "envs", "environments", "env", "prod", "staging", "dev", "production", "development":
 		return true
 	}
 	return false
@@ -355,17 +355,19 @@ func tenantFromPathKind(rel string) (tenant, stemMismatch string, fromDir bool) 
 	if strings.Contains(rel, "/") {
 		parent := path.Dir(rel)
 		dir := path.Base(parent)
-		if dir != "" && dir != "." {
-			if isGenericTenantStem(base) && !isTenantContainerDir(dir) {
+		if isGenericTenantStem(base) {
+			if !isNonTenantDir(dir) {
 				return dir, "", true
 			}
 			grand := path.Base(path.Dir(parent))
-			if isTenantContainerDir(grand) && !isTenantContainerDir(dir) {
-				if !strings.EqualFold(base, dir) {
-					return dir, base, true
-				}
-				return dir, "", true
+			if !isNonTenantDir(grand) {
+				return grand, "", true
 			}
+		} else if path.Dir(parent) != "." && !isNonTenantDir(dir) {
+			if !strings.EqualFold(base, dir) {
+				return dir, base, true
+			}
+			return dir, "", true
 		}
 	}
 	return base, "", false

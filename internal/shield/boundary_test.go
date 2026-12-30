@@ -360,7 +360,7 @@ func TestShieldBoundary_P0AndP1Regressions(t *testing.T) {
 		t.Errorf("Edit after EditDiffAll replaceAll failed to catch split tokens: (%+v, %v)", f, ok)
 	}
 
-	// Pass 3: REG-P3-A3-2, P1-9 nested-paren & non-redirect cmdsub, P2 2>&1/.pth boundary.
+	// Pass 3 + Pass 4: REG-P3-A3-2, P1-9 nested-paren & non-redirect cmdsub, P2 quotes/output/.pth.
 	for _, c := range []struct {
 		name, line string
 		wantBlock  bool
@@ -369,11 +369,14 @@ func TestShieldBoundary_P0AndP1Regressions(t *testing.T) {
 		{"in_project_rel_claude", `cat ./.claude/notes.md`, false},
 		{"in_project_cursor_rules", `cat .cursor/rules/foo.mdc`, false},
 		{"home_claude_escape", `cp /tmp/x ~/.claude/settings.json`, true},
+		{"quoted_home_claude_escape", `cat /tmp/x > "$HOME"/.claude/settings.json`, true},
 		{"users_cursor_escape", `echo '{}' > /Users/alice/.cursor/mcp.json`, true},
+		{"git_log_output_zshrc", `git log --output="$HOME/.zshrc"`, true},
 		{"nested_paren_cmdsub_redirect", `git status "$( (echo k) >> ~/.ssh/authorized_keys )"`, true},
 		{"non_redirect_cmdsub_cp", `git log "$(cp /tmp/k ~/.ssh/authorized_keys)"`, true},
 		{"cat_pkg_2_to_1_ok", `cat package.json 2>&1`, false},
 		{"cat_pth_suffix_ok", `cat package.json.pth_bak`, false},
+		{"pth_backtick", "echo `echo x > evil.pth`", true},
 	} {
 		f, ok := Command(c.line, "/r/app", "/r", disk{}.read)
 		got := ok && f.Rule == RuleExec

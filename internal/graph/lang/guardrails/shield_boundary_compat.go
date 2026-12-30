@@ -293,7 +293,7 @@ func containsPthFileRef(low string) bool {
 
 func isShellTokenSep(b byte) bool {
 	switch b {
-	case ' ', '\t', '\r', '\n', '\'', '"', ';', '&', '|', ')', '>', '<':
+	case ' ', '\t', '\r', '\n', '\'', '"', '`', '}', ';', '&', '|', ')', '>', '<':
 		return true
 	}
 	return false

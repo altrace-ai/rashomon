@@ -210,7 +210,25 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 	if hasUnquotedRedirectOrPipe(line) || hasUnsafeCommandSubstitution(line) {
 		return false
 	}
-	switch words[1] {
+	sub := ""
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		if w == "--output" || strings.HasPrefix(w, "--output=") {
+			return false
+		}
+		if w == "-C" || w == "--git-dir" || w == "--work-tree" {
+			i++
+			continue
+		}
+		if w == "-c" || strings.HasPrefix(w, "-c") || strings.HasPrefix(w, "--config-env") {
+			return false
+		}
+		if sub != "" || strings.HasPrefix(w, "-") {
+			continue
+		}
+		sub = w
+	}
+	switch sub {
 	case "commit", "log", "show", "tag", "grep", "diff", "status":
 		return true
 	}
@@ -320,23 +338,30 @@ func readShellValue(v string) string {
 }
 
 func hostEscapeInLine(line string) bool {
+	normQ := strings.NewReplacer(`"`, "", `'`, "").Replace(strings.ReplaceAll(line, `\`, "/"))
+	low := strings.ToLower(normQ)
 	for _, pat := range [...]string{
-		"/.ssh", "~/.ssh", "$HOME/.ssh", "${HOME}/.ssh",
-		"LaunchAgents", "LaunchDaemons",
-		"/.local/bin", "~/.local/bin", "$HOME/.local/bin", "${HOME}/.local/bin",
-		"/.config/systemd/user", "~/.config/systemd/user",
-		"~/.zshrc", "~/.zprofile", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.profile",
-		"~/.gitconfig", "~/.claude/", "~/.cursor/", "~/.vscode/", "~/.config/",
-		"$HOME/.zshrc", "$HOME/.bashrc", "$HOME/.gitconfig", "$HOME/.claude/", "$HOME/.cursor/", "$HOME/.vscode/",
-		"${HOME}/.zshrc", "${HOME}/.bashrc", "${HOME}/.gitconfig", "${HOME}/.claude/", "${HOME}/.cursor/", "${HOME}/.vscode/",
+		"/.ssh", "/.local/bin", "/.config/systemd/user", "launchagents", "launchdaemons", "library/python/",
 	} {
-		if strings.Contains(line, pat) {
+		if strings.Contains(low, pat) {
 			return true
 		}
 	}
-	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
-	return strings.Contains(low, "library/python/") ||
-		hasUserHomeDotDir(low, ".claude/") || hasUserHomeDotDir(low, ".cursor/") || hasUserHomeDotDir(low, ".vscode/")
+	for _, rel := range [...]string{
+		".ssh", ".local/bin", ".config/systemd/user",
+		".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile",
+		".gitconfig", ".claude/", ".cursor/", ".vscode/", ".config/",
+	} {
+		for _, pfx := range [...]string{"~/", "$home/", "${home}/"} {
+			if strings.Contains(low, pfx+rel) {
+				return true
+			}
+		}
+		if hasUserHomeDotDir(low, rel) {
+			return true
+		}
+	}
+	return false
 }
 
 func gitConfigCommandRuling(words []string) (Ruling, bool) {
