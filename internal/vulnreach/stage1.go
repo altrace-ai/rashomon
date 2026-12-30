@@ -162,10 +162,7 @@ func checkResolvedVersions(tcTree *toolchain.Tree, lockIdx lockIndex, walk reach
 		}
 		versions := resolveAllCandidates(tcTree, lockIdx, ecoName, aff.Package.Name, samples)
 		if len(versions) == 0 {
-			if !isSingleAffAbsent(tcTree, lockIdx, aff) {
-				return false, fixed, resolvedVer, resolvedSrc
-			}
-			continue
+			return false, fixed, resolvedVer, resolvedSrc
 		}
 		for _, cand := range versions {
 			resolvedVer, resolvedSrc = cand.version, cand.source

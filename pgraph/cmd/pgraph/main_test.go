@@ -318,13 +318,14 @@ func TestPgraph_GoWorkPreservesSiblingModuleAndBrokenLeafWarning(t *testing.T) {
 	if code, _, errs = sync(broken); code != 0 || errs != "" {
 		t.Fatalf("initial clean sync failed: exit=%d err=%q", code, errs)
 	}
+	beforeWalk := readWalk(filepath.Join(broken, ".pgraph")).walk
 	write(t, filepath.Join(broken, "brokenpkg", "broken.go"), "package brokenpkg\n\nfunc Bad() { _ = undefinedSymbol }\n")
 	code, _, errs = sync(broken)
 	if code != 1 {
 		t.Fatalf("broken leaf sync exit=%d, want 1 (stderr=%q)", code, errs)
 	}
-	if !strings.Contains(errs, "warning:") || !strings.Contains(errs, "brokenpkg") {
-		t.Errorf("expected broken-leaf warning naming brokenpkg on stderr, got %q", errs)
+	if !strings.Contains(errs, "brokenpkg") {
+		t.Errorf("expected broken-leaf error naming brokenpkg on stderr, got %q", errs)
 	}
 	lb, err := pgraph.DecodeLog(read(t, filepath.Join(broken, ".pgraph", "pgraph.log")))
 	if err != nil {
@@ -339,7 +340,7 @@ func TestPgraph_GoWorkPreservesSiblingModuleAndBrokenLeafWarning(t *testing.T) {
 	if !preserved {
 		t.Errorf("prior facts for skipped brokenpkg were retracted instead of preserved")
 	}
-	if lw := readWalk(filepath.Join(broken, ".pgraph")); strings.HasPrefix(lw.walk, "vouched ") {
-		t.Errorf("broken-leaf sync must not vouch walk: %q", lw.walk)
+	if afterWalk := readWalk(filepath.Join(broken, ".pgraph")).walk; afterWalk != beforeWalk {
+		t.Errorf("broken-leaf sync modified walk: before=%q after=%q", beforeWalk, afterWalk)
 	}
 }

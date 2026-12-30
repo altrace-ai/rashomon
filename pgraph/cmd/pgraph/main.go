@@ -166,13 +166,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		s, err := hookSync(ctx, start, *debounce)
 		if err != nil {
 			fmt.Fprintln(stderr, hookLine(ctx, err))
-		} else {
-			if msg := skippedWarning(s.SkippedPackages); msg != "" {
-				fmt.Fprint(stderr, msg)
-			}
-			if *timings && s.modules > 0 {
-				reportTimings(stderr, s)
-			}
+		} else if *timings && s.modules > 0 {
+			reportTimings(stderr, s)
 		}
 		return 0
 	}
@@ -187,11 +182,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			if *timings {
 				reportTimings(stdout, s)
 			}
-			fmt.Fprint(stderr, skippedWarning(s.SkippedPackages))
 			fmt.Fprint(stderr, sizeWarning(s.sizes))
-			if len(s.SkippedPackages) > 0 {
-				return 1
-			}
 			return 0
 		}
 	}
@@ -249,20 +240,6 @@ func report(stdout io.Writer, s synced) {
 	}
 	fmt.Fprintf(stdout, "pgraph: facts PROVEN +%d -%d, ALGORITHMIC +%d -%d\n",
 		s.Proven.Asserted, s.Proven.Retracted, s.Algorithmic.Asserted, s.Algorithmic.Retracted)
-}
-
-func skippedWarning(skipped []string) string {
-	if len(skipped) == 0 {
-		return ""
-	}
-	show := skipped
-	more := ""
-	if len(show) > 5 {
-		more = fmt.Sprintf(" (and %d more)", len(show)-5)
-		show = show[:5]
-	}
-	return fitted(fmt.Sprintf("warning: skipped %s with errors (unverified sync; prior facts preserved): %s%s",
-		count(len(skipped), "broken package"), strings.Join(show, ", "), more))
 }
 
 // reportTimings is the line -timings adds: the load both tiers read, then
@@ -450,53 +427,17 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 		return synced{}, err
 	}
 	s := synced{modules: len(mods), kept: writtenWithin(logPath, debounce) && l.HoldsDispatch(pgraph.Config{})}
-	load := pgraph.Load
-	loadStandalone := pgraph.LoadStandalone
-	if s.kept {
-		load = pgraph.LoadScanRoot
-		loadStandalone = pgraph.LoadScanRootStandalone
-	}
 	start := time.Now()
-	var progs []*pgraph.Program
-	snapMods := mods
-	if fi, werr := os.Lstat(filepath.Join(abs, "go.work")); werr == nil && fi.Mode().IsRegular() {
-		p, err := load(ctx, abs, pgraph.Config{})
-		if err != nil {
-			return synced{}, fmt.Errorf("workspace .: %w", err)
-		}
-		progs = []*pgraph.Program{p}
-		snapMods = []string{abs}
-		covered := map[string]bool{}
-		for _, md := range p.ModuleDirs() {
-			covered[md] = true
-		}
-		modCount := len(covered)
-		for _, m := range mods {
-			if covered[m] {
-				continue
-			}
-			mp, err := loadStandalone(ctx, m, pgraph.Config{})
-			if err != nil {
-				rel, _ := filepath.Rel(abs, m)
-				return synced{}, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
-			}
-			progs = append(progs, mp)
-			snapMods = append(snapMods, m)
-			modCount++
-		}
-		s.modules = modCount
-	} else {
-		progs = make([]*pgraph.Program, 0, len(mods))
-		for _, m := range mods {
-			p, err := load(ctx, m, pgraph.Config{})
-			if err != nil {
-				rel, _ := filepath.Rel(abs, m)
-				return synced{}, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
-			}
-			progs = append(progs, p)
-		}
+	progs, snapMods, err := loadSyncPrograms(ctx, abs, mods, s.kept)
+	if err != nil {
+		return synced{}, err
 	}
 	s.load = time.Since(start)
+	for _, p := range progs {
+		if err := p.Partial(); err != nil {
+			return synced{}, fmt.Errorf("partial load: %w", err)
+		}
+	}
 	digests, err := pgraph.EncodeDigests(abs, progs)
 	if err != nil {
 		return synced{}, err
@@ -548,6 +489,49 @@ func syncLocked(ctx context.Context, abs string, tree pgraph.Tree, debounce time
 		return synced{}, err
 	}
 	return s, writeAtomic(sd, walkFile, encodeWalk(walk, enc, digests, symbols))
+}
+
+// loadSyncPrograms loads the root go.work workspace (if regular and confined
+// under abs) and then loads every ScanRoots module not covered by the
+// workspace with GOWORK=off. A go.work whose use directive reaches outside abs
+// falls back to per-module loading so valid modules under abs still sync.
+func loadSyncPrograms(ctx context.Context, abs string, mods []string, kept bool) ([]*pgraph.Program, []string, error) {
+	loadWork, loadMod := pgraph.Load, pgraph.LoadModule
+	if kept {
+		loadWork, loadMod = pgraph.LoadScanRoot, pgraph.LoadModuleScanRoot
+	}
+	var progs []*pgraph.Program
+	var snapMods []string
+	covered := map[string]bool{}
+	if fi, werr := os.Lstat(filepath.Join(abs, "go.work")); werr == nil && fi.Mode().IsRegular() {
+		p, err := loadWork(ctx, abs, pgraph.Config{})
+		if err == nil {
+			progs = append(progs, p)
+			snapMods = append(snapMods, abs)
+			for _, d := range p.ModuleDirs() {
+				covered[d] = true
+			}
+		} else if !errors.Is(err, pgraph.ErrWorkspaceOutsideRoot) {
+			return nil, nil, fmt.Errorf("workspace .: %w", err)
+		}
+	}
+	for _, m := range mods {
+		realMod := m
+		if r, err := filepath.EvalSymlinks(m); err == nil {
+			realMod = r
+		}
+		if covered[realMod] {
+			continue
+		}
+		p, err := loadMod(ctx, m, pgraph.Config{})
+		if err != nil {
+			rel, _ := filepath.Rel(abs, m)
+			return nil, nil, fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
+		}
+		progs = append(progs, p)
+		snapMods = append(snapMods, m)
+	}
+	return progs, snapMods, nil
 }
 
 // writtenWithin is whether the file at path was last written less than d ago.

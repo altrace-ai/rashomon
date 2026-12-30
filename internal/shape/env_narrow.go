@@ -245,7 +245,7 @@ func weakenedEnvStage(prog string, args []token, stageNarrowed map[string]bool) 
 		return ""
 	}
 	// `<go> env -w KEY=VAL` (persistent across subshells until `-u`)
-	if len(args) >= 3 && !args[0].meta && args[0].text == "env" {
+	if prog == buildCommands[2][0] && len(args) >= 3 && !args[0].meta && args[0].text == "env" {
 		writing := false
 		for _, a := range args[1:] {
 			if a.meta {
@@ -439,9 +439,34 @@ func weakenedStageChanges(toks []token, stageNarrowed map[string]bool) (id strin
 	return weakenedStage(toks), false
 }
 
-// ClearedEnvGate reports GateEnvNarrow when a Bash call clears a previously
-// narrowed environment variable (e.g. `go env -u GOFLAGS`, `unset GOFLAGS`).
+// ClearedEnvGate reports GateEnvNarrow ONLY when a Bash call unsets a
+// persisted Go narrowing variable via `go env -u` (bare `unset`/`export=`
+// cannot clear persisted `go env -w` settings, REG-R3-E1).
 func ClearedEnvGate(toolName string, toolInput json.RawMessage) string {
-	_, removed := WeakenedGateChanges(toolName, toolInput)
-	return removed
+	if toolName != "Bash" {
+		return ""
+	}
+	line, ok := CommandLine(toolName, toolInput, len(toolInput)*3+1)
+	if !ok {
+		return ""
+	}
+	cmds, _ := CommandsEvery(line)
+	for _, c := range cmds {
+		if len(c.Words) < 3 {
+			continue
+		}
+		if path.Base(c.Words[0]) == buildCommands[2][0] && c.Words[1] == "env" {
+			unsetting := false
+			for _, w := range c.Words[2:] {
+				if w == "-u" {
+					unsetting = true
+					continue
+				}
+				if unsetting && isGoPersistEnvName(w) {
+					return GateEnvNarrow
+				}
+			}
+		}
+	}
+	return ""
 }

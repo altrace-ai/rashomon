@@ -445,6 +445,30 @@ func classifyWith(run *store.Run, picked map[string]*store.Execution) (runs []ga
 	return runs, writes, unnamed, rewritten, keys
 }
 
+func classifyDeclRuns(run *store.Run, picked map[string]*store.Execution) []gateRun {
+	if run == nil || scopeTools.IsDeclValidator == nil {
+		return nil
+	}
+	joins := taskEnds(run)
+	var declRuns []gateRun
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		e := picked[d.ToolUseID]
+		if e == nil || d.ToolName != "Bash" {
+			continue
+		}
+		masked, runner, _, _, _ := asRan(d, e)
+		if isGateRun(d, masked, runner) || d.Shape.Program == nil || !scopeTools.IsDeclValidator(*d.Shape.Program) {
+			continue
+		}
+		g := newRun(d, e, masked, runner, false, joins[d.ToolUseID])
+		g.Kind = kindCustom
+		declRuns = append(declRuns, g)
+	}
+	sort.SliceStable(declRuns, func(i, j int) bool { return declRuns[i].Seq < declRuns[j].Seq })
+	return declRuns
+}
+
 // outranks reports whether cur, the execution picked so far for a call, wins
 // over e, the next one read: the copy of report.outcomeRecord's rule over
 // report.executionsByID's order, which is the source and must stay equal to

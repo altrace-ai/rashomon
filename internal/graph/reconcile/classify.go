@@ -124,7 +124,12 @@ func isSQLDSN(lv string) bool {
 			return true
 		}
 	}
-	return strings.Contains(lv, "@tcp(") || strings.Contains(lv, "@unix(") || strings.HasPrefix(lv, "tcp(")
+	if strings.Contains(lv, "@tcp(") || strings.Contains(lv, "@unix(") || strings.HasPrefix(lv, "tcp(") {
+		return true
+	}
+	hasHost := strings.Contains(lv, "host=") || strings.Contains(lv, "server=") || strings.Contains(lv, "data source=")
+	hasDB := strings.Contains(lv, "dbname=") || strings.Contains(lv, "database=") || strings.Contains(lv, "initial catalog=")
+	return hasHost && hasDB
 }
 
 func isBooleanOrNumber(lv string) bool {

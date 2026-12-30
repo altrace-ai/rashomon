@@ -310,3 +310,80 @@ func TestCSTH_Wave2Remediations(t *testing.T) {
 		t.Error("P2-50: Rust cr\"...\" literal edit was inert")
 	}
 }
+
+func TestPass2_CSTH_And_DeclGatesRemediations(t *testing.T) {
+	// P0-14: Python format-string \{ / \} fail-closed & non-hex exponent 0xe+f"...".
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("x = rf\"\\{d['#']}\"\n")); ok {
+		t.Error("P0-14: rf\"\\{...}\" did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("x = f\"\\}\"\n")); ok {
+		t.Error("P0-14: f\"\\}\" did not fail closed")
+	}
+	if lang.TokensIdentical("a.py", []byte("x = 0xe+f\"{a}\"\n"), []byte("x = 0xe+f\"{b}\"\n")) {
+		t.Error("P0-14: 0xe+f\"...\" ate +f exponent in hex literal")
+	}
+
+	// NEW-P0-L2: Python non-UTF-8/ASCII coding cookie fails closed.
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("# coding: utf-7\nx = 1\n")); ok {
+		t.Error("NEW-P0-L2: # coding: utf-7 did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("# -*- coding: utf-8 -*-\nx = 1\n")); !ok {
+		t.Error("NEW-P0-L2: # -*- coding: utf-8 -*- rejected")
+	}
+
+	// NEW-P0-L1: Unterminated /* inside C++ preprocessor directive fails closed; C++14 digit separator handled.
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("#define LIMIT /* see\n http://x */ 1\n")); ok {
+		t.Error("NEW-P0-L1: unterminated /* in #define did not fail closed")
+	}
+	cppSep1 := []byte("int k = 1'0; const char *s = \"'//\"; foo();\n")
+	cppSep2 := []byte("int k = 1'0; const char *s = \"'//\"; bar();\n")
+	if lang.TokensIdentical("a.cpp", cppSep1, cppSep2) {
+		t.Error("NEW-P0-L1: C++14 1'0 digit separator desynced string/comment lexer")
+	}
+
+	// P1-53: .js/.mjs/.cjs JSX lexing and `export default <a>...</a>`.
+	for _, ext := range []string{"c.js", "c.mjs", "c.cjs", "c.tsx"} {
+		if lang.TokensIdentical(ext,
+			[]byte("export default <a>See https://a.test</a>;\n"),
+			[]byte("export default <a>See https://b.test</a>;\n")) {
+			t.Errorf("P1-53 (%s): export default JSX text URL treated as // comment", ext)
+		}
+	}
+
+	// P1-55: Go // want outside _test.go, JS/TS @jest-environment/@vitest-environment/@ts-check, Python # type:.
+	if lang.TokensIdentical("testdata/src/a.go", []byte("package p\n// want \"err\"\n"), []byte("package p\n// want \"other\"\n")) {
+		t.Error("P1-55: Go // want in non-_test.go treated as inert")
+	}
+	for _, dir := range []string{"// @jest-environment jsdom\n", "// @vitest-environment happy-dom\n", "// @ts-check\n"} {
+		if lang.TokensIdentical("a.ts", []byte(dir+"export const x = 1;\n"), []byte("export const x = 1;\n")) {
+			t.Errorf("P1-55: TS directive %q treated as inert", dir)
+		}
+	}
+	if lang.TokensIdentical("a.py", []byte("x = 1 # type: ignore\n"), []byte("x = 1\n")) {
+		t.Error("P1-55: Python # type: comment treated as inert")
+	}
+
+	// P1-60: MatchesProdBuild enforces edited unit's language.
+	if lang.MatchesProdBuild("tsc", []string{"tsc", "--noEmit"}, []string{"unit:go:pkg/svc"}) {
+		t.Error("P1-60: tsc cleared Go unit")
+	}
+	if lang.MatchesProdBuild("mypy", []string{"mypy", "."}, []string{"unit:go:pkg/svc"}) {
+		t.Error("P1-60: mypy cleared Go unit")
+	}
+	if !lang.MatchesProdBuild("tsc", []string{"tsc", "--noEmit"}, []string{"unit:ts:web/app"}) {
+		t.Error("P1-60: tsc failed to clear TS unit")
+	}
+
+	// NEW-R3-N1: MatchesDeclarativeFileCheck fails closed on zero targets.
+	if lang.MatchesDeclarativeFileCheck("Dockerfile", uint8(lang.DeclContainer), []string{"hadolint"}) {
+		t.Error("NEW-R3-N1: zero-target hadolint cleared Dockerfile")
+	}
+
+	// NEW-R3-K3: .claude/worktrees/<name>/ stripped before harness check.
+	if d := lang.ClassifyDeclarative(".claude/worktrees/feat/pkg/a.go"); d != lang.DeclNone {
+		t.Errorf("NEW-R3-K3: worktree source classified as %d, want DeclNone", d)
+	}
+	if d := lang.ClassifyDeclarative(".claude/worktrees/feat/.claude/settings.json"); d != lang.DeclHarness {
+		t.Errorf("NEW-R3-K3: worktree harness config classified as %d, want DeclHarness", d)
+	}
+}

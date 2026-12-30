@@ -103,33 +103,50 @@ func auditWellKnownBoundaries(absRoot string, opts Options, rep *Report, mcpTrac
 // If it points inside absRoot and rel is a boundary file or directory, it audits
 // the resolved target under the alias name rel so symlink aliasing cannot evade
 // name-based boundary checks.
+func isVenvOrVendorRel(rel string) bool {
+	low := strings.ToLower(rel)
+	for _, seg := range strings.Split(low, "/") {
+		switch seg {
+		case ".venv", "venv", "node_modules", "vendor", ".tox", ".nox":
+			return true
+		}
+	}
+	return false
+}
+
 func auditSymlinkAlias(absRoot, p, rel string, opts Options, rep *Report, mcpTrack *mcpTracker, addUnread func(string), seen map[string]bool) {
+	base := filepath.Base(rel)
+	inVendor := isVenvOrVendorRel(rel)
+	noteSkip := func() {
+		if !inVendor || isBoundaryTarget("", rel, base) {
+			addUnread("symlink skipped")
+		}
+	}
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		addUnread("symlink skipped")
+		noteSkip()
 		return
 	}
 	relTarget, err := filepath.Rel(absRoot, real)
 	if err != nil || relTarget == "." || !filepath.IsLocal(relTarget) {
-		addUnread("symlink skipped")
+		noteSkip()
 		return
 	}
 	fi, err := os.Stat(real)
 	if err != nil {
-		addUnread("symlink skipped")
+		noteSkip()
 		return
 	}
-	base := filepath.Base(rel)
 	if fi.IsDir() {
 		if isBoundaryDirAlias(rel) {
 			walkBoundedBoundaryDir(absRoot, real, rel, opts, rep, mcpTrack, addUnread, seen, 0)
 			return
 		}
-		addUnread("symlink skipped")
+		noteSkip()
 		return
 	}
 	if !fi.Mode().IsRegular() {
-		addUnread("symlink skipped")
+		noteSkip()
 		return
 	}
 	if isBoundaryTarget(real, rel, base) || isTextAuditTarget(rel, base) {
@@ -140,7 +157,7 @@ func auditSymlinkAlias(absRoot, p, rel string, opts Options, rep *Report, mcpTra
 		}
 		return
 	}
-	addUnread("symlink skipped")
+	noteSkip()
 }
 
 func isBoundaryDirAlias(rel string) bool {

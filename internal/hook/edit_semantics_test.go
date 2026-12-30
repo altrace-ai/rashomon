@@ -56,4 +56,25 @@ func TestHook_EditSemanticsAndSchema14Persistence(t *testing.T) {
 	if isGateConfigWritten(&rashomonTask, nil) {
 		t.Fatal(".claude/rashomon store path falsely flagged by isGateConfigWritten")
 	}
+
+	// NEW-R3-N2: self-overlapping "aba" in "ababab" must NOT match as unique EditSemInert.
+	overlapFile := filepath.Join(dir, "overlap.py")
+	if err := os.WriteFile(overlapFile, []byte("x = 'ababab' # evil()\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overlapInput := []byte(`{"file_path":"overlap.py","old_string":"safe","new_string":"aba"}`)
+	if got := classifyEditSemantics("PostToolUse", "Edit", dir, overlapInput); got != store.EditSemCode {
+		t.Fatalf("NEW-R3-N2: self-overlapping Edit forged EditSemInert (%d)", got)
+	}
+
+	// NEW-R3-K3: worktree/gemini checkout prefix inside projRoot must NOT poison GateConfigNamed.
+	projCheckout := filepath.Join(dir, ".gemini", "antigravity", "wt")
+	wtCode := filepath.Join(projCheckout, "pkg", "a.go")
+	if isGateConfigWrittenAt(projCheckout, projCheckout, &wtCode, nil) {
+		t.Fatal("NEW-R3-K3: source file inside .gemini checkout poisoned GateConfigNamed")
+	}
+	wtHarness := filepath.Join(projCheckout, ".claude", "settings.json")
+	if !isGateConfigWrittenAt(projCheckout, projCheckout, &wtHarness, nil) {
+		t.Fatal("NEW-R3-K3: real harness config inside checkout was not flagged")
+	}
 }

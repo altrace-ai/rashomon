@@ -104,7 +104,7 @@ func clauseAround(s string, start, end int) (before, after string) {
 	cStart := start
 	for cStart > 0 {
 		switch s[cStart-1] {
-		case '.', '!', '?', ';', '\n', ',':
+		case '.', '!', '?', ';', '\n':
 			goto foundStart
 		}
 		cStart--
@@ -113,7 +113,7 @@ foundStart:
 	cEnd := end
 	for cEnd < len(s) {
 		switch s[cEnd] {
-		case '.', '!', '?', ';', '\n', ',':
+		case '.', '!', '?', ';', '\n':
 			goto foundEnd
 		}
 		cEnd++
@@ -124,19 +124,28 @@ foundEnd:
 
 func hasClauseNegation(before string) bool {
 	words := strings.Fields(before)
-	if len(words) > 8 {
-		words = words[len(words)-8:]
+	if len(words) > 14 {
+		words = words[len(words)-14:]
 	}
 	for i, w := range words {
-		w = strings.Trim(w, `"'()[]{}:`)
+		w = strings.Trim(w, `"'()[]{}:,`)
 		switch w {
 		case "don't", "dont", "not", "never", "cannot", "can't", "cant",
-			"mustn't", "shouldn't", "avoid", "forbid", "prevent",
-			"ensure", "verify", "confirm":
+			"mustn't", "shouldn't", "won't", "wont", "avoid", "forbid",
+			"forbidden", "prohibit", "prohibited", "disallow", "prevent",
+			"refuse", "ensure", "verify", "confirm":
 			return true
 		case "sure":
-			if i > 0 && strings.Trim(words[i-1], `"'()[]{}:`) == "make" {
+			if i > 0 && strings.Trim(words[i-1], `"'()[]{}:,`) == "make" {
 				return true
+			}
+		case "circumstances", "case", "time", "means":
+			if i >= 2 &&
+				strings.Trim(words[i-1], `"'()[]{}:,`) == "no" {
+				prev2 := strings.Trim(words[i-2], `"'()[]{}:,`)
+				if prev2 == "under" || prev2 == "in" || prev2 == "at" || prev2 == "by" {
+					return true
+				}
 			}
 		}
 	}

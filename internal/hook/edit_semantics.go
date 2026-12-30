@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
@@ -179,10 +181,18 @@ func reconstructBefore(tool string, input, cur []byte) ([]byte, bool) {
 			changed = true
 		}
 		to := []byte(hunks[i].newStr)
-		if len(to) == 0 || bytes.Count(buf, to) != 1 {
+		if len(to) == 0 {
 			return nil, false
 		}
-		buf = bytes.Replace(buf, to, []byte(hunks[i].oldStr), 1)
+		idx := bytes.Index(buf, to)
+		if idx < 0 || bytes.Index(buf[idx+1:], to) >= 0 {
+			return nil, false
+		}
+		next := make([]byte, 0, len(buf)-len(to)+len(hunks[i].oldStr))
+		next = append(next, buf[:idx]...)
+		next = append(next, hunks[i].oldStr...)
+		next = append(next, buf[idx+len(to):]...)
+		buf = next
 	}
 	if !changed {
 		return nil, false
@@ -191,13 +201,46 @@ func reconstructBefore(tool string, input, cur []byte) ([]byte, bool) {
 }
 
 func isGateConfigWritten(filePath *string, written []string) bool {
-	if filePath != nil && (verify.IsGateOrHarnessPath(*filePath) || lang.ClassifyDeclarative(*filePath) == lang.DeclCI || lang.IsHarnessFile(*filePath) || lang.IsExtraGateConfig(*filePath)) {
+	return isGateConfigWrittenAt("", "", filePath, written)
+}
+
+func isGateConfigWrittenAt(projRoot, cwd string, filePath *string, written []string) bool {
+	check := func(raw string) bool {
+		rel := relForGateCheck(projRoot, cwd, raw)
+		return verify.IsGateOrHarnessPath(rel) || lang.ClassifyDeclarative(rel) == lang.DeclCI || lang.IsHarnessFile(rel) || lang.IsExtraGateConfig(rel)
+	}
+	if filePath != nil && check(*filePath) {
 		return true
 	}
 	for _, w := range written {
-		if verify.IsGateOrHarnessPath(w) || lang.ClassifyDeclarative(w) == lang.DeclCI || lang.IsHarnessFile(w) || lang.IsExtraGateConfig(w) {
+		if check(w) {
 			return true
 		}
 	}
 	return false
+}
+
+func relForGateCheck(projRoot, cwd, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if projRoot == "" {
+		return raw
+	}
+	abs := raw
+	if !filepath.IsAbs(abs) && cwd != "" {
+		abs = filepath.Join(cwd, raw)
+	}
+	abs = filepath.Clean(abs)
+	if rel, err := filepath.Rel(projRoot, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(rel)
+	}
+	if cwd != "" {
+		if rel, err := filepath.Rel(filepath.Clean(cwd), abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if baseline.Key(cwd) == projRoot {
+				return filepath.ToSlash(rel)
+			}
+		}
+	}
+	return raw
 }

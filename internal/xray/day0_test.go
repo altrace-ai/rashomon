@@ -258,7 +258,7 @@ func TestXRayRem0659Regressions(t *testing.T) {
 		if err := os.Symlink(realDir, linkDir); err != nil {
 			t.Skip(err)
 		}
-		sp := securityPostureOf(linkDir)
+		sp := securityPostureOf(linkDir, "")
 		if sp == nil || sp.Failed || sp.TotalFindings == 0 {
 			t.Fatalf("symlinked root securityPostureOf = %+v, want findings without failure", sp)
 		}

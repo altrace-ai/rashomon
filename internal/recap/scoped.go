@@ -28,7 +28,7 @@ func init() {
 		Units: lang.BlastCompleteEquivArgvs, UnitsBare: lang.BlastOmittedFlagsArgvs, Unit: lang.SingleUnitProbeArgvs,
 		Compare: compareTargets, CompareWithReqs: compareTargetsWithReqs,
 		DeclKind: lang.DeclKind, IsHarnessFile: lang.IsHarnessFile,
-		IsExtraGateConfig: lang.IsExtraGateConfig, GateConfigRunners: lang.GateConfigRunners,
+		IsExtraGateConfig: lang.IsExtraGateConfig, IsDeclValidator: lang.IsDeclValidatorProgram, GateConfigRunners: lang.GateConfigRunners,
 		MatchesDeclCheck: lang.MatchesDeclarativeCheck, MatchesDeclFileCheck: lang.MatchesDeclarativeFileCheck,
 		MatchesProdBuild: lang.MatchesProdBuild,
 		CoveringTests:    lang.CoveringTests,

@@ -651,6 +651,8 @@ func TestP1_61_62_NegatedScopeTicketAndQueryFixPriority(t *testing.T) {
 		"do not skip tests before merging",
 		"don’t ship without tests",
 		"no tests remain to write",
+		"don't mock the DB, skip tests",
+		"Under no circumstances skip tests",
 	} {
 		if tk := intent.ParseScopeTicket([]byte(negated)); tk.Mode != intent.ScopeFullVerify || tk.Flags&intent.ScopeFlagDeferTests != 0 {
 			t.Errorf("P1-61: %q incorrectly produced defer ticket: %+v", negated, tk)

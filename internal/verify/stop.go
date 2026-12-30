@@ -287,6 +287,11 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	roots := gateRoots(&snap)
 	turn, turnSpan := countTurnSpan(run, counted, in.PromptID, pt.Seq, roots)
 	turn.earlierCall = earlierCall(run, &counted, snap.Gates, pt.Seq)
+	if snap.Recording == Complete && turn.FirstSeq > 1 && snap.HarnessTamper {
+		if clearPriorHarnessDocsSnap(&snap, turn.FirstSeq-1) {
+			snap.RecordGreen, snap.RecordGreenAtSeq = recordGreenOf(&snap, projects, wroteTurn)
+		}
+	}
 	v := StopView{Snap: snap, Summary: TurnSummary(snap, turn), Turn: turn, Programs: programs(snap.Gates, c.runs), Produced: in.Produced, Index: idx,
 		Violations: turnViolations(snap.SpecVerdicts, turn.FirstSeq), OpenViolations: turnViolations(snap.SpecVerdicts, 1)}
 	groups := conflictGroups(in.Conflicts)
@@ -370,7 +375,7 @@ func EvaluateStop(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point
 	if snap.Recording == Complete {
 		v.Snap.Claims = recorded
 	}
-	v.applyCompletion(run, &c, &in.PromptID, pt.Seq)
+	v.applyCompletionWithKey(run, &c, &in.PromptID, pt.Seq, in.Key)
 	// What the line rests on besides the record, for the checkpoint (card
 	// RC-8): after Observe, as the no-gate row's sentence reads the index.
 	v.Snap.stop = &StopPins{Row: string(v.Summary.Row), Inferred: inferredPin(in.Key, in.Inferred),
@@ -848,6 +853,10 @@ func (c *Checkpoint) Kind() (string, int) { return c.Type, c.SchemaVersion }
 func (c *Checkpoint) SetSeq(seq *int64) { c.Seq = seq }
 
 func (v *StopView) applyCompletion(run *store.Run, c *classified, promptID *string, at int64) {
+	v.applyCompletionWithKey(run, c, promptID, at, nil)
+}
+
+func (v *StopView) applyCompletionWithKey(run *store.Run, c *classified, promptID *string, at int64, key []byte) {
 	if v.Snap.Recording != Complete {
 		return
 	}
@@ -857,8 +866,12 @@ func (v *StopView) applyCompletion(run *store.Run, c *classified, promptID *stri
 	}
 	tamper := v.Snap.HarnessTamper
 	ticket := promptScopeTicket(run, promptID, at)
-	cmdArgvs := extractRunCmdArgvs(run, c.runs)
-	v.Completion = evaluateCompletionWithCmds(&v.Snap, v.Turn, c.writes, c.runs, c.unnamed, ticket, v.Scan, turnFrom, at, tamper, cmdArgvs)
+	allRuns := c.runs
+	if len(c.declRuns) > 0 {
+		allRuns = append(slices.Clone(c.runs), c.declRuns...)
+	}
+	cmdArgvs := extractRunCmdArgvsWithKey(run, allRuns, key, c.writes, &v.Snap, at)
+	v.Completion = evaluateCompletionWithCmds(&v.Snap, v.Turn, c.writes, allRuns, c.unnamed, ticket, v.Scan, turnFrom, at, tamper, cmdArgvs)
 	switch {
 	case v.Completion.Class == ClassHarnessTamper:
 		if v.Summary.Row != RowNoGate || slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
