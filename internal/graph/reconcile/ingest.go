@@ -368,6 +368,8 @@ func tenantFromPathKind(rel string) (tenant, stemMismatch string, fromDir bool) 
 				return dir, base, true
 			}
 			return dir, "", true
+		} else if !isNonTenantDir(base) {
+			return base, "", true
 		}
 	}
 	return base, "", false

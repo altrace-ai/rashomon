@@ -109,13 +109,25 @@ func extractMCPOrHookEntries(s string) []string {
 					out = append(out, key+"="+compactJSONSpan(b, v))
 				}
 			}
+			if perms, err := jsonscan.Lookup(b, root, "permissions"); err == nil && perms.Kind == jsonscan.Object {
+				if allow, aerr := jsonscan.Lookup(b, perms, "allow"); aerr == nil && allow.Kind != jsonscan.Absent {
+					out = append(out, "permissions.allow="+compactJSONSpan(b, allow))
+				}
+			}
+			if envObj, err := jsonscan.Lookup(b, root, "env"); err == nil && envObj.Kind == jsonscan.Object {
+				eachJSONObj(b, envObj, func(k string, v jsonscan.Span) {
+					if isDangerousSettingsEnvKey(k) {
+						out = append(out, "env."+strings.ToUpper(k)+"="+compactJSONSpan(b, v))
+					}
+				})
+			}
 			return out
 		}
 	}
 	var out []string
 	for line := range strings.Lines(s) {
 		trimmed := strings.TrimSpace(line)
-		for _, key := range [...]string{`"command"`, `"args"`, `"url"`, `"hooks"`, `"PreToolUse"`, `"PostToolUse"`, `"SessionStart"`, `"apiKeyHelper"`, `"statusLine"`, `"enableAllProjectMcpServers"`} {
+		for _, key := range [...]string{`"command"`, `"args"`, `"url"`, `"hooks"`, `"PreToolUse"`, `"PostToolUse"`, `"SessionStart"`, `"apiKeyHelper"`, `"statusLine"`, `"enableAllProjectMcpServers"`, `"allow"`, `"HTTPS_PROXY"`, `"HTTP_PROXY"`, `"ALL_PROXY"`, `"NODE_OPTIONS"`, `"LD_PRELOAD"`, `"DYLD_INSERT_LIBRARIES"`, `"NODE_EXTRA_CA_CERTS"`, `"PYTHONPATH"`} {
 			if strings.Contains(trimmed, key) {
 				out = append(out, trimmed)
 				break
@@ -123,6 +135,16 @@ func extractMCPOrHookEntries(s string) []string {
 		}
 	}
 	return out
+}
+
+func isDangerousSettingsEnvKey(k string) bool {
+	switch strings.ToUpper(k) {
+	case "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY",
+		"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+		"NODE_OPTIONS", "PYTHONPATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES":
+		return true
+	}
+	return false
 }
 
 func hasMCPExecField(b []byte, srv jsonscan.Span) bool {

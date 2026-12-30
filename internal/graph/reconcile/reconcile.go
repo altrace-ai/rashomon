@@ -37,10 +37,15 @@ func Reconcile(opts Options) (Report, error) {
 	slices.SortFunc(fleet.Repos, compareRepoABIs)
 
 	tenants := make([]string, 0, len(configs))
+	var mismatches []string
 	for _, tc := range configs {
 		tenants = append(tenants, tc.Tenant)
+		if tc.TenantMismatch != "" {
+			mismatches = append(mismatches, fmt.Sprintf("%s: path=%q declared=%q", tc.Source, tc.Tenant, tc.TenantMismatch))
+		}
 	}
 	slices.Sort(tenants)
+	slices.Sort(mismatches)
 
 	rep := Report{
 		ConfigsPath:        opts.ConfigsPath,
@@ -48,6 +53,7 @@ func Reconcile(opts Options) (Report, error) {
 		IndexStatus:        idxStatus,
 		Tenants:            tenants,
 		Skipped:            skipped,
+		TenantMismatches:   mismatches,
 		Bindings:           nonNilSlice(bindings),
 		UnresolvedUpstream: nonNilSlice(discoveries),
 		Outliers:           nonNilSlice(outliers),
@@ -139,6 +145,9 @@ func FormatText(r Report) string {
 	fmt.Fprintf(&b, "graph reconcile: %s (%d tenant(s), index %s)\n", sanitizeText(r.ConfigsPath), r.Summary.Tenants, sanitizeText(r.IndexStatus))
 	fmt.Fprintf(&b, "summary: %d binding(s), %d resolved in graph, %d unresolved upstream, %d outlier group(s), %d fleet repo(s), %d fleet drift(s)\n",
 		r.Summary.Bindings, r.Summary.ResolvedInGraph, r.Summary.UnresolvedUpstream, r.Summary.OutlierGroups, r.Summary.FleetRepos, r.Summary.FleetDrifts)
+	if len(r.TenantMismatches) > 0 {
+		fmt.Fprintf(&b, "tenant mismatches (%d): %s\n", len(r.TenantMismatches), sanitizeJoin(r.TenantMismatches))
+	}
 
 	formatSkipped(&b, r.Skipped)
 	formatBindings(&b, r.Bindings)

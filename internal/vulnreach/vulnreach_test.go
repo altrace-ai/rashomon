@@ -710,4 +710,67 @@ func TestVulnReach_P0AndP1Regressions(t *testing.T) {
 			// For Pipfile.lock, pytest IS exclusively test-declared, so it CAN stay non-Prod!
 		}
 	})
+
+	t.Run("Pass5_A4_1_and_A4_2", func(t *testing.T) {
+		// A4-1: non-exact pin in one monorepo service (requests<2.32) must NOT be skipped when service-a has requests==2.32.0.
+		dir := t.TempDir()
+		putTestFiles(t, dir, map[string]string{
+			"service-a/requirements.txt": "requests==2.32.0\n",
+			"service-b/requirements.txt": "requests<2.32\n",
+		})
+		idx := buildLockIndex(dir)
+		adv := Advisory{
+			ID: "GHSA-a4-1",
+			Affected: []Affected{{
+				Package: Package{Ecosystem: "PyPI", Name: "requests"},
+				Ranges: []Range{{
+					Type:   "ECOSYSTEM",
+					Events: []Event{{Introduced: "0"}, {Fixed: "2.32.0"}},
+				}},
+			}},
+		}
+		if safe, _, _, _ := checkResolvedVersions(nil, idx, reachWalk{}, adv); safe {
+			t.Errorf("A4-1 non-exact service-b requests<2.32 skipped to safe=true, want false")
+		}
+
+		// A4-2a: lock-less package.json devDependencies MUST NOT exempt via isExclusivelyTestDeclared.
+		dirPkg := t.TempDir()
+		putTestFiles(t, dirPkg, map[string]string{
+			"package.json": `{"name":"app","dependencies":{"express":"^4.18.0"},"devDependencies":{"lodash":"^4.17.20"}}`,
+		})
+		idxPkg := buildLockIndex(dirPkg)
+		advLodash := Advisory{Affected: []Affected{{Package: Package{Ecosystem: "npm", Name: "lodash"}}}}
+		if !nonProdCouldPullFromProd(nil, graph.RevCommit("head"), reachWalk{nonProdFiles: []string{"test/a.js"}}, []prodPkgOrigin{{ecoName: "Node.js", pkgName: "express"}}, idxPkg, advLodash) {
+			t.Errorf("A4-2a lock-less package.json devDependency lodash wrongly exempted")
+		}
+
+		// A4-2b: pom.xml compile/default scope recorded in runtime, test scope not in runtime.
+		dirPom := t.TempDir()
+		putTestFiles(t, dirPom, map[string]string{
+			"pom.xml": `<project><dependencies>
+				<dependency><groupId>org.example</groupId><artifactId>core</artifactId><version>1.0.0</version></dependency>
+				<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13</version><scope>test</scope></dependency>
+			</dependencies></project>`,
+		})
+		idxPom := buildLockIndex(dirPom)
+		if !idxPom.runtimeDeclared["Java"]["org.example:core"] {
+			t.Errorf("A4-2b pom.xml default compile scope not marked runtimeDeclared: %+v", idxPom.runtimeDeclared)
+		}
+		if idxPom.runtimeDeclared["Java"]["junit:junit"] || !idxPom.testDeclared["Java"]["junit:junit"] {
+			t.Errorf("A4-2b pom.xml test scope misclassified: runtime=%+v test=%+v", idxPom.runtimeDeclared, idxPom.testDeclared)
+		}
+
+		// A4-2c: composer.lock packages vs packages-dev.
+		dirComp := t.TempDir()
+		putTestFiles(t, dirComp, map[string]string{
+			"composer.lock": `{"packages":[{"name":"monolog/monolog","version":"2.0.0"}],"packages-dev":[{"name":"phpunit/phpunit","version":"9.5.0"}]}`,
+		})
+		idxComp := buildLockIndex(dirComp)
+		if !idxComp.runtimeDeclared["PHP"]["monolog/monolog"] || idxComp.testDeclared["PHP"]["monolog/monolog"] {
+			t.Errorf("A4-2c composer.lock packages misclassified")
+		}
+		if idxComp.runtimeDeclared["PHP"]["phpunit/phpunit"] || !idxComp.testDeclared["PHP"]["phpunit/phpunit"] {
+			t.Errorf("A4-2c composer.lock packages-dev misclassified")
+		}
+	})
 }

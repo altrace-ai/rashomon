@@ -173,6 +173,9 @@ func unwrapDeclArgv(argv []string) []string {
 // MatchesDeclarativeCheck reports whether argv runs a recognized T2 validator
 // appropriate for domain.
 func MatchesDeclarativeCheck(domain uint8, argv []string) bool {
+	if domain == 9 {
+		return MatchesV4GateConfigRun(argv)
+	}
 	argv = unwrapDeclArgv(argv)
 	if len(argv) == 0 {
 		return false

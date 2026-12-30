@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"math"
+	"slices"
 	"unsafe"
 )
 
@@ -188,7 +189,13 @@ func DemuxLog(r io.Reader, anchors []Anchor) (DemuxResult, error) {
 }
 
 func (a *demuxArena) compileAnchors(anchors []Anchor) {
+	type cand struct {
+		idx       int
+		sev       Severity
+		staticLen int
+	}
 	seenTmpl := make(map[string]struct{}, min(len(anchors), maxAnchors))
+	cands := make([]cand, 0, min(len(anchors), maxAnchors*2))
 	for i := 0; i < len(anchors); i++ {
 		src := anchors[i]
 		if len(src.Segments) == 0 || staticAlnumCount(src.Segments) < minAnchorAlnum {
@@ -198,11 +205,37 @@ func (a *demuxArena) compileAnchors(anchors []Anchor) {
 		if _, dup := seenTmpl[k]; dup {
 			continue
 		}
+		seenTmpl[k] = struct{}{}
+		slen := 0
+		for _, s := range src.Segments {
+			slen += len(s)
+		}
+		cands = append(cands, cand{idx: i, sev: src.LevelHint, staticLen: slen})
+	}
+	if len(cands) > maxAnchors {
+		slices.SortStableFunc(cands, func(x, y cand) int {
+			if x.sev != y.sev {
+				if x.sev > y.sev {
+					return -1
+				}
+				return 1
+			}
+			if x.staticLen != y.staticLen {
+				if x.staticLen > y.staticLen {
+					return -1
+				}
+				return 1
+			}
+			return x.idx - y.idx
+		})
+	}
+	for _, c := range cands {
 		if a.anchorLen >= maxAnchors {
 			a.anchorsDropped++
 			continue
 		}
-		seenTmpl[k] = struct{}{}
+		i := c.idx
+		src := anchors[i]
 		var ca compiledAnchor
 		ca.origIdx = uint32(i)
 		ca.sev = src.LevelHint
@@ -308,133 +341,6 @@ func trimCR(b []byte) []byte {
 		return b[:len(b)-1]
 	}
 	return b
-}
-
-func scanLineFeatures(line []byte) (Severity, uint64) {
-	var mask uint64
-	for i := 0; i+1 < len(line); i++ {
-		mask |= 1 << ((line[i] ^ line[i+1]) & 63)
-	}
-	return detectSeverity(line), mask
-}
-
-func detectSeverity(line []byte) Severity {
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		if c != 'F' && c != 'P' && c != 'C' && c != 'E' && c != 'W' && c != 'I' && c != 'D' && c != 'T' &&
-			c != 'f' && c != 'p' && c != 'c' && c != 'e' && c != 'w' && c != 'i' && c != 'd' && c != 't' {
-			continue
-		}
-		if i > 0 && isTokenWord(line[i-1]) {
-			continue
-		}
-		rem := line[i:]
-		switch {
-		case matchWordCI(rem, "FATAL") || matchWordCI(rem, "PANIC") || matchWordCI(rem, "CRITICAL"):
-			return SevFatal
-		case matchWordCI(rem, "ERROR") || matchWordCI(rem, "ERR"):
-			return SevError
-		case matchWordCI(rem, "WARN") || matchWordCI(rem, "WARNING"):
-			return SevWarn
-		case matchWordCI(rem, "INFO"):
-			return SevInfo
-		case matchWordCI(rem, "DEBUG") || matchWordCI(rem, "TRACE"):
-			return SevDebug
-		}
-	}
-	return SevUnknown
-}
-
-func matchWordCI(b []byte, upper string) bool {
-	if len(b) < len(upper) {
-		return false
-	}
-	for i := 0; i < len(upper); i++ {
-		c := b[i]
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		if c != upper[i] {
-			return false
-		}
-	}
-	return len(b) == len(upper) || !isTokenWord(b[len(upper)])
-}
-
-func isTokenWord(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-}
-
-func extractThreadID(line, dst []byte) int {
-	if n := matchThreadKey(line, "tid=", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, "thread=", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, "worker=", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, "goroutine ", dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, `"tid":"`, dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, `"thread":"`, dst); n > 0 {
-		return n
-	}
-	if n := matchThreadKey(line, `"worker":"`, dst); n > 0 {
-		return n
-	}
-	def := "main"
-	copy(dst, def)
-	return len(def)
-}
-
-func matchThreadKey(line []byte, key string, dst []byte) int {
-	idx := indexStringBytes(line, key)
-	if idx < 0 {
-		return 0
-	}
-	val := line[idx+len(key):]
-	n := 0
-	for n < len(val) && n < len(dst) {
-		c := val[n]
-		if c == ' ' || c == '\t' || c == ']' || c == ')' || c == ',' || c == '"' || c == ';' {
-			break
-		}
-		dst[n] = c
-		n++
-	}
-	return n
-}
-
-func indexStringBytes(haystack []byte, needle string) int {
-	if len(needle) == 0 {
-		return 0
-	}
-	if len(haystack) < len(needle) {
-		return -1
-	}
-	first := needle[0]
-	limit := len(haystack) - len(needle)
-	for i := 0; i <= limit; i++ {
-		if haystack[i] != first {
-			continue
-		}
-		match := true
-		for j := 1; j < len(needle); j++ {
-			if haystack[i+j] != needle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
 }
 
 func (a *demuxArena) matchAnchor(line []byte, lineMask uint64) (int, bool) {

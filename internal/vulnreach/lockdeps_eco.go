@@ -116,6 +116,7 @@ func (idx *lockIndex) parseComposerLock(ecoName, rel string, data []byte) {
 	}
 	for _, p := range doc.Packages {
 		idx.addPkg(ecoName, p.Name, p.Version, rel, p.Version != "")
+		idx.markRuntimeDeclared(ecoName, p.Name)
 		for dep := range p.Require {
 			idx.addEdge(ecoName, p.Name, dep)
 		}
@@ -192,6 +193,8 @@ func (idx *lockIndex) parsePomXML(ecoName, rel, s string) {
 			idx.addPkg(ecoName, name, ver, rel, exact)
 			if scope == "test" {
 				idx.markTestDeclared(ecoName, name)
+			} else {
+				idx.markManifestDep(ecoName, rel, name, false)
 			}
 		}
 	}

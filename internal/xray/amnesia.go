@@ -46,8 +46,8 @@ var negWords = sync.OnceValue(func() map[string]bool {
 
 func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-func isClauseBreak(sep, prev string, negSet map[string]bool, atEnd bool) bool {
-	if strings.ContainsAny(sep, ",;!?") || hasLineBreak(sep) {
+func isClauseBreak(sep, prev string, negSet map[string]bool, atEnd bool, afterLine string) bool {
+	if strings.ContainsAny(sep, ",;!?") || hasLineBreak(sep, afterLine) {
 		return true
 	}
 	if hasSentencePunct(sep, '.', atEnd) {
@@ -56,7 +56,7 @@ func isClauseBreak(sep, prev string, negSet map[string]bool, atEnd bool) bool {
 	return !negSet[prev] && hasSentencePunct(sep, ':', atEnd)
 }
 
-func hasLineBreak(sep string) bool {
+func hasLineBreak(sep, afterLine string) bool {
 	if !strings.ContainsAny(sep, "\n\r") {
 		return false
 	}
@@ -64,13 +64,33 @@ func hasLineBreak(sep string) bool {
 	if strings.Count(norm, "\n") >= 2 {
 		return true
 	}
-	after := strings.TrimLeft(norm[strings.IndexByte(norm, '\n')+1:], " \t")
+	after := strings.TrimLeft(norm[strings.LastIndexByte(norm, '\n')+1:]+afterLine, " \t")
 	for _, p := range []string{"- ", "-\t", "* ", "*\t", "+ ", "+\t", "• ", "•\t", "> ", ">\t", "# ", "#\t", "##"} {
 		if strings.HasPrefix(after, p) {
 			return true
 		}
 	}
+	if isNumberedItem(after) {
+		return true
+	}
+	for _, r := range after {
+		if r == '*' || r == '_' || r == '"' || r == '\'' || r == '`' || r == '(' || r == '[' {
+			continue
+		}
+		return unicode.IsUpper(r)
+	}
 	return false
+}
+
+func isNumberedItem(s string) bool {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 || i+1 >= len(s) {
+		return false
+	}
+	return (s[i] == '.' || s[i] == ')') && (s[i+1] == ' ' || s[i+1] == '\t')
 }
 
 func hasSentencePunct(sep string, ch byte, atEnd bool) bool {
@@ -103,7 +123,7 @@ func hasSentencePunct(sep string, ch byte, atEnd bool) bool {
 // in it (pairs); as one word it would be a rule of one term, under minTerms,
 // and never measured.
 func terms(s string) map[string]bool {
-	s = strings.NewReplacer("'", "", "’", "").Replace(strings.ToLower(s))
+	s = strings.NewReplacer("'", "", "’", "").Replace(s)
 	m := map[string]bool{}
 	stop, negSet := stopWords(), negWords()
 	neg := false
@@ -119,7 +139,7 @@ func terms(s string) map[string]bool {
 			i += sz
 		}
 		sep := s[sepStart:i]
-		if isClauseBreak(sep, prev, negSet, i == len(s)) {
+		if isClauseBreak(sep, prev, negSet, i == len(s), s[i:]) {
 			neg, prev = false, ""
 		}
 		if i >= len(s) {
@@ -134,7 +154,7 @@ func terms(s string) map[string]bool {
 			}
 			i += sz
 		}
-		w := s[wStart:i]
+		w := strings.ToLower(s[wStart:i])
 		if !joined && negSet[w] {
 			neg, prev = true, w
 			continue

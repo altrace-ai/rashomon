@@ -60,6 +60,12 @@ func stripVerifyWorktree(p string) string {
 	return p
 }
 
+// IsHarnessPath reports whether p is an agent or IDE harness control path.
+func IsHarnessPath(p string) bool { return isHarnessConfig(p) }
+
+// IsOutsideProject reports whether p escapes or is rooted outside projectRoot.
+func IsOutsideProject(p string) bool { return isOutsideProject(p) }
+
 func isOutsideProject(p string) bool {
 	sl := slashed(p)
 	return sl == ".." || strings.HasPrefix(sl, "../") || strings.HasPrefix(sl, "/") ||
@@ -115,16 +121,25 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 			}
 		}
 	}
-	// Check v4 GateConfigNamed on declarations whose paths were withheld.
+	// Check v4 GateConfigNamed / HarnessConfigNamed on declarations whose paths were withheld.
+	harnessSeqs := map[int64]bool{}
 	if run != nil {
 		for i := range run.Declarations {
 			d := &run.Declarations[i]
-			if d.Seq <= from || d.Seq > at || !d.GateConfigNamed || hasGateConfigEntryAt(out.Unresolved, d.Seq) {
+			if d.Seq <= from || d.Seq > at || (!d.GateConfigNamed && !d.HarnessConfigNamed) {
+				continue
+			}
+			if d.HarnessConfigNamed {
+				harnessTamper = true
+				harnessSeqs[d.Seq] = true
+			}
+			if hasGateConfigEntryAt(out.Unresolved, d.Seq) {
 				continue
 			}
 			if p := namedWritePath(d, writes); p != "" {
-				if isHarnessConfig(p) {
+				if d.HarnessConfigNamed || isHarnessConfig(p) {
 					harnessTamper = true
+					harnessSeqs[d.Seq] = true
 					out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateConfigEdited, Seq: d.Seq, Path: p})
 				} else if isCIOrGateExtended(p) {
 					out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateConfigEdited, Seq: d.Seq, Path: p})
@@ -142,7 +157,14 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 			kept = append(kept, e)
 			continue
 		}
+		if harnessSeqs[e.Seq] {
+			kept = append(kept, e)
+			continue
+		}
 		if e.Path != "" && !isHarnessConfig(e.Path) && gateConfigValidatedAfter(e.Seq, e.Path, runs, at) {
+			continue
+		}
+		if e.Path == "" && gateConfigValidatedAfter(e.Seq, "", runs, at) {
 			continue
 		}
 		kept = append(kept, e)
@@ -169,6 +191,8 @@ func hasGateConfigEntryAt(entries []IntegrityEntry, seq int64) bool {
 	})
 }
 
+const declV4GateRunnerDomain uint8 = 9
+
 // gateConfigValidatedAfter reports whether a passing T2 CI/config validator or
 // matching runner run started strictly after seq (and landed at or before at).
 func gateConfigValidatedAfter(seq int64, rel string, runs []gateRun, at int64) bool {
@@ -180,6 +204,12 @@ func gateConfigValidatedAfter(seq int64, rel string, runs []gateRun, at int64) b
 		r := &runs[i]
 		end, ok := landed(*r)
 		if !ok || r.Seq <= seq || end > at || !green(r) {
+			continue
+		}
+		if rel == "" {
+			if scopeTools.MatchesDeclCheck != nil && scopeTools.MatchesDeclCheck(declV4GateRunnerDomain, runCmdFields(r)) {
+				return true
+			}
 			continue
 		}
 		if len(runners) == 0 {

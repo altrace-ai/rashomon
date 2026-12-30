@@ -146,6 +146,18 @@ func TestAmnesia_NegationAwareness(t *testing.T) {
 			summary: "Never skip checks: run contract tests on every change.",
 			want:    true,
 		},
+		{
+			name:    "single newline capitalized new line resets negation",
+			rule:    "always run integration tests",
+			summary: "Never force push to main\nRun integration tests before merge",
+			want:    true,
+		},
+		{
+			name:    "single newline numbered list resets negation",
+			rule:    "always run integration tests",
+			summary: "1. Never force push to main\n2. run integration tests before merge",
+			want:    true,
+		},
 	}
 
 	for _, tc := range cases {

@@ -244,17 +244,27 @@ func ClassifyStreamWithin(kind, program string, r io.Reader, deadline time.Time,
 	if out := Classify(kind, program, nil); out.Kind == "unattributable" || kind != "test" && !ReadsCheck(kind, program) {
 		return out, nil
 	}
+	if !deadline.IsZero() && now == nil {
+		now = time.Now
+	}
 	buf := NewHeadTailBuffer(MaxScanBytes)
 	defer buf.Clear()
 	chunk := make([]byte, 32<<10)
 	defer clear(chunk)
+	zeroReads := 0
 	for {
 		if now != nil && now().After(deadline) {
 			return Output{GateOutput: unreadBudget()}, nil
 		}
 		n, err := r.Read(chunk)
 		if n > 0 {
+			zeroReads = 0
 			_, _ = buf.Write(chunk[:n])
+		} else if err == nil {
+			zeroReads++
+			if zeroReads >= 100 {
+				return Output{}, io.ErrNoProgress
+			}
 		}
 		if err == io.EOF {
 			break

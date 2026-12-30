@@ -22,6 +22,7 @@ const (
 	ridxMaxMetaEv         uint32 = 64
 	ridxMaxIDBytes        uint32 = 16 << 10
 	ridxMaxEvTotal        uint64 = 1 << 20
+	ridxMaxSecCount       uint32 = 32
 )
 
 // Section kinds stored in the .ridx section table.

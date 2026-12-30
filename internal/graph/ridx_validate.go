@@ -3,63 +3,9 @@ package graph
 import (
 	"bytes"
 	"encoding/binary"
-	"os"
-	"path/filepath"
-	"sync"
-	"time"
 )
 
-type ridxCacheKey struct {
-	path      string
-	size      int64
-	mtimeNano int64
-	digest    [32]byte
-}
-
-const ridxCacheMaxEntries = 64
-
-var ridxVerified struct {
-	mu    sync.Mutex
-	items map[ridxCacheKey]struct{}
-}
-
-func ridxStatKey(path string, fi os.FileInfo, digest [32]byte) (ridxCacheKey, bool) {
-	if fi == nil || time.Since(fi.ModTime()) <= 2*time.Second {
-		return ridxCacheKey{}, false
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		abs = filepath.Clean(path)
-	}
-	return ridxCacheKey{
-		path:      abs,
-		size:      fi.Size(),
-		mtimeNano: fi.ModTime().UnixNano(),
-		digest:    digest,
-	}, true
-}
-
-func isRidxCacheVerified(key ridxCacheKey) bool {
-	ridxVerified.mu.Lock()
-	defer ridxVerified.mu.Unlock()
-	_, ok := ridxVerified.items[key]
-	return ok
-}
-
-func markRidxCacheVerified(key ridxCacheKey) {
-	ridxVerified.mu.Lock()
-	defer ridxVerified.mu.Unlock()
-	if ridxVerified.items == nil {
-		ridxVerified.items = make(map[ridxCacheKey]struct{}, 16)
-	}
-	if len(ridxVerified.items) >= ridxCacheMaxEntries {
-		clear(ridxVerified.items)
-	}
-	ridxVerified.items[key] = struct{}{}
-}
-
-// VerifyIfUncached verifies the mapped content SHA-256 digest unless this
-// exact unmodified file was already verified in this process.
+// VerifyIfUncached verifies the mapped content SHA-256 digest unless already verified on this reader.
 func (r *RidxReader) VerifyIfUncached() error {
 	if r.verified {
 		return nil
@@ -68,9 +14,6 @@ func (r *RidxReader) VerifyIfUncached() error {
 		return err
 	}
 	r.verified = true
-	if r.cacheValid {
-		markRidxCacheVerified(r.cacheKey)
-	}
 	return nil
 }
 
@@ -108,6 +51,9 @@ func (r *RidxReader) validateNodeAndIDOrder(n uint32) error {
 			return errRidxCorrupt
 		}
 		curID := r.idBytesAt(i)
+		if uint32(len(curID)) > ridxMaxIDBytes {
+			return errRidxCorrupt
+		}
 		if i > 0 && bytes.Compare(prevID, curID) >= 0 {
 			return errRidxCorrupt
 		}
@@ -117,6 +63,8 @@ func (r *RidxReader) validateNodeAndIDOrder(n uint32) error {
 }
 
 func (r *RidxReader) validateEdgeAndCSR(n, e uint32) error {
+	maxEdgeIDBytes := max(uint64(128<<20), uint64(len(r.data))*32)
+	var totalEdgeIDBytes uint64
 	for i := uint32(0); i < e; i++ {
 		src := binary.LittleEndian.Uint32(r.edgeSrc[uint64(i)*4:])
 		dst := binary.LittleEndian.Uint32(r.edgeDst[uint64(i)*4:])
@@ -125,6 +73,16 @@ func (r *RidxReader) validateEdgeAndCSR(n, e uint32) error {
 		inOrd := binary.LittleEndian.Uint32(r.inOrd[uint64(i)*4:])
 		if src >= n || dst >= n || int(p) >= len(r.preds) || m >= r.emCount || inOrd >= e {
 			return errRidxCorrupt
+		}
+		if n > ridxMaxIDCacheCount {
+			loS := binary.LittleEndian.Uint32(r.idOffs[uint64(src)*4:])
+			hiS := binary.LittleEndian.Uint32(r.idOffs[uint64(src)*4+4:])
+			loD := binary.LittleEndian.Uint32(r.idOffs[uint64(dst)*4:])
+			hiD := binary.LittleEndian.Uint32(r.idOffs[uint64(dst)*4+4:])
+			totalEdgeIDBytes += uint64(hiS-loS) + uint64(hiD-loD)
+			if totalEdgeIDBytes > maxEdgeIDBytes {
+				return errRidxCorrupt
+			}
 		}
 	}
 	for row := uint32(0); row < n; row++ {
@@ -170,7 +128,8 @@ func (r *RidxReader) validateAttrsAndEvidence() error {
 		}
 	}
 	for i := uint32(0); i < r.evCount; i++ {
-		if binary.LittleEndian.Uint32(r.evBytes[uint64(i)*4:]) >= r.strCount {
+		si := binary.LittleEndian.Uint32(r.evBytes[uint64(i)*4:])
+		if si >= r.strCount || r.strLenAt(si) > ridxMaxMetaStr {
 			return errRidxCorrupt
 		}
 	}
@@ -195,7 +154,27 @@ func validateMonotonic(buf []byte, count uint64, maxVal uint32, exactBounds bool
 	return nil
 }
 
+func (r *RidxReader) checkEvSpan(evOff, evLen uint32, seenEv map[uint64]struct{}, totalEv *uint64) error {
+	if evLen == ridxNilEvidence {
+		return nil
+	}
+	if evLen > ridxMaxMetaEv || uint64(evOff)+uint64(evLen) > uint64(r.evCount) {
+		return errRidxCorrupt
+	}
+	k := uint64(evOff)<<32 | uint64(evLen)
+	if _, ok := seenEv[k]; !ok {
+		seenEv[k] = struct{}{}
+		*totalEv += uint64(evLen)
+		if *totalEv > ridxMaxEvTotal {
+			return errRidxCorrupt
+		}
+	}
+	return nil
+}
+
 func (r *RidxReader) validateMetaBounds() error {
+	seenEv := make(map[uint64]struct{})
+	var totalEv uint64
 	for i := uint32(0); i < r.nmCount; i++ {
 		off := uint64(i) * ridxNodeMetaSize
 		for _, field := range [5]uint64{8, 12, 16, 20, 24} {
@@ -204,10 +183,8 @@ func (r *RidxReader) validateMetaBounds() error {
 				return errRidxCorrupt
 			}
 		}
-		evOff := binary.LittleEndian.Uint32(r.nodeMetas[off+28:])
-		evLen := binary.LittleEndian.Uint32(r.nodeMetas[off+32:])
-		if evLen != ridxNilEvidence && uint64(evOff)+uint64(evLen) > uint64(r.evCount) {
-			return errRidxCorrupt
+		if err := r.checkEvSpan(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:]), seenEv, &totalEv); err != nil {
+			return err
 		}
 	}
 	for i := uint32(0); i < r.emCount; i++ {
@@ -218,10 +195,8 @@ func (r *RidxReader) validateMetaBounds() error {
 				return errRidxCorrupt
 			}
 		}
-		evOff := binary.LittleEndian.Uint32(r.edgeMetas[off+24:])
-		evLen := binary.LittleEndian.Uint32(r.edgeMetas[off+28:])
-		if evLen != ridxNilEvidence && uint64(evOff)+uint64(evLen) > uint64(r.evCount) {
-			return errRidxCorrupt
+		if err := r.checkEvSpan(binary.LittleEndian.Uint32(r.edgeMetas[off+24:]), binary.LittleEndian.Uint32(r.edgeMetas[off+28:]), seenEv, &totalEv); err != nil {
+			return err
 		}
 	}
 	return nil

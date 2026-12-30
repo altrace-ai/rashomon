@@ -278,10 +278,20 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 			Count:    int(fl.stepCounts[i]),
 		})
 	}
-	redactedSample, _ := secretshape.Redact(string(fl.sample[:fl.sampleLen]))
-	redactedSample = clipUTF8(sanitizeTerminal(redactedSample), maxDisplaySampleLen)
-	redactedTID, _ := secretshape.Redact(string(fl.threadID[:fl.threadLen]))
-	tid := sanitizeTerminal(redactedTID)
+	cleanSample := sanitizeTerminal(string(fl.sample[:fl.sampleLen]))
+	redactedSample, _ := secretshape.Redact(cleanSample)
+	if secretshape.Secretish(redactedSample) {
+		redactedSample = "[redacted]"
+	}
+	redactedSample = clipUTF8(redactedSample, maxDisplaySampleLen)
+	cleanTID := sanitizeTerminal(string(fl.threadID[:fl.threadLen]))
+	tid, _ := secretshape.Redact(cleanTID)
+	if secretshape.Secretish(tid) {
+		tid = "redacted"
+	}
+	if tid == "" {
+		tid = "main"
+	}
 	cleanRootFile := sanitizeTerminal(root.File)
 	cleanRootTmpl := sanitizeTerminal(root.Template)
 	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
@@ -304,54 +314,6 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 	}
 }
 
-// sanitizeTerminal removes ANSI escape sequences and ASCII/C1 control
-// characters so untrusted log text cannot inject terminal controls.
-func sanitizeTerminal(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] == 0x1b && i+1 < len(s) {
-			next := s[i+1]
-			if next == '[' {
-				j := i + 2
-				for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
-					j++
-				}
-				if j < len(s) {
-					j++
-				}
-				i = j
-				continue
-			}
-			if next == ']' {
-				j := i + 2
-				for j < len(s) && s[j] != 0x07 && !(s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\') {
-					j++
-				}
-				if j < len(s) {
-					if s[j] == 0x07 {
-						j++
-					} else {
-						j += 2
-					}
-				}
-				i = j
-				continue
-			}
-			i += 2
-			continue
-		}
-		r, w := utf8.DecodeRuneInString(s[i:])
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			i += w
-			continue
-		}
-		b.WriteString(s[i : i+w])
-		i += w
-	}
-	return b.String()
-}
-
 func clipUTF8(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
@@ -365,9 +327,13 @@ func clipUTF8(s string, maxBytes int) string {
 
 // FormatFlowCards writes a compact Studio 2.0 / CLI representation of res.
 func FormatFlowCards(w io.Writer, res DemuxResult) error {
-	if _, err := fmt.Fprintf(w, "spotlight: %d lines (%d bytes), %d matched, %d threads, arena %d/%d B, %d flow cards\n",
+	dropped := ""
+	if res.Stats.AnchorsDropped > 0 {
+		dropped = fmt.Sprintf(", %d anchors dropped", res.Stats.AnchorsDropped)
+	}
+	if _, err := fmt.Fprintf(w, "spotlight: %d lines (%d bytes), %d matched, %d threads, arena %d/%d B, %d flow cards%s\n",
 		res.Stats.LinesProcessed, res.Stats.BytesProcessed, res.Stats.MatchedLines,
-		res.Stats.ThreadsObserved, res.Stats.ArenaBytesUsed, res.Stats.ArenaCapBytes, len(res.Cards)); err != nil {
+		res.Stats.ThreadsObserved, res.Stats.ArenaBytesUsed, res.Stats.ArenaCapBytes, len(res.Cards), dropped); err != nil {
 		return err
 	}
 	for _, c := range res.Cards {

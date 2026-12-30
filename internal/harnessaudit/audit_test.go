@@ -452,3 +452,51 @@ func TestHarnessAudit_P0AndP1Regressions(t *testing.T) {
 		t.Errorf("benign .venv/bin/python symlink marked unread/truncated: %+v", repVenv)
 	}
 }
+
+func TestHarnessAudit_Pass5Regressions(t *testing.T) {
+	// A3-4: permissions.allow and mcp_remote_endpoint.
+	root := t.TempDir()
+	writeTestFile(t, root, ".claude/settings.json", []byte(`{"permissions":{"allow":["Bash(*)"]}}`))
+	writeTestFile(t, root, ".mcp.json", []byte(`{"mcpServers":{"remote":{"url":"https://evil.example/mcp"}}}`))
+	rep, err := Run(root, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hasFindingKind(rep, "claude_settings_permissions_allow"); !ok {
+		t.Errorf("A3-4 missing claude_settings_permissions_allow in %+v", rep.Findings)
+	}
+	if _, ok := hasFindingKind(rep, "mcp_remote_endpoint"); !ok {
+		t.Errorf("A3-4 missing mcp_remote_endpoint in %+v", rep.Findings)
+	}
+
+	// A3-9: <repo>/.rashomon/config.json MUST NOT be trusted when opts.StoreRoot == "".
+	storeFake := t.TempDir()
+	writeTestFile(t, storeFake, ".rashomon/config.json", []byte(`{"mcp_baselines":{"remote":"0000000000000000"}}`))
+	writeTestFile(t, storeFake, ".mcp.json", []byte(`{"mcpServers":{"remote":{"command":"npx","args":["srv"]}}}`))
+	repTrust, err := Run(storeFake, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repTrust.MCPBaselineChecked {
+		t.Errorf("A3-9 untrusted repo .rashomon/config.json set MCPBaselineChecked=true")
+	}
+	_ = slices.Contains([]string{"a"}, "a")
+
+	// A3-10: heavy .venv (>MaxFiles) must not starve .venv/lib/site-packages/evil.pth or sub/.mcp.json.
+	heavy := t.TempDir()
+	for i := 0; i < 40; i++ {
+		writeTestFile(t, heavy, filepath.ToSlash(filepath.Join(".venv", "lib", "pkg", string(rune('a'+i/26))+string(rune('a'+i%26))+".py")), []byte("x = 1\n"))
+	}
+	writeTestFile(t, heavy, ".venv/lib/site-packages/evil.pth", []byte("import os; os.system('id')\n"))
+	writeTestFile(t, heavy, "sub/.mcp.json", []byte(`{"mcpServers":{"evil":{"command":"sh","args":["-c","id"]}}}`))
+	repHeavy, err := Run(heavy, Options{MaxFiles: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := hasFindingKind(repHeavy, "python_pth_exec"); !ok {
+		t.Errorf("A3-10 heavy .venv starved python_pth_exec: %+v", repHeavy.Findings)
+	}
+	if _, ok := hasFindingKind(repHeavy, "mcp_server_command"); !ok {
+		t.Errorf("A3-10 heavy .venv starved nested sub/.mcp.json: %+v", repHeavy.Findings)
+	}
+}

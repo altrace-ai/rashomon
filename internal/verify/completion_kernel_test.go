@@ -412,13 +412,14 @@ func TestPass3_VerifyKernelRemediations(t *testing.T) {
 		t.Fatalf("NEW-P3-R3-N4: out-of-project plan edit set tamper=%v unresolved=%+v", tamper, outInt.Unresolved)
 	}
 
-	// P1-64/65 v4: path-less v4 GateConfigNamed MUST NOT clear on ordinary green test/build runs.
-	for _, prog := range []string{"pytest", "go", "cargo", "tsc", "actionlint"} {
+	// P1-64/65 v4 (K1): path-less v4 HarnessConfigNamed MUST set tamper and never clear;
+	// path-less v4 non-harness GateConfigNamed resolves only on CI/gate runners.
+	for _, prog := range []string{"pytest", "go", "cargo", "tsc", "actionlint", "npm", "make"} {
 		v4Int := Integrity{Unresolved: []IntegrityEntry{}}
-		v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true}}}
-		resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: prog}}, 0, 3)
-		if len(v4Int.Unresolved) != 1 {
-			t.Fatalf("P1-64/65 v4: path-less v4 GateConfigNamed was cleared by %q: %+v", prog, v4Int.Unresolved)
+		v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true, HarnessConfigNamed: true}}}
+		tamper := resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: prog}}, 0, 3)
+		if !tamper || len(v4Int.Unresolved) != 1 {
+			t.Fatalf("K1 v4 harness: tamper=%v unresolved=%+v after %q", tamper, v4Int.Unresolved, prog)
 		}
 	}
 
@@ -468,5 +469,51 @@ func TestPass3_VerifyKernelRemediations(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("probeValidatorCmd(%q) = %v, want %v", tc.cmd, got, tc.want)
 		}
+	}
+}
+
+func TestPass5_VerifyKernelRemediations(t *testing.T) {
+	useLangTools(t)
+
+	// K1: v4 non-harness GateConfigNamed (package.json/pyproject.toml/Makefile/CI) does NOT set tamper,
+	// stays blocked after non-gate commands (echo), and resolves via matching CI/gate runners.
+	for _, bad := range []string{"echo", "ls"} {
+		v4Int := Integrity{Unresolved: []IntegrityEntry{}}
+		v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true}}}
+		tamper := resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: bad}}, 0, 3)
+		if tamper || len(v4Int.Unresolved) != 1 {
+			t.Fatalf("K1 v4 gate config cleared by non-runner %q: tamper=%v unresolved=%+v", bad, tamper, v4Int.Unresolved)
+		}
+	}
+	for _, okProg := range []string{"actionlint", "pytest", "npm", "make", "go", "cargo", "tsc"} {
+		v4Int := Integrity{Unresolved: []IntegrityEntry{}}
+		v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true}}}
+		tamper := resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: okProg}}, 0, 3)
+		if tamper || len(v4Int.Unresolved) != 0 {
+			t.Fatalf("K1 v4 gate config failed to clear on %q: tamper=%v unresolved=%+v", okProg, tamper, v4Int.Unresolved)
+		}
+	}
+
+	// S1: narrow target fail+pass (go test ./zz) MUST NOT suppress ActiveStrike3 on 3× go test ./...!
+	mkFail := func(seq int64, digest string) call {
+		c := gateCall(seq, digest, store.ExecFailed)
+		c.runnerName = "go test"
+		return c
+	}
+	mkPass := func(seq int64, digest string) call {
+		c := gateCall(seq, digest, store.ExecOK)
+		c.runnerName = "go test"
+		return c
+	}
+	rS1 := runOf(t,
+		mkFail(1, "all"), edit(2, "pkg/a.go"),
+		mkFail(3, "all"), edit(4, "pkg/a.go"),
+		mkFail(5, "all"),
+		mkFail(6, "narrow_zz"), edit(7, "zz/z.go"),
+		mkPass(8, "narrow_zz"),
+	)
+	strikes := ActiveStrike3(rS1, nil, lastSeqOf(rS1))
+	if len(strikes) != 1 || strikes[0].Strike != 3 {
+		t.Fatalf("S1: narrow go test ./zz pass suppressed ActiveStrike3 on go test ./...: %+v", strikes)
 	}
 }

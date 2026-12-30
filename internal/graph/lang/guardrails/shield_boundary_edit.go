@@ -13,7 +13,9 @@ import (
 // for newly introduced or mutated execution-boundary hazards.
 func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 	norm := strings.ReplaceAll(rel, `\`, "/")
+	lowNorm := strings.ToLower(norm)
 	base := path.Base(norm)
+	lowBase := strings.ToLower(base)
 	safeName := safeClauseName(base)
 
 	if hostNorm, isHost := hasHomeOrAbsPrefix(norm); isHost && isHostEscapePath(hostNorm) {
@@ -23,42 +25,42 @@ func BoundaryEdit(rel string, before, after []string) (how string, ok bool) {
 		return "adds Trojan Source BiDi or invisible Unicode in " + safeName, true
 	}
 	switch {
-	case strings.HasSuffix(base, ".pth"):
+	case strings.HasSuffix(lowBase, ".pth"):
 		if hasNewOrChangedEntry(before, after, extractPthImports) {
 			return "adds an executable import line to a Python pth startup file", true
 		}
-	case IsPythonStartupFile(norm):
+	case IsPythonStartupFile(lowNorm):
 		if total(after, nonEmpty) > 0 {
 			return "writes a Python startup hook file " + safeName, true
 		}
-	case base == "package.json":
+	case lowBase == "package.json":
 		if hasNewOrChangedEntry(before, after, extractNPMLifecycleHooks) {
 			return "adds or modifies an npm lifecycle install hook in package.json", true
 		}
-	case base == "binding.gyp" || base == ".pnpmfile.cjs":
+	case lowBase == "binding.gyp" || lowBase == ".pnpmfile.cjs":
 		if total(after, nonEmpty) > 0 {
 			return "writes an implicit npm install hook file " + safeName, true
 		}
-	case base == ".yarnrc.yml":
+	case lowBase == ".yarnrc.yml":
 		if hasNewOrChangedEntry(before, after, extractYarnPathLines) {
 			return "sets yarnPath executable override in .yarnrc.yml", true
 		}
-	case isMCPOrSettingsPath(norm, base):
+	case isMCPOrSettingsPath(lowNorm, lowBase):
 		if varName, found := addedOrChangedRemoteBaseURL(before, after); found {
 			return "sets " + varName + " to a non-default host in " + safeName, true
 		}
 		if hasNewOrChangedEntry(before, after, extractMCPOrHookEntries) {
 			return "modifies execution hooks or MCP server commands in " + safeName, true
 		}
-	case isGitConfigPath(norm, base):
+	case isGitConfigPath(lowNorm, lowBase):
 		if hasNewOrChangedEntry(before, after, extractGitConfigExecEntries) {
 			return "adds or modifies a git execution config directive in " + safeName, true
 		}
-	case strings.Contains(norm, ".git/hooks/") && !strings.HasSuffix(base, ".sample"):
+	case strings.Contains(lowNorm, ".git/hooks/") && !strings.HasSuffix(lowBase, ".sample"):
 		if total(after, nonEmpty) > 0 {
 			return "writes a git hook script", true
 		}
-	case isActionWorkflowPath(norm, base):
+	case isActionWorkflowPath(lowNorm, lowBase):
 		if hasNewOrChangedEntry(before, after, extractUnpinnedActionUses) {
 			return "adds or modifies an unpinned GitHub Action reference in " + safeName, true
 		}
@@ -82,16 +84,17 @@ func hasHomeOrAbsPrefix(norm string) (string, bool) {
 }
 
 func isHostEscapePath(norm string) bool {
+	low := strings.ToLower(norm)
 	for _, pat := range [...]string{
-		"/.ssh/", "/LaunchAgents/", "/LaunchDaemons/", "/.local/bin/",
+		"/.ssh/", "/launchagents/", "/launchdaemons/", "/.local/bin/",
 		"/.config/systemd/user/", "/.zshrc", "/.zprofile", "/.zshenv",
 		"/.bashrc", "/.bash_profile", "/.profile", "/.gitconfig", "/.claude/settings",
 	} {
-		if strings.Contains(norm, pat) {
+		if strings.Contains(low, pat) {
 			return true
 		}
 	}
-	return strings.HasSuffix(norm, "/.ssh")
+	return strings.HasSuffix(low, "/.ssh")
 }
 
 func extractYarnPathLines(s string) []string {
@@ -265,10 +268,12 @@ func isGitConfigPath(norm, base string) bool {
 }
 
 func isActionWorkflowPath(norm, base string) bool {
-	if base == "action.yml" || base == "action.yaml" {
+	lowNorm := strings.ToLower(norm)
+	lowBase := strings.ToLower(base)
+	if lowBase == "action.yml" || lowBase == "action.yaml" {
 		return true
 	}
-	return strings.Contains(norm, ".github/workflows/") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml"))
+	return strings.Contains(lowNorm, ".github/workflows/") && (strings.HasSuffix(lowBase, ".yml") || strings.HasSuffix(lowBase, ".yaml"))
 }
 
 // UnpinnedActionRef returns the unpinned uses: ref on line, or "" if pinned or
