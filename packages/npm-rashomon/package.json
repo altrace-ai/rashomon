@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "description": "Zero-network coding agent flight recorder, 9-language blast-radius graph, and AutoSteer engine.",
   "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/altrace-ai/rashomon.git"

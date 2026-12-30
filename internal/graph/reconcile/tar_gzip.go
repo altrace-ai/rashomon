@@ -36,7 +36,7 @@ func gunzipBounded(raw []byte, maxOut int) ([]byte, error) {
 		if !ok || len(body) < 8 {
 			return nil, errBadArchive
 		}
-		inf := gunzipInflate{in: body, most: maxOut - len(out)}
+		inf := gunzipInflate{in: body, out: make([]byte, 0, min(maxOut-len(out), 64*1024)), most: maxOut - len(out)}
 		for last := false; !last && !inf.bad; {
 			last = inf.bits(1) == 1
 			switch inf.bits(2) {
@@ -102,24 +102,25 @@ func stripGzipHeader(raw []byte) ([]byte, bool) {
 }
 
 func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
+	if len(raw) < 512 {
+		return nil, errBadArchive
+	}
 	var out []tarEntry
 	var paxPath, gnuLongName string
-	paxSize := -1
+	sawZeroBlock := false
 	for off := 0; off+512 <= len(raw); {
 		hdr := raw[off : off+512]
 		if isZeroBlock(hdr) {
+			sawZeroBlock = true
 			break
 		}
-		if !tarChecksumValid(hdr) {
+		if !verifyTarChecksum(hdr) {
 			return nil, errBadArchive
 		}
 		off += 512
 		size, err := parseTarSize(hdr[124:136])
 		if err != nil || size < 0 {
 			return nil, errBadArchive
-		}
-		if paxSize >= 0 {
-			size = paxSize
 		}
 		padded := ((size + 511) / 512) * 512
 		if off+padded > len(raw) || padded < size {
@@ -139,20 +140,15 @@ func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
 			if size > maxEntryBytes {
 				return nil, errArchiveLimit
 			}
-			if p, psz := parsePAXAttrs(payload); p != "" || psz >= 0 {
-				if p != "" {
-					paxPath = p
-				}
-				if psz >= 0 {
-					paxSize = psz
-				}
+			if p := parsePAXPath(payload); p != "" {
+				paxPath = p
 			}
 			continue
 		case 'g':
 			continue
 		}
 		name := tarHeaderName(hdr, paxPath, gnuLongName)
-		paxPath, gnuLongName, paxSize = "", "", -1
+		paxPath, gnuLongName = "", ""
 		if tf != 0 && tf != '0' {
 			continue
 		}
@@ -160,14 +156,38 @@ func parseTar(raw []byte, maxEntries, maxEntryBytes int) ([]tarEntry, error) {
 			return nil, errArchiveLimit
 		}
 		clean := path.Clean(strings.TrimPrefix(name, "./"))
-		if clean == "." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") {
+		if clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
 			return nil, fmt.Errorf("reconcile: invalid archive path %q", name)
 		}
 		cp := make([]byte, size)
 		copy(cp, payload)
 		out = append(out, tarEntry{Name: clean, Data: cp})
 	}
+	if !sawZeroBlock {
+		return nil, errBadArchive
+	}
 	return out, nil
+}
+
+func verifyTarChecksum(hdr []byte) bool {
+	raw := strings.TrimSpace(strings.TrimRight(string(hdr[148:156]), "\x00 "))
+	if raw == "" {
+		return false
+	}
+	want, err := strconv.ParseInt(raw, 8, 64)
+	if err != nil {
+		return false
+	}
+	var unsignedSum, signedSum int64
+	for i := 0; i < 512; i++ {
+		b := hdr[i]
+		if i >= 148 && i < 156 {
+			b = ' '
+		}
+		unsignedSum += int64(b)
+		signedSum += int64(int8(b))
+	}
+	return want == unsignedSum || want == signedSum
 }
 
 func isZeroBlock(b []byte) bool {
@@ -225,43 +245,24 @@ func parseTarSize(b []byte) (int, error) {
 	return int(n), nil
 }
 
-func tarChecksumValid(hdr []byte) bool {
-	want, err := parseTarSize(hdr[148:156])
-	if err != nil {
-		return false
-	}
-	var sum int
-	for i := 0; i < 512; i++ {
-		if i >= 148 && i < 156 {
-			sum += ' '
-		} else {
-			sum += int(hdr[i])
+func parsePAXPath(payload []byte) string {
+	rest := payload
+	for len(rest) > 0 {
+		sp := bytes.IndexByte(rest, ' ')
+		if sp <= 0 {
+			break
+		}
+		recLen, err := strconv.Atoi(string(rest[:sp]))
+		if err != nil || recLen <= sp+1 || recLen > len(rest) || rest[recLen-1] != '\n' {
+			break
+		}
+		rec := string(rest[sp+1 : recLen-1])
+		rest = rest[recLen:]
+		if k, v, ok := strings.Cut(rec, "="); ok && k == "path" {
+			return v
 		}
 	}
-	return sum == want
-}
-
-func parsePAXAttrs(payload []byte) (pathVal string, sizeVal int) {
-	sizeVal = -1
-	for _, line := range strings.Split(string(payload), "\n") {
-		_, kv, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		switch k {
-		case "path":
-			pathVal = v
-		case "size":
-			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 && n <= MaxBundleBytes {
-				sizeVal = n
-			}
-		}
-	}
-	return pathVal, sizeVal
+	return ""
 }
 
 type gunzipHuffman struct {

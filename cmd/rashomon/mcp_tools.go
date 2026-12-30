@@ -307,6 +307,7 @@ func (m *mcpServer) conflicts(raw json.RawMessage) (mcpAnswer, error) {
 	if !ok {
 		return a, errors.New(mcpBadIndex)
 	}
+	defer n.close()
 	var unread []string
 	if len(in.Paths) == 0 {
 		n.Unread = planUnread([]byte(in.Plan), abs, n)

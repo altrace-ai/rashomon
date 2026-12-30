@@ -64,7 +64,7 @@ func pretoolConcerns(p *hookio.Payload) bool {
 	case `"Bash"`, `"Edit"`, `"MultiEdit"`, `"Write"`, `"NotebookEdit"`:
 		return true
 	}
-	return bytes.Contains(p.Value(hookio.ToolName), []byte("pull_request")) || shieldConcerns(p)
+	return isStrikeMCPHandoffBytes(p.Value(hookio.ToolName)) || shieldConcerns(p)
 }
 
 // pretoolAt is one call as every regime before it reads it: the payload's
@@ -142,14 +142,6 @@ func pretoolSeverity(dr *spec.DeclaredRule) steer.Severity {
 	return steer.SevObligation
 }
 
-func pretoolRule(dr *spec.DeclaredRule) bool {
-	return dr.Rule.ID != "" && pretoolSeverity(dr) == steer.SevHardControl
-}
-
-func hasPretoolSpecRule(sp *spec.Compiled) bool {
-	return sp != nil && slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool { return pretoolRule(&dr) })
-}
-
 // specDeny is the refusal of a call a trusted rule names. The spec is read with
 // no trust binding first: a call in a project with no such rule, or one none of
 // them names, reads nothing of the record. Only a call one names has the run
@@ -175,7 +167,9 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 		dirRules = directive.ProjectRules(session.LoadFrontier(st, at.SessionID).Directives)
 	}
 	sp := withSessionDirectives(hook.DiscoverSpecIn(at.CWD, at.root, projectDir, managedDir, st.Root(), hook.TrustedRoot{}), dirRules)
-	if !hasPretoolSpecRule(sp) {
+	if sp == nil || !slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool {
+		return dr.Rule.ID != "" && pretoolSeverity(&dr) == steer.SevHardControl
+	}) {
 		return nil
 	}
 	call := readPretoolCall(at)
@@ -347,7 +341,7 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 	var out []*spec.DeclaredRule
 	for i := range sp.Rules {
 		dr := &sp.Rules[i]
-		if !pretoolRule(dr) {
+		if dr.Rule.ID == "" || pretoolSeverity(dr) != steer.SevHardControl {
 			continue
 		}
 		found := false
@@ -492,6 +486,9 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 	if line, isCommand := shape.CommandLine(tool, input, store.MaxCommandBytes); isCommand {
 		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
+	}
+	if tool == "Bash" && lang.BoundaryHint([]byte(`"Bash"`), input) {
+		return shield.Finding{Rule: shield.RuleExec, Clause: "command exceeds size cap or cannot be decoded; boundary not verified"}, "", true
 	}
 	ch, inProj := pretoolEditChange(root, cwd, tool, input)
 	if !inProj {

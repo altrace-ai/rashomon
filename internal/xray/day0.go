@@ -1,6 +1,7 @@
 package xray
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -35,6 +36,9 @@ const (
 // Day0 is what a project's code says before any agent has worked in it.
 type Day0 struct {
 	GAD gad.Kind `json:"gad"`
+	// Skipped is set in --sample mode when the directory walk was skipped so
+	// the page never prints false "nothing found" claims about the repository.
+	Skipped bool `json:"skipped,omitempty"`
 	// Summary is what the index holds, nil with no index, where Folders are
 	// what a look at the file names gives in its place.
 	Summary *graphview.Summary `json:"summary,omitempty"`
@@ -57,17 +61,18 @@ type Day0 struct {
 // SecurityPosture summarizes bounded, projectRoot-confined static
 // execution-boundary findings from internal/harnessaudit.
 type SecurityPosture struct {
-	FilesScanned  int                    `json:"filesScanned"`
-	DirsScanned   int                    `json:"dirsScanned"`
-	UnreadCount   int                    `json:"unreadCount"`
-	Truncated     bool                   `json:"truncated,omitempty"`
-	AuditError    string                 `json:"auditError,omitempty"`
-	TotalFindings int                    `json:"totalFindings"`
-	Critical      int                    `json:"critical"`
-	High          int                    `json:"high"`
-	Medium        int                    `json:"medium"`
-	Info          int                    `json:"info"`
-	Sample        []harnessaudit.Finding `json:"sample,omitempty"`
+	Failed             bool                   `json:"failed,omitempty"`
+	MCPBaselineChecked bool                   `json:"mcpBaselineChecked"`
+	FilesScanned       int                    `json:"filesScanned"`
+	DirsScanned        int                    `json:"dirsScanned"`
+	UnreadCount        int                    `json:"unreadCount"`
+	Truncated          bool                   `json:"truncated,omitempty"`
+	TotalFindings      int                    `json:"totalFindings"`
+	Critical           int                    `json:"critical"`
+	High               int                    `json:"high"`
+	Medium             int                    `json:"medium"`
+	Info               int                    `json:"info"`
+	Sample             []harnessaudit.Finding `json:"sample,omitempty"`
 }
 
 // Folder is a directory and how many files of source it holds.
@@ -85,10 +90,17 @@ func BuildDay0(root string, g Graph) *Day0 {
 
 // BuildDay0WithStore builds Day0 and forwards storeRoot (and its read-only
 // install key when present) into bounded harness auditing so MCP baseline
-// drift checks stay active when a local Rashomon store exists (P1-18).
+// drift checks stay active when a local Rashomon store exists.
 func BuildDay0WithStore(root string, g Graph, storeRoot string) *Day0 {
 	if g.sampleSkipWalk {
-		return &Day0{GAD: gad.KindG, Setup: day0Setup}
+		d := &Day0{GAD: gad.KindG, Setup: day0Setup, Skipped: true}
+		if g.Store != nil {
+			f := graphview.FactsOf(g.Store, g.Rev, graphview.DepsOf(g.Store, g.Rev))
+			d.Summary, d.Symbols = f.Summary(), f.TopSymbols(day0Symbols)
+			routes, tables := f.Contracts("route"), f.Contracts("table")
+			d.Routes, d.Tables = routes[:min(len(routes), day0Contracts)], tables[:min(len(tables), day0Contracts)]
+		}
+		return d
 	}
 	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 		return nil
@@ -122,26 +134,42 @@ func severityRank(s harnessaudit.Severity) int {
 }
 
 // securityPostureOf runs bounded, projectRoot-confined static auditing
-// (TestCRIT4) without blocking on non-regular files (NeverHolds), wiring
-// StoreRoot/StoreKey read-only when available (P1-18).
+// (TestCRIT4) without blocking on non-regular files (NeverHolds). Symlinked
+// roots are resolved before auditing; scan failures return Failed: true rather
+// than silently dropping the security panel.
 func securityPostureOf(root, storeRoot string) *SecurityPosture {
-	var opts harnessaudit.Options
+	if root == "" {
+		return nil
+	}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return &SecurityPosture{Failed: true}
+	}
+	hOpts := harnessaudit.Options{}
 	if storeRoot != "" {
-		opts.StoreRoot = storeRoot
-		if key, err := store.ReadKey(storeRoot); err == nil {
-			opts.StoreKey = key
+		hOpts.StoreRoot = storeRoot
+		if key, kerr := store.ReadKey(storeRoot); kerr == nil {
+			hOpts.StoreKey = key
+		}
+	} else if stRoot, serr := store.DefaultRoot(); serr == nil {
+		if st, oerr := store.OpenExisting(stRoot); oerr == nil {
+			hOpts.StoreRoot, hOpts.StoreKey = st.Root(), st.Key()
 		}
 	}
-	rep, err := harnessaudit.Run(root, opts)
+	rep, err := harnessaudit.Run(real, hOpts)
 	if err != nil {
-		return &SecurityPosture{AuditError: pagetext.Clean(err.Error(), 120)}
+		return &SecurityPosture{Failed: true}
 	}
 	sp := &SecurityPosture{
-		FilesScanned:  rep.FilesScanned,
-		DirsScanned:   rep.DirsScanned,
-		UnreadCount:   rep.UnreadCount,
-		Truncated:     rep.Truncated,
-		TotalFindings: len(rep.Findings),
+		MCPBaselineChecked: rep.MCPBaselineChecked,
+		FilesScanned:       rep.FilesScanned,
+		DirsScanned:        rep.DirsScanned,
+		UnreadCount:        rep.UnreadCount,
+		Truncated:          rep.Truncated,
+		TotalFindings:      len(rep.Findings),
 	}
 	ranked := slices.Clone(rep.Findings)
 	for _, f := range ranked {
@@ -190,7 +218,7 @@ func gatesOf(root string) []graphview.Gate {
 // large tree it is a part, and it goes through no link and into no folder of
 // what the project did not write.
 func scan(root string) []Folder {
-	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != "" {
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
 	count, left := map[string]int{}, day0Walk

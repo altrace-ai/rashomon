@@ -23,13 +23,7 @@ func suppressGraphPreflight(in promptSilenceIn) bool {
 	if in.OwedOrRed {
 		return false
 	}
-	if in.Verb == intent.VerbDocument || in.Verb == intent.VerbQuery {
-		if len(in.Frame.Verbs) == 0 || in.Frame.ReadOnly() {
-			return !in.HasRules
-		}
-		return false
-	}
-	if in.Verb == "" && in.Frame.ReadOnly() {
+	if in.Frame.ReadOnly() {
 		return !in.HasRules
 	}
 	if in.Brief.Empty() {
@@ -135,6 +129,14 @@ func applySilenceGate(p *pendingPayload, in *intent.Intent, sp *spec.Compiled, h
 		probe := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Spec: sp})
 		verb = probe.Verb
 		hasRules = hasRules || len(probe.Rules) > 0
+	}
+	if !hasRules && sp != nil {
+		for _, r := range sp.Rules {
+			if spec.RuleTrust(sp.TrustOf(r.Source)) {
+				hasRules = true
+				break
+			}
+		}
 	}
 	keepGraph = graphNote && !suppressGraphPreflight(promptSilenceIn{
 		Frame:      gb.Brief.Roles.Frame,

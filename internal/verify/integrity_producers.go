@@ -119,6 +119,9 @@ func isGateConfig(p string) bool {
 	return false
 }
 
+// IsGateConfig reports whether p names a CI or gate runner configuration file.
+func IsGateConfig(p string) bool { return isGateConfig(p) }
+
 // underDir reports whether dir, a path's directory part, is want or ends in it
 // at an element's start.
 func underDir(dir, want string) bool {

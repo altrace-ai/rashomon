@@ -42,6 +42,7 @@ func gadOf(st *store.Store, sessionID, final string, r stopReplay) *gad.Report {
 	trust := func() *hook.KnowBindings { b, _ := hook.ReadKnowBindings(st.Root()); return b }
 	if n, _, ok := planIndex(root, trust); ok {
 		g.AddRows(n.Rows)
+		n.close()
 	}
 	cuts, read := cutsOf(run)
 	s := g.Record(run, root, r.View.Snap.SpecVerdicts, cuts)

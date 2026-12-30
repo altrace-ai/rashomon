@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/v2/internal/secretshape"
 )
@@ -52,13 +53,13 @@ func appendThreadStep(ts *threadSlot, aIdx uint16, sev uint8) {
 
 func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineNum int64, line []byte) {
 	rootIdx := ts.recent[0]
-	fIdx := a.findOrAllocFlow(ts.hash, rootIdx, sev)
+	fIdx := a.findOrAllocFlow(ts.hash, rootIdx, sev, ts.recentLen)
 	if fIdx < 0 {
 		return
 	}
 	fl := &a.flows[fIdx]
-	fresh := !fl.used
-	if fresh {
+	isNew := !fl.used
+	if isNew {
 		*fl = flowSlot{
 			threadHash: ts.hash,
 			firstLine:  ts.firstLine,
@@ -83,36 +84,39 @@ func (a *demuxArena) updateFlow(ts *threadSlot, aIdx uint16, sev Severity, lineN
 	if sev >= SevError {
 		fl.errCount++
 	}
-	if fresh || sev >= fl.maxSev {
+	if isNew || sev >= fl.maxSev {
 		if sev > fl.maxSev {
 			fl.maxSev = sev
 		}
-		fl.sampleLen = copySafeSample(fl.sample[:], line)
+		fl.sampleLen = copyIntactSample(fl.sample[:], line)
 	}
-	if !fresh {
+	if !isNew {
 		mergeFlowStep(fl, aIdx, sev)
 	}
 }
 
-func copySafeSample(dst, line []byte) uint8 {
+// copyIntactSample copies line into dst without splitting a trailing token
+// across the buffer boundary, so secrets straddling maxSampleLen are omitted
+// whole rather than truncated below the redactor's minimum length.
+func copyIntactSample(dst, line []byte) uint16 {
 	if len(line) <= len(dst) {
 		copy(dst, line)
-		return uint8(len(line))
+		return uint16(len(line))
 	}
-	// Trim back to the last whitespace boundary so a secret spanning the
-	// truncation point cannot leak a short unredacted prefix.
 	cut := len(dst)
 	for cut > 0 && line[cut-1] != ' ' && line[cut-1] != '\t' {
 		cut--
 	}
-	for cut > 0 && (line[cut-1] == ' ' || line[cut-1] == '\t') {
-		cut--
-	}
 	if cut == 0 {
-		return 0
+		// Single >maxSampleLen token: keep full prefix so high-entropy redaction catches it.
+		cut = len(dst)
+	} else {
+		for cut > 0 && (line[cut-1] == ' ' || line[cut-1] == '\t') {
+			cut--
+		}
 	}
 	copy(dst, line[:cut])
-	return uint8(cut)
+	return uint16(cut)
 }
 
 func (ts *threadSlot) threadIDBytes() []byte {
@@ -138,7 +142,7 @@ func mergeFlowStep(fl *flowSlot, aIdx uint16, sev Severity) {
 	}
 }
 
-func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity) int {
+func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity, stepCount uint8) int {
 	empty := -1
 	weakest := 0
 	weakScore := math.MaxFloat64
@@ -162,14 +166,14 @@ func (a *demuxArena) findOrAllocFlow(thash uint64, rootIdx uint16, sev Severity)
 	if empty >= 0 {
 		return empty
 	}
-	if sevWeight(sev)+25.0+math.Log1p(1)*20.0 > weakScore {
+	if newcomerFlowScore(sev, stepCount) > weakScore {
 		a.flows[weakest] = flowSlot{}
 		return weakest
 	}
 	return -1
 }
 
-func sevWeight(sev Severity) float64 {
+func severityWeight(sev Severity) float64 {
 	switch sev {
 	case SevFatal:
 		return 1000
@@ -180,12 +184,20 @@ func sevWeight(sev Severity) float64 {
 	case SevInfo:
 		return 10
 	default:
-		return 1
+		return 1.0
 	}
 }
 
+func newcomerFlowScore(sev Severity, stepCount uint8) float64 {
+	errCount := 0.0
+	if sev >= SevError {
+		errCount = 1.0
+	}
+	return severityWeight(sev) + float64(stepCount)*25.0 + math.Log1p(1.0)*20.0 + errCount*2.0
+}
+
 func flowScore(fl *flowSlot) float64 {
-	return sevWeight(fl.maxSev) + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
+	return severityWeight(fl.maxSev) + float64(fl.stepCount)*25.0 + math.Log1p(float64(fl.hitCount))*20.0 + float64(fl.errCount)*2.0
 }
 
 func (a *demuxArena) finalizeCards(anchors []Anchor) []FlowCard {
@@ -257,36 +269,28 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 		ca := a.anchors[fl.stepAnchors[i]]
 		anc := anchors[ca.origIdx]
 		steps = append(steps, FlowStep{
-			AnchorID: stripControlANSI(anc.ID),
-			File:     stripControlANSI(anc.File),
+			AnchorID: sanitizeTerminal(anc.ID),
+			File:     sanitizeTerminal(anc.File),
 			Line:     anc.Line,
-			Func:     stripControlANSI(anc.Func),
-			Template: stripControlANSI(anc.Template),
+			Func:     sanitizeTerminal(anc.Func),
+			Template: sanitizeTerminal(anc.Template),
 			Severity: Severity(fl.stepSev[i]),
 			Count:    int(fl.stepCounts[i]),
 		})
 	}
-	redactedSample, _ := secretshape.Redact(stripControlANSI(string(fl.sample[:fl.sampleLen])))
-	if secretshape.Secretish(redactedSample) {
-		redactedSample = "[redacted]"
-	}
-	tid, _ := secretshape.Redact(stripControlANSI(string(fl.threadID[:fl.threadLen])))
-	if secretshape.Secretish(tid) {
-		tid = "redacted"
-	}
-	if tid == "" {
-		tid = "main"
-	}
-	rootID := stripControlANSI(root.ID)
-	rootFile := stripControlANSI(root.File)
-	rootTmpl := stripControlANSI(root.Template)
+	redactedSample, _ := secretshape.Redact(string(fl.sample[:fl.sampleLen]))
+	redactedSample = clipUTF8(sanitizeTerminal(redactedSample), maxDisplaySampleLen)
+	redactedTID, _ := secretshape.Redact(string(fl.threadID[:fl.threadLen]))
+	tid := sanitizeTerminal(redactedTID)
+	cleanRootFile := sanitizeTerminal(root.File)
+	cleanRootTmpl := sanitizeTerminal(root.Template)
 	summary := fmt.Sprintf("[%s] %s (%s:%d) -> %d hits (%d errors)",
-		fl.maxSev.String(), rootTmpl, rootFile, root.Line, fl.hitCount, fl.errCount)
+		fl.maxSev.String(), cleanRootTmpl, cleanRootFile, root.Line, fl.hitCount, fl.errCount)
 	return FlowCard{
 		Rank:         rank,
 		ThreadID:     tid,
-		RootAnchorID: rootID,
-		RootFile:     rootFile,
+		RootAnchorID: sanitizeTerminal(root.ID),
+		RootFile:     cleanRootFile,
 		RootLine:     root.Line,
 		Severity:     fl.maxSev,
 		Score:        score,
@@ -300,6 +304,65 @@ func (a *demuxArena) buildCard(rank int, fl *flowSlot, score float64, root Ancho
 	}
 }
 
+// sanitizeTerminal removes ANSI escape sequences and ASCII/C1 control
+// characters so untrusted log text cannot inject terminal controls.
+func sanitizeTerminal(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) {
+			next := s[i+1]
+			if next == '[' {
+				j := i + 2
+				for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+					j++
+				}
+				if j < len(s) {
+					j++
+				}
+				i = j
+				continue
+			}
+			if next == ']' {
+				j := i + 2
+				for j < len(s) && s[j] != 0x07 && !(s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\') {
+					j++
+				}
+				if j < len(s) {
+					if s[j] == 0x07 {
+						j++
+					} else {
+						j += 2
+					}
+				}
+				i = j
+				continue
+			}
+			i += 2
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			i += w
+			continue
+		}
+		b.WriteString(s[i : i+w])
+		i += w
+	}
+	return b.String()
+}
+
+func clipUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
 // FormatFlowCards writes a compact Studio 2.0 / CLI representation of res.
 func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	if _, err := fmt.Fprintf(w, "spotlight: %d lines (%d bytes), %d matched, %d threads, arena %d/%d B, %d flow cards\n",
@@ -309,71 +372,15 @@ func FormatFlowCards(w io.Writer, res DemuxResult) error {
 	}
 	for _, c := range res.Cards {
 		if _, err := fmt.Fprintf(w, "  #%d [tid=%s] %s (%s) score=%.1f lines=%d..%d\n",
-			c.Rank, stripControlANSI(c.ThreadID), stripControlANSI(c.RootAnchorID), stripControlANSI(c.Summary), c.Score, c.FirstLine, c.LastLine); err != nil {
+			c.Rank, sanitizeTerminal(c.ThreadID), sanitizeTerminal(c.RootAnchorID), sanitizeTerminal(c.Summary), c.Score, c.FirstLine, c.LastLine); err != nil {
 			return err
 		}
 		for _, s := range c.Steps {
 			if _, err := fmt.Fprintf(w, "      -> %s %s:%d (%s) x%d\n",
-				stripControlANSI(s.AnchorID), stripControlANSI(s.File), s.Line, s.Severity.String(), s.Count); err != nil {
+				sanitizeTerminal(s.AnchorID), sanitizeTerminal(s.File), s.Line, s.Severity.String(), s.Count); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-func skipEscSeq(b []byte, i int) int {
-	if i+1 >= len(b) {
-		return i
-	}
-	switch b[i+1] {
-	case '[':
-		j := i + 2
-		for j < len(b) && (b[j] < 0x40 || b[j] > 0x7e) {
-			j++
-		}
-		if j < len(b) {
-			return j
-		}
-		return len(b) - 1
-	case ']':
-		j := i + 2
-		for j < len(b) {
-			if b[j] == 0x07 {
-				return j
-			}
-			if b[j] == 0x1b && j+1 < len(b) && b[j+1] == '\\' {
-				return j + 1
-			}
-			j++
-		}
-		return len(b) - 1
-	default:
-		if b[i+1] >= 0x20 && b[i+1] <= 0x7e {
-			return i + 1
-		}
-		return i
-	}
-}
-
-func stripControlANSI(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	bs := []byte(s)
-	for i := 0; i < len(bs); i++ {
-		c := bs[i]
-		if c == 0x1b {
-			i = skipEscSeq(bs, i)
-			continue
-		}
-		if c == 0xc2 && i+1 < len(bs) && bs[i+1] >= 0x80 && bs[i+1] <= 0x9f {
-			i++
-			continue
-		}
-		if c < 0x20 || c == 0x7f {
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
 }

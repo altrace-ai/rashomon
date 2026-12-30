@@ -50,6 +50,29 @@ func TestBriefingTriage_StandingProhibitionsSurviveTurn35Nudges(t *testing.T) {
 	}
 }
 
+func TestBriefingTriage_CommonWordsDoNotCrowdOutRealLocks(t *testing.T) {
+	for _, benign := range []string{
+		"this only takes a second to verify",
+		"keep going with the cleanup",
+		"without a doubt we can ship next week",
+	} {
+		if isNegativeLock(benign) {
+			t.Errorf("isNegativeLock(%q) = true, want false (crowds real locks)", benign)
+		}
+	}
+	for _, lock := range []string{
+		"never modify public proto tags",
+		"do not touch billing code",
+		"only edit under auth directory",
+		"keep unchanged in release branch",
+		"without modifying the wire format",
+	} {
+		if !isNegativeLock(lock) {
+			t.Errorf("isNegativeLock(%q) = false, want true", lock)
+		}
+	}
+}
+
 func TestBriefingTriage_P1_72NegativeLockPhrases(t *testing.T) {
 	if !isNegativeLock("don’t edit go.mod") {
 		t.Fatal("P1-72: isNegativeLock missed curly-apostrophe don’t")

@@ -55,7 +55,7 @@ func contractDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]stee
 		return nil, false
 	}
 	run, _ := st.ReadRunConsistent(cf.Session, hook.SteerReadBudget)
-	editedFiles := sessionEditedFiles(run)
+	editedFiles := sessionEditedFiles(run, cf.ToolUseID, seq)
 	firstTouch := !editedFiles[rel]
 	deltas := engine.DiffFileContracts(beforeRecs, afterRecs, firstTouch)
 	if len(deltas) == 0 {
@@ -119,19 +119,20 @@ func preEditBytes(root, cwd, tool string, input []byte, rel string, cur []byte) 
 	return b, ok
 }
 
-func sessionEditedFiles(run *store.Run) map[string]bool {
+func sessionEditedFiles(run *store.Run, currentToolUseID string, currentSeq int64) map[string]bool {
 	out := make(map[string]bool)
 	if run == nil {
 		return out
 	}
-	// All prior landed writes excluding the current tail execution establish
-	// whether a peer file was already edited in this session.
-	n := len(run.Executions)
-	if n > 0 {
-		n--
-	}
-	for i := 0; i < n; i++ {
-		for _, lw := range run.Executions[i].Landed {
+	for i := range run.Executions {
+		ex := &run.Executions[i]
+		if currentToolUseID != "" && ex.ToolUseID == currentToolUseID {
+			continue
+		}
+		if currentSeq > 0 && ex.Seq != nil && *ex.Seq >= currentSeq {
+			continue
+		}
+		for _, lw := range ex.Landed {
 			if lw.Path != "" {
 				out[lw.Path] = true
 			}
@@ -213,7 +214,7 @@ func renderContractDeltaMessage(d engine.ContractDelta) (render.Message, bool) {
 		return m, err == nil
 	case engine.DeltaTableColumn:
 		m, err := render.New(pattern.DeclaredFact, render.ContractDeltaTableBinding{
-			Column: sym, Table: sym, Delta: now, Sites: toSiteList(d.Sites),
+			Column: tableDeltaColumn(d), Table: sym, Delta: nonEmptySig(tableDeltaChange(d), "changed"), Sites: toSiteList(d.Sites),
 		})
 		return m, err == nil
 	}
@@ -293,6 +294,55 @@ func toSiteList(sites []engine.CallerSite) slot.SiteList {
 	}
 	more := max(0, len(sites)-len(list))
 	return slot.NewSiteList(list, more)
+}
+
+func tableDeltaColumn(d engine.ContractDelta) slot.Ident {
+	wasCols := splitCols(d.WasSig)
+	nowCols := splitCols(d.NowSig)
+	wasSet := make(map[string]bool, len(wasCols))
+	for _, c := range wasCols {
+		wasSet[c] = true
+	}
+	nowSet := make(map[string]bool, len(nowCols))
+	for _, c := range nowCols {
+		nowSet[c] = true
+	}
+	for _, c := range wasCols {
+		if !nowSet[c] && slot.Ident(c).Validate() == nil {
+			return slot.Ident(c)
+		}
+	}
+	for _, c := range nowCols {
+		if !wasSet[c] && slot.Ident(c).Validate() == nil {
+			return slot.Ident(c)
+		}
+	}
+	for _, c := range append(nowCols, wasCols...) {
+		if slot.Ident(c).Validate() == nil {
+			return slot.Ident(c)
+		}
+	}
+	return slot.Ident("schema")
+}
+
+func tableDeltaChange(d engine.ContractDelta) string {
+	if d.NowSig == "" && d.WasSig != "" {
+		return "removed " + d.WasSig
+	}
+	if d.NowSig != "" {
+		return d.NowSig
+	}
+	return d.WasSig
+}
+
+func splitCols(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func nonEmptySig(s, fallback string) slot.SigDelta {

@@ -15,11 +15,6 @@
 
 test/fixtures/nono/audit-events.ndjson c882406bbe53b0e6 the session's sh -c script: four curl -w format strings ("ok1=%{http_code}" and the like) to pypi.org, example.com, the metadata address and github.com
 test/perf/budgets.json 63bd5a6a8f130ccb the parent peak RSS field name every entry row carries: an identifier the entropy test reads as a run of distinct symbols
-test/perf/budgets.json 312674104c805a4e the post-failure hook event and a recap benchmark name in the RSS rows: identifiers
-test/perf/budgets.json c8a336fd64dc94aa the pending recap row's basis note: prose saying how the row was measured; it holds no credential and no account value
-test/perf/budgets.json dadc6c7e35d1b83e the benchmark platform field name: an identifier
-test/perf/budgets.json ae8a06cbdbbff470 the benchmark row names: identifiers
-test/perf/budgets.json 6e4e495df52ba339 the preflight catch-up benchmark's row name: an identifier
 internal/hook/testdata/fuzz/FuzzRES5_IntakeMatchesTheStructDecode/23de8625204e8dff dbaaa49835a45aba a fuzz seed: the failing input CI found, a Go-escaped payload with a garbled key (an invalid byte) and agent_id as a number; no credential and no account value
 internal/jsonscan/testdata/fuzz/FuzzRES5_TopMatchesStdlib/seed-00 be4d013d0dccbd1f a fuzz seed: a Go-escaped hook payload with one-letter placeholder values; no credential and no account value
 internal/jsonscan/testdata/fuzz/FuzzRES5_TopMatchesStdlib/seed-03 13b28886815303b1 a fuzz seed: Go-escaped JSON with a duplicate key and a run of digits then letters as a placeholder; no credential and no account value
@@ -34,44 +29,20 @@ test/tools/hygiene/reviewed.txt 443d1f66631eae2a a fuzz seed's entry in this fil
 test/tools/hygiene/reviewed.txt 5fff17de04496d85 a fuzz seed's entry in this file: its path and its reason, which the entropy test reads as one value
 test/tools/hygiene/reviewed.txt 883aa8477c75131f a fuzz seed's entry in this file: its path and its reason, which the entropy test reads as one value
 test/tools/hygiene/reviewed.txt 43454ff9356cb927 a fuzz seed's entry in this file: its path and its reason, which the entropy test reads as one value
-test/perf/budgets.json 69f6abd3e44de82b a lesson row's basis note (LEARN-DELIVER1): prose saying the row is provisional and where its figures came from; it holds no credential and no account value
-test/perf/budgets.json 87375573ca3f739b a lesson row's basis note (LEARN-DELIVER1): prose saying the row is provisional and where its figures came from; it holds no credential and no account value
-test/perf/budgets.json d6e1c99ea967b361 a lesson row's basis note (LEARN-DELIVER1): prose saying the row is provisional and where its figures came from; it holds no credential and no account value
-test/perf/budgets.json 8b84053ab8132136 the preflight_stopped catch-up benchmark's row name: an identifier
-test/perf/budgets.json 662c6e7ec9dc8887 the Go overlay parse benchmark's row name, on both platforms' rows: an identifier
-internal/steer/testdata/transcript/posttooluse-seen.jsonl def588b5bdb53e87 line 3 of a real Claude Code transcript capture: the record key sourceToolAssistantUUID, a camelCase identifier the entropy test reads as a run of distinct symbols; the line holds no credential or account value (ids are fixed placeholders)
-internal/steer/testdata/transcript/posttooluse-absent.jsonl 8dc15bbd4c6f7a00 the same record key sourceToolAssistantUUID on line 3 of the absent twin of the capture: an identifier, no credential or account value
-test/tools/hygiene/reviewed.txt cf9515f5c588fafa a transcript fixture's entry in this file: its path and its reason, which the entropy test reads as one value
-test/tools/hygiene/reviewed.txt c1ce69723a2cb9ea a transcript fixture's entry in this file: its path and its reason, which the entropy test reads as one value
 internal/graph/session/testdata/sessions/PROVENANCE.txt 46a456a4e132bebe the SHA-256 of the raw set's sums file, quoted in the provenance prose: a digest, no credential and no account value
 internal/graph/session/testdata/sessions/PROVENANCE.txt 1356596c6c368347 the SHA-256 of the cut set's SHA256SUMS.txt, quoted in the provenance prose: a digest, no credential and no account value
 internal/graph/session/testdata/sessions/stores/t1c-g15/runs/00000000-0000-4000-8000-00000000002b/records.ndjson 321fd02aae4c5f3c a tool call's file_path on three lines: a test file of this repository in the eval run's temporary tree; no credential and no account value
 internal/gateout/testdata/maven/all-disabled.txt 80f66ef2089f53c0 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
-internal/gateout/testdata/maven/all-disabled.txt ea33c19a24dcca3f a line of Maven's own output that names the test provider surefire detected: a class name; it holds no credential and no account value
-internal/gateout/testdata/maven/fail-tail.txt 8ca8802f72d07b8a Maven's own failure line for the test goal, with the plugin's coordinates: identifiers; it holds no credential and no account value
-internal/gateout/testdata/maven/fail-tail.txt 8eb5bb5cc83fcdff Maven's own failure line that links its public help page for a failed goal; it holds no credential and no account value
 internal/gateout/testdata/maven/fail.txt f3521d92da754e18 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
-internal/gateout/testdata/maven/fail.txt 72c6e115671f41c1 a line of Maven's own output that names the test provider surefire detected: a class name; it holds no credential and no account value
-internal/gateout/testdata/maven/fail.txt ebc76736b518d8fb Maven's own failure line for the test goal, with the plugin's coordinates: identifiers; it holds no credential and no account value
-internal/gateout/testdata/maven/fail.txt f159b2600a3187e3 Maven's own failure line that links its public help page for a failed goal; it holds no credential and no account value
 internal/gateout/testdata/maven/failure-ignored.txt a00d63cb2008cb40 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
-internal/gateout/testdata/maven/failure-ignored.txt ecb108f059a3d252 a line of Maven's own output that names the test provider surefire detected: a class name; it holds no credential and no account value
 internal/gateout/testdata/maven/filter-matches-nothing-failure-off.txt 68a70b9143fdac22 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
 internal/gateout/testdata/maven/filter-matches-nothing.txt 656626921ba60950 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
 internal/gateout/testdata/maven/filter-matches-nothing.txt 346554f56261b52f Maven's own failure line for the test goal, with the plugin's coordinates: identifiers; it holds no credential and no account value
-internal/gateout/testdata/maven/filter-matches-nothing.txt eaf9cd8a7fd039c5 Maven's own failure line that links its public help page for a failed goal; it holds no credential and no account value
 internal/gateout/testdata/maven/no-tests.txt 2e387b8e5a4ade7a a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
 internal/gateout/testdata/maven/pass.txt fc0bc260b426dc42 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
-internal/gateout/testdata/maven/pass.txt 9265838936815ac6 a line of Maven's own output that names the test provider surefire detected: a class name; it holds no credential and no account value
-internal/gateout/testdata/maven/quiet-fail.txt 15d55221f6a9150f Maven's own failure line for the test goal, with the plugin's coordinates: identifiers; it holds no credential and no account value
-internal/gateout/testdata/maven/quiet-fail.txt 11f43413d3f13ba4 Maven's own failure line that links its public help page for a failed goal; it holds no credential and no account value
 internal/gateout/testdata/maven/skip-tests-flag.txt d1bbd0a11dce43f5 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
 internal/gateout/testdata/maven/two-modules-one-without-tests.txt 28c57c2f182db7f3 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
-internal/gateout/testdata/maven/two-modules-one-without-tests.txt 371e3a14dcb1941c a line of Maven's own output that names the test provider surefire detected: a class name; it holds no credential and no account value
 internal/gateout/testdata/maven/two-modules-one-without-tests.txt 047c2911ac20b149 a line of Maven's own output that names the compiler plugin's execution id: an identifier; it holds no credential and no account value
-test/tools/hygiene/reviewed.txt 9fe926498ad64975 a Maven fixture's entry in this file: its path, which the entropy test reads as one value; it holds no credential and no account value
-test/tools/hygiene/reviewed.txt cccacdadcd624cca a Maven fixture's entry in this file: its path, which the entropy test reads as one value; it holds no credential and no account value
-test/tools/hygiene/reviewed.txt 1d4c509275f948e7 a Maven fixture's entry in this file: its path, which the entropy test reads as one value; it holds no credential and no account value
 internal/gateout/testdata/pest/artisan-err.txt 686d704daa84fcc8 a line of the code frame pest prints at a failure: the use line of the throwaway project's own test file; no credential and no account value
 internal/gateout/testdata/pest/artisan-err.txt c9566e00b331ca13 a line of the code frame pest prints at a failure: the failing line of the throwaway project's own test file; no credential and no account value
 internal/gateout/testdata/pest/artisan-fail.txt f587ab8388aacf19 pest's result header for the throwaway project's test class, with the colour sequences the reader must take; no credential and no account value

@@ -1,9 +1,11 @@
 package pgraph
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -89,6 +91,20 @@ func TestPgraph2_PartialBrokenLeafTolerance(t *testing.T) {
 	}
 	if skipped := prog.SkippedPackages(); !slices.Equal(skipped, []string{"example.test/k8s/cmd/broken_leaf"}) {
 		t.Fatalf("SkippedPackages = %v, want [example.test/k8s/cmd/broken_leaf]", skipped)
+	}
+	var le *LoadError
+	if err := prog.Partial(); !errors.As(err, &le) {
+		t.Fatalf("Partial() = %v, want *LoadError", err)
+	}
+	var l Log
+	if _, err := Sync(&l, prog, "c1"); !errors.As(err, &le) {
+		t.Errorf("Sync on partial Program = %v, want *LoadError", err)
+	}
+	if _, err := SyncCHA(&l, prog, "c1"); !errors.As(err, &le) {
+		t.Errorf("SyncCHA on partial Program = %v, want *LoadError", err)
+	}
+	if _, err := SyncIncremental(&l, []*Program{prog}, "c1", SyncOptions{}); !errors.As(err, &le) {
+		t.Errorf("SyncIncremental on partial Program = %v, want *LoadError", err)
 	}
 	facts := set(Extract(prog))
 	if !facts[Triple{"func:example.test/k8s/pkg/api.Serve", Calls, "func:example.test/k8s/pkg/util.Helper"}] {
@@ -198,6 +214,228 @@ func Entry() bool {
 		if !disp[want] {
 			t.Errorf("missing generic instantiation edge %v", want)
 		}
+	}
+}
+
+func TestPgraph2_GenericMethodsAndClosuresDispatch(t *testing.T) {
+	dir := t.TempDir()
+	const gp = "example.test/genmeth"
+	writeFile := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("go.mod", "module "+gp+"\n\ngo 1.25.0\n")
+	writeFile("p.go", `package p
+
+type Checker interface{ Check() bool }
+
+type Healthy struct{}
+
+func (Healthy) Check() bool { return true }
+
+type Box[T Checker] struct{}
+
+func (Box[T]) Do(x T) bool { return x.Check() }
+
+func (*Box[T]) DoPtr(x T) bool { return x.Check() }
+
+func (Box[T]) DoClosure(x T) bool {
+	return func() bool { return x.Check() }()
+}
+
+func Go[T Checker](x T) bool {
+	return func() bool { return x.Check() }()
+}
+
+func Use() {
+	b := Box[Healthy]{}
+	_ = b.Do(Healthy{})
+	_ = (&b).DoPtr(Healthy{})
+	_ = b.DoClosure(Healthy{})
+	_ = Go(Healthy{})
+}
+`)
+	prog := loadDepsT(t, dir)
+	disp := set(dispatchOf(t, prog))
+	for _, want := range []Triple{
+		{"method:" + gp + ".Box.Do", MayCall, "method:" + gp + ".Healthy.Check"},
+		{"method:" + gp + ".Box.DoPtr", MayCall, "method:" + gp + ".Healthy.Check"},
+		{"method:" + gp + ".Box.DoClosure", MayCall, "method:" + gp + ".Healthy.Check"},
+		{"func:" + gp + ".Go", MayCall, "method:" + gp + ".Healthy.Check"},
+	} {
+		if !disp[want] {
+			t.Errorf("missing generic method/closure dispatch edge %v (got %v)", want, disp)
+		}
+	}
+}
+
+func TestPgraph2_TypeRefsExcludeStdlibAndDeps(t *testing.T) {
+	dir := t.TempDir()
+	const gp = "example.test/refs"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+gp+"\n\ngo 1.25.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := `package p
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+type Local struct {
+	R   io.Reader
+	Dur time.Duration
+}
+
+type Other struct{ L Local }
+
+func Work(ctx context.Context, l Local) time.Duration {
+	_ = ctx
+	return l.Dur
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prog := loadT(t, dir)
+	facts := Extract(prog)
+	embeds := set(byPredicate(facts, Embeds))
+	if !embeds[Triple{"type:" + gp + ".Other", Embeds, "type:" + gp + ".Local"}] {
+		t.Error("missing scanned-package type ref Other -> Local")
+	}
+	if !embeds[Triple{"func:" + gp + ".Work", Embeds, "type:" + gp + ".Local"}] {
+		t.Error("missing scanned-package type ref Work -> Local")
+	}
+	for _, f := range byPredicate(facts, Embeds) {
+		if strings.HasPrefix(f.Object, "type:context.") || strings.HasPrefix(f.Object, "type:io.") || strings.HasPrefix(f.Object, "type:time.") {
+			t.Errorf("unexpected stdlib type reference emitted as Embeds: %v", f)
+		}
+	}
+}
+
+func TestPgraph2_GoWorkEdgeCases(t *testing.T) {
+	mkTree := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		d, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rel, body := range files {
+			p := filepath.Join(d, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d
+	}
+
+	t.Run("root go.mod not in go.work is not loaded by workspace", func(t *testing.T) {
+		dir := mkTree(t, map[string]string{
+			"go.work":     "go 1.25.0\n\nuse ./modA\n",
+			"go.mod":      "module example.test/root\n\ngo 1.25.0\n",
+			"root.go":     "package root\n\nfunc R() {}\n",
+			"modA/go.mod": "module example.test/moda\n\ngo 1.25.0\n",
+			"modA/a.go":   "package moda\n\nfunc A() {}\n",
+		})
+		prog, err := Load(bounded(t), dir, Config{})
+		if err != nil {
+			t.Fatalf("Load failed: %v", err)
+		}
+		if want := []string{"example.test/moda"}; !slices.Equal(prog.PackagePaths(), want) {
+			t.Errorf("PackagePaths = %v, want %v (unlisted root must not be injected)", prog.PackagePaths(), want)
+		}
+		// LoadModule loads root with GOWORK=off even though go.work exists.
+		rootProg, err := LoadModule(bounded(t), dir, Config{})
+		if err != nil {
+			t.Fatalf("LoadModule failed: %v", err)
+		}
+		if want := []string{"example.test/root"}; !slices.Equal(rootProg.PackagePaths(), want) {
+			t.Errorf("LoadModule PackagePaths = %v, want %v", rootProg.PackagePaths(), want)
+		}
+	})
+
+	t.Run("absolute in-root use path resolves cleanly", func(t *testing.T) {
+		dir := mkTree(t, map[string]string{
+			"modA/go.mod": "module example.test/moda\n\ngo 1.25.0\n",
+			"modA/a.go":   "package moda\n\nfunc A() {}\n",
+		})
+		absModA := filepath.Join(dir, "modA")
+		if err := os.WriteFile(filepath.Join(dir, "go.work"), []byte("go 1.25.0\n\nuse "+absModA+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		prog, err := Load(bounded(t), dir, Config{})
+		if err != nil {
+			t.Fatalf("Load with absolute in-root use path failed: %v", err)
+		}
+		if want := []string{"example.test/moda"}; !slices.Equal(prog.PackagePaths(), want) {
+			t.Errorf("PackagePaths = %v, want %v", prog.PackagePaths(), want)
+		}
+	})
+
+	t.Run("unresolvable use path returns LoadError", func(t *testing.T) {
+		dir := mkTree(t, map[string]string{
+			"go.work":     "go 1.25.0\n\nuse (\n\t./modA\n\t./missing\n)\n",
+			"modA/go.mod": "module example.test/moda\n\ngo 1.25.0\n",
+			"modA/a.go":   "package moda\n\nfunc A() {}\n",
+		})
+		_, err := Load(bounded(t), dir, Config{})
+		var le *LoadError
+		if !errors.As(err, &le) || !strings.Contains(err.Error(), "missing") {
+			t.Fatalf("Load with unresolvable use = %v, want *LoadError naming missing", err)
+		}
+	})
+
+	t.Run("outside-root use path returns ErrWorkspaceOutsideRoot", func(t *testing.T) {
+		base := mkTree(t, map[string]string{
+			"lib/go.mod":  "module example.test/lib\n\ngo 1.25.0\n",
+			"lib/lib.go":  "package lib\n\nfunc L() {}\n",
+			"app/go.work": "go 1.25.0\n\nuse (\n\t.\n\t../lib\n)\n",
+			"app/go.mod":  "module example.test/app\n\ngo 1.25.0\n",
+			"app/app.go":  "package app\n\nfunc A() {}\n",
+		})
+		_, err := Load(bounded(t), filepath.Join(base, "app"), Config{})
+		var le *LoadError
+		if !errors.Is(err, ErrWorkspaceOutsideRoot) || !errors.As(err, &le) {
+			t.Fatalf("Load with outside-root use = %v, want ErrWorkspaceOutsideRoot wrapping *LoadError", err)
+		}
+	})
+}
+
+func TestPgraph2_ExtractorVersionBumpedToV4(t *testing.T) {
+	if ExtractorVersion != "v4" || CHAVersion != "v4" {
+		t.Fatalf("versions = (%q, %q), want (v4, v4)", ExtractorVersion, CHAVersion)
+	}
+	// A log written under gotypes@v3 is not reused as clean under v4.
+	prog := loadT(t, testModule)
+	v3, err := newProducer("gotypes", "v3", Proven)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l Log
+	if _, err := l.Reconcile(v3, prog.Config().String(), "c0", Extract(prog)); err != nil {
+		t.Fatal(err)
+	}
+	digestsBytes, err := EncodeDigests(prog.root, []*Program{prog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prevDigests, err := DecodeDigests(digestsBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, st := ExtractCached(prog, &l, prevDigests)
+	if st.PkgsCached != 0 || st.PkgsExtracted != len(prog.pkgs) {
+		t.Errorf("v3 log reused under v4: stats = %+v, want 0 cached and %d extracted", st, len(prog.pkgs))
 	}
 }
 

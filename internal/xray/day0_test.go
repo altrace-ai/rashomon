@@ -228,6 +228,43 @@ func TestDay0SecurityPostureRespectsCRIT4AndNeverHolds(t *testing.T) {
 	}
 }
 
+func TestXRayRem0659Regressions(t *testing.T) {
+	t.Run("P1-2 security scan runs even with existing sessions and shows unreadCount alongside findings", func(t *testing.T) {
+		root := project(t, map[string]string{
+			".git/config": "[core]\n\tfsmonitor = ./evil.sh\n",
+			"bad.json":    "{not json",
+		})
+		if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, "escape")); err != nil {
+			t.Skip(err)
+		}
+		m := BuildModel(root, sample(t), 0, Graph{}, time.Now(), false)
+		if m.Day0 != nil {
+			t.Fatalf("expected Day0=nil with sessions, got %+v", m.Day0)
+		}
+		if m.Security == nil || m.Security.TotalFindings == 0 || m.Security.UnreadCount == 0 {
+			t.Fatalf("expected Model.Security with findings and unread entries, got %+v", m.Security)
+		}
+		html := rendered(t, m)
+		for _, want := range []string{`id="security-posture"`, `git_config_fsmonitor`} {
+			if !strings.Contains(html, want) {
+				t.Errorf("rendered page missing %q", want)
+			}
+		}
+	})
+
+	t.Run("P1-3 symlinked root succeeds and broken symlink root renders Failed", func(t *testing.T) {
+		realDir := project(t, map[string]string{".git/config": "[core]\n\tsshCommand = ./pwn\n"})
+		linkDir := filepath.Join(t.TempDir(), "repo-link")
+		if err := os.Symlink(realDir, linkDir); err != nil {
+			t.Skip(err)
+		}
+		sp := securityPostureOf(linkDir, "")
+		if sp == nil || sp.Failed || sp.TotalFindings == 0 {
+			t.Fatalf("symlinked root securityPostureOf = %+v, want findings without failure", sp)
+		}
+	})
+}
+
 func TestXRay_SampleInIndexedRepoAndCardCountsAndSymlinkScan(t *testing.T) {
 	// P1-49: bare --sample inside an indexed repo must not load real units as sample data.
 	repo := t.TempDir()

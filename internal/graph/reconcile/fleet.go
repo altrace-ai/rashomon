@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"cmp"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,26 +16,62 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 )
 
-const fleetWalkCap = 4096
+const (
+	fleetWalkCap = 4096
+	fleetDirCap  = 256
+)
 
 // BuildFleetMatrix summarizes cross-repo runtime, Spark, .abix ABI, and AMI
 // alignment across the discovered workspace or explicit repository roots.
 func BuildFleetMatrix(repoRoot string, extraRoots []string, configs []TenantConfig) FleetMatrix {
-	roots := discoverFleetRoots(repoRoot, extraRoots)
-	var fm FleetMatrix
+	roots, warnings := discoverFleetRoots(repoRoot, extraRoots)
+	fm := FleetMatrix{Warnings: warnings}
 	for _, r := range roots {
-		fm.Repos = append(fm.Repos, inspectRepoABI(r))
+		ra := inspectRepoABI(r)
+		if ra.Truncated {
+			fm.Warnings = append(fm.Warnings, fmt.Sprintf("artifact walk truncated at %d entries in %s", fleetWalkCap, ra.Name))
+		}
+		fm.Repos = append(fm.Repos, ra)
 	}
-	if len(fm.Repos) == 0 && len(configs) > 0 {
-		fm.Repos = fleetFromConfigs(configs)
+	if len(configs) > 0 && !fleetHasAnyPins(fm.Repos) {
+		if cfgRepos := fleetFromConfigs(configs); len(cfgRepos) > 0 {
+			fm.Repos = cfgRepos
+		}
 	}
+	disambiguateRepoNames(fm.Repos)
 	fm.Drifts = computeFleetDrifts(fm.Repos)
 	return fm
 }
 
-func discoverFleetRoots(repoRoot string, extraRoots []string) []string {
+func fleetHasAnyPins(repos []RepoABI) bool {
+	for _, r := range repos {
+		if len(r.Runtimes) > 0 || r.JVMMaxMajor > 0 || r.SparkVersion != "" ||
+			r.GLIBCRequired != "" || r.AMI != "" || r.BaseImage != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func disambiguateRepoNames(repos []RepoABI) {
+	counts := map[string]int{}
+	for _, r := range repos {
+		counts[r.Name]++
+	}
+	for i := range repos {
+		if counts[repos[i].Name] < 2 || repos[i].Path == "" {
+			continue
+		}
+		parent := filepath.Base(filepath.Dir(repos[i].Path))
+		if parent != "" && parent != "." && parent != string(filepath.Separator) {
+			repos[i].Name = parent + "/" + repos[i].Name
+		}
+	}
+}
+
+func discoverFleetRoots(repoRoot string, extraRoots []string) ([]string, []string) {
 	seen := map[string]bool{}
-	var out []string
+	var out, warnings []string
 	add := func(p string) {
 		if p == "" {
 			return
@@ -62,7 +99,10 @@ func discoverFleetRoots(repoRoot string, extraRoots []string) []string {
 				} else {
 					add(abs)
 				}
-			} else if children := childRepoDirs(abs); len(children) > 0 {
+			} else if children, trunc := childRepoDirs(abs); len(children) > 0 || trunc {
+				if trunc {
+					warnings = append(warnings, fmt.Sprintf("child directory scan truncated at %d entries in %s", fleetDirCap, filepath.Base(abs)))
+				}
 				for _, c := range children {
 					add(c)
 				}
@@ -75,18 +115,25 @@ func discoverFleetRoots(repoRoot string, extraRoots []string) []string {
 		add(er)
 	}
 	slices.Sort(out)
-	return out
+	return out, warnings
 }
 
-func childRepoDirs(parent string) []string {
+func childRepoDirs(parent string) ([]string, bool) {
 	d, err := regfile.OpenDir(parent)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer d.Close() //nolint:errcheck // read-only
-	entries, err := d.ReadDir(256)
+	entries, err := d.ReadDir(-1)
 	if err != nil && len(entries) == 0 {
-		return nil
+		return nil, false
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int {
+		return cmp.Compare(a.Name(), b.Name())
+	})
+	truncated := len(entries) > fleetDirCap
+	if truncated {
+		entries = entries[:fleetDirCap]
 	}
 	var out []string
 	for _, e := range entries {
@@ -98,7 +145,7 @@ func childRepoDirs(parent string) []string {
 			out = append(out, sub)
 		}
 	}
-	return out
+	return out, truncated
 }
 
 func looksLikeRepoDir(dir string) bool {
@@ -229,7 +276,7 @@ func scanRepoArtifacts(root string, repo *RepoABI) {
 			return nil
 		}
 		if seen++; seen > fleetWalkCap {
-			repo.ScanTruncated = true
+			repo.Truncated = true
 			return fs.SkipAll
 		}
 		name := d.Name()
@@ -273,7 +320,7 @@ func fleetFromConfigs(configs []TenantConfig) []RepoABI {
 		var ami, spark, baseImg string
 		for _, e := range tc.Entries {
 			lk := strings.ToLower(e.Key)
-			if isCredentialKey(e.Key) {
+			if isSecretConfigKey(e.Key) {
 				continue
 			}
 			switch {
@@ -401,8 +448,8 @@ func extractSparkVersionFromText(text string) string {
 func firstVersionAfterSep(s string) string {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= '0' && s[i] <= '9' {
-			// Skip Scala binary suffix _2.11 / _2.12 / _2.13 before actual Spark version.
-			if i > 0 && s[i-1] == '_' && (strings.HasPrefix(s[i:], "2.11") || strings.HasPrefix(s[i:], "2.12") || strings.HasPrefix(s[i:], "2.13")) {
+			// Skip Scala binary suffix _2.12 / _2.13 before actual Spark version.
+			if i > 0 && s[i-1] == '_' && (strings.HasPrefix(s[i:], "2.12") || strings.HasPrefix(s[i:], "2.13")) {
 				continue
 			}
 			if v := cleanVer(s[i:]); v != "" && strings.Contains(v, ".") {
@@ -457,45 +504,6 @@ func extractAMIHint(text string) string {
 		}
 	}
 	return ""
-}
-
-func cleanVer(s string) string {
-	s = strings.TrimLeft(strings.TrimSpace(s), "vV=<>~^\"'")
-	end := 0
-	dots := 0
-	for end < len(s) {
-		c := s[end]
-		if c >= '0' && c <= '9' {
-			end++
-			continue
-		}
-		if c == '.' && end > 0 && end+1 < len(s) && s[end+1] >= '0' && s[end+1] <= '9' && dots < 2 {
-			dots++
-			end++
-			continue
-		}
-		break
-	}
-	if end == 0 {
-		return ""
-	}
-	return s[:end]
-}
-
-func isDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func isHexOrAlnum(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // CompareReposByName is exported helper for stable sorting if needed.

@@ -11,6 +11,10 @@ const (
 	MaxEntries = 4096
 	// MaxKeysPerTenant bounds flattened keys extracted from one tenant config.
 	MaxKeysPerTenant = 4096
+	// MaxParseDepth bounds nesting depth inside YAML/JSON config parsers.
+	MaxParseDepth = 64
+	// MaxKeyBytes bounds the byte length of any single flattened config key.
+	MaxKeyBytes = 4096
 
 	// WilsonZ95 is the 97.5th percentile of the standard normal distribution (95% two-sided CI).
 	WilsonZ95 = 1.959963984540054
@@ -36,18 +40,28 @@ type Options struct {
 type ConfigEntry struct {
 	Key        string `json:"key"`
 	Value      string `json:"value"`
-	Kind       string `json:"kind,omitempty"`        // s3, ddb, sql, or ""
+	Kind       string `json:"kind,omitempty"`        // s3, ddb, sql, table, or ""
 	Template   string `json:"template,omitempty"`    // canonicalized template
-	ContractID string `json:"contract_id,omitempty"` // contract:{s3,ddb,sql}:<template>
+	ContractID string `json:"contract_id,omitempty"` // contract:{s3,ddb,sql,table}:<template>
+	Region     string `json:"region,omitempty"`      // AWS region when specified (e.g. DDB ARN)
+	Account    string `json:"account,omitempty"`     // AWS account ID when specified (e.g. DDB ARN)
+	Redacted   bool   `json:"redacted,omitempty"`    // true if secret-shaped value was redacted
 }
 
-// TenantConfig holds all entries parsed for one tenant configuration file.
+// TenantConfig holds all entries parsed for one tenant configuration document.
 type TenantConfig struct {
 	Tenant         string        `json:"tenant"`
 	TenantMismatch string        `json:"tenant_mismatch,omitempty"`
 	Source         string        `json:"source"`
 	Entries        []ConfigEntry `json:"entries"`
 	byKey          map[string]ConfigEntry
+	inferred       bool
+}
+
+// SkippedFile records a config file that could not be parsed or was truncated.
+type SkippedFile struct {
+	Source string `json:"source"`
+	Reason string `json:"reason"`
 }
 
 // Lookup finds an entry by exact key or separator-normalized key (. vs _).
@@ -64,13 +78,14 @@ func (tc TenantConfig) Lookup(key string) (ConfigEntry, bool) {
 	return ConfigEntry{}, false
 }
 
-// Binding is one 2-hop resolution: Code -> contract:cfg:<key> -> contract:{s3,ddb,sql}:<template>.
+// Binding is one 2-hop resolution: Code -> contract:cfg:<key> -> contract:{s3,ddb,sql,table}:<template>.
 type Binding struct {
 	SourceNode     graph.ID   `json:"source_node,omitempty"`
 	EdgePred       graph.Pred `json:"edge_pred,omitempty"`
 	ConfigContract graph.ID   `json:"config_contract"`
 	ConfigKey      string     `json:"config_key"`
 	Tenant         string     `json:"tenant"`
+	RawValue       string     `json:"-"`
 	TargetKind     string     `json:"target_kind"`
 	TargetTemplate string     `json:"target_template"`
 	TargetContract graph.ID   `json:"target_contract"`
@@ -131,7 +146,7 @@ type RepoABI struct {
 	BaseImage     string            `json:"base_image,omitempty"`
 	PreflightNote string            `json:"preflight_note,omitempty"`
 	Disagreements []string          `json:"disagreements,omitempty"`
-	ScanTruncated bool              `json:"scan_truncated,omitempty"`
+	Truncated     bool              `json:"truncated,omitempty"`
 }
 
 // FleetDrift records cross-repo version or ABI divergence on one dimension.
@@ -142,8 +157,9 @@ type FleetDrift struct {
 
 // FleetMatrix summarizes cross-repo runtime/Spark/ABI/AMI alignment.
 type FleetMatrix struct {
-	Repos  []RepoABI    `json:"repos"`
-	Drifts []FleetDrift `json:"drifts,omitempty"`
+	Repos    []RepoABI    `json:"repos"`
+	Drifts   []FleetDrift `json:"drifts,omitempty"`
+	Warnings []string     `json:"warnings,omitempty"`
 }
 
 // Summary holds top-level counts for quick machine/human inspection.
@@ -156,6 +172,7 @@ type Summary struct {
 	OutlierTenants     int `json:"outlier_tenants"`
 	FleetRepos         int `json:"fleet_repos"`
 	FleetDrifts        int `json:"fleet_drifts"`
+	SkippedFiles       int `json:"skipped_files,omitempty"`
 }
 
 // Report is the complete output of rashomon graph reconcile.
@@ -165,7 +182,7 @@ type Report struct {
 	IndexStatus        string              `json:"index_status"`
 	Summary            Summary             `json:"summary"`
 	Tenants            []string            `json:"tenants"`
-	TenantMismatches   []string            `json:"tenant_mismatches,omitempty"`
+	Skipped            []SkippedFile       `json:"skipped,omitempty"`
 	Bindings           []Binding           `json:"bindings"`
 	UnresolvedUpstream []UpstreamDiscovery `json:"unresolved_upstream"`
 	Outliers           []OutlierGroup      `json:"outliers"`

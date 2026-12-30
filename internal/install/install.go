@@ -164,6 +164,29 @@ func Executable() (string, error) {
 	return p, nil
 }
 
+// DurableExecutable resolves the running binary's path for commands that save
+// the path into persistent files (watch hooks, git pre-commit hooks, wrapper
+// scripts). In addition to Executable's go-build check, it refuses ephemeral
+// package-runner cache paths so cache eviction never breaks saved hooks.
+func DurableExecutable() (string, error) {
+	p, err := Executable()
+	if err != nil {
+		return "", err
+	}
+	if err := checkDurablePath(p); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+func checkDurablePath(p string) error {
+	sep := string(filepath.Separator)
+	if strings.Contains(p, sep+"_npx"+sep) {
+		return errors.New("install: refusing to install from an ephemeral _npx cache path; install rashomon globally first")
+	}
+	return nil
+}
+
 func subcommand(event string) string {
 	switch event {
 	case EventPreToolUse:

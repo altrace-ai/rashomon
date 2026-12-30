@@ -708,3 +708,19 @@ func TestSR1n_ProtectOverReadsEachPathCleanedOnce(t *testing.T) {
 		t.Errorf("protectOver allocates %v times over uncleaned paths, want 0: it cleans a path itself", n)
 	}
 }
+
+func TestMatchCommand_ForbidCommandHelper(t *testing.T) {
+	m := &spec.CommandMatch{Argv: []string{"git", "push"}, Flags: []string{"--force"}}
+	if got := MatchCommand(m, "git push --force origin main"); got != Violation {
+		t.Errorf("MatchCommand forced = %v, want Violation", got)
+	}
+	if got := MatchCommand(m, "git push --force-with-lease origin main"); got != NoRecordedViolation {
+		t.Errorf("MatchCommand lease = %v, want NoRecordedViolation", got)
+	}
+	if got := MatchCommand(m, "git push origin main"); got != NoRecordedViolation {
+		t.Errorf("MatchCommand plain = %v, want NoRecordedViolation", got)
+	}
+	if got := MatchCommand(m, "git -C repo push --force origin main"); got != RuleUnknown {
+		t.Errorf("MatchCommand option-before = %v, want RuleUnknown", got)
+	}
+}

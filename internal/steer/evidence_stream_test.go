@@ -90,3 +90,55 @@ func TestScanTranscript_16MiBAllocBudget(t *testing.T) {
 		t.Fatalf("ScanTranscript over 16 MiB allocated %d bytes, budget <= %d bytes (256 KiB)", allocBytes, 256<<10)
 	}
 }
+
+func TestParseStampBytes_Days29To31AndLeapYear(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want time.Time
+	}{
+		{"2026-01-31T23:59:59.999Z", time.Date(2026, 1, 31, 23, 59, 59, 999e6, time.UTC)},
+		{"2024-02-29T12:00:00.000Z", time.Date(2024, 2, 29, 12, 0, 0, 0, time.UTC)},
+		{"2026-04-30T08:15:30.123Z", time.Date(2026, 4, 30, 8, 15, 30, 123e6, time.UTC)},
+	}
+	for _, tc := range valid {
+		got, ok := parseStampBytes([]byte(tc.raw))
+		if !ok || !got.Equal(tc.want) {
+			t.Errorf("parseStampBytes(%q) = (%v, %v), want (%v, true)", tc.raw, got, ok, tc.want)
+		}
+		allocs := testing.AllocsPerRun(20, func() {
+			_, _ = parseStampBytes([]byte(tc.raw))
+		})
+		if allocs != 0 {
+			t.Errorf("parseStampBytes(%q) allocated %.1f allocs/run, want 0", tc.raw, allocs)
+		}
+	}
+	for _, bad := range []string{"2026-02-29T12:00:00.000Z", "2026-04-31T12:00:00.000Z", "2026-02-30T12:00:00.000Z"} {
+		if _, ok := parseStampBytes([]byte(bad)); ok {
+			t.Errorf("parseStampBytes(%q) = ok, want false", bad)
+		}
+	}
+}
+
+func TestScanTranscript_EmptyAndTruncatedSessionID(t *testing.T) {
+	noteAt := time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
+	needle := []Needle{{Text: "rashomon record: needle", At: noteAt}}
+	att := `{"type":"attachment","timestamp":"2026-10-26T12:00:05.000Z","sessionId":"s1","attachment":{"type":"hook_additional_context","content":["rashomon record: needle"]}}`
+
+	t.Run("empty sessionId does not void scan", func(t *testing.T) {
+		emptySess := `{"type":"user","timestamp":"2026-10-26T12:00:06.000Z","sessionId":""}`
+		p := writeTranscript(t, userLine, att, emptySess)
+		found, complete := ScanTranscript(p, "s1", needle, bigLimits(noteAt))
+		if !found[0] || !complete {
+			t.Fatalf("empty sessionId: found=%v complete=%v, want true true", found, complete)
+		}
+	})
+
+	t.Run("over-256-byte truncated sessionId does not void scan", func(t *testing.T) {
+		longSess := `{"type":"user","timestamp":"2026-10-26T12:00:06.000Z","sessionId":"` + strings.Repeat("s", 300) + `"}`
+		p := writeTranscript(t, userLine, att, longSess)
+		found, complete := ScanTranscript(p, "s1", needle, bigLimits(noteAt))
+		if !found[0] || !complete {
+			t.Fatalf("truncated sessionId: found=%v complete=%v, want true true", found, complete)
+		}
+	})
+}

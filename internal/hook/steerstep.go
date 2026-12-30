@@ -474,9 +474,10 @@ func (p *Post) judge(env SteerEnv) (steer.Context, verify.SteerView, bool) {
 	}
 	// The root is key, the cwd's, where p.sp was discovered: never this
 	// call's own Project, which may be another repository's (PROJECT-RESOLVE1).
-	view := verify.SteerAt(run, idx, p.sp, p.st.Key(), key, pt, env.Now, p.event, p.toolUseID)
+	script := scriptNamed(p.toolName, p.toolInput, p.cwd, key)
+	view := verify.SteerAt(run, idx, p.sp, p.st.Key(), key, pt, env.Now, p.event, p.toolUseID, script, p.errHead)
 	if p.event == FailureEvent {
-		view.Findings = append(view.Findings, verify.FailedLoop(run, pt, p.toolUseID, scriptNamed(p.toolName, p.toolInput, p.cwd, key))...)
+		view.Findings = append(view.Findings, verify.FailedLoop(run, pt, p.toolUseID, script)...)
 	}
 	view.Findings = append(view.Findings, rules.Findings...)
 	view.Dropped += rules.Dropped

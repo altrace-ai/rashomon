@@ -102,8 +102,6 @@ type ScopeTools struct {
 	// UnitRel is a unit id's folder, and RunsUnit whether runner tests it.
 	UnitRel  func(id string) (rel string, ok bool)
 	RunsUnit func(runner, id string) bool
-	// GlobalConfig is a file whose edit may move any unit's tests.
-	GlobalConfig func(rel string) bool
 	// RequiresFlags is whether a run may leave out a flag the gate needs.
 	RequiresFlags func(runner string, gate []string) bool
 	// The commands a run is compared with, by digest alone.
@@ -112,21 +110,22 @@ type ScopeTools struct {
 	Units, UnitsBare func(runner string, gate, units, rows []string) [][]string
 	Unit             func(runner string, gate []string, unit string, rows []string) (kept, bare [][]string)
 	// Compare is what the command run covers of the gate's.
-	Compare                                                           func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
-	EdgesWithOverlay                                                  func(root string, dirty []string) (base string, edges [][3]string, whole bool)
-	RequiredRunFlags                                                  func(root string, rels []string) []string
-	IsRepoWide, IsKnownNarrowed                                       func(runner string, argv []string) bool
-	FileMatchesRunner                                                 func(runner, rel string) bool
-	DefaultGateArgv                                                   func(runner string) []string
-	CompareWithReqs                                                   func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
-	DeclKind                                                          func(rel string) uint8
-	IsHarnessFile, IsExtraGateConfig, IsDeclValidator, IsV4GateRunner func(rel string) bool
-	GateConfigRunners                                                 func(rel string) []string
-	DeclProbeSpec                                                     func(prog string) (verbs []string, wrapPrefix string, subs []string)
-	MatchesDeclCheck                                                  func(domain uint8, argv []string) bool
-	MatchesDeclFileCheck                                              func(rel string, domain uint8, argv []string) bool
-	MatchesProdBuild                                                  func(runner string, argv, unbuilt []string) bool
-	CoveringTests                                                     func(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool)
+	Compare                                                                         func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
+	EdgesWithOverlay                                                                func(root string, dirty []string) (base string, edges [][3]string, whole bool)
+	RequiredRunFlags                                                                func(root string, rels []string) []string
+	IsRepoWide, IsKnownNarrowed                                                     func(runner string, argv []string) bool
+	FileMatchesRunner                                                               func(runner, rel string) bool
+	FileMatchesRunnerAt                                                             func(root, runner, rel string) bool
+	DefaultGateArgv                                                                 func(runner string) []string
+	CompareWithReqs                                                                 func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
+	DeclKind                                                                        func(rel string) uint8
+	GlobalConfig, IsHarnessFile, IsExtraGateConfig, IsDeclValidator, IsV4GateRunner func(rel string) bool
+	GateConfigRunners                                                               func(rel string) []string
+	DeclProbeSpec                                                                   func(prog string) (verbs []string, wrapPrefix string, subs []string)
+	MatchesDeclCheck                                                                func(domain uint8, argv []string) bool
+	MatchesDeclFileCheck                                                            func(rel string, domain uint8, argv []string) bool
+	MatchesProdBuild                                                                func(runner string, argv, unbuilt []string) bool
+	CoveringTests                                                                   func(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool)
 }
 
 var scopeTools ScopeTools

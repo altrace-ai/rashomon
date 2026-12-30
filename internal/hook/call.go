@@ -11,7 +11,7 @@ import (
 // matches, and the session, prompt and seq the finding is filed under. The
 // hook reads no lesson and links no learner; cmd does, with these.
 type CallFacts struct {
-	Session, AgentID string
+	Session, AgentID, ToolUseID string
 	// Event is PostToolUse, or FailureEvent.
 	Event string
 	Tool  string
@@ -36,6 +36,6 @@ func (p *Post) Call() (CallFacts, bool) {
 	if p.event != FailureEvent && p.event != string(steer.EventPostToolUse) {
 		return CallFacts{}, false
 	}
-	return CallFacts{Session: p.sessionID, AgentID: p.agentID, Event: p.event, Tool: p.toolName, Input: p.toolInput,
+	return CallFacts{Session: p.sessionID, AgentID: p.agentID, ToolUseID: p.toolUseID, Event: p.event, Tool: p.toolName, Input: p.toolInput,
 		Cwd: p.cwd, Seq: p.landedSeq, Failed: p.event == FailureEvent, Interrupted: p.interrupted, ErrorHead: p.errHead}, true
 }

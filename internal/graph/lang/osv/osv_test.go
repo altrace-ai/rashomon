@@ -165,6 +165,58 @@ func TestJoinDependenciesAndPkgNodeID(t *testing.T) {
 	}
 }
 
+func TestMultiIntervalGITAndSuffixVersions(t *testing.T) {
+	multiAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges: []Range{{
+			Type: "ECOSYSTEM",
+			Events: []Event{
+				{Introduced: "0"},
+				{Fixed: "1.2.5"},
+				{Introduced: "2.0.0"},
+				{Fixed: "2.3.1"},
+			},
+		}},
+	}
+	if st, _ := MatchVersionState(multiAff, "1.1.0"); st != MatchVulnerable {
+		t.Fatalf("1.1.0 in multi-interval = %v, want MatchVulnerable", st)
+	}
+	if st, _ := MatchVersionState(multiAff, "1.5.0"); st != MatchSafe {
+		t.Fatalf("1.5.0 in multi-interval = %v, want MatchSafe", st)
+	}
+	if st, _ := MatchVersionState(multiAff, "2.1.0"); st != MatchVulnerable {
+		t.Fatalf("2.1.0 in multi-interval = %v, want MatchVulnerable", st)
+	}
+	if st, _ := MatchVersionState(multiAff, "2.3.1"); st != MatchSafe {
+		t.Fatalf("2.3.1 in multi-interval = %v, want MatchSafe", st)
+	}
+
+	// GIT-only range must fail closed as MatchUnknown (never MatchSafe)
+	gitAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges:  []Range{{Type: "GIT", Events: []Event{{Introduced: "abc"}, {Fixed: "def"}}}},
+	}
+	if st, _ := MatchVersionState(gitAff, "1.0.0"); st != MatchUnknown {
+		t.Fatalf("GIT-only range = %v, want MatchUnknown", st)
+	}
+
+	// Pre-release and 4-part versions must not falsely compare equal to fixed
+	preAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.0.0"}}}},
+	}
+	if st, _ := MatchVersionState(preAff, "2.0.0rc1"); st != MatchVulnerable {
+		t.Fatalf("2.0.0rc1 vs fixed 2.0.0 = %v, want MatchVulnerable", st)
+	}
+	fourAff := Affected{
+		Package: Package{Ecosystem: "PyPI", Name: "foo"},
+		Ranges:  []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "1.2.3.4"}}}},
+	}
+	if st, _ := MatchVersionState(fourAff, "1.2.3.1"); st != MatchVulnerable {
+		t.Fatalf("1.2.3.1 vs fixed 1.2.3.4 = %v, want MatchVulnerable", st)
+	}
+}
+
 func TestMatchVersionState_PrereleaseAndGIT(t *testing.T) {
 	aff := Affected{
 		Package: Package{Ecosystem: "npm", Name: "x"},

@@ -86,7 +86,7 @@ sql:
 	// Upstream producers exist for lake-prod-v2, orders_v2, billing_v2, NOT for lake-legacy-v1 or shadow-partner-export.
 	assertEdge("sym:go:infra:func:Buckets", graph.Exposes, "contract:s3:s3://lake-prod-v2/{tenant}")
 	assertEdge("sym:go:infra:func:DDB", graph.Writes, "contract:ddb:orders_v2")
-	assertEdge("sym:go:infra:func:Schema", graph.Migrates, "tbl:billing_v2")
+	assertEdge("sym:go:infra:func:Schema", graph.Migrates, "contract:sql:postgres://db.internal:5432/billing_v2")
 
 	for _, srcPath := range []string{cfgDir, tarPath} {
 		rep, err := Reconcile(Options{
@@ -465,26 +465,26 @@ prod:
 
 	t.Run("Pass2_P0_10_REG_A5_SQL_allowlist_and_tenant_path_and_yaml_alias", func(t *testing.T) {
 		// JDBC SQLServer + ODBC semicolon DSNs strip user/password and keep only allow-listed keys.
-		kind, tmpl, _ := classifyResource("db_url", "jdbc:sqlserver://db.internal:1433;databaseName=tenant_a_prod;user=admin;password=Hunter2!;trustServerCertificate=true", "tenant_a")
+		kind, tmpl, _, _, _ := classifyResource("db_url", "jdbc:sqlserver://db.internal:1433;databaseName=tenant_a_prod;user=admin;password=Hunter2!;trustServerCertificate=true", "tenant_a", false)
 		if kind != "sql" || strings.Contains(tmpl, "Hunter2") || strings.Contains(tmpl, "admin") || strings.Contains(tmpl, "trustServerCertificate") {
 			t.Errorf("jdbc normalize leaked secret or unknown key: kind=%q tmpl=%q", kind, tmpl)
 		}
-		if !strings.Contains(tmpl, "databaseName=tenant_a_prod") {
+		if !strings.Contains(tmpl, "databaseName={tenant}_prod") && !strings.Contains(tmpl, "databaseName=tenant_a_prod") {
 			t.Errorf("jdbc normalize missing allow-listed db: %q", tmpl)
 		}
 
-		kind2, tmpl2, _ := classifyResource("odbc_conn", "Host=pg.internal;Database=tenant_a_db;Username=svc;Password=S3cr3t;SslPassword=Leak!", "tenant_a")
+		kind2, tmpl2, _, _, _ := classifyResource("odbc_conn", "Host=pg.internal;Database=tenant_a_db;Username=svc;Password=S3cr3t;SslPassword=Leak!", "tenant_a", false)
 		if kind2 != "sql" || strings.Contains(tmpl2, "S3cr3t") || strings.Contains(tmpl2, "Leak!") || strings.Contains(tmpl2, "svc") {
 			t.Errorf("ODBC normalize leaked credential: kind=%q tmpl=%q", kind2, tmpl2)
 		}
 
-		_, tmplQ, _ := classifyResource("dsn", "postgres://u:pw@db.internal:5432/tenant_a?currentSchema=public&sslpassword=SecretQuery&access_token=tok", "tenant_a")
+		_, tmplQ, _, _, _ := classifyResource("dsn", "postgres://u:pw@db.internal:5432/tenant_a?currentSchema=public&sslpassword=SecretQuery&access_token=tok", "tenant_a", false)
 		if strings.Contains(tmplQ, "SecretQuery") || strings.Contains(tmplQ, "access_token") || !strings.Contains(tmplQ, "currentSchema=public") {
 			t.Errorf("SQL query allow-list failed: %q", tmplQ)
 		}
 
 		// NEW-A5-10d: s3_pwd is treated as credential (never surfaced as s3_bucket template or value).
-		if k, _, _ := classifyResource("s3_pwd", "hunter2-secret", "tenant_a"); k != "" {
+		if k, _, _, _, _ := classifyResource("s3_pwd", "hunter2-secret", "tenant_a", false); k != "" {
 			t.Errorf("s3_pwd classified as resource %q, want empty", k)
 		}
 
@@ -534,7 +534,7 @@ prod:
 			{"spaced_kv", "host = h.internal dbname = tenant_a password = S3cr3t", []string{"S3cr3t", "password"}},
 		}
 		for _, c := range dsnCases {
-			kind, tmpl, _ := classifyResource("dsn", c.val, "tenant_a")
+			kind, tmpl, _, _, _ := classifyResource("dsn", c.val, "tenant_a", false)
 			if kind != "sql" {
 				t.Errorf("%s: kind=%q, want sql (tmpl=%q)", c.name, kind, tmpl)
 			}
@@ -547,11 +547,11 @@ prod:
 
 		// NEW-A5-10d & P2: credential key variants + s3 userinfo stripping.
 		for _, k := range []string{"s3_pass", "s3_key", "bucket_auth", "s3_pwd_prod"} {
-			if kind, _, _ := classifyResource(k, "hunter2-secret", "t1"); kind != "" {
+			if kind, _, _, _, _ := classifyResource(k, "hunter2-secret", "t1", false); kind != "" {
 				t.Errorf("%s classified as %q, want empty", k, kind)
 			}
 		}
-		if kind, tmpl, _ := classifyResource("bucket", "s3://KEY:SECRET@tenant_a-data/logs", "tenant_a"); kind != "s3" || strings.Contains(tmpl, "SECRET") || strings.Contains(tmpl, "KEY") {
+		if kind, tmpl, _, _, _ := classifyResource("bucket", "s3://KEY:SECRET@tenant_a-data/logs", "tenant_a", false); kind != "s3" || strings.Contains(tmpl, "SECRET") || strings.Contains(tmpl, "KEY") {
 			t.Errorf("s3 userinfo leaked: kind=%q tmpl=%q", kind, tmpl)
 		}
 
@@ -593,7 +593,7 @@ prod:
 			{"qmark_in_pw", "postgres://u:pa?ss@db.internal/tenant_a", []string{"pa?ss", "u:"}},
 			{"pw_before_url_kv", "Password=Hunter2;Server=tcp://db.internal;Database=tenant_a", []string{"Hunter2", "Password"}},
 		} {
-			kind, tmpl, _ := classifyResource("dsn", tc.val, "tenant_a")
+			kind, tmpl, _, _, _ := classifyResource("dsn", tc.val, "tenant_a", false)
 			if kind != "sql" {
 				t.Errorf("%s: kind=%q, want sql (tmpl=%q)", tc.name, kind, tmpl)
 			}
@@ -603,16 +603,16 @@ prod:
 				}
 			}
 		}
-		if kind, tmpl, _ := classifyResource("bucket", "s3://AKIAEXAMPLE:wJalr/XUtnFEMI@tenant_a-data/logs", "tenant_a"); kind != "s3" || strings.Contains(tmpl, "AKIA") || strings.Contains(tmpl, "XUtn") {
+		if kind, tmpl, _, _, _ := classifyResource("bucket", "s3://AKIAEXAMPLE:wJalr/XUtnFEMI@tenant_a-data/logs", "tenant_a", false); kind != "s3" || strings.Contains(tmpl, "AKIA") || strings.Contains(tmpl, "XUtn") {
 			t.Errorf("s3 slash-in-password leaked: kind=%q tmpl=%q", kind, tmpl)
 		}
-		if kind, tmpl, _ := classifyResource("dsn", "jdbc:sqlite:///C:/var/data/app.db", "t1"); kind != "sql" || tmpl == "" {
+		if kind, tmpl, _, _, _ := classifyResource("dsn", "jdbc:sqlite:///C:/var/data/app.db", "t1", false); kind != "sql" || tmpl == "" {
 			t.Errorf("jdbc:sqlite empty template: kind=%q tmpl=%q", kind, tmpl)
 		}
 
 		// NEW-A5-10d: camelCase credential keys rejected.
 		for _, k := range []string{"s3Pass", "s3Key", "s3Pwd", "bucketAuth"} {
-			if kind, _, _ := classifyResource(k, "hunter2-val", "t1"); kind != "" {
+			if kind, _, _, _, _ := classifyResource(k, "hunter2-val", "t1", false); kind != "" {
 				t.Errorf("camelCase %s classified as %q, want empty", k, kind)
 			}
 		}

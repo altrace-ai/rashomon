@@ -4,13 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
@@ -35,6 +35,7 @@ type PartialEntry struct {
 type StrikeState struct {
 	Strike         int
 	LoopKey        string
+	RunnerFamily   string
 	Fingerprint    slot.RuleID
 	Script         string
 	Program        slot.Program
@@ -43,39 +44,14 @@ type StrikeState struct {
 	RuleID         slot.RuleID
 	Clause         slot.Approved
 	ProtectedPaths []string
+	ProtectedRules []spec.Rule
 	Partial        *PartialEntry
 	Chain          []checkRun
 }
 
-// HasActiveStrike3 reports whether snap holds any active 3-strike failure chain.
-func HasActiveStrike3(snap Snapshot) bool { return snap.ActiveStrike3 }
-
-func strikeCountForCall(run *store.Run, toolUseID string) int {
-	if run == nil || toolUseID == "" {
-		return 0
-	}
-	picked := pickExecutions(run)
-	runs := bashRunsPicked(run, picked, run.LastSeq())
-	last := -1
-	for i := range runs {
-		if runs[i].d.ToolUseID == toolUseID {
-			last = i
-			break
-		}
-	}
-	if last < 0 || !runs[last].failed() {
-		return 0
-	}
-	skipDelete := func(d *store.Declaration) bool {
-		_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
-		return pure
-	}
-	return len(failureChain(run, picked, runs, last, skipDelete))
-}
-
 func strikeFingerprint(last checkRun) slot.RuleID {
 	var b strings.Builder
-	b.WriteString(loopKey(last))
+	b.WriteString(strikeLoopKey(last))
 	b.WriteByte('|')
 	if last.x.ExitCode != nil {
 		b.WriteString(strconv.Itoa(*last.x.ExitCode))
@@ -104,7 +80,7 @@ func EvaluateStrike(run *store.Run, sp *spec.Compiled, chain []checkRun, paths [
 	if len(chain) >= 3 {
 		return strike3Finding(chain, pt, script, fp)
 	}
-	ruleID, clause, _ := boundFactForChain(sp, paths, chain)
+	ruleID, clause, _, _ := boundFactForChain(sp, paths, chain)
 	var partial *PartialEntry
 	if len(capturedOut) > 0 && capturedOut[0] != "" {
 		partial = detectPartialAllowlist(paths, projectRootOf(last), capturedOut[0])
@@ -150,7 +126,7 @@ func EvaluateStrike(run *store.Run, sp *spec.Compiled, chain []checkRun, paths [
 	f := steer.Finding{
 		Pattern:  pattern.DeclaredFact,
 		Kind:     steer.KindFailedLoop,
-		Key:      loopKey(last),
+		Key:      strikeLoopKey(last),
 		Evidence: []int64{first.d.Seq, last.d.Seq},
 		Priority: pri,
 		MaxLevel: steer.LevelNudge,
@@ -184,7 +160,7 @@ func strike3Finding(chain []checkRun, pt Point, script string, fp slot.RuleID) [
 	return checkFinding(steer.Finding{
 		Kind:     steer.KindFailedAgain,
 		Evidence: evidence,
-		Key:      fmt.Sprintf("%s:%d:%d", loopKey(last), chain[0].d.Seq, 3),
+		Key:      fmt.Sprintf("%s:%d:%d", strikeLoopKey(last), chain[0].d.Seq, 3),
 	}, forms, record, pt)
 }
 
@@ -199,6 +175,7 @@ func ActiveStrike3(run *store.Run, sp *spec.Compiled, at int64) []StrikeState {
 	if len(runs) < 3 {
 		return nil
 	}
+	resetSeq, promptStart := strikeBounds(run, at)
 	editSeqs := collectEditSeqs(run, picked, at)
 	passedCmds := map[string]bool{}
 	seenKey := map[string]bool{}
@@ -209,16 +186,22 @@ func ActiveStrike3(run *store.Run, sp *spec.Compiled, at int64) []StrikeState {
 	var cands []cand
 	for i := len(runs) - 1; i >= 0; i-- {
 		c := runs[i]
+		if c.d.Seq <= resetSeq {
+			break
+		}
 		if c.unmaskedPass() {
 			if k := cmdIdentity(c); k != "" {
 				passedCmds[k] = true
 			}
 			continue
 		}
-		if !c.failed() {
+		if !c.failed() || !isStrikeCheck(c, sp) {
 			continue
 		}
-		lk := loopKey(c)
+		if promptStart > 0 && c.d.Seq < promptStart {
+			continue
+		}
+		lk := strikeLoopKey(c)
 		if seenKey[lk] || passedCmds[cmdIdentity(c)] {
 			seenKey[lk] = true
 			continue
@@ -229,22 +212,23 @@ func ActiveStrike3(run *store.Run, sp *spec.Compiled, at int64) []StrikeState {
 	if len(cands) == 0 {
 		return nil
 	}
+	skipDelete := func(d *store.Declaration) bool {
+		_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
+		return pure
+	}
 	var out []StrikeState
 	for _, cd := range cands {
-		chain := fastFailureChain(runs, cd.idx, editSeqs)
+		chain := fastFailureChain(runs, cd.idx, editSeqs, resetSeq, passedCmds)
 		if len(chain) < 3 {
 			continue
 		}
-		skipDelete := func(d *store.Declaration) bool {
-			_, pure := isPureDeleteCall(d, picked[d.ToolUseID])
-			return pure
-		}
 		c := runs[cd.idx]
 		paths, _ := editsBetweenPicked(run, picked, chain[0].d.Seq, c.d.Seq, skipDelete)
-		ruleID, clause, protected := boundFactForChain(sp, paths, chain)
+		ruleID, clause, protected, rules := boundFactForChain(sp, paths, chain)
 		out = append(out, StrikeState{
 			Strike:         len(chain),
 			LoopKey:        cd.key,
+			RunnerFamily:   runnerFamily(c),
 			Fingerprint:    strikeFingerprint(c),
 			Script:         inferChainScript(chain),
 			Program:        loopProgram(c),
@@ -253,6 +237,7 @@ func ActiveStrike3(run *store.Run, sp *spec.Compiled, at int64) []StrikeState {
 			RuleID:         ruleID,
 			Clause:         clause,
 			ProtectedPaths: protected,
+			ProtectedRules: rules,
 			Chain:          chain,
 		})
 	}
@@ -271,6 +256,9 @@ func cmdIdentity(c checkRun) string {
 	return c.d.CWDDigest + "|" + id
 }
 
+// collectEditSeqs mirrors editsBetweenPicked's exact edit predicate: landed
+// project writes whatever the outcome, plus ExecOK in-project writeTargets /
+// withheld file-tool writes, excluding pure delete calls.
 func collectEditSeqs(run *store.Run, picked map[string]*store.Execution, at int64) []int64 {
 	var seqs []int64
 	for i := range run.Declarations {
@@ -285,11 +273,33 @@ func collectEditSeqs(run *store.Run, picked map[string]*store.Execution, at int6
 		if _, pure := isPureDeleteCall(d, x); pure {
 			continue
 		}
-		if len(d.WrittenPaths) > 0 || d.ToolName == "Edit" || d.ToolName == "MultiEdit" || d.ToolName == "Write" || d.ToolName == "NotebookEdit" {
+		if declIsProjectEdit(d, x) {
 			seqs = append(seqs, d.Seq)
 		}
 	}
 	return seqs
+}
+
+func declIsProjectEdit(d *store.Declaration, x *store.Execution) bool {
+	wrote, gone := landedEdits(d, x)
+	if len(wrote) > 0 {
+		return true
+	}
+	if x.Outcome != store.ExecOK {
+		return false
+	}
+	file, shell := writeTargets(d)
+	if file != nil {
+		shell = []string{*file}
+	} else if fileTool(d.ToolName) {
+		return true
+	}
+	for _, p := range shell {
+		if rel, inside := projectPath(relativise(p, d.Project, d.CWD)); inside && !slices.Contains(gone, rel) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasEditBetween(editSeqs []int64, lo, hi int64) bool {
@@ -300,12 +310,20 @@ func hasEditBetween(editSeqs []int64, lo, hi int64) bool {
 	return idx < len(editSeqs) && editSeqs[idx] < hi
 }
 
-func fastFailureChain(runs []checkRun, last int, editSeqs []int64) []checkRun {
+func fastFailureChain(runs []checkRun, last int, editSeqs []int64, resetSeq int64, laterPassed map[string]bool) []checkRun {
 	chain := []checkRun{runs[last]}
 	at := last
 	passed := map[string]bool{}
+	for k, v := range laterPassed {
+		if v {
+			passed[k] = true
+		}
+	}
 	for i := last - 1; i >= 0; i-- {
 		r := runs[i]
+		if r.d.Seq <= resetSeq {
+			break
+		}
 		if !sameCheck(r, runs[at]) {
 			continue
 		}
@@ -332,51 +350,57 @@ func fastFailureChain(runs []checkRun, last int, editSeqs []int64) []checkRun {
 	return chain
 }
 
-func boundFactForChain(sp *spec.Compiled, paths []slot.Path, chain []checkRun) (slot.RuleID, slot.Approved, []string) {
+func boundFactForChain(sp *spec.Compiled, paths []slot.Path, chain []checkRun) (slot.RuleID, slot.Approved, []string, []spec.Rule) {
 	if sp == nil {
-		return "", "", nil
+		return "", "", nil, nil
 	}
+	var firstID slot.RuleID
+	var firstClause slot.Approved
+	var matchedPaths []string
+	var matchedRules []spec.Rule
 	for i := range sp.Rules {
 		dr := &sp.Rules[i]
-		if dr.Source == spec.SourceImplied || !binding(sp.TrustOf(dr.Source)) || dr.Rule.Clause == "" {
+		if dr.Source == spec.SourceImplied || !binding(sp.TrustOf(dr.Source)) {
 			continue
 		}
 		kind := spec.RuleKind(dr.Rule.Kind)
 		if kind != spec.FactRule && kind != spec.ProtectPath {
 			continue
 		}
-		var matched []string
+		var rulePaths []string
 		for _, p := range paths {
 			rel := string(p)
-			if protects(&dr.Rule, rel) && !slices.Contains(matched, rel) {
-				matched = append(matched, rel)
+			if protects(&dr.Rule, rel) && !slices.Contains(rulePaths, rel) {
+				rulePaths = append(rulePaths, rel)
 			}
 		}
-		for _, gp := range dr.Rule.Paths {
-			if !slices.Contains(matched, gp) {
-				matched = append(matched, gp)
+		gateHit := dr.Rule.Gate != "" && chainMatchesSpecGate(sp, dr.Rule.Gate, chain)
+		if len(rulePaths) == 0 && !gateHit {
+			continue
+		}
+		matchedRules = append(matchedRules, dr.Rule)
+		for _, rp := range rulePaths {
+			if !slices.Contains(matchedPaths, rp) {
+				matchedPaths = append(matchedPaths, rp)
 			}
 		}
-		if len(matched) == 0 && dr.Rule.Gate == "" {
-			continue
+		if firstID == "" && dr.Rule.Clause != "" {
+			if safe, err := slot.SafeClause(dr.Rule.Clause); err == nil {
+				firstID = slot.RuleID(strings.TrimPrefix(dr.ID, "spec:"))
+				firstClause = safe
+			}
 		}
-		if kind == spec.FactRule && len(paths) > 0 && !slices.ContainsFunc(paths, func(p slot.Path) bool { return protects(&dr.Rule, string(p)) }) {
-			continue
-		}
-		id := slot.RuleID(strings.TrimPrefix(dr.ID, "spec:"))
-		clause, err := slot.SafeClause(dr.Rule.Clause)
-		if err != nil {
-			clause = slot.Approved(dr.Rule.Clause)
-		}
-		return id, clause, matched
 	}
-	_ = chain
-	return "", "", nil
+	return firstID, firstClause, matchedPaths, matchedRules
 }
 
 func inferChainScript(chain []checkRun) string {
 	for i := len(chain) - 1; i >= 0; i-- {
-		if p := chain[i].d.Shape.Program; p != nil && scriptFile(*p) {
+		c := chain[i]
+		if p := c.d.Shape.Program; p != nil && scriptFile(*p) {
+			if rel, inside := projectPath(relativise(*p, c.d.Project, c.d.CWD)); inside {
+				return path.Clean(rel)
+			}
 			return path.Clean(*p)
 		}
 	}
@@ -403,8 +427,8 @@ func detectPartialAllowlist(paths []slot.Path, root, output string) *PartialEntr
 		if codeFile(rel) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil || len(data) > 256*1024 {
+		data, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(rel)), 256*1024)
+		if err != nil {
 			continue
 		}
 		for li, raw := range strings.Split(string(data), "\n") {

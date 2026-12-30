@@ -63,14 +63,22 @@ func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
 	cmds, ok := shape.CommandsEvery(line)
 	dir := cwd
 	for _, c := range cmds {
-		if len(c.Words) == 2 && c.Words[0] == "cd" && !c.Expands[1] {
-			dir = under(dir, c.Words[1])
+		if len(c.Words) == 1 && c.Words[0] == "cd" {
+			dir = "~"
 			continue
+		}
+		if len(c.Words) == 2 && c.Words[0] == "cd" && (!c.Expands[1] || c.Words[1] == "~" || strings.HasPrefix(c.Words[1], "~/")) {
+			dir = cdDir(dir, c.Words[1])
+			continue
+		}
+		if f, found := boundaryCommand(c.Words, line); found {
+			return f, true
 		}
 		if script, hasNested := nested(c.Words); hasNested && depth < maxNested {
 			if f, found := command(script, dir, root, read, depth+1); found {
 				return f, true
 			}
+			continue
 		}
 		r, ruled := lang.CommandRuling(c.Words, line)
 		if ruled {
@@ -79,16 +87,25 @@ func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
 			}
 			continue
 		}
-		if f, found := boundaryCommand(c.Words, line); found {
-			return f, true
+		if len(c.Words) > 1 && dir != cwd {
+			if f, found := hostCommandPath(dir, c.Words); found {
+				return f, true
+			}
 		}
 	}
 	if !ok {
-		if f, found := boundaryLineCommand(line); found {
+		if f, found := boundaryCommand(nil, line); found {
 			return f, true
 		}
 	}
 	return Finding{}, false
+}
+
+func cdDir(dir, name string) string {
+	if name == "~" || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "$HOME") || strings.HasPrefix(name, "${HOME}") {
+		return name
+	}
+	return under(dir, name)
 }
 
 // nested is the script a shell is given with -c (including flag clusters like -cx) or eval.
@@ -103,7 +120,7 @@ func nested(words []string) (string, bool) {
 		return "", false
 	}
 	switch filepath.Base(words[0]) {
-	case "sh", "bash", "zsh", "dash":
+	case "sh", "bash", "zsh", "dash", "ksh":
 	default:
 		return "", false
 	}
@@ -115,10 +132,13 @@ func nested(words []string) (string, bool) {
 	return "", false
 }
 
-// under is name from dir, itself where it is absolute.
+// under is name from dir, itself where it is absolute or home-relative.
 func under(dir, name string) string {
-	if filepath.IsAbs(name) {
-		return filepath.Clean(name)
+	if filepath.IsAbs(name) || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "$HOME/") || strings.HasPrefix(name, "${HOME}/") {
+		return name
+	}
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		return strings.TrimRight(dir, "/") + "/" + strings.TrimLeft(name, "/")
 	}
 	return filepath.Join(dir, name)
 }
