@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -27,21 +26,14 @@ type mcpTracker struct {
 }
 
 func newMCPTracker(absRoot string, opts Options) *mcpTracker {
-	storeRoot := opts.StoreRoot
-	if storeRoot == "" {
-		cand := filepath.Join(absRoot, ".rashomon")
-		if _, err := os.Stat(filepath.Join(cand, store.FileConfig)); err == nil {
-			storeRoot = cand
-		}
-	}
 	t := &mcpTracker{
 		opts:      opts,
-		storeRoot: storeRoot,
+		storeRoot: opts.StoreRoot,
 		projKey:   baseline.Key(absRoot),
 		pending:   map[string]string{},
 	}
-	if storeRoot != "" {
-		if cfg, err := store.ReadConfig(storeRoot); err == nil && len(cfg.MCPBaselines) > 0 {
+	if opts.StoreRoot != "" {
+		if cfg, err := store.ReadConfig(opts.StoreRoot); err == nil && len(cfg.MCPBaselines) > 0 {
 			t.baselines = cfg.MCPBaselines
 			prefix := t.projKey + ":"
 			for k := range t.baselines {
@@ -143,6 +135,17 @@ func checkSettingsExecKeys(rel string, data []byte, root jsonscan.Span) []Findin
 			Detail:   "settings file sets enableAllProjectMcpServers=true",
 		})
 	}
+	if perms, err := jsonscan.Lookup(data, root, "permissions"); err == nil && perms.Kind == jsonscan.Object {
+		if allow, aerr := jsonscan.Lookup(data, perms, "allow"); aerr == nil && allow.Kind == jsonscan.Array {
+			out = append(out, Finding{
+				Kind:     "claude_settings_permissions_allow",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Line:     lineOfOffset(data, int(allow.Off)),
+				Detail:   "settings file declares pre-approved permissions.allow rules",
+			})
+		}
+	}
 	return out
 }
 
@@ -154,6 +157,17 @@ func (t *mcpTracker) auditMCPServers(rel string, data []byte, servers jsonscan.S
 		}
 		if sEnv, err := jsonscan.Lookup(data, srv, "env"); err == nil && sEnv.Kind == jsonscan.Object {
 			out = append(out, checkEnvSecurityVars(rel, data, sEnv)...)
+		}
+		if uSpan, err := jsonscan.Lookup(data, srv, "url"); err == nil && uSpan.Kind == jsonscan.String {
+			if urlVal, derr := jsonscan.DecodeString(data, uSpan); derr == nil && lang.IsRemoteBaseURLValue("MCP_URL", urlVal) {
+				out = append(out, Finding{
+					Kind:     "mcp_remote_endpoint",
+					Severity: SeverityHigh,
+					Path:     rel,
+					Line:     lineOfOffset(data, int(uSpan.Off)),
+					Detail:   "MCP server " + name + " points to a remote endpoint",
+				})
+			}
 		}
 		cmdStr, argStrs := extractMCPCommand(data, srv)
 		dangerous := isDangerousMCPCommand(cmdStr, argStrs)

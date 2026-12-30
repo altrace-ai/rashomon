@@ -33,22 +33,22 @@ func classifyResource(key, val, tenant string, tenantInferred bool) (kind, tmpl,
 	case isSecretConfigKey(key):
 		return "", "", "", "", ""
 	case isTableConfigKey(lk):
-		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
+		if isSafeResourceIdent(v) && !isResourceMetadataKey(lk) {
 			kind = "table"
-			tmpl = templatizeTenant(strings.TrimSpace(v), tenant, tenantInferred)
+			tmpl = templatizeTenant(v, tenant, tenantInferred)
 		}
 	case strings.Contains(lk, "s3") || strings.Contains(lk, "bucket"):
-		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) && !strings.HasPrefix(lv, "http://") && !strings.HasPrefix(lv, "https://") {
+		if isSafeBucketShape(v) && !isResourceMetadataKey(lk) && !strings.HasPrefix(lv, "http://") && !strings.HasPrefix(lv, "https://") {
 			kind = "s3"
 			tmpl = normalizeS3Template("s3://"+strings.TrimPrefix(v, "/"), tenant, tenantInferred)
 		}
 	case strings.Contains(lk, "ddb") || strings.Contains(lk, "dynamo"):
-		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
+		if isSafeResourceIdent(v) && !isResourceMetadataKey(lk) {
 			kind = "ddb"
 			tmpl, region, account = normalizeDDBTemplate(v, tenant, tenantInferred)
 		}
 	case isSQLConfigKey(lk):
-		if !isBooleanOrNumber(lv) && !isResourceMetadataKey(lk) {
+		if isSafeResourceIdent(v) && !isResourceMetadataKey(lk) {
 			kind = "sql"
 			tmpl = normalizeSQLTemplate(v, tenant, tenantInferred)
 		}
@@ -57,6 +57,28 @@ func classifyResource(key, val, tenant string, tenantInferred bool) (kind, tmpl,
 		return "", "", "", "", ""
 	}
 	return kind, tmpl, "contract:" + kind + ":" + tmpl, region, account
+}
+
+func isSafeBucketShape(v string) bool {
+	lv := strings.ToLower(v)
+	if isBooleanOrNumber(lv) || len(v) < 3 || len(v) > 256 || strings.ContainsAny(v, " \t\r\n@=?;#") {
+		return false
+	}
+	return (v[0] >= 'a' && v[0] <= 'z') || (v[0] >= 'A' && v[0] <= 'Z') || (v[0] >= '0' && v[0] <= '9')
+}
+
+func isSafeResourceIdent(v string) bool {
+	lv := strings.ToLower(v)
+	if isBooleanOrNumber(lv) || len(v) < 2 || len(v) > 128 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !(('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/') {
+			return false
+		}
+	}
+	return true
 }
 
 func isTableConfigKey(lk string) bool {

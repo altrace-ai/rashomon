@@ -19,6 +19,11 @@ func pipedRemoteShell(words []string, line string) bool {
 	if downloadThenExec(line) {
 		return true
 	}
+	for _, seg := range splitShellSegments(line) {
+		if script, ok := nestedScriptArg(shellFields(seg)); ok && pipedRemoteShell(nil, script) {
+			return true
+		}
+	}
 	_ = words
 	return false
 }
@@ -35,8 +40,7 @@ func pipelineDownloadsToShell(line string) bool {
 		}
 		dlIdx := -1
 		for i, st := range stages {
-			prog := unwrapStageProgram(shellFields(st))
-			if prog == "curl" || prog == "wget" {
+			if stageHasDownloader(st) {
 				dlIdx = i
 				break
 			}
@@ -45,8 +49,7 @@ func pipelineDownloadsToShell(line string) bool {
 			continue
 		}
 		for j := dlIdx + 1; j < len(stages); j++ {
-			sink := unwrapStageProgram(shellFields(stages[j]))
-			if isShellInterpreter(sink) {
+			if stageHasShellSink(stages[j]) {
 				return true
 			}
 		}
@@ -164,9 +167,15 @@ func downloadTargets(fields []string) []string {
 }
 
 func isShellInterpreter(prog string) bool {
-	switch prog {
+	low := strings.ToLower(prog)
+	switch low {
 	case "sh", "bash", "zsh", "dash", "ksh", "ash", "fish", "python", "python3", "node", "ruby", "perl", "php", "pwsh":
 		return true
+	}
+	for _, pfx := range [...]string{"python", "node", "ruby", "perl", "php"} {
+		if rest, ok := strings.CutPrefix(low, pfx); ok && len(rest) > 0 && rest[0] >= '0' && rest[0] <= '9' {
+			return true
+		}
 	}
 	return false
 }
@@ -177,7 +186,7 @@ func isShellInterpreter(prog string) bool {
 func unwrapStageProgram(fields []string) string {
 	i := 0
 	for i < len(fields) && i < maxLaunch {
-		w := strings.Trim(fields[i], `"'`)
+		w := strings.Trim(fields[i], `"'(){};`)
 		if w == "" {
 			i++
 			continue
@@ -265,6 +274,7 @@ func splitShellSegments(line string) []string {
 	var out []string
 	var quote byte
 	subDepth := 0
+	braceDepth := 0
 	start := 0
 	for i := 0; i < len(line); i++ {
 		c := line[i]
@@ -293,15 +303,42 @@ func splitShellSegments(line string) []string {
 			if subDepth > 0 {
 				subDepth--
 			}
+		case '{':
+			braceDepth++
+		case '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
 		case ';', '\n':
-			if subDepth == 0 {
+			if subDepth == 0 && braceDepth == 0 {
 				if s := strings.TrimSpace(line[start:i]); s != "" {
 					out = append(out, s)
 				}
 				start = i + 1
 			}
-		case '&', '|':
-			if subDepth == 0 && i+1 < len(line) && line[i+1] == c {
+		case '&':
+			if subDepth == 0 && braceDepth == 0 {
+				if i > 0 && (line[i-1] == '>' || line[i-1] == '<' || line[i-1] == '|') {
+					continue
+				}
+				if i+1 < len(line) && (line[i+1] == '&' || line[i+1] == '>') {
+					if line[i+1] == '>' {
+						continue
+					}
+					if s := strings.TrimSpace(line[start:i]); s != "" {
+						out = append(out, s)
+					}
+					i++
+					start = i + 1
+					continue
+				}
+				if s := strings.TrimSpace(line[start:i]); s != "" {
+					out = append(out, s)
+				}
+				start = i + 1
+			}
+		case '|':
+			if subDepth == 0 && braceDepth == 0 && i+1 < len(line) && line[i+1] == '|' {
 				if s := strings.TrimSpace(line[start:i]); s != "" {
 					out = append(out, s)
 				}

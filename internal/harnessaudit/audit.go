@@ -210,7 +210,7 @@ func walkAuditSubtree(absRoot, startDir string, opts Options, rep *Report, mcpTr
 
 func isHeavyVendorDir(name string) bool {
 	switch strings.ToLower(name) {
-	case "node_modules", "vendor", "__pycache__", "dist", "build", "target", ".tox", ".nox":
+	case ".venv", "venv", "node_modules", "vendor", "__pycache__", "dist", "build", "target", ".tox", ".nox":
 		return true
 	}
 	return false

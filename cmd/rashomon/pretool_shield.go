@@ -93,7 +93,7 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
 		return b
 	}
-	if raw := rawEditPath(at.tool, at.input); shieldConcerns(p) || (raw != "" && isSymlinkEdit(at.root, at.CWD, raw)) {
+	if raw := rawEditPath(at.tool, at.input); shieldConcerns(p) || (raw != "" && isSymlinkEdit(at.root, at.CWD, raw)) || bashNeedsShield(at.tool, at.input, at.root, at.CWD) {
 		if b := shieldNote(st, &at); len(b) > 0 {
 			return b
 		}
@@ -246,8 +246,10 @@ func readPretoolCall(at *pretoolAt) *pretoolCall {
 			c.write(at, name, true)
 		}
 		for _, src := range mvSources(c.cmds) {
-			if rel, ok := projectRel(at.root, at.CWD, src); ok && !slices.Contains(c.writes, pretoolWrite{rel, "delete"}) {
-				c.writes = append(c.writes, pretoolWrite{rel, "delete"})
+			for _, rel := range allProjectRels(at.root, at.CWD, src) {
+				if !slices.Contains(c.writes, pretoolWrite{rel, "delete"}) {
+					c.writes = append(c.writes, pretoolWrite{rel, "delete"})
+				}
 			}
 		}
 		return c
@@ -301,23 +303,34 @@ func mvSources(cmds []shape.Command) []string {
 
 // write adds the file name to what the call writes, where it is the project's.
 func (c *pretoolCall) write(at *pretoolAt, name string, shell bool) {
-	rel, ok := projectRel(at.root, at.CWD, name)
-	if !ok {
-		if rel, ok = shield.DeclaredProjectRel(at.root, resolveFilePath(at.root), at.CWD, baseline.Resolve(at.CWD), name); !ok {
-			return
+	rels := allProjectRels(at.root, at.CWD, name)
+	if len(rels) == 0 {
+		return
+	}
+	for _, rel := range rels {
+		w := pretoolWrite{rel, "modify"}
+		info, err := os.Lstat(filepath.Join(at.root, filepath.FromSlash(rel)))
+		switch {
+		case shell && c.names("rm", name):
+			w.mode = "delete"
+		case err != nil:
+			w.mode = "create"
+		case shell && info.IsDir() && c.names("mkdir", name):
+			continue // it is there already, and nothing in it changes
+		}
+		if !slices.Contains(c.writes, w) {
+			c.writes = append(c.writes, w)
 		}
 	}
-	w := pretoolWrite{rel, "modify"}
-	info, err := os.Lstat(filepath.Join(at.root, filepath.FromSlash(rel)))
-	switch {
-	case shell && c.names("rm", name):
-		w.mode = "delete"
-	case err != nil:
-		w.mode = "create"
-	case shell && info.IsDir() && c.names("mkdir", name):
-		return // it is there already, and nothing in it changes
-	}
-	c.writes = append(c.writes, w)
+}
+
+func allProjectRels(root, cwd, name string) []string {
+	return shield.CollectProjectRels(
+		func() (string, bool) { return projectRel(root, cwd, name) },
+		func() (string, bool) {
+			return shield.DeclaredProjectRel(root, resolveFilePath(root), cwd, baseline.Resolve(cwd), name)
+		},
+	)
 }
 
 // names reports a command of the line that runs program with name as a word.
@@ -363,64 +376,23 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 // projectRel is name, as a call run in cwd writes it, as a slash path in the
 // project at root. Either may be spelled through a link the other resolves.
 func projectRel(root, cwd, name string) (string, bool) {
-	if root == "" || name == "" {
-		return "", false
-	}
 	abs := name
-	if !filepath.IsAbs(abs) {
+	if name != "" && !filepath.IsAbs(abs) {
 		abs = filepath.Join(cwd, name)
 	}
-	resolvedRoot := resolveFilePath(root)
-	inside := func(p string) (string, bool) {
-		for _, r := range [...]string{root, resolvedRoot} {
-			if r != "" {
-				if rel, err := filepath.Rel(r, p); err == nil && rel != "." && filepath.IsLocal(rel) {
-					return filepath.ToSlash(rel), true
-				}
-			}
-		}
-		return "", false
-	}
-	// Resolve symlinks first (P1-16, REG-P3-A3-1); refuse fallback when a symlink escapes root.
 	fi, lerr := os.Lstat(abs)
-	isSym := lerr == nil && fi.Mode()&os.ModeSymlink != 0
-	if resolved := resolveSymlinkTarget(abs); resolved != "" {
-		if rel, ok := inside(resolved); ok {
-			return rel, true
-		}
-		if isSym || resolved != abs {
-			return "", false
-		}
-	}
-	if !isSym {
-		if rel, ok := inside(abs); ok {
-			return rel, true
-		}
-		if in, err := filepath.Rel(cwd, abs); err == nil && filepath.IsLocal(in) {
-			return inside(filepath.Join(baseline.Resolve(cwd), in))
-		}
-	}
-	return "", false
+	isSym := name != "" && lerr == nil && fi.Mode()&os.ModeSymlink != 0
+	return shield.ProjectRel(root, resolveFilePath(root), cwd, baseline.Resolve(cwd), name, isSym, resolveSymlinkTarget(abs))
 }
 
 func resolveSymlinkTarget(abs string) string {
-	clean := filepath.Clean(abs)
-	if resolved := baseline.Resolve(clean); resolved != "" && resolved != clean {
-		return resolved
-	}
-	if dirRes := resolveFilePath(clean); dirRes != "" && dirRes != clean {
-		return dirRes
-	}
-	if res, ok := shield.WalkReadlink(clean, func(cur string) (string, bool) {
+	return shield.ResolveSymlinkTarget(abs, baseline.Resolve, resolveFilePath, func(cur string) (string, bool) {
 		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			link, rerr := os.Readlink(cur)
 			return link, rerr == nil
 		}
 		return "", false
-	}); ok {
-		return res
-	}
-	return resolveFilePath(abs)
+	})
 }
 
 // pretoolEditChange is the file an edit names and the texts its input says it
@@ -484,10 +456,12 @@ func shieldNote(st *store.Store, at *pretoolAt) []byte {
 // in the project, "" for a command.
 func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Finding, rel string, ok bool) {
 	if line, isCommand := shape.CommandLine(tool, input, store.MaxCommandBytes); isCommand {
-		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
-		return f, "", ok
+		if f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield); ok {
+			return f, "", true
+		}
+		return checkBashWrittenTargets(tool, input, line, cwd, root)
 	}
-	if tool == "Bash" && lang.BoundaryHint([]byte(`"Bash"`), input) {
+	if tool == "Bash" {
 		return shield.Finding{Rule: shield.RuleExec, Clause: "command exceeds size cap or cannot be decoded; boundary not verified"}, "", true
 	}
 	ch, inProj := pretoolEditChange(root, cwd, tool, input)
@@ -548,6 +522,30 @@ func isSymlinkEdit(root, cwd, raw string) bool {
 		fi, err := os.Lstat(p)
 		return err == nil && fi.Mode()&os.ModeSymlink != 0
 	})
+}
+
+func bashNeedsShield(tool string, input []byte, root, cwd string) bool {
+	if tool != "Bash" {
+		return false
+	}
+	if len(input) > store.MaxCommandBytes {
+		return true
+	}
+	home, _ := os.UserHomeDir()
+	targets, _ := shape.WrittenPaths(tool, input)
+	return shield.AnyTargetSymlink(targets, home, cwd, []string{root, resolveFilePath(root), cwd, home}, func(p string) bool {
+		fi, err := os.Lstat(p)
+		return err == nil && fi.Mode()&os.ModeSymlink != 0
+	})
+}
+
+func checkBashWrittenTargets(tool string, input []byte, line, cwd, root string) (shield.Finding, string, bool) {
+	targets, _ := shape.WrittenPaths(tool, input)
+	home, _ := os.UserHomeDir()
+	return shield.CheckWrittenTargets(targets, line,
+		func(t string) (string, bool) { return projectRel(root, cwd, t) },
+		func(t string) (string, bool) { return shield.EditHostTarget(home, cwd, t, resolveSymlinkTarget) },
+	)
 }
 
 // readForShield is the shield's reader (shield.Reader): a regular file, whole,

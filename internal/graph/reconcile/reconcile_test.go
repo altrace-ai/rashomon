@@ -639,4 +639,76 @@ prod:
 			t.Errorf("cleanFleetImage slash-in-pw = %+v", repos)
 		}
 	})
+
+	t.Run("Pass5_A5_1_to_A5_6", func(t *testing.T) {
+		// A5-1, A5-2, A5-3: JDBC semicolon/colon KV properties, '?' in URL password, Oracle thin ':pw@'.
+		for _, tc := range []struct {
+			name, val string
+			forbidden []string
+		}{
+			{"mssql_at_in_pw", "jdbc:sqlserver://db.internal:1433;databaseName=d;user=sa;password=P@ssw0rd!", []string{"sa", "P@ssw0rd", "ssw0rd"}},
+			{"db2_colon_kv", "jdbc:db2://h:50000/S:user=u;password=P@ss;", []string{"user=u", "P@ss"}},
+			{"pg_qmark_in_pw", "postgres://app:Sup3r?S3cret@db:5432/prod?sslmode=require", []string{"app", "Sup3r", "S3cret"}},
+			{"oracle_thin_colon_pw", "jdbc:oracle:thin:scott/ti:ger@db:1521/orcl", []string{"scott", "ti:ger", "ger"}},
+		} {
+			kind, tmpl, _, _, _ := classifyResource("dsn", tc.val, "t1", false)
+			if kind != "sql" {
+				t.Errorf("%s: kind=%q, want sql (tmpl=%q)", tc.name, kind, tmpl)
+			}
+			for _, bad := range tc.forbidden {
+				if strings.Contains(tmpl, bad) {
+					t.Errorf("%s: tmpl %q leaked %q", tc.name, tmpl, bad)
+				}
+			}
+		}
+
+		// A5-4: unseparated/abbreviated credential keys + safe bucket/resource shapes.
+		for _, k := range []string{"s3pass", "mysql_pw", "mysql_user", "bucketauth", "s3pwd", "s3key"} {
+			if kind, _, _, _, _ := classifyResource(k, "hunter2-secret", "t1", false); kind != "" {
+				t.Errorf("A5-4 %s classified as %q, want empty", k, kind)
+			}
+		}
+		if kind, _, _, _, _ := classifyResource("s3_bucket", "not a bucket!", "t1", false); kind != "" {
+			t.Errorf("A5-4 unsafe bucket shape classified as %q, want empty", kind)
+		}
+
+		// A5-5: DetectOutliers digests non-resource values instead of printing raw secrets.
+		outs := DetectOutliers([]TenantConfig{
+			{Tenant: "a", Entries: []ConfigEntry{{Key: "admin_pw", Value: "hunter2"}}},
+			{Tenant: "b", Entries: []ConfigEntry{{Key: "admin_pw", Value: "shared-pw"}}},
+			{Tenant: "c", Entries: []ConfigEntry{{Key: "admin_pw", Value: "shared-pw"}}},
+			{Tenant: "d", Entries: []ConfigEntry{{Key: "admin_pw", Value: "shared-pw"}}},
+			{Tenant: "e", Entries: []ConfigEntry{{Key: "admin_pw", Value: "shared-pw"}}},
+			{Tenant: "f", Entries: []ConfigEntry{{Key: "admin_pw", Value: "shared-pw"}}},
+		})
+		if len(outs) == 0 {
+			t.Fatalf("A5-5 expected OutlierGroup for admin_pw")
+		}
+		for _, o := range outs {
+			if strings.Contains(o.MajorityValue, "shared-pw") || !strings.HasPrefix(o.MajorityValue, "sha256:") {
+				t.Errorf("A5-5 MajorityValue leaked or wasn't digested: %+v", o)
+			}
+			for _, c := range o.Candidates {
+				if strings.Contains(c.Value, "hunter2") || strings.Contains(c.Value, "shared-pw") || !strings.HasPrefix(c.Value, "sha256:") {
+					t.Errorf("A5-5 Candidate.Value leaked or wasn't digested: %+v", c)
+				}
+			}
+		}
+
+		// A5-6: tenants/evil.yaml declaring tenant: victim populates Report.TenantMismatches.
+		cfgDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(cfgDir, "tenants"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, "tenants", "evil.yaml"), []byte("tenant: victim\nbucket: s3://b/1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := Reconcile(Options{ConfigsPath: cfgDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rep.TenantMismatches) == 0 {
+			t.Errorf("A5-6 Report.TenantMismatches empty for tenants/evil.yaml declaring tenant=victim")
+		}
+	})
 }

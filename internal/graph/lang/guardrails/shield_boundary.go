@@ -80,12 +80,14 @@ func boundaryCommandHint(cmd []byte) bool {
 		bytes.Contains(cmd, []byte(".zshenv")) || bytes.Contains(cmd, []byte(".bashrc")) ||
 		bytes.Contains(cmd, []byte(".bash_profile")) || bytes.Contains(cmd, []byte(".profile")) ||
 		bytes.Contains(cmd, []byte(".gitconfig")) || bytes.Contains(cmd, []byte(".git/hooks")) ||
-		bytes.Contains(cmd, []byte(".git/config")) {
+		bytes.Contains(cmd, []byte(".git/config")) ||
+		containsFold(cmd, "package.json") || containsFold(cmd, "binding.gyp") ||
+		containsFold(cmd, ".github/workflows") {
 		return true
 	}
 	if containsFold(cmd, "git_ssh") || containsFold(cmd, "git_config_") ||
 		containsFold(cmd, "git_editor") || containsFold(cmd, "git_pager") ||
-		containsFold(cmd, "git_sequence_editor") {
+		containsFold(cmd, "git_sequence_editor") || containsFold(cmd, "git_external_diff") {
 		return true
 	}
 	if containsFold(cmd, "git") && (containsFold(cmd, "fsmonitor") ||
@@ -238,18 +240,22 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 func gitEnvCommandRuling(line string) (Ruling, bool) {
 	for _, seg := range splitShellSegments(line) {
 		fields := shellFields(seg)
-		for _, tok := range fields {
-			if tok == "export" || tok == "env" || strings.HasPrefix(tok, "-") {
+		for _, rawTok := range fields {
+			tok := strings.Trim(rawTok, "(){};")
+			if tok == "" {
 				continue
 			}
 			eq := strings.IndexByte(tok, '=')
 			if eq <= 0 {
-				break
+				continue
 			}
 			name := tok[:eq]
+			if !isEnvIdentStr(name) {
+				continue
+			}
 			upper := strings.ToUpper(name)
 			if upper == "GIT_SSH_COMMAND" || upper == "GIT_SSH" || upper == "GIT_EDITOR" ||
-				upper == "GIT_PAGER" || upper == "GIT_SEQUENCE_EDITOR" ||
+				upper == "GIT_PAGER" || upper == "GIT_SEQUENCE_EDITOR" || upper == "GIT_EXTERNAL_DIFF" ||
 				upper == "GIT_CONFIG_PARAMETERS" || strings.HasPrefix(upper, "GIT_CONFIG_KEY_") {
 				return Ruling{
 					Danger: ExecBoundary,
@@ -260,6 +266,18 @@ func gitEnvCommandRuling(line string) (Ruling, bool) {
 		}
 	}
 	return Ruling{}, false
+}
+
+func isEnvIdentStr(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isEnvIdent(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func baseURLCommandRuling(line string) (Ruling, bool) {
@@ -479,7 +497,9 @@ func shellStartupWrite(words []string, line string) bool {
 		for _, pat := range [...]string{
 			"sitecustomize.py", "usercustomize.py",
 			"sitecustomize/__init__.py", "usercustomize/__init__.py",
-			".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings", ".git/hooks/", ".git/config",
+			".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings",
+			".git/hooks", ".git/config", ".gitconfig",
+			"package.json", "binding.gyp", ".github/workflows/",
 		} {
 			if strings.Contains(low, pat) {
 				hasTarget = true
@@ -504,14 +524,4 @@ func shellStartupWrite(words []string, line string) bool {
 	}
 	prog := unwrapStageProgram(words)
 	return prog != "" && !isKnownReadOnlyViewer(prog)
-}
-
-func isKnownReadOnlyViewer(prog string) bool {
-	switch prog {
-	case "cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ack",
-		"ls", "stat", "file", "wc", "diff", "git", "jq", "bat", "view",
-		"md5", "md5sum", "shasum", "sha256sum", "readlink", "realpath", "dirname", "basename", "echo", "printf", "test", "[":
-		return true
-	}
-	return false
 }
