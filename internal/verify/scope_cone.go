@@ -334,28 +334,10 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 	return gateScopeEval{scope: ScopePartial}
 }
 
-func (s *scoper) noEditsBetween(from, to int64) bool {
-	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
-		return false
-	}
-	for _, w := range s.writes {
-		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, &w) {
-			continue
-		}
-		if w.Path == nil || Relevant(w.Class) {
-			return false
-		}
-		if rel, ok := placed(s.root, &w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
-			return false
-		}
-	}
-	return true
-}
-
+// evalLast is the scope of the gate's last run r. Where the gate was
+// established at from, nothing failed since and nothing it answers for was
+// written since, that pass still stands, whatever part of the suite r ran.
 func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
-	if from > 0 && !red && s.noEditsBetween(from, r.Seq) {
-		return gateScopeEval{scope: ScopeFull}
-	}
 	v, known := s.judge(r, from, true)
 	e := gateScopeEval{scope: GateScope(v.Scope), impactedUnitsTotal: v.ImpactedUnitsTotal, impactedUnitsTested: v.ImpactedUnitsTested,
 		narrowedFilter: v.NarrowedFilter, blastConeComplete: v.BlastConeComplete, untestedUnits: v.UntestedUnits}
@@ -366,7 +348,34 @@ func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
 	if e.scope == ScopeBlastComplete && red {
 		e.scope = ScopePartial
 	}
+	if from > 0 && !red && e.scope != ScopeFull && s.untouchedSince(from, r.Seq) {
+		e.scope, e.blastConeComplete = ScopeBlastComplete, true
+		e.impactedUnitsTotal, e.impactedUnitsTested, e.untestedUnits = 0, 0, nil
+	}
 	return e
+}
+
+// untouchedSince reports that no write after from and at or before to may
+// have moved a test of the gate: none the record cannot name, and none under
+// its root of a file that counts or that any unit may read. It asks nothing of
+// the index, since with no edit there is no cone to find.
+func (s *scoper) untouchedSince(from, to int64) bool {
+	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
+		return false
+	}
+	for i := range s.writes {
+		w := &s.writes[i]
+		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
+			continue
+		}
+		if w.Path == nil || Relevant(w.Class) {
+			return false
+		}
+		if rel, ok := placed(s.root, w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
+			return false
+		}
+	}
+	return true
 }
 
 // judge reads run r, over the edits after from and before it, as the command
@@ -461,18 +470,8 @@ func relTo(p, dir string) (string, bool) {
 	return under(p, dir)
 }
 
-// cone is the units the edits after from and at or before to reach, sorted;
-// near, the edited folders; and whether those units are all of them. They are
-// not where the index is not whole or none, where a call may have written a
-// file it does not name, where an edit is of a file the index does not hold
-// (one named as a test apart, whose unit is known by its folder; a helper in
-// a test folder is not one, since other units may import it), of one that may
-// move any unit, or of one no unit under the gate's folder holds.
-func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
-	impacted, near, whole, _, _ = s.coneExtras(from, to)
-	return impacted, near, whole
-}
-
+// coneExtras returns the units the edits after from and at or before to reach,
+// sorted; near, the edited folders; and whether those units are all of them.
 func (s *scoper) coneExtras(from, to int64) (impacted, near []string, whole bool, extraFlags, foreign []string) {
 	clean := !slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to })
 	var files, dirty []string

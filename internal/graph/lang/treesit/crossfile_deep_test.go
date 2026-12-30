@@ -190,7 +190,7 @@ func TestDeepJava_Spark(t *testing.T) {
 // prefix of a file panics the reader.
 func TestDeepJava_IsReadOnce(t *testing.T) {
 	for _, unit := range []string{"<T> a ", "Map<Row, ", "(Row) ", "Row.", "Row::", "enum Row { A, ", "class A<T> ", "@Row "} {
-		src := "class A { " + strings.Repeat(unit, (maxSourceBytes-64)/len(unit))
+		src := "class A { " + strings.Repeat(unit, (1<<20-64)/len(unit))
 		for _, end := range []string{"", "}"} {
 			inTime(t, unit, func() { _, _ = scanFile("A.java", []byte(src+end), true) })
 		}
