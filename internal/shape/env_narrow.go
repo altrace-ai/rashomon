@@ -153,54 +153,6 @@ func isNarrowEnvAssign(w string) bool {
 	return isNarrowRuntimeVal(name, val)
 }
 
-// envNarrowsRunner reports whether any token or earlier stage before the runner
-// on the same command line assigns or exports a test-narrowing environment
-// variable. Fast-pathed on length and first two bytes with zero allocations so
-// 8 MiB pathological multi-stage payloads incur near-zero overhead (RES-29).
-func envNarrowsRunner(before []token) bool {
-	for i := range before {
-		s := before[i].text
-		if len(s) < 7 || s[0] < 'G' || s[0] > 'T' {
-			continue
-		}
-		switch s[0] {
-		case 'G':
-			if s[1] != 'O' && s[1] != 'R' {
-				continue
-			}
-		case 'P':
-			if s[1] != 'Y' {
-				continue
-			}
-		case 'M':
-			if s[1] != 'A' && s[1] != 'O' {
-				continue
-			}
-		case 'T':
-			if s[1] != 'E' {
-				continue
-			}
-		case 'S':
-			if s[1] != 'P' && s[1] != 'K' {
-				continue
-			}
-		case 'N':
-			if s[1] != 'O' {
-				continue
-			}
-		default:
-			continue
-		}
-		if isNarrowEnvAssign(s) {
-			return true
-		}
-		if isDedicatedNarrowEnvName(s) && precededByExportBuiltin(before, i) {
-			return true
-		}
-	}
-	return false
-}
-
 // precededByExportBuiltin reports whether before[idx] is an operand of an
 // export/declare/typeset/local/readonly stage (and not an unexport such as
 // `export -n` or `declare +x` / `typeset +x`).

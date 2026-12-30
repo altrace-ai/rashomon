@@ -874,13 +874,13 @@ func (v *StopView) applyCompletionWithKey(run *store.Run, c *classified, promptI
 	v.Completion = evaluateCompletionWithCmds(&v.Snap, v.Turn, c.writes, allRuns, c.unnamed, ticket, v.Scan, turnFrom, at, tamper, cmdArgvs)
 	switch {
 	case v.Completion.Class == ClassHarnessTamper:
-		if v.Summary.Row != RowNoGate || slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
-			return e.Check == GateConfigEdited && (e.Path == "" || isHarnessConfig(e.Path))
+		if slices.ContainsFunc(v.Snap.Integrity.Unresolved, func(e IntegrityEntry) bool {
+			return e.Check == GateWeakened || (e.Check == GateConfigEdited && (e.Path == "" || isHarnessConfig(e.Path)))
 		}) {
 			v.Summary.Row = RowHarnessTamper
 		}
 		v.Snap.RecordGreen = false
-	case v.Completion.Class == ClassInertNonCodeT1 && !v.Snap.RecordGreen && v.Summary.Row == RowNoGate:
+	case v.Completion.Class == ClassInertNonCodeT1 && !v.Snap.RecordGreen && (v.Summary.Row == RowNoGate || v.Summary.Row == RowUnverified):
 		v.Summary.Row = RowNothingOwed
 	case v.Completion.Class == ClassScopedDeferredT3:
 		v.Summary.Row = RowScopedWIP

@@ -22,10 +22,6 @@ func inferredProject(t *testing.T, name string) intent.Project {
 
 const inferredAsk = "fix the nil check in internal/verify/stop.go before lunch"
 
-// gatesCaveat is the clause that ends every gates line a note lists, as it
-// prints: what can hide a test's result, named for no runner and no language.
-const gatesCaveat = "; a pipe without pipefail, a later command in the same call, or another way of running the same tests can hide the result"
-
 // TestInferred_NoSpecNoteListsTheInferredGateAndReachesTheAgent: with no spec,
 // a request naming a file gets the inferred test command as a gate, marked
 // inferred, and the note is a nudge, so the agent is sent it. Break: take the

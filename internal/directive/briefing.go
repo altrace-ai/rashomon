@@ -18,7 +18,7 @@ import (
 const MaxLines = 8
 
 // Briefing is the continuity briefing at the compaction b: every directive in
-// ds on a line before b, so lost to it, quoted newest first (quotesBefore).
+// ds on a line before b, so lost to it, quoted newest first (triageQuotesBefore).
 // It keeps the newest whole and drops the oldest whole, MaxLines at most
 // and inside the briefing cap, the header counting what it dropped as
 // earlier and the words the line law refused as withheld. The person's
@@ -56,6 +56,7 @@ func Briefing(ds []Directive, b Boundary, digest func(string) string, afterSeq i
 type quote struct {
 	said, restates string
 	intent         bool
+	d              Directive
 }
 
 // place is a directive's place in its transcript: its line and its clause
@@ -91,7 +92,7 @@ func quotesBefore(ds []Directive, line int) (qs []quote, withheld int) {
 		if carried[at] {
 			continue
 		}
-		q := quote{said: d.Said}
+		q := quote{said: d.Said, d: d}
 		was := place{d.Restates, d.RestatesAt}
 		if e, ok := byPlace[was]; ok && d.Kind == KindCorrection && was.before(at) {
 			q.restates = e.Said

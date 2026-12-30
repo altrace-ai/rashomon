@@ -447,18 +447,9 @@ func relTo(p, dir string) (string, bool) {
 	return under(p, dir)
 }
 
-// cone is the units the edits after from and at or before to reach, sorted;
-// near, the edited folders; and whether those units are all of them. They are
-// not where the index is not whole or none, where a call may have written a
-// file it does not name, where an edit is of a file the index does not hold
-// (one named as a test apart, whose unit is known by its folder; a helper in
-// a test folder is not one, since other units may import it), of one that may
-// move any unit, or of one no unit under the gate's folder holds.
-func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
-	impacted, near, whole, _, _ = s.coneExtras(from, to)
-	return impacted, near, whole
-}
-
+// coneExtras is the units the edits after from and at or before to reach,
+// sorted; near, the edited folders; whether those units are all of them; and
+// any global config flags or out-of-root foreign edits.
 func (s *scoper) coneExtras(from, to int64) (impacted, near []string, whole bool, extraFlags, foreign []string) {
 	clean := !slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to })
 	var files, dirty []string

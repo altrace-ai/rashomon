@@ -463,15 +463,6 @@ func finishSafeOrUncertain(res AdvisoryResult, ih IndexHealth, hasMay, truncated
 	return underInvestigation(res, "index_incomplete", msg+" Cannot prove not_affected: "+reason+".")
 }
 
-func firstFixedAny(adv Advisory) string {
-	for _, aff := range adv.Affected {
-		if f := firstFixed(aff); f != "" {
-			return f
-		}
-	}
-	return ""
-}
-
 func collectAdvisorySymbols(adv Advisory) []string {
 	var out []string
 	for _, aff := range adv.Affected {

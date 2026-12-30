@@ -26,8 +26,6 @@ var (
 	cdRecKeys  *jsonscan.KeySet
 	cdEdgeOnce sync.Once
 	cdEdgeKeys *jsonscan.KeySet
-	cdNodeOnce sync.Once
-	cdNodeKeys *jsonscan.KeySet
 	cdAttrOnce sync.Once
 	cdAttrKeys *jsonscan.KeySet
 )
@@ -40,11 +38,6 @@ func cdRecordKeySet() *jsonscan.KeySet {
 func cdEdgeKeySet() *jsonscan.KeySet {
 	cdEdgeOnce.Do(func() { cdEdgeKeys = jsonscan.NewKeySet("Src", "Pred", "Dst", "Attrs") })
 	return cdEdgeKeys
-}
-
-func cdNodeKeySet() *jsonscan.KeySet {
-	cdNodeOnce.Do(func() { cdNodeKeys = jsonscan.NewKeySet("ID", "Kind", "Attrs") })
-	return cdNodeKeys
 }
 
 func cdAttrKeySet() *jsonscan.KeySet {
