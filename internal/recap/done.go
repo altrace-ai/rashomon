@@ -61,7 +61,7 @@ func doneSentence(v verify.StopView) (string, verify.StopView, bool) {
 		return "", v, false
 	}
 	s := noRunSentence
-	if (v.Summary.Row != verify.RowNone && v.Summary.Row != verify.RowNoGate) || pendingLine(v) {
+	if (v.Summary.Row != verify.RowNone && v.Summary.Row != verify.RowNoGate && v.Summary.Row != verify.RowNothingOwed) || pendingLine(v) {
 		// A row whose sentence is silent says nothing here either: "no
 		// test or build run" is the no-gate rows' sentence, false on a turn
 		// that ran one no gate bound (INFER-FALSE1, B303), and false on the
@@ -133,6 +133,13 @@ func doneRead(v verify.StopView) (verify.StopView, []verify.Expected, bool) {
 		v.Summary, v.Turn, v.PendingView, v.Owed = v.Done.Summary, v.Done.Turn, v.Done.PendingView, v.Done.Owed
 	}
 	unmet := unmetExpected(v)
+	if v.Completion.Deontic == verify.DeonticBlockClaimContradiction {
+		return v, unmet, false
+	}
+	if (v.Summary.Row == verify.RowNothingOwed || v.Summary.Row == verify.RowScopedWIP || v.Summary.Row == verify.RowUncoveredProd) &&
+		v.Completion.Deontic == verify.DeonticAllowYield && len(unmet) == 0 {
+		return v, unmet, true
+	}
 	if (v.Summary.Row == verify.RowVerified || !unbacked(v.Scan.Claims)) && len(unmet) == 0 {
 		return v, unmet, true
 	}

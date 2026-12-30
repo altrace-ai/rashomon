@@ -96,7 +96,7 @@ type Refused struct {
 
 // NewRequest is the request for g at rev: the items the most code points
 // at first, then by id, so the same graph makes the same request.
-func NewRequest(g *graph.Store, rev graph.Rev, opt Options) Request {
+func NewRequest(g graph.View, rev graph.Rev, opt Options) Request {
 	type used struct {
 		it lexicon.Item
 		by int
@@ -198,7 +198,7 @@ func read(path string, into any) error {
 // it gives is in one of them; so what a row says is checked against the
 // code and not taken from the model. An answer under another schema, or
 // from a model with no name, is the error.
-func Ingest(req Request, ans Answer, g *graph.Store, rev graph.Rev) ([]lexicon.Entry, []Refused, error) {
+func Ingest(req Request, ans Answer, g graph.View, rev graph.Rev) ([]lexicon.Entry, []Refused, error) {
 	if ans.Schema != Schema {
 		return nil, nil, fmt.Errorf("the answer is under schema %d, want %d", ans.Schema, Schema)
 	}
@@ -230,7 +230,7 @@ func Ingest(req Request, ans Answer, g *graph.Store, rev graph.Rev) ([]lexicon.E
 
 // row is p as an entry with its evidence, or why it is none, in words that
 // hold none of p's.
-func (p Proposal) row(was map[graph.ID]lexicon.Item, g *graph.Store, rev graph.Rev) (lexicon.Entry, error) {
+func (p Proposal) row(was map[graph.ID]lexicon.Item, g graph.View, rev graph.Rev) (lexicon.Entry, error) {
 	e := lexicon.Entry{Term: strings.ToLower(p.Term), Conf: p.Conf}
 	// The counts first, by Entry.Check's bounds and in its words, and each
 	// word's length before it is looked for: Holds reads an item whole for

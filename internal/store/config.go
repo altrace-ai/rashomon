@@ -87,12 +87,16 @@ type Config struct {
 	// lifts no other switch: `rashomon steer off` and a missing consent still
 	// stop every note.
 	SteerHeadless *bool `json:"steer_headless,omitempty"`
+	// MCPBaselines stores per-project/server canonical HMAC-SHA256 digests
+	// approved for .mcp.json / .cursor/mcp.json / .claude/settings*.json,
+	// written strictly via UpdateConfig so TRU-23 stays pinned.
+	MCPBaselines map[string]string `json:"mcp_baselines,omitempty"`
 
 	extra map[string]json.RawMessage
 }
 
 // configKeys are the keys Config names, which extra never holds.
-var configKeys = []string{"summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "shield", "continue_untested", "steer_headless"}
+var configKeys = []string{"mcp_baselines", "summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "shield", "continue_untested", "steer_headless"}
 
 // SummaryOn is the summary switch for the user's account, with its default
 // applied: on unless the file says false.

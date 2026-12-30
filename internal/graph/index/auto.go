@@ -138,8 +138,10 @@ var autoGC struct {
 // HoldMemory holds the collector at autoGCPercent and autoMemoryLimit while a
 // caller works over a large auto-built index, and returns the release function.
 func (ri *RepoIndex) HoldMemory() func() {
-	if ri != nil && ri.Auto && ri.Store != nil && ri.Store.CountRecords(ri.Rev) > turnBriefGCRecords {
-		return tightGC()
+	if ri != nil && ri.Auto {
+		if s, ok := ri.Store.(*graph.Store); ok && s.CountRecords(ri.Rev) > turnBriefGCRecords {
+			return tightGC()
+		}
 	}
 	return func() {}
 }
@@ -392,14 +394,14 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 type autoSibling struct {
 	rid    string
 	commit string
-	store  *graph.Store
+	store  graph.View
 }
 
 // hasEndEdge is whether s holds, at rev, an edge of a predicate an end is
 // read from (endsOf). Every other predicate is skipped by its slot in the
-// store (Store.EdgesByPred), so no list of the store's edges is made to learn
+// store (View.EdgesByPred), so no list of the store's edges is made to learn
 // whether a repository exposes or reads an end.
-func hasEndEdge(s *graph.Store, rev graph.Rev) bool {
+func hasEndEdge(s graph.View, rev graph.Rev) bool {
 	return len(s.EdgesByPred(rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates)) > 0
 }
 
@@ -453,6 +455,7 @@ func joinAutoWorkspace(s *graph.Store, root, rid string, rev graph.Rev, deadline
 		}
 		sibEnds := endsOf(sibStore, graph.RevCommit(sibCommit), &Workspace{}, sibRID)
 		if len(sibEnds) == 0 {
+			_ = graph.CloseView(sibStore)
 			continue
 		}
 		seenID[sibRID] = true
@@ -468,6 +471,11 @@ func joinAutoWorkspace(s *graph.Store, root, rid string, rev graph.Rev, deadline
 	if len(sibs) == 0 {
 		return
 	}
+	defer func() {
+		for _, sib := range sibs {
+			_ = graph.CloseView(sib.store)
+		}
+	}()
 	_, sm := scopesOf(ms)
 	if len(sm) == 0 {
 		return
@@ -481,13 +489,19 @@ func joinAutoWorkspace(s *graph.Store, root, rid string, rev graph.Rev, deadline
 	j.settle()
 }
 
-func loadOrBuildSibling(at string, deadline time.Time) (*graph.Store, string, bool) {
+func loadOrBuildSibling(at string, deadline time.Time) (graph.View, string, bool) {
 	idxPath := filepath.Join(at, filepath.FromSlash(graph.GraphFile))
 	if fi, err := os.Lstat(idxPath); err == nil {
 		if !fi.Mode().IsRegular() || fi.Size() > autoMaxSiblingFileSz || time.Until(deadline) < autoMinSiblingSlack {
 			return nil, "", false
 		}
-		s, h, err := graph.LoadFile(at)
+		ridxPath := filepath.Join(at, filepath.FromSlash(graph.RidxFile))
+		if rfi, rerr := os.Lstat(ridxPath); rerr == nil {
+			if !rfi.Mode().IsRegular() || rfi.Size() > autoMaxSiblingFileSz {
+				return nil, "", false
+			}
+		}
+		s, h, err := graph.LoadView(at)
 		if err != nil {
 			return nil, "", false
 		}
@@ -505,7 +519,7 @@ func loadOrBuildSibling(at string, deadline time.Time) (*graph.Store, string, bo
 	return res.Store, res.Header.Rev.Commit, true
 }
 
-func (j *joiner) siblingMem(rid, commit string, from *graph.Store) {
+func (j *joiner) siblingMem(rid, commit string, from graph.View) {
 	rev := graph.RevCommit(commit)
 	for _, e := range endsOf(from, rev, j.w, rid) {
 		m := meeting{e.scope, e.to}

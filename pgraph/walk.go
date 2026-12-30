@@ -87,6 +87,9 @@ func (t Tree) Before(now, prev map[string]map[string]string) string {
 // such a tree must not be taken for current by its Digest.
 func (t Tree) Covers(root string, progs []*Program) bool {
 	for _, p := range progs {
+		if len(p.skipped) > 0 {
+			return false
+		}
 		if !t.covers(root, p.pkgs) {
 			return false
 		}
@@ -163,7 +166,7 @@ func WalkTree(ctx context.Context, root string) (Tree, error) {
 		}
 		source := false
 		switch {
-		case name == "go.mod" || name == "go.sum":
+		case name == "go.mod" || name == "go.sum" || name == "go.work" || name == "go.work.sum":
 		case strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") &&
 			!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_"):
 			source = true

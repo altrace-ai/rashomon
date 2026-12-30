@@ -39,10 +39,11 @@ func readLeaveRows(dir string) (leaveRows, error) {
 	if root == "" {
 		return leaveRows{}, errNoIndexToLabelBy
 	}
-	_, h, err := graph.LoadFile(root)
+	s, h, err := graph.LoadView(root)
 	if err != nil {
 		return leaveRows{}, err
 	}
+	_ = graph.CloseView(s)
 	rows, err := knowledge.ReadDir(root)
 	if err != nil {
 		return leaveRows{}, err

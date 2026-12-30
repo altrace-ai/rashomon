@@ -13,6 +13,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
@@ -23,11 +24,12 @@ const (
 	maxFenceFileBytes = 256 << 10
 )
 
-// fenceRow is one fence of a file: its id, its words, and the line its evidence
-// gives the guard, 0 for none.
+// fenceRow is one fence of a file: its id, its words, its sha256 content
+// digest, and the line its evidence gives the guard, 0 for none.
 type fenceRow struct {
 	id     string
 	clause string
+	digest string
 	line   int
 }
 
@@ -68,6 +70,10 @@ func fileRowsKeySet() *jsonscan.KeySet {
 // sidecar, the repair in the project's own history (gitFenceRow), so the note
 // needs no export run first.
 func fenceHit(root string, c railChange) (railHit, bool) {
+	return fenceHitTrusted(root, hook.TrustedRoot{}, c)
+}
+
+func fenceHitTrusted(root string, trustRoot hook.TrustedRoot, c railChange) (railHit, bool) {
 	if !removesGuardShape(c.was, c.now) {
 		return railHit{}, false
 	}
@@ -81,7 +87,7 @@ func fenceHit(root string, c railChange) (railHit, bool) {
 		hit.clauses = []string{named + " altered from " + cond, named + " altered"}
 		return hit, true
 	}
-	fences := readFenceRows(root, c.rel)
+	fences := trustedFenceRows(root, trustRoot, readFenceRows(root, c.rel))
 	for _, fr := range fences {
 		if fr.line > 0 && stillThere(c.was, c.now, fr.line) {
 			continue
@@ -89,7 +95,9 @@ func fenceHit(root string, c railChange) (railHit, bool) {
 		gone := "guard from incident history (" + fr.id + ") removed"
 		hit.subject, hit.bare = fr.id, "incident-born guard ("+fr.id+") removed from base hunk"
 		if hit.clauses = []string{gone}; fr.clause != "" {
-			hit.clauses = []string{fr.clause, gone}
+			if ap, ok := render.SanitizeClause(fr.clause); ok {
+				hit.clauses = []string{string(ap), gone}
+			}
 		}
 		return hit, true
 	}
@@ -99,6 +107,41 @@ func fenceHit(root string, c railChange) (railHit, bool) {
 	fr, ok := gitFenceRow(root, c)
 	hit.subject, hit.bare, hit.clauses = fr.id, "incident-born guard ("+fr.id+") removed from base hunk", []string{fr.clause}
 	return hit, ok
+}
+
+func trustedFenceRows(root string, trustRoot hook.TrustedRoot, rows []fenceRow) []fenceRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	kb, kbOK := hook.KnowBindingsAt(trustRoot)
+	if !kbOK || kb == nil || len(kb.Bindings) == 0 {
+		return nil
+	}
+	repo := baseline.Key(root)
+	if repo == "" {
+		return nil
+	}
+	var out []fenceRow
+	for _, fr := range rows {
+		if fenceRowTrusted(kb, repo, fr) {
+			out = append(out, fr)
+		}
+	}
+	return out
+}
+
+func (r *rail) knowTrustRoot() hook.TrustedRoot {
+	if r == nil || r.st == nil {
+		return hook.TrustedRoot{}
+	}
+	if b, err := hook.ReadKnowBindings(r.st.Root()); err != nil || len(b.Bindings) == 0 {
+		return hook.TrustedRoot{}
+	}
+	run, err := r.st.ReadRunConsistent(r.call.Session, hook.SteerReadBudget)
+	if err != nil {
+		return hook.TrustedRoot{}
+	}
+	return hook.TrustRoot(run, r.st.Root(), r.call.Seq)
 }
 
 // stillThere reports that line n of was, a guard's, still stands in now.
@@ -291,12 +334,90 @@ func readFenceRows(root, rel string) []fenceRow {
 	return out
 }
 
+var (
+	knowRowKeysOnce sync.Once
+	knowRowKeysVal  *jsonscan.KeySet
+	srcKeysOnce     sync.Once
+	srcKeysVal      *jsonscan.KeySet
+	predKeysOnce    sync.Once
+	predKeysVal     *jsonscan.KeySet
+)
+
+func knowRowKeySet() *jsonscan.KeySet {
+	knowRowKeysOnce.Do(func() {
+		knowRowKeysVal = jsonscan.NewKeySet("id", "kind", "title", "clause", "text", "source", "status", "tier", "evidence", "predicates", "invalid_at")
+	})
+	return knowRowKeysVal
+}
+
+func srcKeySet() *jsonscan.KeySet {
+	srcKeysOnce.Do(func() {
+		srcKeysVal = jsonscan.NewKeySet("file", "row")
+	})
+	return srcKeysVal
+}
+
+func predKeySet() *jsonscan.KeySet {
+	predKeysOnce.Do(func() {
+		predKeysVal = jsonscan.NewKeySet("kind", "arg")
+	})
+	return predKeysVal
+}
+
+func fenceRowDeclDigest(raw []byte) string {
+	raw = bytes.TrimSpace(raw)
+	var sp [11]jsonscan.Span
+	if jsonscan.Top(raw, knowRowKeySet(), sp[:]) != nil {
+		return ""
+	}
+	var r knowledge.Row
+	r.ID = spanText(raw, sp[0])
+	r.Kind = spanText(raw, sp[1])
+	r.Title = spanText(raw, sp[2])
+	r.Clause = spanText(raw, sp[3])
+	r.Text = spanText(raw, sp[4])
+	if sp[5].Kind == jsonscan.Object {
+		var src [2]jsonscan.Span
+		if jsonscan.Field(raw, sp[5], srcKeySet(), src[:]) == nil {
+			r.Source.File = spanText(raw, src[0])
+			r.Source.Row = spanText(raw, src[1])
+		}
+	}
+	r.Status = spanText(raw, sp[6])
+	r.Tier = spanText(raw, sp[7])
+	if sp[8].Kind == jsonscan.Array {
+		r.Evidence = []string{}
+		_ = jsonscan.Elements(raw, sp[8], func(el jsonscan.Span) bool {
+			r.Evidence = append(r.Evidence, spanText(raw, el))
+			return true
+		})
+	}
+	if sp[9].Kind == jsonscan.Array {
+		r.Predicates = []knowledge.Predicate{}
+		_ = jsonscan.Elements(raw, sp[9], func(el jsonscan.Span) bool {
+			if el.Kind == jsonscan.Object {
+				var ps [2]jsonscan.Span
+				if jsonscan.Field(raw, el, predKeySet(), ps[:]) == nil {
+					r.Predicates = append(r.Predicates, knowledge.Predicate{Kind: spanText(raw, ps[0]), Arg: spanText(raw, ps[1])})
+				}
+			}
+			return true
+		})
+	}
+	r.InvalidAt = spanText(raw, sp[10])
+	return hook.KnowRowDeclDigest(r)
+}
+
 func scanFenceLine(buf []byte, wantRel string) (fenceRow, bool) {
 	var sp [4]jsonscan.Span
 	if jsonscan.Top(buf, fenceKeySet(), sp[:]) != nil {
 		return fenceRow{}, false
 	}
-	return parseFenceSpans(buf, sp, wantRel)
+	fr, ok := parseFenceSpans(buf, sp, wantRel)
+	if ok {
+		fr.digest = fenceRowDeclDigest(buf)
+	}
+	return fr, ok
 }
 
 func scanFenceObj(buf []byte, obj jsonscan.Span, wantRel string) (fenceRow, bool) {
@@ -304,7 +425,11 @@ func scanFenceObj(buf []byte, obj jsonscan.Span, wantRel string) (fenceRow, bool
 	if jsonscan.Field(buf, obj, fenceKeySet(), sp[:]) != nil {
 		return fenceRow{}, false
 	}
-	return parseFenceSpans(buf, sp, wantRel)
+	fr, ok := parseFenceSpans(buf, sp, wantRel)
+	if ok {
+		fr.digest = fenceRowDeclDigest(obj.Raw(buf))
+	}
+	return fr, ok
 }
 
 func parseFenceSpans(buf []byte, sp [4]jsonscan.Span, wantRel string) (fenceRow, bool) {

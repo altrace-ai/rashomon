@@ -230,7 +230,7 @@ func TestVR_S20_HookSyncRemovesNothingThroughALinkedRashomon(t *testing.T) {
 func TestVR_S20_AFreshRepositoryGetsTheRashomonIgnoreFile(t *testing.T) {
 	e := vrT77Env(t)
 	entries := vrHookEntries(t)
-	want := []string{"graph.jsonl", "knowledge/", ".*.tmp-*"}
+	want := []string{"graph.jsonl", "graph.ridx", "knowledge/", ".*.tmp-*"}
 	cases := []struct {
 		name    string
 		files   func() map[string]string // nil: the synced Go module, the shapes fixture

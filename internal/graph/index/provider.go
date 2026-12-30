@@ -4,7 +4,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -123,8 +122,16 @@ type RepoIndex struct {
 	Root   string
 	Header graph.Header
 	Rev    graph.Rev
-	Store  *graph.Store
+	Store  graph.View
 	Auto   bool
+}
+
+// Close releases any memory-mapped resources held by a non-auto RepoIndex.
+func (ri *RepoIndex) Close() error {
+	if ri == nil || ri.Auto {
+		return nil
+	}
+	return graph.CloseView(ri.Store)
 }
 
 // providerKey is what an index built is kept under. full is whether it was
@@ -180,7 +187,7 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 	root := req.CWD
 	if !req.ExactRoot {
 		if at := graph.FindIndex(req.CWD); at != "" {
-			s, h, err := graph.LoadFile(at)
+			s, h, err := graph.LoadView(at)
 			if err != nil {
 				return nil, err
 			}
@@ -228,10 +235,24 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 	return ri, nil
 }
 
-// replay applies the session's overlay groups to ri's store, which is this
-// caller's alone, and moves ri's revision to the last one applied.
+// replay applies the session's overlay groups to ri's store, wrapping a
+// read-only View in a *graph.Layered when needed, and moves ri.Rev to the
+// last overlay seq applied.
 func (ri *RepoIndex) replay(req OpenRequest) {
-	if len(req.OverlayGroups) == 0 || graph.ReplayOverlays(ri.Store, req.OverlayGroups, req.SessionID, ri.Header.Rev.Commit) == 0 {
+	if len(req.OverlayGroups) == 0 {
+		return
+	}
+	var applied int
+	if st, ok := ri.Store.(*graph.Store); ok {
+		applied = graph.ReplayOverlays(st, req.OverlayGroups, req.SessionID, ri.Header.Rev.Commit)
+	} else {
+		l := &graph.Layered{Base: ri.Store, Overlay: graph.NewStore()}
+		applied = graph.ReplayOverlaysLayered(l, req.OverlayGroups, req.SessionID, ri.Header.Rev.Commit)
+		if applied > 0 {
+			ri.Store = l
+		}
+	}
+	if applied == 0 {
 		return
 	}
 	last := int64(0)
@@ -434,8 +455,10 @@ type TurnBriefResult struct {
 // reading of them.
 func (ri *RepoIndex) TurnBrief(req TurnBriefRequest) (TurnBriefResult, bool) {
 	rd := graph.FilteredReader{Store: ri.Store, Held: req.Held, DropNode: req.DropNode, DropEdge: req.DropEdge}
-	if ri.Auto && ri.Store.CountRecords(ri.Rev) > turnBriefGCRecords {
-		defer tightGC()()
+	if ri.Auto {
+		if s, ok := ri.Store.(*graph.Store); ok && s.CountRecords(ri.Rev) > turnBriefGCRecords {
+			defer tightGC()()
+		}
 	}
 	b := engine.Build(rd, ri.Rev, req.Prompt, req.Options)
 	return TurnBriefResult{Brief: b, Reader: rd}, !b.Empty()
@@ -651,71 +674,4 @@ func (ri *RepoIndex) CheckWireAndFences(mut events.LandedMutation, ch lang.Lande
 	out.FenceSHA, out.FenceSubject, out.HasFence = lang.FindIncidentFence(gitDir, common, ch.Rel, ch.From, ch.To)
 	out.Worktrees, out.Gone = lang.Worktrees(gitDir, common)
 	return out
-}
-
-// WireTrees is the checkout at root and the checkouts beside it, at most
-// MaxWireTrees of those: the ones the workspace root is in lists
-// (ReadWorkspace), each where the join would read it (held); and with no
-// workspace at any level the git checkouts in the directory root is in
-// (besideRoot), as the join of an index built in memory finds them. A
-// workspace that does not read lists none. With no workspace a directory a
-// test runner numbers has no neighbours and is none; under either, another
-// work tree of root's own repository holds the same files and is left out,
-// and a repository is one tree however many times it is cloned.
-func WireTrees(root string) []lang.WireTree {
-	trees := []lang.WireTree{{Dir: root}}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return trees
-	}
-	w, dir, err := ReadWorkspace(abs)
-	if err != nil {
-		return trees
-	}
-	var paths []string
-	from := dir
-	if dir != "" {
-		for _, r := range w.Repos {
-			paths = append(paths, r.Path)
-		}
-	} else {
-		if isTempSeqDir(filepath.Base(abs)) || !baseline.IsCheckout(abs) {
-			return trees
-		}
-		from = abs
-		if paths, _, err = besideRoot(abs); err != nil {
-			return trees
-		}
-	}
-	self := baseline.Resolve(abs)
-	selfCommon := ""
-	if _, c, ok := baseline.GitDirs(abs); ok {
-		selfCommon = baseline.Resolve(c)
-	}
-	seen := map[string]bool{}
-	if rid, _, err := baseline.RepoIDErr(abs); err == nil && rid != "" {
-		seen[rid] = true
-	}
-	for _, p := range paths {
-		if len(trees) > MaxWireTrees {
-			break
-		}
-		at := filepath.Join(from, filepath.FromSlash(p))
-		if dir == "" && isTempSeqDir(strings.TrimPrefix(p, "../")) || baseline.Resolve(at) == self || !baseline.IsCheckout(at) {
-			continue
-		}
-		if in, err := held(from, p); err != nil || !in {
-			continue
-		}
-		if _, c, ok := baseline.GitDirs(at); ok && selfCommon != "" && baseline.Resolve(c) == selfCommon {
-			continue
-		}
-		rid, _, err := baseline.RepoIDErr(at)
-		if err != nil || rid != "" && seen[rid] {
-			continue
-		}
-		seen[rid] = true
-		trees = append(trees, lang.WireTree{Label: filepath.Base(at), Dir: at})
-	}
-	return trees
 }

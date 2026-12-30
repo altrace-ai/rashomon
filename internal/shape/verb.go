@@ -183,7 +183,7 @@ func refusesRun(runner string, before, args []token) bool {
 			return true
 		}
 	}
-	if runner == "go" && hasBeforePrefix(before, "GOFLAGS=") || onList(runner, []string{"pytest", "python", "python3"}) && hasBeforePrefix(before, "PYTEST_ADDOPTS=") {
+	if runner == "go" && hasBeforePrefix(before, "GOFLAGS=") || onList(runner, []string{"pytest", "python", "python3"}) && hasBeforePrefix(before, "PYTEST_ADDOPTS=") || len(before) > 0 && envNarrowsRunner(before) {
 		return true
 	}
 	return false
@@ -508,6 +508,9 @@ func mayWriteAt(toks []token, i, depth int) bool {
 		if !ok || !readsOrPrints(path.Base(toks[start+k].text)) {
 			return true
 		}
+		if sortWritesFile(toks[start+k:]) {
+			return true
+		}
 		j = start + k
 	}
 	if line, ok := shellLineAt(toks, i, depth); ok {
@@ -519,7 +522,28 @@ func mayWriteAt(toks []token, i, depth int) bool {
 // readsOrPrints reports a later stage's program that writes no file of
 // itself: one of the read class, or one that only prints (printOnly).
 func readsOrPrints(prog string) bool {
+	if slices.Contains(pipelineFilterProgs, prog) {
+		return true
+	}
 	return verbForProgram(prog) == VerbRead || slices.Contains(printOnly, prog)
+}
+
+var pipelineFilterProgs = []string{"jq", "cut", "sort", "uniq", "tr", "wc", "printf", "column", "basename", "dirname"}
+
+func sortWritesFile(toks []token) bool {
+	if len(toks) == 0 || path.Base(toks[0].text) != "sort" {
+		return false
+	}
+	for i := 1; i < len(toks); i++ {
+		if stageSeparator(toks, i) || toks[i].nlBefore {
+			break
+		}
+		if toks[i].text == "-o" || strings.HasPrefix(toks[i].text, "-o") ||
+			toks[i].text == "--output" || strings.HasPrefix(toks[i].text, "--output=") {
+			return true
+		}
+	}
+	return false
 }
 
 // printOnly are the programs a later stage may run and write no file of

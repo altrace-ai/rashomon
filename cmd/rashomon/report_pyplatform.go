@@ -7,6 +7,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
@@ -58,8 +59,10 @@ func pyPlatformRead(root string, written []string) []verify.PlatformFamily {
 			continue
 		}
 		seen[p] = true
+		projDir := pylite.ProjectDir(u)
 		out = append(out, verify.PlatformFamily{Package: string(id), Dir: rootRel(at, root, u.Path),
-			ModuleDir: rootRel(at, root, pylite.ProjectDir(u)), Facts: verify.FactsStale, Tests: true, Lang: verify.PlatformPython})
+			ModuleDir: rootRel(at, root, projDir), Facts: verify.FactsStale,
+			Tests: lang.PyUnitHasTests(at, u.Path, projDir), Lang: verify.PlatformPython})
 	}
 	slices.SortFunc(out, func(a, b verify.PlatformFamily) int { return strings.Compare(a.Package, b.Package) })
 	return out

@@ -167,7 +167,7 @@ func hookSync(ctx context.Context, start string, debounce time.Duration) (synced
 	if err != nil || !ok {
 		return synced{}, err
 	}
-	if fi, err := os.Lstat(filepath.Join(root, "go.mod")); err != nil || !fi.Mode().IsRegular() {
+	if !hasRegularFile(filepath.Join(root, "go.mod")) && !hasRegularFile(filepath.Join(root, "go.work")) {
 		return synced{}, nil
 	}
 	unlock, locked, err := lockRoot(ctx, root)
@@ -198,6 +198,11 @@ func hookSync(ctx context.Context, start string, debounce time.Duration) (synced
 		}
 	}
 	return s, err
+}
+
+func hasRegularFile(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // treeRefused is whether err is a sync that the tree refused, and so one the

@@ -113,3 +113,57 @@ click(all("aside button").find(b => b.textContent === "Clear") || document.body)
 say("cleared", all("#marks i").length);`),
 		`marks="3"`, `panel="true"`, `row="true"`, `at="3"`, `cleared="0"`)
 }
+
+// eval_0k-scale graphs (56 units across multiple subsystems and 150+ edges)
+// render as a collision-free subsystem DAG with zero radial rotated labels
+// and zero (0,0) Bezier hairballs.
+func TestEval0kScaleSubsystemDAGHasNoOverlapsOrOriginHairball(t *testing.T) {
+	subsystems := []string{"pkg/kubelet", "pkg/apiserver", "pkg/scheduler", "pkg/controller", "torch/nn", "src/compiler", "internal/graph"}
+	v := graphview.View{
+		Name: "kubernetes-scale", AllUnits: 56, Observed: graphview.Observed{GAD: gad.KindD}, Flow: graphview.Flow{GAD: gad.KindA},
+	}
+	for i := range 56 {
+		sub := subsystems[i%len(subsystems)]
+		p := fmt.Sprintf("%s/mod%02d", sub, i)
+		var calls []string
+		if i > 0 {
+			calls = append(calls, fmt.Sprintf("%s/mod%02d", subsystems[(i-1)%len(subsystems)], i-1))
+		}
+		if i >= 7 {
+			calls = append(calls, fmt.Sprintf("%s/mod%02d", subsystems[(i-7)%len(subsystems)], i-7))
+		}
+		if i >= 14 {
+			calls = append(calls, fmt.Sprintf("%s/mod%02d", subsystems[(i-14)%len(subsystems)], i-14))
+		}
+		v.Units = append(v.Units, graphview.Unit{
+			GAD: gad.KindG, Path: p, Subsystem: sub, Role: "dependent", Callers: (i % 9) + 1, Reach: i + 1, Calls: calls,
+		})
+	}
+	holds(t, usedView(t, v, `
+one("#view-chord").click();
+const nodes = all('g[data-layer="platform"] .node');
+const labels = all('g[data-layer="platform"] .node text');
+const rotated = labels.filter(l => /rotate\(/.test(l.getAttribute("transform") || ""));
+const box = n => n.getBoundingClientRect();
+const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+let overlaps = 0;
+const boxes = labels.map(box);
+for (let i = 0; i < boxes.length; i++) {
+  for (let j = i + 1; j < boxes.length; j++) {
+    if (hit(boxes[i], boxes[j])) overlaps++;
+  }
+}
+const coords = nodes.map(n => n.getAttribute("transform").match(/translate\(([^,]+),([^)]+)\)/).slice(1).map(Number));
+const spreadX = Math.max(...coords.map(c => c[0])) - Math.min(...coords.map(c => c[0]));
+const spreadY = Math.max(...coords.map(c => c[1])) - Math.min(...coords.map(c => c[1]));
+const originHairballs = all('g[data-layer="platform"] path.call').filter(p => {
+  const d = p.getAttribute("d") || "";
+  return /Q0,0\b/.test(d) || /M[^C]+Q-?[0-5](?:\.\d+)?,-?[0-5](?:\.\d+)?\s/.test(d);
+}).length;
+say("nodes", nodes.length);
+say("rotated", rotated.length);
+say("overlaps", overlaps);
+say("spread", spreadX > 400 && spreadY > 350);
+say("hairballs", originHairballs);
+`), `nodes="56"`, `rotated="0"`, `overlaps="0"`, `spread="true"`, `hairballs="0"`)
+}

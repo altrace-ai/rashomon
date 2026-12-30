@@ -89,7 +89,7 @@ func takesValue(family, f string) bool {
 			"-covermode -coverpkg -coverprofile -cpuprofile -memprofile -blockprofile -mutexprofile -trace -outputdir "+
 			"-mod -modfile -overlay -p -vet -fuzz -fuzztime -ldflags -gcflags -C")
 	case famPytest:
-		return oneOf(f, "-k --keyword -m --markexpr -c -o -p -n -r --tb --color --capture --basetemp --rootdir "+
+		return oneOf(f, "-k --keyword -m --markexpr -c --config-file -o --override-ini -p -n -r --tb --color --capture --basetemp --rootdir "+
 			"--confcutdir --maxfail --durations --cov-report --cov-config --junitxml --log-cli-level --ignore "+
 			"--ignore-glob --deselect -W")
 	case famCargo:
@@ -107,7 +107,7 @@ func narrows(family, f string) bool {
 	case famGo:
 		return oneOf(f, "-run -skip -short -c -list -n -fuzz -C")
 	case famPytest:
-		return oneOf(f, "-k --keyword -m --markexpr --lf --last-failed --sw --stepwise --nf --new-first --co "+
+		return oneOf(f, "-k --keyword -m --markexpr -c --config-file -o --override-ini --lf --last-failed --sw --stepwise --nf --new-first --co "+
 			"--collect-only --setup-only --setup-plan --ignore --ignore-glob --deselect --rootdir") ||
 			!strings.HasPrefix(f, "--") && len(f) > 2 && (f[1] == 'k' || f[1] == 'm') // -kNAME
 	case famCargo:
@@ -530,16 +530,16 @@ func ScopeEdges(root string) (base string, edges [][3]string, whole bool) {
 	if base = graph.FindIndex(root); base == "" {
 		return "", nil, false
 	}
-	s, h, err := graph.LoadFile(base)
+	s, h, err := graph.LoadView(base)
 	if err != nil {
 		return base, nil, false
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	for _, e := range s.Edges(graph.RevCommit(h.Rev.Commit)) {
 		if e.Status != graph.Retracted && e.Tier != graph.Inferred {
 			edges = append(edges, [3]string{string(e.Src), string(e.Pred), string(e.Dst)})
 		}
 	}
-	whole = h.Refused == 0 && h.LeftOut == 0 && len(h.Unclaimed) == 0 &&
-		ProducersCurrent(h.Producers) && HeadMatchesCommit(base, h.Rev.Commit)
+	whole = WholeIndex(base, h)
 	return base, edges, whole
 }

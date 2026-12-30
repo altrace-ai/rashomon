@@ -122,17 +122,25 @@ func displayContractName(id graph.ID) string {
 }
 
 func declaringFileOfNode(g graph.Reader, rev graph.Rev, id graph.ID) string {
+	return declaringFileOfNodeSeen(g, rev, id, map[graph.ID]bool{})
+}
+
+func declaringFileOfNodeSeen(g graph.Reader, rev graph.Rev, id graph.ID, seen map[graph.ID]bool) string {
 	s := string(id)
 	if rel, ok := strings.CutPrefix(s, "file:"); ok {
 		return rel
 	}
+	if seen[id] {
+		return ""
+	}
+	seen[id] = true
 	for _, e := range g.In(id, rev, graph.Declares, graph.Contains) {
 		if rel, ok := strings.CutPrefix(string(e.Src), "file:"); ok {
 			return rel
 		}
 	}
 	for _, e := range g.In(id, rev, graph.Declares) {
-		if rel := declaringFileOfNode(g, rev, e.Src); rel != "" {
+		if rel := declaringFileOfNodeSeen(g, rev, e.Src, seen); rel != "" {
 			return rel
 		}
 	}

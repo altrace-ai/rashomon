@@ -34,6 +34,29 @@ type ContinueFailedOutputBinding struct {
 	Self slot.Self `slot:"rashomon"`
 }
 
+// ContinueFailedTargetBinding names a failing file or target on a failed gate.
+type ContinueFailedTargetBinding struct {
+	Gate   slot.Gate `slot:"gate"`
+	Exit   slot.Exit `slot:"exit"`
+	Target slot.Path `slot:"target"`
+	Self   slot.Self `slot:"rashomon"`
+}
+
+// ContinueScopedBinding reports a partial-scope pass with unit counts.
+type ContinueScopedBinding struct {
+	Gate     slot.Gate  `slot:"gate"`
+	Tested   slot.Count `slot:"tested"`
+	Total    slot.Count `slot:"total"`
+	Untested slot.Path  `slot:"untested"`
+	Self     slot.Self  `slot:"rashomon"`
+}
+
+// ContinueScopedSuiteBinding reports a partial-scope pass without unit counts.
+type ContinueScopedSuiteBinding struct {
+	Gate slot.Gate `slot:"gate"`
+	Self slot.Self `slot:"rashomon"`
+}
+
 // ContinueRuleBinding is platform-rule's and ordering-rule's slots for a
 // call of the turn that matched a rule, the id without its "spec:" prefix.
 type ContinueRuleBinding struct {
@@ -107,6 +130,21 @@ func templatesContinue() map[templateKey]template {
 			id: "stop-continue-failed-output/v1", aside: continueAside,
 			format: "rashomon record: the last {gate} run failed and no later pass is recorded. " +
 				"This turn was continued once so the failure can be addressed before it ends.",
+		},
+		{pattern.ClaimVsRecord, reflect.TypeOf(ContinueFailedTargetBinding{})}: {
+			id: "stop-continue-failed-target/v1", aside: continueAside,
+			format: "rashomon record: the last {gate} run exited {exit} (failing in {target}) and no later pass is recorded. " +
+				"This turn was continued once so the failure can be addressed before it ends.",
+		},
+		{pattern.ClaimVsRecord, reflect.TypeOf(ContinueScopedBinding{})}: {
+			id: "stop-continue-scoped/v1", aside: continueAside,
+			format: "rashomon record: the last passing {gate} run covered {tested} of {total} impacted units ({untested} untested). " +
+				"This turn was continued once so the remaining impacted units can be tested before it ends.",
+		},
+		{pattern.ClaimVsRecord, reflect.TypeOf(ContinueScopedSuiteBinding{})}: {
+			id: "stop-continue-scoped-suite/v1", aside: continueAside,
+			format: "rashomon record: the last passing {gate} run covered part of the suite after the last edit. " +
+				"This turn was continued once so a full run can happen before it ends.",
 		},
 		{pattern.PlatformRule, reflect.TypeOf(ContinueRuleBinding{})}: {id: "stop-continue-rule/v1", aside: continueAside, format: rule},
 		{pattern.OrderingRule, reflect.TypeOf(ContinueRuleBinding{})}: {id: "stop-continue-order/v1", aside: continueAside, format: rule},

@@ -48,21 +48,6 @@ func noteKeys() *jsonscan.KeySet {
 	return noteKeysOnce.v
 }
 
-var recordKeysOnce struct {
-	sync.Once
-	rec, att *jsonscan.KeySet
-}
-
-// recordKeys are the KeySets a transcript record is read with: the record's
-// time and attachment, and the attachment's type and content.
-func recordKeys() (rec, att *jsonscan.KeySet) {
-	recordKeysOnce.Do(func() {
-		recordKeysOnce.rec = jsonscan.NewKeySet("timestamp", "attachment", "sessionId")
-		recordKeysOnce.att = jsonscan.NewKeySet("type", "content")
-	})
-	return recordKeysOnce.rec, recordKeysOnce.att
-}
-
 // textOf is a string span's text, "" for any other kind or a bad escape.
 func textOf(b []byte, sp jsonscan.Span) string {
 	if sp.Kind != jsonscan.String {

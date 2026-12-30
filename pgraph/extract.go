@@ -1,6 +1,7 @@
 package pgraph
 
 import (
+	"fmt"
 	"go/ast"
 	"go/types"
 	"sort"
@@ -15,8 +16,11 @@ import (
 // Sync of a v0 or v1 log tombstones the facts that name an ordinal id and
 // asserts the v2 ones; v3 fingerprints what v2 read alike (xs[1:] and xs[:1],
 // f(xs) and f(xs...), a local type and an alias, a for clause's place) and no
-// comment, so the ids that end in a fingerprint change once.
-const ExtractorVersion = "v3"
+// comment, so the ids that end in a fingerprint change once; v4 extends Embeds
+// to include type references (unaliased named types declared in the scanned
+// packages) from type declarations (including aliases), function/method
+// signatures and bodies, and package-level variable declarations/initialisers.
+const ExtractorVersion = "v4"
 
 func gotypesProducer() Producer {
 	p, err := newProducer("gotypes", ExtractorVersion, Proven)
@@ -29,7 +33,11 @@ func gotypesProducer() Producer {
 // Sync extracts the PROVEN facts of p (SyncCHA does the ALGORITHMIC ones) and reconciles the log to them under
 // p's config at the given commit. Facts that no longer hold are retracted; the
 // resulting view equals the view of a log built from nothing at this commit.
+// A partial Program is refused so skipped packages' live facts are never retracted.
 func Sync(l *Log, p *Program, commit string) (Delta, error) {
+	if err := p.Partial(); err != nil {
+		return Delta{}, fmt.Errorf("pgraph: partial load: %w", err)
+	}
 	return l.Reconcile(gotypesProducer(), p.cfg.String(), commit, Extract(p))
 }
 
@@ -41,8 +49,14 @@ func Sync(l *Log, p *Program, commit string) (Delta, error) {
 //     closure's calls belong to its declaring function) or in a package-level
 //     variable initialiser (attributed to the package). Calls through func
 //     values, conversions and builtins make no edge.
-//   - Embeds: for each type declaration (aliases excluded), the named types its
-//     underlying struct or interface embeds.
+//   - Embeds: for each non-alias type declaration, the named types its
+//     underlying struct or interface embeds; plus, for every type declaration
+//     (aliases included), function or method signature and body (excluding a
+//     method's own receiver type), and package-level variable declaration or
+//     initialiser, every named type declared in the scanned packages that it
+//     references (aliases unaliased, self-references excluded). References to
+//     standard-library and dependency types are omitted from type-reference
+//     edges because the graph mapper drops symbols outside the scanned packages.
 //   - Implements, ImplementsViaPointer: over the named, non-generic types
 //     declared in the scanned packages only, so an interface declared outside
 //     the scan root (io.Reader) is never an object.
@@ -61,6 +75,10 @@ func Extract(p *Program) []Triple { return extractExcept(p, nil, nil) }
 func extractExcept(p *Program, clean map[string]bool, kept []Triple) []Triple {
 	out := append([]Triple(nil), kept...)
 	nm := newNamer(p)
+	roots := make(map[string]bool, len(p.pkgs))
+	for _, pkg := range p.pkgs {
+		roots[pkg.PkgPath] = true
+	}
 	add := func(s string, pr Predicate, o string) { out = append(out, Triple{s, pr, o}) }
 	var concretes, ifaces []*types.Named
 	for _, pkg := range p.pkgs {
@@ -106,23 +124,36 @@ func extractExcept(p *Program, clean map[string]bool, kept []Triple) []Triple {
 			for _, d := range f.Decls {
 				switch d := d.(type) {
 				case *ast.FuncDecl:
-					if fn, ok := info.Defs[d.Name].(*types.Func); ok && d.Body != nil {
-						callsIn(d.Body, info, nm, nm.id(fn), add)
+					if fn, ok := info.Defs[d.Name].(*types.Func); ok {
+						caller := nm.id(fn)
+						if d.Body != nil {
+							callsIn(d.Body, info, nm, caller, add)
+						}
+						typeRefsInFunc(d, fn, info, nm, roots, caller, add)
 					}
 				case *ast.GenDecl:
 					for _, s := range d.Specs {
 						switch s := s.(type) {
 						case *ast.ValueSpec:
+							if s.Type != nil {
+								typeRefsIn(s.Type, info, nm, roots, pk, "", add)
+							}
 							for _, v := range s.Values {
 								callsIn(v, info, nm, pk, add)
+								typeRefsIn(v, info, nm, roots, pk, "", add)
 							}
 						case *ast.TypeSpec:
 							tn, ok := info.Defs[s.Name].(*types.TypeName)
-							if !ok || s.Assign.IsValid() {
+							if !ok {
+								continue
+							}
+							subj := nm.id(tn)
+							typeRefsIn(s.Type, info, nm, roots, subj, subj, add)
+							if s.Assign.IsValid() {
 								continue
 							}
 							for _, e := range embeddedOf(tn.Type()) {
-								add(nm.id(tn), Embeds, nm.id(e.Obj()))
+								add(subj, Embeds, nm.id(e.Obj()))
 							}
 						}
 					}
@@ -161,6 +192,51 @@ func callsIn(n ast.Node, info *types.Info, nm *namer, caller string, add func(st
 			// origin, so every instantiation is one edge.
 			if fn, ok := typeutil.Callee(info, call).(*types.Func); ok {
 				add(caller, Calls, nm.id(fn))
+			}
+		}
+		return true
+	})
+}
+
+func typeRefsInFunc(d *ast.FuncDecl, fn *types.Func, info *types.Info, nm *namer, roots map[string]bool, caller string, add func(string, Predicate, string)) {
+	skip := ""
+	if recv := fn.Type().(*types.Signature).Recv(); recv != nil {
+		t := types.Unalias(recv.Type())
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(ptr.Elem())
+		}
+		if n, ok := t.(*types.Named); ok && n.Obj().Pkg() != nil {
+			skip = nm.id(n.Obj())
+		}
+	}
+	if d.Type.TypeParams != nil {
+		typeRefsIn(d.Type.TypeParams, info, nm, roots, caller, skip, add)
+	}
+	if d.Type.Params != nil {
+		typeRefsIn(d.Type.Params, info, nm, roots, caller, skip, add)
+	}
+	if d.Type.Results != nil {
+		typeRefsIn(d.Type.Results, info, nm, roots, caller, skip, add)
+	}
+	if d.Body != nil {
+		typeRefsIn(d.Body, info, nm, roots, caller, skip, add)
+	}
+}
+
+func typeRefsIn(n ast.Node, info *types.Info, nm *namer, roots map[string]bool, subject, skip string, add func(string, Predicate, string)) {
+	ast.Inspect(n, func(x ast.Node) bool {
+		id, ok := x.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		tn, ok := info.Uses[id].(*types.TypeName)
+		if !ok {
+			return true
+		}
+		if named, ok := types.Unalias(tn.Type()).(*types.Named); ok && named.Obj().Pkg() != nil && roots[named.Obj().Pkg().Path()] {
+			to := nm.id(named.Obj())
+			if to != subject && to != skip {
+				add(subject, Embeds, to)
 			}
 		}
 		return true

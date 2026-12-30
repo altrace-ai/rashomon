@@ -18,6 +18,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lexicon"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
@@ -73,7 +74,7 @@ const graphUsage = `  rashomon graph index [--source] [DIR]
   rashomon graph knowledge untrust ID...
                                take that trust back
 
-` + graphCollisionsUsage + graphDoctorUsage
+` + graphCollisionsUsage + graphDoctorUsage + graphReconcileUsage
 
 // cmdGraph is the repository graph's person-typed entry (graphUsage).
 func cmdGraph(args []string, stdout io.Writer) error {
@@ -102,6 +103,8 @@ func cmdGraph(args []string, stdout io.Writer) error {
 		return graphCollisions(args[1:], stdout)
 	case "doctor":
 		return graphDoctor(args[1:], stdout)
+	case "reconcile":
+		return graphReconcile(args[1:], stdout)
 	}
 	return fmt.Errorf("unknown graph command %q", args[0])
 }
@@ -178,6 +181,9 @@ func graphIndex(args []string, stdout io.Writer) error {
 	}
 	if err := graph.SaveFile(root, r.Store, r.Header); err != nil {
 		return graphSaveFailure(root, wrote, su.inf, stdout, err)
+	}
+	if graph.HasIgnoreWithoutRidx(root) {
+		fmt.Fprintln(stdout, "note: .rashomon/.gitignore does not list graph.ridx; add it to ignore the binary index.")
 	}
 	rev := graph.RevCommit(r.Header.Rev.Commit)
 	for _, f := range r.Refused[:min(len(r.Refused), graph.MaxRefusedNamed)] {
@@ -262,10 +268,11 @@ func graphKnowledge(args []string, stdout io.Writer) error {
 	if root == "" {
 		return errors.New("graph knowledge import: no " + graph.GraphFile + " at or above the working directory; run rashomon graph index first")
 	}
-	s, h, err := graph.LoadFile(root)
+	s, h, err := graph.LoadView(root)
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	rev := graph.RevCommit(h.Rev.Commit)
 	// The rows as they stood before: a list this import moves is the
 	// person's own, which the tail binds again (ruling 95). Rows that do not
@@ -316,10 +323,11 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 	if at := graph.FindIndex(root); at != "" {
 		root = at
 	}
-	base, h, err := graph.LoadFile(root)
+	base, h, err := graph.LoadView(root)
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(base) //nolint:errcheck // read only
 	// The typed brief is the prompt's: a row the person has not trusted is
 	// held from it, read under the store raw as the verbs read it; with no
 	// store, or bindings that do not read, every row is held.
@@ -417,6 +425,7 @@ func graphBriefWith(storeRoot, cwd, sessionID, promptID string, prompt []byte, c
 // its brief is one to send (autoBriefKeep); the evidence file of such an
 // index is written only for a brief that holds a line.
 func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID string, prompt []byte, cut bool, specOf func() *spec.Compiled, scopeOf func() string, trust knowTrust) (indexBrief, bool) {
+	defer ri.Close() //nolint:errcheck // releases non-auto mmap view
 	defer ri.HoldMemory()()
 	base, h, root, rev, auto := ri.Store, ri.Header, ri.Root, ri.Rev, ri.Auto && storeRoot != "" && sessionID != ""
 	repoKey, unbound := "", false
@@ -449,7 +458,8 @@ func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID s
 	if auto && !autoBriefKeep(b, s, rev, storeRoot != "" && sessionID != "") {
 		return indexBrief{}, false
 	}
-	ib := indexBrief{Brief: b, Repo: h.Repo, KnowRepo: repoKey}
+	whole := lang.WholeIndex(root, h)
+	ib := indexBrief{Brief: b, Repo: h.Repo, KnowRepo: repoKey, WholeIndex: whole}
 	switch {
 	case unbound && storeRoot != "":
 		ib.Unbound = true
@@ -476,7 +486,7 @@ func finishGraphBrief(ri *index.RepoIndex, storeRoot, cwd, sessionID, promptID s
 // (engine.ConflictBaseOf). A hold would change it only where a knowledge row
 // carried the id of a file or a symbol, which no index built here holds: a
 // row's id opens with its kind's own prefix (knowledge.NodeID).
-func keepConflictBase(storeRoot, sessionID, root string, h graph.Header, s *graph.Store, rev graph.Rev, specOf func() *spec.Compiled, kh hook.KnowHold, v5 bool) {
+func keepConflictBase(storeRoot, sessionID, root string, h graph.Header, s graph.View, rev graph.Rev, specOf func() *spec.Compiled, kh hook.KnowHold, v5 bool) {
 	writeConflictBase(storeRoot, sessionID, root, h.Repo, s, rev, specOf, kh.Rows, v5)
 }
 
@@ -505,6 +515,7 @@ type indexBrief struct {
 	Changed    []string
 	KnowRepo   string
 	Unbound    bool
+	WholeIndex bool
 }
 
 // unitOf is the unit that contains id, found by walking up the containing
@@ -612,5 +623,5 @@ func writeGraphEvidence(storeRoot, sessionID, promptID string, b engine.Brief, v
 // count. The variable exists for the comparison runs.
 func hookScorer() engine.Options {
 	scorer := os.Getenv("RASHOMON_GRAPH_SCORER")
-	return engine.Options{IDF: scorer != "tf", Lessons: scorer == "lessons"}
+	return engine.Options{IDF: scorer != "tf", Lessons: scorer == "lessons", Turn1Routing: true}
 }

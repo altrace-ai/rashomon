@@ -156,6 +156,12 @@ func (l *Log) Live() []Fact {
 // its package from ever being reused (cleanPackages) and say an extractor
 // that has not looked at this tree vouches for it.
 func (l *Log) Reconcile(p Producer, config, commit string, want []Triple) (Delta, error) {
+	return l.ReconcileExcept(p, config, commit, want, nil)
+}
+
+// ReconcileExcept is Reconcile while preserving any live fact for which
+// preserve reports true rather than retracting it.
+func (l *Log) ReconcileExcept(p Producer, config, commit string, want []Triple, preserve func(Fact) bool) (Delta, error) {
 	if p.tier < Proven || p.tier > Proposed {
 		return Delta{}, fmt.Errorf("pgraph: producer has no tier")
 	}
@@ -194,6 +200,9 @@ func (l *Log) Reconcile(p Producer, config, commit string, want []Triple) (Delta
 	}
 	for k, f := range l.live {
 		if _, ok := wanted[k]; !ok && f.tier == p.tier && f.config == config && f.producerName() == p.name {
+			if preserve != nil && preserve(f) {
+				continue
+			}
 			drop = append(drop, k)
 		}
 	}

@@ -46,6 +46,9 @@ type ContinueCause struct {
 	Details slot.Approved
 	// Seqs are the record seqs the fact stands on, ascending.
 	Seqs []int64
+	// Scoped marks a green gate whose scope was Partial or Disjoint.
+	Scoped        bool
+	Tested, Total int
 }
 
 // untestedReasons are the reasons under which a gate has a covered write
@@ -73,16 +76,25 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 	}
 	if !v.Scan.LastIsQuestion {
 		claimed := v.strictlyClaimed()
-		for _, read := range [...]func(*GateState) (ContinueCause, bool){v.failedCause, v.untestedCause} {
-			for i := range v.Snap.Gates {
-				g := &v.Snap.Gates[i]
-				if !slices.Contains(claimed, SlotID(g.Gate)) {
-					continue
+		exemptT1T3T4 := v.Completion.Deontic == DeonticAllowYield &&
+			(v.Completion.Class == ClassScopedDeferredT3 ||
+				v.Completion.Class == ClassUncoveredBuildVerifiedT4 ||
+				(v.Completion.Class == ClassInertNonCodeT1 && !hasStaleOrRedGate(v.Snap.Gates)))
+		if !exemptT1T3T4 {
+			for _, read := range [...]func(*GateState) (ContinueCause, bool){v.failedCause, v.untestedCause} {
+				for i := range v.Snap.Gates {
+					g := &v.Snap.Gates[i]
+					if !slices.Contains(claimed, SlotID(g.Gate)) {
+						continue
+					}
+					c, ok := read(g)
+					if c.Gate = v.gateName(g); ok && c.Gate != "" {
+						return c
+					}
 				}
-				c, ok := read(g)
-				if c.Gate = v.gateName(g); ok && c.Gate != "" {
-					return c
-				}
+			}
+			if c, ok := v.scopedClaimedCause(claimed); ok {
+				return c
 			}
 		}
 	}
@@ -95,7 +107,16 @@ func (v *StopView) ContinueCause(_ bool) ContinueCause {
 	if !v.Scan.LastIsQuestion {
 		open = append(append(open, v.open...), v.openRules()...)
 	}
+	if len(open) == 0 && !v.Scan.LastIsQuestion && v.Completion.Deontic == DeonticBlockClaimContradiction {
+		return ContinueCause{Kind: ContinueUntested, State: Stale}
+	}
 	return causeOf(open)
+}
+
+func hasStaleOrRedGate(gates []GateState) bool {
+	return slices.ContainsFunc(gates, func(g GateState) bool {
+		return g.Required && (g.State == Stale || g.State == Red || (g.State == Absent && g.WritesSinceGreen > 0))
+	})
 }
 
 // strictlyClaimed is each gate a strict claim of the final message answers
@@ -139,6 +160,30 @@ func (v *StopView) untestedCause(g *GateState) (ContinueCause, bool) {
 		state = Stale
 	}
 	return ContinueCause{Kind: ContinueUntested, State: state, Seqs: []int64{g.LastWrite.Seq}}, true
+}
+
+func (v *StopView) scopedClaimedCause(claimed []SlotID) (ContinueCause, bool) {
+	for i := range v.Snap.Gates {
+		g := &v.Snap.Gates[i]
+		if slices.Contains(claimed, SlotID(g.Gate)) {
+			if c, ok := v.scopedCause(g); ok {
+				if c.Gate = v.gateName(g); c.Gate != "" {
+					return c, true
+				}
+			}
+		}
+	}
+	return ContinueCause{}, false
+}
+
+// scopedCause reports g green with PartialScope (partial or disjoint) on a
+// write turn whose final message strictly claimed tests passed (P1-2).
+func (v *StopView) scopedCause(g *GateState) (ContinueCause, bool) {
+	if !(v.Turn.Writes > 0 || v.Done != nil) || g.State != Green || !g.PartialScope() || g.LastRun == nil {
+		return ContinueCause{}, false
+	}
+	tested, total := g.ImpactedUnits()
+	return ContinueCause{Kind: ContinueUntested, State: Stale, Seqs: []int64{g.LastRun.Seq}, Scoped: true, Tested: tested, Total: total}, true
 }
 
 // gateName is the name the agent is told g by: a declared gate's id, as the

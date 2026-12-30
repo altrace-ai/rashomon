@@ -142,6 +142,10 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	// no index and writes no evidence file, unit brief or conflict base over
 	// what the turn's typed fire wrote. Build's notice refuses the same
 	// fires under the idf and tf scorers, so no brief they would send is lost.
+	if storeRoot != "" && !p.framed && p.owed.Seq <= 0 && !done && !briefed && !proj.lessons.Any() &&
+		isReadOnlyPrompt(p.Prompt, p.PromptCut) && !readOnlyPromptHasRules(run, st, p, specOf) {
+		return steer.Output{}, steer.Client{}
+	}
 	gb, graphed := indexBrief{}, false
 	if !p.framed {
 		// The knowledge bindings are read as the spec's are (preflightSpec):
@@ -206,13 +210,20 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 		}
 		resolved := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Root: root, Cwd: cwd, Spec: sp, Index: idx, NowMS: env.Now.UnixMilli(),
 			Inferred: inferred, Opening: standing})
+		capPromptRules(sp, &resolved)
 		in = &resolved
+	}
+	opening := run.LastSeq() == 0 && len(lines) == 0
+	var silenceAll bool
+	graphNote, silenceAll = applySilenceGate(p, in, sp, proj.lessons.Any(), gb, briefed, done, graphNote)
+	if silenceAll {
+		return steer.Output{}, steer.Client{}
 	}
 	found := promptFindings(in, proj.lessons, lines, run.LastSeq(), digest)
 	if graphNote {
 		found = append(found, graphFound)
 	}
-	found = withOpeningRules(found, run.LastSeq() == 0 && len(lines) == 0, sp, in)
+	found = withOpeningRules(found, opening, sp, in)
 	if f, ok := owedFinding(p.owed, run.LastSeq(), lines); ok {
 		found = append(found, f)
 	}
@@ -223,8 +234,24 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	if len(found) == 0 && !done {
 		return steer.Output{}, steer.Client{}
 	}
-	// The line's project follows the record scope as a post's does: the
-	// project's key where the scope keeps it (v5), "" at v4.
+	return routePreflightFindings(st, run, p, proj, sp, scope, env, done, found)
+}
+
+func readOnlyPromptHasRules(run *store.Run, st *store.Store, p *pendingPayload, specOf func() *spec.Compiled) bool {
+	sp := specOf()
+	if sp == nil {
+		return false
+	}
+	if run.LastSeq() == 0 && st != nil {
+		if lines, _, err := st.ReadSteer(p.SessionID); err == nil && len(lines) == 0 && len(intent.OpeningRules(sp, nil)) > 0 {
+			return true
+		}
+	}
+	probe := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Spec: sp})
+	return len(probe.Rules) > 0
+}
+
+func routePreflightFindings(st *store.Store, run *store.Run, p *pendingPayload, proj promptProject, sp *spec.Compiled, scope string, env hook.SteerEnv, done bool, found []steer.Finding) (steer.Output, steer.Client) {
 	project := ""
 	if scope == store.RecordScopeV5 {
 		project = proj.key
@@ -234,8 +261,6 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	}
 	ctx := hook.PromptContextAt(st, sp, p.SessionID, p.PromptID, p.CWD, project, p.PermissionMode, env)
 	if done && !withheld(&ctx) {
-		// The done note names the project's gates before done, as a request's
-		// note lists them, the inferred test command among them.
 		gates := intent.DoneGates(intent.Project{Spec: sp, Inferred: inferredName(proj.key, sp, st.Key(), &p.manifests)})
 		if f, ok := doneNaming(run.LastSeq(), gates); ok {
 			found = append(found, f)
@@ -261,15 +286,13 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 // session or no cwd is turned away first, as noteTurnSpec turns it away: it has
 // no project to read and files nothing.
 func standsFirst(st *store.Store, run *store.Run, p *pendingPayload, proj promptProject, specOf func() *spec.Compiled) bool {
-	// The scan of the run's records is the one guard that costs more than a
-	// compare, so it is the last.
-	if p.framed || run == nil || st == nil || p.SessionID == "" || p.CWD == "" || run.LastSeq() != 0 {
+	if p.framed || run == nil || st == nil || p.SessionID == "" || p.CWD == "" || !canStandFirstAt(st, run, p.SessionID, p.Prompt, p.PromptCut) {
 		return false
 	}
 	sp := specOf()
 	in := intent.Resolve(p.Prompt, p.PromptCut, intent.Project{Spec: sp, Opening: true,
 		Inferred: inferredName(proj.key, sp, st.Key(), &p.manifests)})
-	if len(in.Rules) > 0 || len(in.Gates) > 0 || (in.Verb != intent.VerbDocument && toolchainStandsFirst(proj.key, p.CWD)) {
+	if len(in.Rules) > 0 || len(in.Gates) > 0 || (in.Verb != intent.VerbDocument && in.Verb != intent.VerbQuery && toolchainStandsFirst(proj.key, p.CWD)) {
 		return true
 	}
 	projectDir, managedDir := specDirs()

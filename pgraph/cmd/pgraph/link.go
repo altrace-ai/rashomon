@@ -111,10 +111,14 @@ func loadTree(ctx context.Context, root string) ([]*pgraph.Program, string, erro
 	}
 	progs := make([]*pgraph.Program, 0, len(mods))
 	for _, m := range mods {
-		p, err := pgraph.LoadScanRoot(ctx, m, pgraph.Config{})
+		p, err := pgraph.LoadModuleScanRoot(ctx, m, pgraph.Config{})
 		if err != nil {
 			rel, _ := filepath.Rel(root, m)
 			return nil, "", fmt.Errorf("module %s: %w", filepath.ToSlash(rel), err)
+		}
+		if err := p.Partial(); err != nil {
+			rel, _ := filepath.Rel(root, m)
+			return nil, "", fmt.Errorf("module %s: partial load: %w", filepath.ToSlash(rel), err)
 		}
 		progs = append(progs, p)
 	}

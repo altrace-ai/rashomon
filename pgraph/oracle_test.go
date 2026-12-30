@@ -22,11 +22,15 @@ func rederive(t *testing.T, p *Program) []Triple {
 	t.Helper()
 	var out []Triple
 	nm := newNamer(p)
+	roots := make(map[string]bool, len(p.pkgs))
+	for _, pkg := range p.pkgs {
+		roots[pkg.PkgPath] = true
+	}
 	var concretes, ifaces []*types.Named
 	for _, pkg := range p.pkgs {
 		out = append(out, oracleCalls(pkg, nm)...)
 		out = append(out, oracleDecls(pkg, nm)...)
-		out = append(out, oracleEmbeds(pkg, nm)...)
+		out = append(out, oracleEmbeds(pkg, nm, roots)...)
 		for _, obj := range pkg.TypesInfo.Defs {
 			tn, ok := obj.(*types.TypeName)
 			if !ok || tn.IsAlias() || tn.Parent() != pkg.Types.Scope() {
@@ -175,7 +179,7 @@ func oracleDecls(pkg *packages.Package, nm *namer) []Triple {
 	return out
 }
 
-func oracleEmbeds(pkg *packages.Package, nm *namer) []Triple {
+func oracleEmbeds(pkg *packages.Package, nm *namer, roots map[string]bool) []Triple {
 	var out []Triple
 	sc := pkg.Types.Scope()
 	for _, name := range sc.Names() {
@@ -208,6 +212,72 @@ func oracleEmbeds(pkg *packages.Package, nm *namer) []Triple {
 			if en, ok := e.(*types.Named); ok && en.Obj().Pkg() != nil {
 				out = append(out, Triple{nm.id(tn), Embeds, nm.id(en.Obj())})
 			}
+		}
+	}
+	type ownerSpan struct {
+		lo, hi      token.Pos
+		subj, skip  string
+		recvLo, rHi token.Pos
+	}
+	var spans []ownerSpan
+	for _, f := range pkg.Syntax {
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if fn, ok := pkg.TypesInfo.Defs[d.Name].(*types.Func); ok {
+					var recvLo, rHi token.Pos
+					skip := ""
+					if d.Recv != nil {
+						recvLo, rHi = d.Recv.Pos(), d.Recv.End()
+						rt := fn.Type().(*types.Signature).Recv().Type()
+						if ptr, ok := rt.(*types.Pointer); ok {
+							rt = ptr.Elem()
+						}
+						if n, ok := types.Unalias(rt).(*types.Named); ok && n.Obj().Pkg() != nil {
+							skip = nm.id(n.Obj())
+						}
+					}
+					spans = append(spans, ownerSpan{d.Pos(), d.End(), nm.id(fn), skip, recvLo, rHi})
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					if ts, ok := sp.(*ast.TypeSpec); ok {
+						if tn, ok := pkg.TypesInfo.Defs[ts.Name].(*types.TypeName); ok {
+							id := nm.id(tn)
+							spans = append(spans, ownerSpan{ts.Type.Pos(), ts.Type.End(), id, id, 0, 0})
+						}
+					}
+				}
+			}
+		}
+	}
+	ownerAt := func(pos token.Pos) (string, string, bool) {
+		for _, s := range spans {
+			if s.lo <= pos && pos < s.hi {
+				if s.recvLo != 0 && s.recvLo <= pos && pos < s.rHi {
+					return "", "", false
+				}
+				return s.subj, s.skip, true
+			}
+		}
+		return "pkg:" + pkg.PkgPath, "", true
+	}
+	for id, obj := range pkg.TypesInfo.Uses {
+		tn, ok := obj.(*types.TypeName)
+		if !ok {
+			continue
+		}
+		named, ok := types.Unalias(tn.Type()).(*types.Named)
+		if !ok || named.Obj().Pkg() == nil || !roots[named.Obj().Pkg().Path()] {
+			continue
+		}
+		subj, skip, ok := ownerAt(id.Pos())
+		if !ok {
+			continue
+		}
+		to := nm.id(named.Obj())
+		if to != subj && to != skip {
+			out = append(out, Triple{subj, Embeds, to})
 		}
 	}
 	return out
@@ -320,23 +390,108 @@ func rederiveDispatch(t *testing.T, p *Program) []Triple {
 		memo[q] = out
 		return out
 	}
+	// Collect concrete type arguments passed at each generic instantiation across p.pkgs.
+	instByTP := map[*types.TypeName][]types.Type{}
+	for _, pk := range p.pkgs {
+		for id, inst := range pk.TypesInfo.Instances {
+			fn, ok := pk.TypesInfo.Uses[id].(*types.Func)
+			if !ok {
+				continue
+			}
+			tparams := fn.Origin().Type().(*types.Signature).TypeParams()
+			for i := 0; i < inst.TypeArgs.Len() && i < tparams.Len(); i++ {
+				tpObj := tparams.At(i).Obj()
+				instByTP[tpObj] = append(instByTP[tpObj], inst.TypeArgs.At(i))
+			}
+		}
+	}
+	var resolveTArgs func(tpObj *types.TypeName, seen map[*types.TypeName]bool) []types.Type
+	resolveTArgs = func(tpObj *types.TypeName, seen map[*types.TypeName]bool) []types.Type {
+		if seen[tpObj] {
+			return nil
+		}
+		seen[tpObj] = true
+		var out []types.Type
+		for _, targ := range instByTP[tpObj] {
+			if sub, isTP := types.Unalias(targ).(*types.TypeParam); isTP {
+				out = append(out, resolveTArgs(sub.Obj(), seen)...)
+			} else if !types.IsInterface(targ) {
+				out = append(out, targ)
+			}
+		}
+		return out
+	}
 	var out []Triple
 	for _, pkg := range p.pkgs {
 		callerAt := callerResolver(pkg, nm)
-		inspector.New(pkg.Syntax).Preorder([]ast.Node{(*ast.SelectorExpr)(nil)}, func(n ast.Node) {
-			se := n.(*ast.SelectorExpr)
-			sel := pkg.TypesInfo.Selections[se]
-			if sel == nil || sel.Kind() != types.MethodVal && sel.Kind() != types.MethodExpr {
-				return
+		directCallee := map[ast.Node]bool{}
+		selIdents := map[*ast.Ident]bool{}
+		inspector.New(pkg.Syntax).Preorder([]ast.Node{(*ast.CallExpr)(nil), (*ast.SelectorExpr)(nil)}, func(n ast.Node) {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				fun := x.Fun
+				for {
+					switch f := fun.(type) {
+					case *ast.ParenExpr:
+						fun = f.X
+					case *ast.IndexExpr:
+						fun = f.X
+					case *ast.IndexListExpr:
+						fun = f.X
+					default:
+						directCallee[fun] = true
+						return
+					}
+				}
+			case *ast.SelectorExpr:
+				selIdents[x.Sel] = true
 			}
-			typ := selOwner(sel)
-			if _, tp := types.Unalias(typ).(*types.TypeParam); tp || !types.IsInterface(typ) {
-				return
-			}
-			m := sel.Obj().(*types.Func)
-			for _, f := range targets(query{typ.Underlying().(*types.Interface), m}, map[query]bool{}) {
-				if f.Pkg() != nil && roots[f.Pkg().Path()] {
-					out = append(out, Triple{callerAt(se.Pos()), MayCall, nm.id(f.Origin())})
+		})
+		inspector.New(pkg.Syntax).Preorder([]ast.Node{(*ast.SelectorExpr)(nil), (*ast.Ident)(nil)}, func(n ast.Node) {
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				sel := pkg.TypesInfo.Selections[x]
+				if sel != nil && (sel.Kind() == types.MethodVal || sel.Kind() == types.MethodExpr) {
+					typ := selOwner(sel)
+					m := sel.Obj().(*types.Func)
+					if tp, isTP := types.Unalias(typ).(*types.TypeParam); isTP {
+						for _, targ := range resolveTArgs(tp.Obj(), map[*types.TypeName]bool{}) {
+							ms := types.NewMethodSet(targ)
+							if s := ms.Lookup(m.Pkg(), m.Name()); s == nil {
+								ms = types.NewMethodSet(types.NewPointer(targ))
+							}
+							if s := ms.Lookup(m.Pkg(), m.Name()); s != nil {
+								if f, ok := s.Obj().(*types.Func); ok && f.Pkg() != nil && roots[f.Pkg().Path()] {
+									out = append(out, Triple{callerAt(x.Pos()), MayCall, nm.id(f.Origin())})
+								}
+							}
+						}
+						return
+					}
+					if types.IsInterface(typ) {
+						for _, f := range targets(query{typ.Underlying().(*types.Interface), m}, map[query]bool{}) {
+							if f.Pkg() != nil && roots[f.Pkg().Path()] {
+								out = append(out, Triple{callerAt(x.Pos()), MayCall, nm.id(f.Origin())})
+							}
+						}
+						return
+					}
+					if !directCallee[x] && m.Pkg() != nil && roots[m.Pkg().Path()] {
+						out = append(out, Triple{callerAt(x.Pos()), MayCall, nm.id(m.Origin())})
+					}
+					return
+				}
+				if !directCallee[x] {
+					if fn, ok := pkg.TypesInfo.Uses[x.Sel].(*types.Func); ok && fn.Pkg() != nil && roots[fn.Pkg().Path()] {
+						out = append(out, Triple{callerAt(x.Pos()), MayCall, nm.id(fn.Origin())})
+					}
+				}
+			case *ast.Ident:
+				if selIdents[x] || directCallee[x] {
+					return
+				}
+				if fn, ok := pkg.TypesInfo.Uses[x].(*types.Func); ok && fn.Pkg() != nil && roots[fn.Pkg().Path()] {
+					out = append(out, Triple{callerAt(x.Pos()), MayCall, nm.id(fn.Origin())})
 				}
 			}
 		})

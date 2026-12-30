@@ -243,3 +243,104 @@ func TestPLW1z_WhatItPrintsFitsAndNamesNoAbsolutePath(t *testing.T) {
 		t.Errorf("a word longer than a line: %q", got)
 	}
 }
+
+func TestPgraph_GoWorkPreservesSiblingModuleAndBrokenLeafWarning(t *testing.T) {
+	// P1-36: go.work with `use .` must preserve non-workspace sibling tools/go.mod.
+	ws := module(t, map[string]string{
+		"go.work":       "go 1.25.0\n\nuse .\n",
+		"go.mod":        "module example.com/root\n\ngo 1.25.0\n",
+		"app/app.go":    "package app\n\nfunc Run() int { return 1 }\n",
+		"tools/go.mod":  "module example.com/tools\n\ngo 1.25.0\n",
+		"tools/tool.go": "package tools\n\nfunc Tool() int { return 2 }\n",
+	})
+	code, out, errs := sync(ws)
+	if code != 0 || errs != "" {
+		t.Fatalf("go.work sync failed: exit=%d out=%q err=%q", code, out, errs)
+	}
+	if !strings.Contains(out, "in 2 modules") {
+		t.Errorf("expected 2 modules in output, got %q", out)
+	}
+	l, err := pgraph.DecodeLog(read(t, filepath.Join(ws, ".pgraph", "pgraph.log")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasRoot, hasTools := false, false
+	for _, f := range l.Live() {
+		if f.Triple().Subject == "pkg:example.com/root/app" {
+			hasRoot = true
+		}
+		if f.Triple().Subject == "pkg:example.com/tools" {
+			hasTools = true
+		}
+	}
+	if !hasRoot || !hasTools {
+		t.Errorf("missing module facts: hasRoot=%v hasTools=%v", hasRoot, hasTools)
+	}
+
+	// N-2: go.work that omits root go.mod (`use ./modA`) must still preserve root go.mod.
+	ws2 := module(t, map[string]string{
+		"go.work":     "go 1.25.0\n\nuse ./modA\n",
+		"go.mod":      "module example.com/rootonly\n\ngo 1.25.0\n",
+		"app/app.go":  "package app\n\nfunc RootFn() int { return 1 }\n",
+		"modA/go.mod": "module example.com/moda\n\ngo 1.25.0\n",
+		"modA/a.go":   "package moda\n\nfunc ModAFn() int { return 2 }\n",
+	})
+	code, out, errs = sync(ws2)
+	if code != 0 || errs != "" {
+		t.Fatalf("unworkspace'd root go.mod sync failed: exit=%d out=%q err=%q", code, out, errs)
+	}
+	if !strings.Contains(out, "in 2 modules") {
+		t.Errorf("expected 2 modules in output, got %q", out)
+	}
+	l2, err := pgraph.DecodeLog(read(t, filepath.Join(ws2, ".pgraph", "pgraph.log")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasRootOnly, hasModA := false, false
+	for _, f := range l2.Live() {
+		if f.Triple().Subject == "pkg:example.com/rootonly/app" {
+			hasRootOnly = true
+		}
+		if f.Triple().Subject == "pkg:example.com/moda" {
+			hasModA = true
+		}
+	}
+	if !hasRootOnly || !hasModA {
+		t.Errorf("missing facts: hasRootOnly=%v hasModA=%v", hasRootOnly, hasModA)
+	}
+
+	// P1-34: Broken leaf package must preserve prior facts, avoid vouching walk, warn on stderr, and exit non-zero.
+	broken := module(t, map[string]string{
+		"go.mod":              "module example.com/leaf\n\ngo 1.25.0\n",
+		"okpkg/ok.go":         "package okpkg\n\nfunc OK() int { return 1 }\n",
+		"brokenpkg/broken.go": "package brokenpkg\n\nfunc Good() int { return 42 }\n",
+	})
+	if code, _, errs = sync(broken); code != 0 || errs != "" {
+		t.Fatalf("initial clean sync failed: exit=%d err=%q", code, errs)
+	}
+	beforeWalk := readWalk(filepath.Join(broken, ".pgraph")).walk
+	write(t, filepath.Join(broken, "brokenpkg", "broken.go"), "package brokenpkg\n\nfunc Bad() { _ = undefinedSymbol }\n")
+	code, _, errs = sync(broken)
+	if code != 1 {
+		t.Fatalf("broken leaf sync exit=%d, want 1 (stderr=%q)", code, errs)
+	}
+	if !strings.Contains(errs, "brokenpkg") {
+		t.Errorf("expected broken-leaf error naming brokenpkg on stderr, got %q", errs)
+	}
+	lb, err := pgraph.DecodeLog(read(t, filepath.Join(broken, ".pgraph", "pgraph.log")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved := false
+	for _, f := range lb.Live() {
+		if f.Triple().Subject == "pkg:example.com/leaf/brokenpkg" {
+			preserved = true
+		}
+	}
+	if !preserved {
+		t.Errorf("prior facts for skipped brokenpkg were retracted instead of preserved")
+	}
+	if afterWalk := readWalk(filepath.Join(broken, ".pgraph")).walk; afterWalk != beforeWalk {
+		t.Errorf("broken-leaf sync modified walk: before=%q after=%q", beforeWalk, afterWalk)
+	}
+}

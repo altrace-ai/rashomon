@@ -1,0 +1,16 @@
+{
+  "name": "@altrace/rashomon-linux-arm64",
+  "version": "2.1.0",
+  "description": "Rashomon and pgraph pure-Go binaries for linux/arm64.",
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": ["linux"],
+  "cpu": ["arm64"],
+  "files": ["bin/", "LICENSE", "THIRD_PARTY_NOTICES"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/altrace-ai/rashomon.git"
+  }
+}

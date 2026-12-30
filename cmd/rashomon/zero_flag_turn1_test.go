@@ -127,7 +127,7 @@ func TestZeroFlag_ColdMCPAndAgentHooksWorkWithoutIndex(t *testing.T) {
 	}
 
 	m := newMCPServer(dir)
-	var kept *graph.Store
+	var kept graph.View
 	for _, c := range calls {
 		raw, err := json.Marshal(map[string]any{"name": c.tool, "arguments": c.args})
 		if err != nil {

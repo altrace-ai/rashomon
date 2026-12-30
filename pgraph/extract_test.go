@@ -91,9 +91,19 @@ func TestPL2_FixtureEdges(t *testing.T) {
 	equalSets(t, "embeds", byPredicate(all, Embeds), []Triple{
 		{"type:" + A + "Square", Embeds, "type:" + A + "Base"},
 		{"type:" + A + "Wrapper", Embeds, "type:" + A + "Base"}, // via the shared underlying struct
+		{"type:" + A + "Wrapper", Embeds, "type:" + A + "Square"},
+		{"type:" + A + "Alias", Embeds, "type:" + A + "Circle"},
+		{"type:" + A + "AliasSq", Embeds, "type:" + A + "Square"},
 		{"type:" + A + "RW", Embeds, "type:" + A + "Shape"},
 		{"type:" + A + "RW", Embeds, "type:fmt.Stringer"},
 		{"type:" + m + "/b.Tri", Embeds, "type:" + A + "Base"},
+		{"func:" + A + "Total", Embeds, "type:" + A + "Shape"},
+		{"func:" + A + "Describe", Embeds, "type:" + A + "Namer"},
+		{"func:" + A + "New", Embeds, "type:" + A + "Shape"},
+		{"func:" + A + "New", Embeds, "type:" + A + "Circle"},
+		{"func:" + A + "UseBox", Embeds, "type:" + A + "Box"},
+		{"pkg:" + m + "/a", Embeds, "type:" + A + "Shape"},
+		{"func:" + m + "/b.Run", Embeds, "type:" + m + "/b.Tri"},
 	})
 	ty := func(p, n string) string { return "type:" + m + "/" + p + "." + n }
 	equalSets(t, "implements", byPredicate(all, Implements), []Triple{

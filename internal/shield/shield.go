@@ -44,10 +44,12 @@ type Reader func(path string) ([]byte, bool)
 
 // Hint is the first look at every call, over the payload's raw tool name and
 // input: whether Command or Edit could find anything. It allocates nothing.
-func Hint(tool, input []byte) bool { return lang.ShieldHint(tool, input) }
+func Hint(tool, input []byte) bool {
+	return lang.ShieldHint(tool, input) || lang.BoundaryHint(tool, input)
+}
 
 // maxNested is how deep a shell inside a shell (`sh -c '...'`) is read.
-const maxNested = 2
+const maxNested = 4
 
 // Command is the first thing the command line, run in cwd of the project at
 // root, would do that no later command takes back. False is "none found": a
@@ -58,52 +60,85 @@ func Command(line, cwd, root string, read Reader) (Finding, bool) {
 }
 
 func command(line, cwd, root string, read Reader, depth int) (Finding, bool) {
-	cmds, _ := shape.Commands(line)
+	cmds, ok := shape.CommandsEvery(line)
 	dir := cwd
 	for _, c := range cmds {
-		if len(c.Words) == 2 && c.Words[0] == "cd" && !c.Expands[1] {
-			dir = under(dir, c.Words[1])
+		if len(c.Words) == 1 && c.Words[0] == "cd" {
+			dir = "~"
 			continue
 		}
-		if script, ok := nested(c.Words); ok && depth < maxNested {
+		if len(c.Words) == 2 && c.Words[0] == "cd" && (!c.Expands[1] || c.Words[1] == "~" || strings.HasPrefix(c.Words[1], "~/")) {
+			dir = cdDir(dir, c.Words[1])
+			continue
+		}
+		if f, found := boundaryCommand(c.Words, line); found {
+			return f, true
+		}
+		if script, hasNested := nested(c.Words); hasNested && depth < maxNested {
 			if f, found := command(script, dir, root, read, depth+1); found {
 				return f, true
 			}
 			continue
 		}
-		r, ok := lang.CommandRuling(c.Words, line)
-		if !ok {
+		r, ruled := lang.CommandRuling(c.Words, line)
+		if ruled {
+			if f, found := judge(r, line, dir, root, read); found {
+				return f, true
+			}
 			continue
 		}
-		if f, found := judge(r, line, dir, root, read); found {
+		if len(c.Words) > 1 && dir != cwd {
+			if f, found := hostCommandPath(dir, c.Words); found {
+				return f, true
+			}
+		}
+	}
+	if !ok {
+		if f, found := boundaryCommand(nil, line); found {
 			return f, true
 		}
 	}
 	return Finding{}, false
 }
 
-// nested is the script a shell is given with -c.
+func cdDir(dir, name string) string {
+	if name == "~" || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "$HOME") || strings.HasPrefix(name, "${HOME}") {
+		return name
+	}
+	return under(dir, name)
+}
+
+// nested is the script a shell is given with -c (including flag clusters like -cx) or eval.
 func nested(words []string) (string, bool) {
+	if len(words) < 2 {
+		return "", false
+	}
+	if filepath.Base(words[0]) == "eval" {
+		return strings.Join(words[1:], " "), true
+	}
 	if len(words) < 3 {
 		return "", false
 	}
 	switch filepath.Base(words[0]) {
-	case "sh", "bash", "zsh", "dash":
+	case "sh", "bash", "zsh", "dash", "ksh":
 	default:
 		return "", false
 	}
 	for i, w := range words[1 : len(words)-1] {
-		if len(w) > 1 && w[0] == '-' && w[1] != '-' && strings.HasSuffix(w, "c") { // -c, -lc
+		if len(w) > 1 && w[0] == '-' && w[1] != '-' && strings.ContainsRune(w[1:], 'c') {
 			return words[i+2], true
 		}
 	}
 	return "", false
 }
 
-// under is name from dir, itself where it is absolute.
+// under is name from dir, itself where it is absolute or home-relative.
 func under(dir, name string) string {
-	if filepath.IsAbs(name) {
-		return filepath.Clean(name)
+	if filepath.IsAbs(name) || strings.HasPrefix(name, "~/") || strings.HasPrefix(name, "$HOME/") || strings.HasPrefix(name, "${HOME}/") {
+		return name
+	}
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		return strings.TrimRight(dir, "/") + "/" + strings.TrimLeft(name, "/")
 	}
 	return filepath.Join(dir, name)
 }
@@ -140,5 +175,5 @@ func Edit(rel string, before, after []string) (Finding, bool) {
 	if how, ok := lang.BoundarySilenced(rel, before, after); ok {
 		return Finding{RuleBoundary, "this edit " + how}, true
 	}
-	return Finding{}, false
+	return boundaryEdit(rel, before, after)
 }

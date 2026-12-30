@@ -106,7 +106,8 @@
             10,
             11,
             12,
-            13
+            13,
+            14
           ]
         },
         "seq": {
@@ -287,6 +288,14 @@
         },
         "store_named": {
           "description": "Schema 7 (D173b). One bit: whether the call's raw input names rashomon's store root, its slashes plain or escaped. The root is compared at hook time and dropped; no path is stored. Kept at every record scope, so a record whose scope or caps withhold the paths still says the call named the store, and the trust drop reads it there. A read that names the root sets it too. A record before schema 7 has no such key, and a reader reads it false (D11).",
+          "type": "boolean"
+        },
+        "gate_config_named": {
+          "description": "Schema 14 (FV-2.7.1). One bit: whether the call's input named a gate, CI, or harness configuration file. Omitted when false.",
+          "type": "boolean"
+        },
+        "harness_config_named": {
+          "description": "Schema 14 (K1). One bit: whether the call's input named an agent or IDE harness control file. Omitted when false.",
           "type": "boolean"
         },
         "file_label": {
@@ -1119,6 +1128,66 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 14
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "host_source",
+              "rule_match",
+              "file_label",
+              "cwd_digest",
+              "rules_version",
+              "writer",
+              "command",
+              "command_bytes",
+              "command_cut",
+              "masked",
+              "command_withheld",
+              "cwd",
+              "project",
+              "file_path",
+              "written_paths",
+              "written_paths_complete",
+              "target",
+              "edit_marks_before",
+              "written_paths_withheld",
+              "file_path_withheld",
+              "cwd_withheld",
+              "project_withheld",
+              "target_withheld",
+              "edit_marks_before_withheld",
+              "prompt_id_withheld",
+              "agent_id_withheld",
+              "agent_type_withheld",
+              "hosts_withheld",
+              "ssh_hosts_withheld",
+              "harness_id",
+              "harness_tool_name",
+              "declared_via",
+              "store_named"
+            ],
+            "properties": {
+              "shape": {
+                "required": [
+                  "may_write",
+                  "status_masked",
+                  "runner_digest",
+                  "runner_kind",
+                  "after_run"
+                ]
+              }
+            }
+          }
         }
       ]
     },
@@ -1162,7 +1231,8 @@
             10,
             11,
             12,
-            13
+            13,
+            14
           ]
         },
         "seq": {
@@ -1524,6 +1594,17 @@
           "description": "Schema 13 (C1). The count of deleted files among the call's landed writes before cap trimming (can be non-null when cap trimming or degraded walk leaves landed null). Null when no deletions were recorded with landed null, and always null below record_scope v5.",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "edit_semantics": {
+          "description": "Schema 14 (T0..T5). Closed integer semantics class of a landed edit: 0 = code/unknown (default), 1 = inert_tokens, 2 = doc_only, 3 = declarative, 4 = harness_control.",
+          "type": "integer"
+        },
+        "before_sha256": {
+          "description": "Schema 14 (P0-12). The lowercase 64-hex SHA-256 of the regular file's bytes up to 1 MiB before an Edit/MultiEdit call; null when unavailable or below record_scope v5.",
+          "type": [
+            "string",
             "null"
           ]
         }
@@ -2006,6 +2087,63 @@
               "landed_deleted"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 14
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "rule_match",
+              "backgrounded",
+              "status_masked",
+              "runner_digest",
+              "runner_kind",
+              "runner_name",
+              "masked_by",
+              "rules_version",
+              "writer",
+              "executed_command",
+              "executed_command_reason",
+              "executed_command_bytes",
+              "executed_command_cut",
+              "executed_masked",
+              "failure",
+              "output_evidence",
+              "edit_marks",
+              "head_after",
+              "gate_output",
+              "credmech",
+              "content_sha256",
+              "executed_command_withheld",
+              "failure_withheld",
+              "output_evidence_withheld",
+              "edit_marks_withheld",
+              "head_after_withheld",
+              "harness_id",
+              "harness_tool_name",
+              "declared_via",
+              "outcome_source",
+              "failure_type",
+              "mcp_server_source",
+              "tree_state",
+              "call_state",
+              "tree_skipped",
+              "gate_counts",
+              "landed",
+              "landed_complete",
+              "landed_deleted",
+              "edit_semantics",
+              "before_sha256"
+            ]
+          }
         }
       ]
     },
@@ -2186,6 +2324,24 @@
               "writer"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": 14
+              }
+            },
+            "required": [
+              "schema_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "phase",
+              "writer"
+            ]
+          }
         }
       ],
       "properties": {
@@ -2209,7 +2365,8 @@
             10,
             11,
             12,
-            13
+            13,
+            14
           ]
         },
         "seq": {
@@ -3505,6 +3662,10 @@
                       "call_same": {
                         "description": "Whether the run's own call moved no listed file: the digest its PreToolUse kept is the table's.",
                         "type": "boolean"
+                      },
+                      "inert_changed": {
+                        "description": "The files whose bytes changed after the run only in CSTH-inert edits whose landed SHA matches the Stop's tree.",
+                        "type": "integer"
                       }
                     }
                   },
@@ -4087,7 +4248,9 @@
               "scope_paths",
               "scope_path_digests",
               "programs",
-              "scope_paths_withheld"
+              "scope_paths_withheld",
+              "scope_mode",
+              "scope_flags"
             ],
             "properties": {
               "fact_id": {
@@ -4161,6 +4324,12 @@
                   "oversize",
                   "switched_off"
                 ]
+              },
+              "scope_mode": {
+                "type": "integer"
+              },
+              "scope_flags": {
+                "type": "integer"
               }
             }
           }

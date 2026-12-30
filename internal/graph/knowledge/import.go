@@ -67,7 +67,7 @@ func (r Report) String() string {
 // and every file is held to the caps ReadDir reads them under, all of them
 // together (dirRoom), before any is written, so an import that is refused for
 // one source has written nothing for another.
-func Import(root string, sources []string, g *graph.Store, rid string, rev graph.Rev) (Report, error) {
+func Import(root string, sources []string, g graph.View, rid string, rev graph.Rev) (Report, error) {
 	names, written := make([]string, len(sources)), map[string]string{}
 	for i, src := range sources {
 		name := fileName(src)
@@ -411,7 +411,7 @@ type resolver struct {
 	syms  map[string][]graph.ID
 }
 
-func newResolver(g *graph.Store, rev graph.Rev) *resolver {
+func newResolver(g graph.View, rev graph.Rev) *resolver {
 	r := &resolver{files: map[string]graph.ID{}, bases: map[string][]graph.ID{}, units: map[string]graph.ID{}, syms: map[string][]graph.ID{}}
 	for _, n := range g.Nodes(rev) {
 		switch n.Kind {

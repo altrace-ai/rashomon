@@ -100,3 +100,29 @@ func TestObsAsyncGoAndSiblings(t *testing.T) {
 		t.Fatalf("expected TelemetryContractBroken hit, got %q %q %v", m, f, ok)
 	}
 }
+
+func TestIsTestOrScriptRootPaths(t *testing.T) {
+	wantTrue := []string{
+		"vendor/pkg/a.go",
+		"scripts/deploy.sh",
+		"testdata/sample.json",
+		"sub/vendor/pkg/b.go",
+		"foo_test.go",
+		"__tests__/app.spec.ts",
+	}
+	for _, p := range wantTrue {
+		if !IsTestOrScript(p) {
+			t.Errorf("IsTestOrScript(%q) = false, want true", p)
+		}
+	}
+	wantFalse := []string{
+		"pkg/vendorish/api.go",
+		"internal/service/handler.go",
+		"src/scripts_helper.py",
+	}
+	for _, p := range wantFalse {
+		if IsTestOrScript(p) {
+			t.Errorf("IsTestOrScript(%q) = true, want false", p)
+		}
+	}
+}

@@ -68,6 +68,7 @@ func Evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, pt Point, no
 // classifies nothing.
 type classified struct {
 	runs      []gateRun
+	declRuns  []gateRun
 	writes    []write
 	unnamed   []int64
 	rewritten []int64
@@ -160,7 +161,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	}
 	picked := pickExecutions(run)
 	runs, writes, unnamed, rewritten, keys := classifyWith(run, picked)
-	c.runs, c.writes, c.unnamed, c.rewritten, c.picked = runs, writes, unnamed, rewritten, picked
+	c.runs, c.declRuns, c.writes, c.unnamed, c.rewritten, c.picked = runs, classifyDeclRuns(run, picked), writes, unnamed, rewritten, picked
 	pt.picked = picked
 	snap.Gates = gateStates(runs, writes, unnamed, keys, at, &pt)
 	nowMS := now.UnixMilli()
@@ -215,6 +216,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 		}
 		if len(dgs) > 0 {
 			snap.Gates = withDeclared(snap.Gates, dgs, cands, runs, writes, unnamed, snap.ProjectRoot, at, &pt)
+			evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
 			yieldInferred(snap.Gates, dgs, idx)
 			evaluateGateScopes(snap.Gates, dgs, cands, key, snap.ProjectRoot, at, c)
 		}
@@ -222,10 +224,18 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 	if !learned {
 		retractPrior(&snap)
 	}
+	evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
 	c.gates = dgs
 	snap.Integrity = integrity(run, picked, writes, 0, at, pt.StoreRoot)
+	auditRuns := runs
+	if len(c.declRuns) > 0 {
+		auditRuns = append(slices.Clone(runs), c.declRuns...)
+	}
+	snap.HarnessTamper = resolveGateConfigEdits(&snap.Integrity, run, writes, auditRuns, 0, at)
 	narrow(&snap, run, writes, unnamed, at)
 	snap.SpecVerdicts = ruleVerdicts(sp, run, picked, c, &snap, sp != nil && wroteIn(writes, at))
+	snap.ActiveStrikes = ActiveStrike3(run, sp, at)
+	snap.ActiveStrike3 = len(snap.ActiveStrikes) > 0
 	settle(&snap, run, c, nil, false)
 	return snap
 }
@@ -587,7 +597,8 @@ const (
 // Rows is the table's order.
 var Rows = []Row{
 	RowUnknown, RowRed, RowMasked, RowBackgrounded, RowRanOnly,
-	RowUnverified, RowNoGate, RowUnnamedWrite, RowVerified, RowScopedPass, RowFindings,
+	RowUnverified, RowNoGate, RowUnnamedWrite, RowNothingOwed, RowScopedWIP,
+	RowUncoveredProd, RowDisjointRun, RowVerified, RowScopedPass, RowFindings,
 }
 
 // SummaryMaxBytes bounds the value line (VER-65).

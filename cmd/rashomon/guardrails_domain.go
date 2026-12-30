@@ -55,10 +55,15 @@ func indexSummary(root, candRel string) (gs *graphSummary, absent bool) {
 	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, true
 	}
+	ridxPath := filepath.Join(root, filepath.FromSlash(graph.RidxFile))
+	if rinfo, rerr := os.Lstat(ridxPath); rerr == nil && rinfo.Size() > maxGraphHookBytes {
+		return nil, false
+	}
 	ri, err := index.DefaultProvider().Open(index.OpenRequest{CWD: root, Mode: index.OpenMidTurnFast})
 	if err != nil {
 		return nil, errors.Is(err, graph.ErrNoGraph) || errors.Is(err, index.ErrNoRepoIndex)
 	}
+	defer ri.Close() //nolint:errcheck // releases non-auto mmap view
 	s, rev := ri.Store, ri.Rev
 	gs = &graphSummary{roots: map[string]bool{}, sinks: map[string]bool{}, barriers: map[string]bool{},
 		edges: map[string][]string{}, attrPeers: map[string]int{}, attrTrue: map[string]int{}}

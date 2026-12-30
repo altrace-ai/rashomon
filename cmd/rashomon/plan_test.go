@@ -90,6 +90,7 @@ func TestPlan_NamesUnitsFromThePlanText(t *testing.T) {
 	if !ok {
 		t.Fatal("no names with an index present")
 	}
+	defer got.close()
 	wantFiles := []graph.ID{"file:internal/graph/fresh.go", "file:internal/hookio/h.go"}
 	if !slices.Equal(got.Diff.Files, wantFiles) {
 		t.Errorf("Files = %v, want %v", got.Diff.Files, wantFiles)
@@ -109,6 +110,15 @@ func TestPlan_NamesUnitsFromThePlanText(t *testing.T) {
 	only, ok := planNamesOf([]byte("rework HookIt please"), p.root, nil)
 	if !ok || len(only.Diff.Files) != 0 || !slices.Equal(only.Diff.Touched, []graph.ID{"unit:go:internal/hookio"}) {
 		t.Errorf("symbol alone: %+v ok=%v", only.Diff, ok)
+	}
+	if !only.owned {
+		t.Error("expected saved-index planNames.owned = true")
+	}
+	only.close()
+	if rx, ok := only.raw.(*graph.RidxReader); ok {
+		if err := rx.VerifyContentDigest(); err == nil {
+			t.Error("expected planNames.close() to close owned RidxReader")
+		}
 	}
 }
 

@@ -77,7 +77,7 @@ type UpdateEntry struct {
 // Each fits 80 columns.
 const (
 	lineRashomonFolder = "- writes a .rashomon folder, holding its graph, in a Git repository you work in"
-	lineRemovesIndex   = "- removes .rashomon/graph.jsonl where .rashomon/graph.json is gone"
+	lineRemovesIndex   = "- removes .rashomon/graph.jsonl and graph.ridx when graph.json is gone"
 	lineListsFiles     = "- lists your project's files at each test run; keeps sizes and times, no names"
 	lineSummaryCounts  = "- keeps the numbers a test summary line prints (passed, failed), no other output"
 	lineAfterTests     = "- keeps a count and two bits about what runs after the tests on a command line"
@@ -89,7 +89,7 @@ const (
 	lineTypeChecks     = "- names type checks and build tool targets; 1.0 read them too"
 	lineReasonWord     = "- names the word kept for why a check's output was not read; 1.0 kept it too"
 	lineTestDigest     = "- keeps a digest of the test command read from your files, and up to three bits"
-	lineIgnoreFile     = "- writes .rashomon/.gitignore naming graph.jsonl, knowledge/ and temp files"
+	lineIgnoreFile     = "- writes .rashomon/.gitignore naming graph.jsonl, graph.ridx, knowledge/, tmp"
 	lineTrusted        = "- keeps the id, repository folder and files of each trusted .rashomon row"
 	lineLearnReads     = "- learn commands read Claude Code's transcripts and your instruction files"
 	lineLearnKeeps     = "- learn commands keep fixed failures, lessons and numbers under learn/"
@@ -105,7 +105,7 @@ const (
 var updateEntries = []UpdateEntry{
 	{Kind: KindAct, Key: "rashomon-folder", First: 14, Class: UpdateLine, Line: lineRashomonFolder, Cite: "rulings 52 and 57"},
 	{Kind: KindFile, Key: "graph/firstrun/*", First: 14, Class: UpdateLine, Line: lineRashomonFolder, Cite: "ruling 56: the hook-wrote record rides the .rashomon line"},
-	{Kind: KindAct, Key: "remove-graph-jsonl", First: 20, Class: UpdateLine, Line: lineRemovesIndex, Cite: "ruling 217 item 9"},
+	{Kind: KindAct, Key: "remove-graph-jsonl", First: 23, Class: UpdateLine, Line: lineRemovesIndex, Cite: "ruling 217 item 9 (scope 23: graph.jsonl and graph.ridx)"},
 	{Kind: KindFile, Key: "runs/<session>/tree-state-*", First: 20, Class: UpdateLine, Line: lineListsFiles, Cite: "rulings 56, 57 and 79"},
 	{Kind: KindFile, Key: "runs/<session>/.tree-state-*", First: 20, Class: UpdateLine, Line: lineListsFiles, Cite: "rulings 56, 57 and 79: the table's temporary file"},
 	{Kind: KindAct, Key: "gate-counts", First: 19, Class: UpdateLine, Line: lineSummaryCounts, Cite: "ruling 57"},
@@ -120,7 +120,7 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindAct, Key: "unread-reason-word", First: 20, Class: UpdateLine, Gap: true, Line: lineReasonWord, Cite: "ruling 159"},
 	{Kind: KindField, Key: "Checkpoint.stop.inferred", First: 20, Class: UpdateLine, Line: lineTestDigest, Cite: "rulings 214 item 4 and 217 item 1"},
 	{Kind: KindField, Key: "Checkpoint.stop.indexed", First: 20, Class: UpdateLine, Line: lineTestDigest, Cite: "ruling 217 item 1: the index bit"},
-	{Kind: KindAct, Key: "ignore-file", First: 20, Class: UpdateLine, Line: lineIgnoreFile, Cite: "ruling 217 item 6"},
+	{Kind: KindAct, Key: "ignore-file", First: 23, Class: UpdateLine, Line: lineIgnoreFile, Cite: "ruling 217 item 6 (scope 23: graph.ridx)"},
 	{Kind: KindFile, Key: "/knowledge-trust.json", First: 20, Class: UpdateLine, Line: lineTrusted, Cite: "ruling 240 item 4"},
 	{Kind: KindFile, Key: "/.knowledge-trust.json.tmp-*", First: 20, Class: UpdateLine, Line: lineTrusted, Cite: "ruling 240 item 4: the trust file's temporary file"},
 	{Kind: KindField, Key: "KnowBinding", First: 20, Class: UpdateLine, Line: lineTrusted, Cite: "ruling 240 item 4: a trusted row's binding, held in knowledge-trust.json"},
@@ -150,12 +150,15 @@ var updateEntries = []UpdateEntry{
 	{Kind: KindField, Key: "Checkpoint.written", First: 19, Class: UpdateCovered, Cite: `rulings 38, 40, 97, 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Checkpoint.written_omitted", First: 19, Class: UpdateCovered, Cite: `rulings 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},
 	{Kind: KindField, Key: "Checkpoint.written_unknown", First: 19, Class: UpdateCovered, Cite: `rulings 181 and 183 item 4 (words table A8); "the project root, the file an edit names and the files a shell line may write, in the clear"`},
+	{Kind: KindField, Key: "Declaration.gate_config_named", First: 23, Class: UpdateCovered, Cite: `one bit beside store_named (no path); "the state of each command of the kinds named above"`},
+	{Kind: KindField, Key: "Declaration.harness_config_named", First: 23, Class: UpdateCovered, Cite: `one bit beside gate_config_named (no path); "the state of each command of the kinds named above"`},
 	{Kind: KindField, Key: "Config.edit_marks", First: 19, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.continue_untested", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.steer_headless", First: 21, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.shield", First: 21, Class: UpdateCovered, Cite: `a switch the person sets with shield on and off; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.learn_user", First: 21, Class: UpdateCovered, Cite: `a switch the person sets with learn off and on; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Config.learn_projects", First: 21, Class: UpdateCovered, Cite: `a switch the person sets with learn off and on; screen 5's "Your on and off switches (config.json)", and for a project's switch the project's directory`},
+	{Kind: KindField, Key: "Config.mcp_baselines", First: 23, Class: UpdateCovered, Cite: `a switch the person sets by hand; screen 5's "Your on and off switches (config.json)"`},
 	{Kind: KindField, Key: "Passed.first_pass_unix_ms", First: 10, Class: UpdateOwnState, Cite: "ruling 79: the first-pass time file"},
 	{Kind: KindFile, Key: "verify/passed/*.json", First: 10, Class: UpdateOwnState, Cite: "ruling 79: the first-pass time file"},
 	{Kind: KindFile, Key: "verify/passed/.*.json.tmp-*", First: 10, Class: UpdateOwnState, Cite: "ruling 79: the first-pass time file's temporary file"},

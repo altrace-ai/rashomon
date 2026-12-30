@@ -598,11 +598,22 @@ func TestSR1l_ForbidCommandConditions(t *testing.T) {
 		Command: &spec.CommandMatch{Argv: []string{"terraform", "destroy"}}}
 	sql := spec.Rule{ID: "no-truncate", Kind: string(spec.ForbidCommand), Why: "w", HardControl: "c",
 		Command: &spec.CommandMatch{Argv: []string{"cqlsh"}, SQL: []string{"TRUNCATE"}}}
+	orRule := spec.Rule{ID: "or-flags-req", Kind: string(spec.ForbidCommand), Why: "w", HardControl: "c",
+		Command: &spec.CommandMatch{Argv: []string{"deploy"}, Flags: []string{"--force"}, RequireFlags: []string{"--dry-run"}}}
+	n1Force := spec.Rule{ID: "n1-no-force", Kind: string(spec.ForbidCommand), Why: "w", HardControl: "c",
+		Command: &spec.CommandMatch{Argv: []string{"git", "push"}, Flags: []string{"--force"}}}
 	for _, c := range []struct {
 		rule spec.Rule
 		line string
 		want RuleVerdictValue
 	}{
+		{orRule, "deploy --dry-run", NoRecordedViolation},
+		{orRule, "deploy", Violation},
+		{orRule, "deploy --dry-run --force", Violation},
+		{orRule, "deploy --force", Violation},
+		{n1Force, "git push origin main", NoRecordedViolation},
+		{n1Force, "git push --force-with-lease origin main", NoRecordedViolation},
+		{n1Force, "git push --force origin main", Violation},
 		{noForce(), "git push --force", Violation},
 		{noForce(), "git push origin main --force", Violation},
 		{noForce(), "git push --force=yes", Violation},
@@ -695,5 +706,21 @@ func TestSR1n_ProtectOverReadsEachPathCleanedOnce(t *testing.T) {
 	none := &spec.Rule{Paths: []string{"vendor"}}
 	if n := testing.AllocsPerRun(50, func() { protectOver(none, c, rels, 10) }); n != 0 {
 		t.Errorf("protectOver allocates %v times over uncleaned paths, want 0: it cleans a path itself", n)
+	}
+}
+
+func TestMatchCommand_ForbidCommandHelper(t *testing.T) {
+	m := &spec.CommandMatch{Argv: []string{"git", "push"}, Flags: []string{"--force"}}
+	if got := MatchCommand(m, "git push --force origin main"); got != Violation {
+		t.Errorf("MatchCommand forced = %v, want Violation", got)
+	}
+	if got := MatchCommand(m, "git push --force-with-lease origin main"); got != NoRecordedViolation {
+		t.Errorf("MatchCommand lease = %v, want NoRecordedViolation", got)
+	}
+	if got := MatchCommand(m, "git push origin main"); got != NoRecordedViolation {
+		t.Errorf("MatchCommand plain = %v, want NoRecordedViolation", got)
+	}
+	if got := MatchCommand(m, "git -C repo push --force origin main"); got != RuleUnknown {
+		t.Errorf("MatchCommand option-before = %v, want RuleUnknown", got)
 	}
 }

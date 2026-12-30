@@ -236,3 +236,32 @@ func jsonNum(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestDeclaringFileOfNode_CycleDoesNotOverflow(t *testing.T) {
+	s := graph.NewStore()
+	rev := graph.RevCommit("c1")
+	symA := graph.ID("sym:go:pkg:func:A")
+	symB := graph.ID("sym:go:pkg:func:B")
+	symC := graph.ID("sym:go:pkg:func:C")
+	file := graph.FileID("pkg/ok.go")
+	for _, id := range []graph.ID{symA, symB, symC, file} {
+		s.AssertNode(graph.Node{ID: id, Kind: "sym", Tier: graph.Declared, Status: graph.Asserted, Rev: rev})
+	}
+	// Self-loop and mutual Declares cycle with no file ancestor.
+	s.AssertEdge(graph.Edge{Src: symA, Pred: graph.Declares, Dst: symB, Tier: graph.Declared, Status: graph.Asserted, Rev: rev})
+	s.AssertEdge(graph.Edge{Src: symB, Pred: graph.Declares, Dst: symA, Tier: graph.Declared, Status: graph.Asserted, Rev: rev})
+	s.AssertEdge(graph.Edge{Src: symC, Pred: graph.Declares, Dst: symC, Tier: graph.Declared, Status: graph.Asserted, Rev: rev})
+
+	if got := declaringFileOfNode(s, rev, symA); got != "" {
+		t.Errorf("mutual cycle: got %q, want empty", got)
+	}
+	if got := declaringFileOfNode(s, rev, symC); got != "" {
+		t.Errorf("self cycle: got %q, want empty", got)
+	}
+
+	// Cycle on one incoming edge while another incoming edge resolves to a file.
+	s.AssertEdge(graph.Edge{Src: file, Pred: graph.Declares, Dst: symB, Tier: graph.Declared, Status: graph.Asserted, Rev: rev})
+	if got := declaringFileOfNode(s, rev, symA); got != "pkg/ok.go" {
+		t.Errorf("cycle + valid file branch: got %q, want pkg/ok.go", got)
+	}
+}

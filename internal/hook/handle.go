@@ -251,6 +251,12 @@ func (h *Handler) capture(payload *hookio.Payload) error {
 	// person turned the marks on (marksBefore; PF-PG12): counts and no text,
 	// kept at every scope as the execution's marks are.
 	decl.EditMarksBefore, decl.EditMarksBeforeWithheld = marksBefore(h.st, p.ToolName, p.CWD, declared)
+	var projRoot string
+	if decl.Project != nil {
+		projRoot = *decl.Project
+	}
+	decl.HarnessConfigNamed = isHarnessConfigWrittenAt(projRoot, p.CWD, declared, written)
+	decl.GateConfigNamed = isGateConfigWrittenAt(projRoot, p.CWD, declared, written)
 	// The record-scope gate, after every field is filled and before the
 	// caps: a content field the consent on file does not cover is left out
 	// and reads no_consent (store.GateDeclaration), never oversize. The

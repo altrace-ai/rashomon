@@ -23,7 +23,7 @@ import (
 // graph.json.
 const (
 	IgnoreFile  = ".rashomon/.gitignore"
-	IgnoreLines = "graph.jsonl\nknowledge/\n.*.tmp-*\n"
+	IgnoreLines = "graph.jsonl\ngraph.ridx\nknowledge/\n.*.tmp-*\n"
 )
 
 // maxIgnoreRead caps the read of IgnoreFile for IgnoresKnowledge.
@@ -90,6 +90,15 @@ func ensureIgnore(at *os.Root, name string) error {
 // reads that one line only: a later line that undoes it, or a row git
 // already tracks, is not read.
 func IgnoresKnowledge(root string) bool {
+	return ignoreHasLine(root, "knowledge/")
+}
+
+// HasIgnoreWithoutRidx reports whether IgnoreFile exists as a regular file
+// under root and does not list the line graph.ridx (trailing spaces and CR
+// trimmed). Returns false when IgnoreFile is absent, unreadable, or already
+// lists graph.ridx. Existing ignore files are never rewritten (ruling 53/77);
+// callers use this predicate to print a note when an older file lacks graph.ridx.
+func HasIgnoreWithoutRidx(root string) bool {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return false
@@ -100,7 +109,26 @@ func IgnoresKnowledge(root string) bool {
 		return false
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		if strings.TrimRight(line, " \r") == "knowledge/" {
+		switch strings.TrimRight(line, " \r") {
+		case "graph.ridx", "*", "*.ridx", "graph.*":
+			return false
+		}
+	}
+	return true
+}
+
+func ignoreHasLine(root, want string) bool {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer r.Close() //nolint:errcheck // read only
+	b, err := rootio.ReadRegular(r, filepath.FromSlash(IgnoreFile), maxIgnoreRead)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.TrimRight(line, " \r") == want {
 			return true
 		}
 	}

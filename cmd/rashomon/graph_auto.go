@@ -52,13 +52,13 @@ var autoGraphSlot struct {
 	commit  string
 	clamped bool
 	at      time.Time
-	store   *graph.Store
+	store   graph.View
 	hdr     graph.Header
 }
 
 // handAutoGraph sets the slot to the server's index for root where the
 // server was clamped to it, and empties it where it was not.
-func handAutoGraph(root, commit string, clamped bool, at time.Time, s *graph.Store, h graph.Header) {
+func handAutoGraph(root, commit string, clamped bool, at time.Time, s graph.View, h graph.Header) {
 	autoGraphSlot.mu.Lock()
 	defer autoGraphSlot.mu.Unlock()
 	if !clamped {
@@ -172,7 +172,7 @@ func (m *mcpServer) taskBriefAt(dir, text string) (indexBrief, error) {
 	if cut {
 		prompt = prompt[:intent.MaxPromptBytes]
 	}
-	ri := &index.RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(h.Rev.Commit), Store: s}
+	ri := &index.RepoIndex{Root: root, Header: h, Rev: graph.RevCommit(h.Rev.Commit), Store: s, Auto: s == m.autoStore}
 	ib, ok := finishGraphBrief(ri, "", dir, "", "", prompt, cut, nil, nil, func() (*hook.KnowBindings, bool) {
 		return mcpBindings(), true
 	})
@@ -225,16 +225,15 @@ func autoBriefKeep(b engine.Brief, g engine.Reader, rev graph.Rev, inHook bool) 
 	})
 }
 
-// loadPlanGraph is the index the plan check reads from cwd. Its caller holds
-// knowledge in the store itself (hook.HoldKnowledge), so a store the process
-// shares is handed to it only where that hold deletes nothing (planStore).
-func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
+// loadPlanGraph is the index the plan check reads from cwd. owned is true
+// only when this call opened a fresh saved View via graph.LoadView.
+func loadPlanGraph(cwd string) (graph.View, graph.Header, string, bool, bool) {
 	if root := graph.FindIndex(cwd); root != "" {
-		s, h, err := graph.LoadFile(root)
+		s, h, err := graph.LoadView(root)
 		if err != nil {
-			return nil, graph.Header{}, "", false
+			return nil, graph.Header{}, "", false, false
 		}
-		return s, h, root, true
+		return s, h, root, true, true
 	}
 	resolvedCwd := baseline.Resolve(cwd)
 	now := time.Now()
@@ -244,22 +243,20 @@ func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
 		if resolvedCwd == slotRoot || baseline.Encloses(slotRoot, resolvedCwd) {
 			s, h, r := autoGraphSlot.store, cloneGraphHeader(autoGraphSlot.hdr), autoGraphSlot.root
 			autoGraphSlot.mu.Unlock()
-			s, h, ok := planStore(s, h, r)
-			return s, h, r, ok
+			return s, h, r, false, true
 		}
 	}
 	autoGraphSlot.mu.Unlock()
 
 	root, ok := briefRoot(cwd)
 	if !ok {
-		return nil, graph.Header{}, "", false
+		return nil, graph.Header{}, "", false, false
 	}
 	ri, err := openAutoGraph(root)
 	if err != nil {
-		return nil, graph.Header{}, "", false
+		return nil, graph.Header{}, "", false, false
 	}
-	s, h, ok := planStore(ri.Store, ri.Header, root)
-	return s, h, root, ok
+	return ri.Store, ri.Header, root, false, true
 }
 
 // loadAutoGraph is the index the server reads for dir where none is saved:
@@ -268,7 +265,7 @@ func loadPlanGraph(cwd string) (*graph.Store, graph.Header, string, bool) {
 // the one it last opened while it is fresh, so the calls of one exchange read
 // one store whatever the provider has since let go; a clamped one is handed
 // to the plan check (handAutoGraph).
-func (m *mcpServer) loadAutoGraph(dir string) (*graph.Store, graph.Header, string, error) {
+func (m *mcpServer) loadAutoGraph(dir string) (graph.View, graph.Header, string, error) {
 	projRoot, ok := briefRoot(dir)
 	if !ok {
 		return nil, graph.Header{}, "", errors.New(mcpNoIndex)
@@ -301,12 +298,12 @@ func (m *mcpServer) loadAutoGraph(dir string) (*graph.Store, graph.Header, strin
 	return ri.Store, ri.Header, projRoot, nil
 }
 
-func (m *mcpServer) loadGraph(dir string) (*graph.Store, graph.Header, string, error) {
+func (m *mcpServer) loadGraph(dir string) (graph.View, graph.Header, string, error) {
 	if root := graph.FindIndex(dir); root != "" {
 		if !m.pushed && !m.serves(baseline.Resolve(root)) {
 			return nil, graph.Header{}, "", errors.New(mcpIndexAbove)
 		}
-		s, h, err := graph.LoadFile(root)
+		s, h, err := graph.LoadView(root)
 		if err != nil {
 			return nil, graph.Header{}, "", errBadSavedIndex{err}
 		}

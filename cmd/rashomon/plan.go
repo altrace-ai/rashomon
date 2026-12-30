@@ -23,7 +23,7 @@ import (
 // (store, header repository, root) and the diff the names make. The plan's
 // text is not kept; only ids the index or the project holds are.
 type planNames struct {
-	Store *graph.Store
+	Store graph.View
 	Repo  string
 	Root  string
 	Diff  engine.Diff
@@ -39,6 +39,14 @@ type planNames struct {
 	// Unread is the listed files that are neither on disk nor in a directory
 	// that is. For a plan's text it is empty, and planUnread fills it.
 	Unread []string
+	raw    graph.View
+	owned  bool
+}
+
+func (n planNames) close() {
+	if n.owned && n.raw != nil {
+		_ = graph.CloseView(n.raw)
+	}
 }
 
 // planSymbolMatches is how many symbols of one name a plan's text is read as
@@ -187,14 +195,14 @@ func planIndex(cwd string, trust func() *hook.KnowBindings) (planNames, graph.He
 	if cwd == "" {
 		return planNames{}, graph.Header{}, false
 	}
-	s, h, root, ok := loadPlanGraph(cwd)
+	s, h, root, owned, ok := loadPlanGraph(cwd)
 	if !ok {
 		return planNames{}, graph.Header{}, false
 	}
 	rev := graph.RevCommit(h.Rev.Commit)
-	kh := hook.HoldKnowledge(s, rev, func() string { return baseline.Key(root) }, knowRowsAt(root), trust)
-	return planNames{Store: s, Repo: h.Repo, Root: root, Rows: kh.Rows, Held: len(kh.Held) + len(kh.Changed),
-		Diff: engine.Diff{Rev: rev}}, h, true
+	view, kh := heldView(s, rev, func() string { return baseline.Key(root) }, knowRowsAt(root), trust)
+	return planNames{Store: view, Repo: h.Repo, Root: root, Rows: kh.Rows, Held: len(kh.Held) + len(kh.Changed),
+		Diff: engine.Diff{Rev: rev}, raw: s, owned: owned}, h, true
 }
 
 // configuredUnit is the unit of rel, a file on disk the index has not read
@@ -221,7 +229,7 @@ func configuredUnit(reg *lang.Registry, root, rel string, producers map[string]s
 // rev: a node whose name attr is the identifier or ends in "."+identifier.
 // Every unit of a match is appended to units. At most planSymbolMatches
 // matches an identifier.
-func planSymbols(s *graph.Store, rev graph.Rev, units *[]graph.ID) func([]string) []intent.Symbol {
+func planSymbols(s graph.View, rev graph.Rev, units *[]graph.ID) func([]string) []intent.Symbol {
 	return func(names []string) []intent.Symbol {
 		var out []intent.Symbol
 		seen := map[string]int{}
@@ -295,6 +303,7 @@ func planFacts(plan []byte, cwd string, sp *spec.Compiled, trust func() *hook.Kn
 	if !ok {
 		return nil, false
 	}
+	defer n.close()
 	facts, _ := factsOf(n, sp)
 	return facts, len(facts) > 0
 }

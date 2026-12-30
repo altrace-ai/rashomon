@@ -199,6 +199,21 @@ type StateVerdict struct {
 // deciding rows alone: IgnoredChanged and IgnoredGone are not read.
 func (s StateVerdict) Same() bool { return len(s.Changed) == 0 && s.Gone == 0 }
 
+// SameForClear reports whether no non-ignored file changed, none went away,
+// and no ignored .env runtime file changed after the green run (FV-2.8.2).
+func (s StateVerdict) SameForClear() bool {
+	if !s.Same() {
+		return false
+	}
+	for _, rel := range s.IgnoredChanged {
+		base := filepath.Base(filepath.FromSlash(rel))
+		if base == ".env" || strings.HasPrefix(base, ".env.") {
+			return false
+		}
+	}
+	return true
+}
+
 // stateAt is the point's verdict for the run with tool use id id, false
 // for a point that read none or has none for it; pt may be nil.
 func (pt *Point) stateAt(id string) (StateVerdict, bool) {
@@ -288,6 +303,7 @@ type StatePin struct {
 	SkippedRun     int  `json:"skipped_run,omitempty"`
 	SkippedNow     int  `json:"skipped_now,omitempty"`
 	CallSame       bool `json:"call_same,omitempty"`
+	InertChanged   int  `json:"inert_changed,omitempty"`
 }
 
 // pinOf is the pin of a gate's verdict v, nil for none, and bind b.
@@ -307,9 +323,12 @@ func pinOf(v *StateVerdict, b treeBind) *TreePin {
 func (s *StatePin) valid() bool {
 	files := func(n int) bool { return n >= 0 && n <= treestate.MaxFiles }
 	folders := func(n, most int) bool { return n >= 0 && n <= most }
-	return files(s.Changed) && files(s.Gone) && files(s.IgnoredChanged) && files(s.IgnoredGone) &&
+	if files(s.InertChanged) && files(s.Changed) && files(s.Gone) && files(s.IgnoredChanged) && files(s.IgnoredGone) &&
 		folders(s.SkippedRun, treestate.MaxSkipped) && folders(s.SkippedNow, treestate.MaxSkipped) &&
-		folders(s.Skipped, 2*treestate.MaxSkipped)
+		folders(s.Skipped, 2*treestate.MaxSkipped) {
+		return true
+	}
+	return false
 }
 
 // verdict is the StateVerdict the pin keeps, its lists as many empty names
@@ -408,6 +427,7 @@ func (pt *Point) pinTo(f *fam, root string, unnamed []int64, at int64, vc *vouch
 	if pin.State != nil {
 		v := pin.State.verdict()
 		f.state = &v
+		f.inertChanged = pin.State.InertChanged
 	}
 	*vc = vouchOf(pt, f.state, f.green, unnamed, at)
 	return true
@@ -435,7 +455,7 @@ func vouchOf(pt *Point, v *StateVerdict, r *gateRun, unnamed []int64, at int64) 
 		return vouch{}
 	}
 	return vouch{
-		same:   v.Same() && v.SkippedRun == 0 && v.SkippedNow == 0 && r.ExecSeq != nil,
+		same:   v.SameForClear() && v.SkippedRun == 0 && v.SkippedNow == 0 && r.ExecSeq != nil,
 		call:   v.CallSame,
 		inCall: unnamedInCall(unnamed, r, at),
 		after:  unnamedAfter(unnamed, r, at),

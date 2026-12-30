@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 
@@ -28,26 +29,150 @@ var stopWords = sync.OnceValue(func() map[string]bool {
 	m := map[string]bool{}
 	for _, w := range strings.Fields("a an and any are as at be been but by can do does dont for from had has have i if in is it its " +
 		"just me my no not of on or our should so than that the them then there these they this to too up us was we " +
-		"will with you your never always ever must please also only make sure all every when") {
+		"will with you your never always ever must please also only make sure all every when " +
+		"cannot cant wont shouldnt mustnt couldnt wouldnt doesnt didnt isnt arent wasnt werent avoid none nothing neither nor") {
 		m[w] = true
 	}
 	return m
 })
 
-// terms are the content words of s: lower case, apostrophes dropped, the
-// function words and words under three letters left out. Chinese and Japanese
-// put no space between words, so a run of either is each two characters side by
-// side in it (pairs); as one word it would be a rule of one term, under
-// minTerms, and never measured.
-func terms(s string) map[string]bool {
-	s = strings.NewReplacer("'", "", "’", "").Replace(strings.ToLower(s))
+var negWords = sync.OnceValue(func() map[string]bool {
 	m := map[string]bool{}
-	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if strings.ContainsFunc(w, unspaced) {
-			w = pairs(w, m)
+	for _, w := range strings.Fields("no not never dont cannot cant wont shouldnt mustnt couldnt wouldnt doesnt didnt isnt arent wasnt werent avoid none nothing neither nor") {
+		m[w] = true
+	}
+	return m
+})
+
+func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+func isClauseBreak(sep, prev string, negSet map[string]bool, atEnd bool, afterLine string) bool {
+	if strings.ContainsAny(sep, ",;!?") || hasLineBreak(sep, afterLine) {
+		return true
+	}
+	if hasSentencePunct(sep, '.', atEnd) {
+		return true
+	}
+	return !negSet[prev] && hasSentencePunct(sep, ':', atEnd)
+}
+
+func hasLineBreak(sep, afterLine string) bool {
+	if !strings.ContainsAny(sep, "\n\r") {
+		return false
+	}
+	norm := strings.ReplaceAll(strings.ReplaceAll(sep, "\r\n", "\n"), "\r", "\n")
+	if strings.Count(norm, "\n") >= 2 {
+		return true
+	}
+	after := strings.TrimLeft(norm[strings.LastIndexByte(norm, '\n')+1:]+afterLine, " \t")
+	for _, p := range []string{"- ", "-\t", "* ", "*\t", "+ ", "+\t", "• ", "•\t", "> ", ">\t", "# ", "#\t", "##"} {
+		if strings.HasPrefix(after, p) {
+			return true
 		}
-		if len(w) >= 3 && !stopWords()[w] {
-			m[w] = true
+	}
+	if isNumberedItem(after) {
+		return true
+	}
+	for _, r := range after {
+		if r == '*' || r == '_' || r == '"' || r == '\'' || r == '`' || r == '(' || r == '[' {
+			continue
+		}
+		return unicode.IsUpper(r)
+	}
+	return false
+}
+
+func isNumberedItem(s string) bool {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 || i+1 >= len(s) {
+		return false
+	}
+	return (s[i] == '.' || s[i] == ')') && (s[i+1] == ' ' || s[i+1] == '\t')
+}
+
+func hasSentencePunct(sep string, ch byte, atEnd bool) bool {
+	for i := 0; i < len(sep); i++ {
+		if sep[i] != ch {
+			continue
+		}
+		j := i + 1
+		for j < len(sep) && strings.IndexByte(`"')]}*_`+"`", sep[j]) >= 0 {
+			j++
+		}
+		if j == len(sep) {
+			if atEnd {
+				return true
+			}
+			continue
+		}
+		if sep[j] == ' ' || sep[j] == '\t' || sep[j] == '\n' || sep[j] == '\r' {
+			return true
+		}
+	}
+	return false
+}
+
+// terms are the polarity-scoped content words of s: lower case, apostrophes
+// dropped, the function words and words under three letters left out, and
+// words inside a negated clause prefixed with "-" so a negated rule never
+// matches a positive summary (or vice versa). Chinese and Japanese put no
+// space between words, so a run of either is each two characters side by side
+// in it (pairs); as one word it would be a rule of one term, under minTerms,
+// and never measured.
+func terms(s string) map[string]bool {
+	s = strings.NewReplacer("'", "", "’", "").Replace(s)
+	m := map[string]bool{}
+	stop, negSet := stopWords(), negWords()
+	neg := false
+	prev := ""
+	i := 0
+	for i < len(s) {
+		sepStart := i
+		for i < len(s) {
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			if isTermRune(r) {
+				break
+			}
+			i += sz
+		}
+		sep := s[sepStart:i]
+		if isClauseBreak(sep, prev, negSet, i == len(s), s[i:]) {
+			neg, prev = false, ""
+		}
+		if i >= len(s) {
+			break
+		}
+		joined := strings.HasSuffix(sep, "-") || strings.HasSuffix(sep, "/") || strings.HasSuffix(sep, "_")
+		wStart := i
+		for i < len(s) {
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			if !isTermRune(r) {
+				break
+			}
+			i += sz
+		}
+		w := strings.ToLower(s[wStart:i])
+		if !joined && negSet[w] {
+			neg, prev = true, w
+			continue
+		}
+		if !joined && w == "always" && prev != "not" && prev != "no" && prev != "never" {
+			neg, prev = false, w
+			continue
+		}
+		prev = w
+		prefix := ""
+		if neg {
+			prefix = "-"
+		}
+		if strings.ContainsFunc(w, unspaced) {
+			w = pairs(w, m, prefix, stop)
+		}
+		if len(w) >= 3 && !stop[w] {
+			m[prefix+w] = true
 		}
 	}
 	return m
@@ -63,7 +188,7 @@ func unspaced(r rune) bool {
 // of another script between them, and returns the word w ends in, "" for none.
 // A pair of hiragana alone is grammar, as the stop words are ("です", "して"),
 // and is left out: every summary holds it.
-func pairs(w string, m map[string]bool) (last string) {
+func pairs(w string, m map[string]bool, prefix string, stop map[string]bool) (last string) {
 	prev, from := rune(0), 0 // the unspaced character before, and where a word of another script began
 	for i, r := range w {
 		if !unspaced(r) {
@@ -73,11 +198,11 @@ func pairs(w string, m map[string]bool) (last string) {
 			continue
 		}
 		if prev == 0 {
-			if word := w[from:i]; len(word) >= 3 && !stopWords()[word] {
-				m[word] = true
+			if word := w[from:i]; len(word) >= 3 && !stop[word] {
+				m[prefix+word] = true
 			}
 		} else if !unicode.Is(unicode.Hiragana, prev) || !unicode.Is(unicode.Hiragana, r) {
-			m[string([]rune{prev, r})] = true
+			m[prefix+string([]rune{prev, r})] = true
 		}
 		prev = r
 	}

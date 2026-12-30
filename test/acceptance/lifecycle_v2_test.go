@@ -257,8 +257,8 @@ func (w *lv2World) step4(s *lv2Session) {
 	fact := regexp.MustCompile(`^fact:mut:[0-9a-f]{24}$`)
 	landed := map[string]string{}
 	for _, x := range s.of("execution")[before:] {
-		if v := lv2Num(x, "schema_version"); v != 13 {
-			w.t.Errorf("an execution at call schema %d, want 13", v)
+		if v := lv2Num(x, "schema_version"); v != 14 {
+			w.t.Errorf("an execution at call schema %d, want 14", v)
 		}
 		if strings.Contains(x.raw, "ValidCurrency") || strings.Contains(x.raw, "ErrCurrency") {
 			w.t.Errorf("an execution holds the code that was written: %s", x.raw)

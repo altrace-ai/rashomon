@@ -15,14 +15,19 @@ const workingRev = "working-tree"
 
 // Graph is the platform index the page reads, and where it came from.
 type Graph struct {
-	Store *graph.Store
+	Store graph.View
 	Rev   graph.Rev
 	Rows  []knowledge.Row
 	// Header is the index's own: what it refused and left out.
 	Header graph.Header
 	// From says which index this is, in words for the page.
 	From string
+	// sampleSkipWalk avoids walking giant cwd trees in `xray --sample`.
+	sampleSkipWalk bool
 }
+
+// Close releases any memory-mapped index resources held by g.Store.
+func (g Graph) Close() error { return graph.CloseView(g.Store) }
 
 // LoadGraph reads root's saved index, or builds one in memory from the files
 // when there is none (index.BuildInMemory). It writes nothing. A graph that
@@ -34,7 +39,7 @@ func LoadGraph(root string) (Graph, error) {
 		return g, err
 	}
 	g.Rows = rows
-	st, h, err := graph.LoadFile(root)
+	st, h, err := graph.LoadView(root)
 	switch {
 	case err == nil:
 		g.Header = h
@@ -56,9 +61,16 @@ func LoadGraph(root string) (Graph, error) {
 	return g, nil
 }
 
+// loadSampleGraph skips loading any saved repository index or walking the
+// source tree so bare `xray --sample` inside an indexed repo never mislabels
+// real repository units as sample data and finishes immediately.
+func loadSampleGraph(_ string) Graph {
+	return Graph{sampleSkipWalk: true, From: "sample mode (no saved index or source walk loaded)"}
+}
+
 // standing says how the graph's edges between units came to be known: a fact
 // read off the source is not proven, and the page has to say which it shows.
-func standing(s *graph.Store, rev graph.Rev) string {
+func standing(s graph.View, rev graph.Rev) string {
 	proven, all := 0, 0
 	for _, e := range s.Edges(rev) {
 		if e.Pred != graph.Calls && e.Pred != graph.Imports {

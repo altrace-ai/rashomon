@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 	"github.com/altrace-ai/rashomon/v2/internal/report"
 )
 
@@ -161,6 +162,11 @@ func readPass(path string, capBytes int64, sdk []jsonscan.Path) ([]Typed, passEn
 	}
 	defer f.Close()
 	p := pass{sdk: sdk}
+	sc, err := jsonscan.NewStreamer(p.paths(), p.f.take)
+	if err != nil {
+		return nil, passEnd{}, c, err
+	}
+	p.sc = sc
 	br := bufio.NewReaderSize(f, 64<<10)
 	var end int // one past the last line read, counted as every line is
 	for n := 1; ; n++ {
@@ -225,26 +231,28 @@ type pass struct {
 	unread, lost int
 	// sdk is nil, or the paths a headless pass reads each line by (sdkPaths).
 	sdk []jsonscan.Path
+	sc  *jsonscan.Streamer
+	lr  linescan.LineReader
 }
 
-// line reads line n, whose first byte br holds, through one StreamOne over a
-// reader that ends at the line's line feed, then reads past whatever of the
-// line is left. Only a failed read is returned; a line that is not one JSON
-// value, or is over the line cap, is counted and passed over.
+// line reads line n, whose first byte br holds, through the pass's Streamer
+// over a reader that ends at the line's line feed, then reads past whatever
+// of the line is left. Only a failed read is returned; a line that is not
+// one JSON value, or is over the line cap, is counted and passed over.
 func (p *pass) line(br *bufio.Reader, n int, c *Counts) error {
 	p.f.reset()
-	lr := lineReader{br: br, max: report.TranscriptMaxLine}
-	_, serr := jsonscan.StreamOne(&lr, p.paths(), p.f.take)
-	if lr.err != nil && lr.err != io.EOF {
-		return lr.err
+	p.lr.Reset(br, report.TranscriptMaxLine)
+	_, serr := p.sc.One(&p.lr)
+	if p.lr.Err != nil && p.lr.Err != io.EOF {
+		return p.lr.Err
 	}
-	if !lr.atEnd {
-		if err := skipRest(br); err != nil && err != io.EOF {
+	if !p.lr.AtEnd {
+		if err := linescan.SkipRest(br); err != nil && err != io.EOF {
 			return err
 		}
 	}
 	switch {
-	case lr.over:
+	case p.lr.Over:
 		c.OverLine++
 		p.unread = n
 	case serr != nil:

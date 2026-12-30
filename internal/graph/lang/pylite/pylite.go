@@ -503,6 +503,7 @@ func (e refusedError) Unwrap() []error { return e.causes }
 // parameter of __init__ (inject): those calls may be in any file. A model
 // class's link to its table (ormLinks) is written again at the calls'
 // confidence, since it is a references edge and Overlay carries those.
+// ContractOverlay is defined in contract_overlay.go.
 func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
 	s, ok, err := r.read(rel, content)
 	if err != nil || !ok {

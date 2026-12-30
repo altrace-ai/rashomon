@@ -11,6 +11,7 @@ import (
 
 	runfold "github.com/altrace-ai/rashomon/v2/internal/fold" // fold is this package's own, of a word
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
+	"github.com/altrace-ai/rashomon/v2/internal/linescan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/report"
 )
@@ -70,8 +71,15 @@ func ReadQueuedPromptsFrom(path string, offset int64, capBytes int64) (prompts [
 	br := bufio.NewReaderSize(src, 64<<10)
 	var ts []Typed
 	var fs facts
+	sc, err := jsonscan.NewStreamer(queuedPaths[:], func(path int, v []byte, tr bool) bool {
+		return fs.take(queuedIndices[path], v, tr)
+	})
+	if err != nil {
+		return nil, offset, err
+	}
+	var lr linescan.LineReader
 	for n, end := 1, from; ; n++ {
-		text, typed, whole, err := queuedLine(br, &fs)
+		text, typed, whole, err := queuedLine(br, sc, &lr, &fs)
 		if err != nil {
 			return nil, offset, err
 		}
@@ -88,20 +96,20 @@ func ReadQueuedPromptsFrom(path string, offset int64, capBytes int64) (prompts [
 // queuedLine reads the next line of br: its text when it is a queued prompt
 // of the person's (typed), and whether it ended in a line feed (whole). The
 // error is a failed read's alone, never the end of the file.
-func queuedLine(br *bufio.Reader, f *facts) (text string, typed, whole bool, err error) {
+func queuedLine(br *bufio.Reader, sc *jsonscan.Streamer, lr *linescan.LineReader, f *facts) (text string, typed, whole bool, err error) {
 	f.reset()
-	lr := lineReader{br: br, max: report.TranscriptMaxLine}
-	_, serr := jsonscan.StreamOne(&lr, typedPaths[:], f.take)
-	end := lr.err
-	if !lr.atEnd {
-		end = skipRest(br)
+	lr.Reset(br, report.TranscriptMaxLine)
+	_, serr := sc.One(lr)
+	end := lr.Err
+	if !lr.AtEnd {
+		end = linescan.SkipRest(br)
 	}
 	switch {
 	case end == io.EOF:
 		return "", false, false, nil
 	case end != nil:
 		return "", false, false, end
-	case serr != nil || lr.over:
+	case serr != nil || lr.Over:
 		return "", false, true, nil
 	case string(f.typ) != "attachment" || string(f.attType) != "queued_command" || f.attIsMeta ||
 		string(f.attOriginKind) != "human":
@@ -109,6 +117,25 @@ func queuedLine(br *bufio.Reader, f *facts) (text string, typed, whole bool, err
 	}
 	text, ok, over := f.prompt.result()
 	return text, ok && !over && !isCommand(text), true, nil
+}
+
+// queuedPaths is the subset of typedPaths ReadQueuedPromptsFrom inspects:
+// attachment.queued_command fields only, so user message content is skipped
+// without buffering.
+var queuedPaths = [9]jsonscan.Path{
+	{Elems: []string{"type"}, Max: maxTypedShort, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"uuid"}, Max: maxTypedShort, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"attachment", "type"}, Max: maxTypedShort, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"attachment", "isMeta"}, Max: maxTypedShort, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"attachment", "origin", "kind"}, Max: maxTypedShort, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"attachment", "prompt"}, Max: maxTypedText, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"attachment", "prompt", "[]"}, Mode: jsonscan.CapturePresence},
+	{Elems: []string{"attachment", "prompt", "[]", "type"}, Max: maxTypedShort, Mode: jsonscan.CaptureHead},
+	{Elems: []string{"attachment", "prompt", "[]", "text"}, Max: maxTypedText, Mode: jsonscan.CaptureHead},
+}
+
+var queuedIndices = [9]int{
+	pType, pUUID, pAttType, pAttIsMeta, pAttOriginKind, pPrompt, pPromptPart, pPromptPartType, pPromptPartText,
 }
 
 // The keyed digests of runfold.TurnState's queue fields: 16 hex digits, over a

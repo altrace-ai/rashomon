@@ -117,7 +117,7 @@ func TestPF1_RequestNamingAPathGetsItsRulesAndGate(t *testing.T) {
 	want := "rashomon record: preflight for this request from the repository; the request text is not kept.\n" +
 		"paths named: 'internal/verify/stop.go'\n" +
 		"spec rules that apply: 'conv-errors' (trusted) 'errors are wrapped with the package name'; 'proof' (trusted) 'a done claim carries a test run'\n" +
-		"gates before done: 'go test' (trusted); 1 learned from earlier sessions" + gatesCaveat
+		"gates before done: 'go test' (trusted); 1 learned from earlier sessions"
 	if got != want || aside != "evidence for a done claim (inferred from the request): judgment_disclosed" {
 		t.Errorf("note =\n%s\naside\n%s\nwant\n%s\nand the evidence aside", got, aside, want)
 	}
@@ -431,7 +431,7 @@ func TestPF1g_NoteFitsTheBriefingCap(t *testing.T) {
 // order, the first class word in the request decides, and a request with no
 // class word is "other", which never fails.
 func TestPF1h_VerbClassTableIsClosed(t *testing.T) {
-	want := []intent.Verb{"add", "fix", "refactor", "test", "migrate", "deploy", "document", "other"}
+	want := []intent.Verb{"add", "fix", "refactor", "test", "migrate", "deploy", "document", "query", "other"}
 	if got := intent.Verbs(); !slices.Equal(got, want) {
 		t.Fatalf("Verbs() = %q, want %q", got, want)
 	}
@@ -641,5 +641,33 @@ func TestPF1t_FirstPromptOfAnEmptyRunIsDelivered(t *testing.T) {
 	}
 	if post.AdditionalContext != "" || post.SystemMessage != "" || len(lines) != 0 {
 		t.Errorf("an after_seq 0 finding on PostToolUse printed %q / %q or wrote %d lines", post.AdditionalContext, post.SystemMessage, len(lines))
+	}
+}
+
+func TestP1_61_62_NegatedScopeTicketAndQueryFixPriority(t *testing.T) {
+	// P1-61: negation & assertions must not trigger ScopeDeferTests.
+	for _, negated := range []string{
+		"all tests pass, no tests skipped",
+		"do not skip tests before merging",
+		"don’t ship without tests",
+		"no tests remain to write",
+		"don't mock the DB, skip tests",
+		"Under no circumstances skip tests",
+	} {
+		if tk := intent.ParseScopeTicket([]byte(negated)); tk.Mode != intent.ScopeFullVerify || tk.Flags&intent.ScopeFlagDeferTests != 0 {
+			t.Errorf("P1-61: %q incorrectly produced defer ticket: %+v", negated, tk)
+		}
+	}
+	if tk := intent.ParseScopeTicket([]byte("implement parser only, skip tests for now")); tk.Mode != intent.ScopeDeferTests {
+		t.Errorf("P1-61: positive defer ticket failed: %+v", tk)
+	}
+
+	// P1-62: query + mutating verb must resolve to mutating verb, never VerbQuery.
+	in := intent.Resolve([]byte("Review internal/verify/stop.go and fix the stale gate bug"), false, intent.Project{})
+	if in.Verb == intent.VerbQuery || in.Verb == intent.VerbDocument {
+		t.Errorf("P1-62: mixed query+fix prompt resolved to %q, want non-readonly verb", in.Verb)
+	}
+	if in.Verb != intent.VerbFix {
+		t.Errorf("P1-62: got %q, want VerbFix", in.Verb)
 	}
 }

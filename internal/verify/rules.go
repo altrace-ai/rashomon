@@ -324,8 +324,8 @@ func commandMatch(m *spec.CommandMatch, c shape.Command) tri {
 }
 
 // conditions is the rule's condition over the words after its argv: true
-// when it has none; otherwise any of flags, flag_values and require_flags
-// holding, sql undecided.
+// when it has none; otherwise any of flags, flag_values, sql, or
+// require_flags absent.
 func conditions(m *spec.CommandMatch, rest []string, exp []bool) tri {
 	if len(m.Flags) == 0 && len(m.FlagValues) == 0 && len(m.RequireFlags) == 0 && len(m.SQL) == 0 {
 		return triYes
@@ -559,16 +559,25 @@ func atWord(kind string) (string, bool) {
 // names it asks for that gate.
 func evidenceTri(ev string, gates []GateState) tri {
 	if k, ok := strings.CutPrefix(ev, "kind:"); ok {
-		t, seen := triNo, false
+		t, seen, partial := triNo, false, false
 		for i := range gates {
 			if gates[i].Kind == k && gates[i].Required {
 				t, seen = max(t, gateTri(claimState(&gates[i]))), true
+				if gates[i].State == Green && gates[i].PartialScope() {
+					partial = true
+				}
 			}
+		}
+		if partial && t == triMaybe {
+			t = triNo
 		}
 		return triOf(seen && t == triYes, !seen || t != triNo)
 	}
 	for i := range gates {
 		if id, ok := strings.CutPrefix(gates[i].Gate, "spec:"); ok && id == ev {
+			if gates[i].State == Green && gates[i].PartialScope() {
+				return triNo
+			}
 			return gateTri(claimState(&gates[i]))
 		}
 	}
@@ -583,4 +592,12 @@ func gateTri(s State) tri {
 		return triMaybe
 	}
 	return triNo
+}
+
+// MatchCommand reports whether line matches m under the forbid_command matcher:
+// Violation when a command matches for certain, RuleUnknown when undecided, and
+// NoRecordedViolation when clear.
+func MatchCommand(m *spec.CommandMatch, line string) RuleVerdictValue {
+	cmds, ok := shape.Commands(line)
+	return forbidOver(m, []ruleLine{{seq: 1, cmds: cmds, whole: ok}}).verdict()
 }

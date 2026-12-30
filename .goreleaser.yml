@@ -33,8 +33,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{.Version}}
-  # pgraph is its own Go module under pgraph/, so it builds from there. It
-  # has no version variable, so its ldflags set none.
+  # pgraph is its own Go module under pgraph/, so it builds from there.
   - id: pgraph
     dir: pgraph
     main: ./cmd/pgraph
@@ -51,7 +50,7 @@ builds:
     flags:
       - -trimpath
     ldflags:
-      - -s -w
+      - -s -w -X main.version={{.Version}}
 
 archives:
   - id: rashomon
@@ -111,4 +110,4 @@ changelog:
 release:
   draft: true
   name_template: "Rashomon {{ .Version }}"
-  header: "Rashomon 2.0.0 by Altrace. The README in the repository has the install steps."
+  header: "Rashomon 2.1.0 by Altrace. The README in the repository has the install steps."

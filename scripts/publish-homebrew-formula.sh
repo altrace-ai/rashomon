@@ -40,8 +40,9 @@ case $TAG in
 	exit 0
 	;;
 esac
-# The tag is written into Ruby source, so its shape is checked first.
-printf '%s\n' "$TAG" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+' || die "$TAG is not a vMAJOR.MINOR.PATCH tag"
+# The tag is written into Ruby source, so its shape is checked strictly on one line.
+printf '%s' "$TAG" | LC_ALL=C awk 'BEGIN{ok=0} NR==1 && /^v[0-9]+\.[0-9]+\.[0-9]+$/ {ok=1} END{exit !(ok && NR==1)}' ||
+	die "$TAG is not a vMAJOR.MINOR.PATCH tag"
 VERSION=${TAG#v}
 [ -f "$sums" ] || die "there is no checksums file at $sums"
 
@@ -67,7 +68,7 @@ render() {
 # Written by scripts/publish-homebrew-formula.sh in altrace-ai/rashomon at each
 # stable release. An edit made here is overwritten by the next one.
 class Rashomon < Formula
-  desc "Records what a coding agent ran and checks its claims against the record"
+  desc "Zero-network 9-lang blast-radius graph, AutoSteer & Zero-Day Harness X-Ray"
   homepage "https://github.com/altrace-ai/rashomon"
   version "${VERSION}"
   license "Apache-2.0"

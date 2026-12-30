@@ -257,6 +257,7 @@ type Post struct {
 	// beforeWalkUnixMS is when a Bash call's before-call file was written
 	// (BeforeWalkUnixMS), 0 for a call that kept none.
 	beforeWalkUnixMS int64
+	editSemantics    uint8
 }
 
 // NewPost builds a Post. now is injectable for the same reason it is on
@@ -423,6 +424,8 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	before, beforeName := p.readBefore(&pl)
 	p.takeRunTable(&rec, &pl, s.RunnerDigest != nil, wrapper, p.scopeV5)
 	fillEditMarks(&rec, p.st, pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
+	rec.EditSemantics, rec.BeforeSHA = classifyEditSemanticsWithSHAs(pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput, rec.ContentSHA256, p.scopeV5)
+	p.editSemantics = rec.EditSemantics
 	p.markWrongRuntime(&rec, &pl)
 	p.landMutations(&rec, &pl, &s, before, beforeName)
 	// The record-scope gate, then the caps, as on the declaration path

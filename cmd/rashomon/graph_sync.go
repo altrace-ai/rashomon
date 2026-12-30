@@ -32,6 +32,10 @@ const (
 	firstRunText = "graph: rashomon wrote .rashomon/graph.json for this repository from the files it found; review it, then commit it."
 )
 
+func init() {
+	lang.UseWireRegistry(index.Wire)
+}
+
 // cmdGraphSync is the plugin's async hook at session start and at the end
 // of each reply, `rashomon graph sync -hook` (FIRSTRUN1). No one waits for
 // it, so it prints nothing and exits 0 on any failure.
@@ -151,11 +155,13 @@ func graphOff(root, rec string) error {
 	} else if err != nil {
 		return err
 	}
-	err := os.Remove(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	var errs []error
+	for _, rel := range []string{graph.RidxFile, graph.GraphFile} {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 // indexHeader is the header of the index at root, from its first line
@@ -177,6 +183,11 @@ func indexHeader(root string) (graph.Header, error) {
 	if fi.Size() > graph.MaxGraphFileBytes {
 		return graph.Header{}, &fs.PathError{Op: "stat", Path: idx,
 			Err: &regfile.OverCapError{Size: fi.Size(), Max: graph.MaxGraphFileBytes}}
+	}
+	ridx := filepath.Join(root, filepath.FromSlash(graph.RidxFile))
+	if rfi, rerr := os.Stat(ridx); rerr == nil && rfi.Size() > graph.MaxRidxFileBytes {
+		return graph.Header{}, &fs.PathError{Op: "stat", Path: ridx,
+			Err: &regfile.OverCapError{Size: rfi.Size(), Max: graph.MaxRidxFileBytes}}
 	}
 	return graph.ReadIndexHeader(idx)
 }

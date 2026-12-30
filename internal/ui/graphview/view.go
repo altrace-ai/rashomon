@@ -29,7 +29,7 @@ const (
 // is every session, for the order of work.
 type Input struct {
 	Name    string
-	Store   *graph.Store
+	Store   graph.View
 	Rev     graph.Rev
 	Rows    []knowledge.Row
 	From    string
@@ -58,8 +58,9 @@ type Unit struct {
 	GAD gad.Kind `json:"gad"`
 	// Path is the unit's key (unitKey): the whole path, which the frames,
 	// the notes and Calls name it by. Label is what the page shows of it.
-	Path  string `json:"path"`
-	Label string `json:"label"`
+	Path      string `json:"path"`
+	Label     string `json:"label"`
+	Subsystem string `json:"subsystem,omitempty"`
 	// Role is "edited", "read", "dependent" or "dependency".
 	Role    string   `json:"role"`
 	Callers int      `json:"callers"`
@@ -286,11 +287,25 @@ func unitKey(u string, d Deps) string {
 // unitLabel is the path as the page shows it: cleaned, and cut to fit.
 func unitLabel(u string) string { return pagetext.Clean(u, 80) }
 
+// subsystemOf returns the top 1-2 directory segments of u so dense graphs
+// cluster by subsystem cleanly.
+func subsystemOf(u string) string {
+	u = strings.Trim(u, "/")
+	if u == "" || u == "." {
+		return "(root)"
+	}
+	parts := strings.Split(u, "/")
+	if len(parts) >= 2 {
+		return pagetext.Clean(parts[0]+"/"+parts[1], 40)
+	}
+	return pagetext.Clean(parts[0], 40)
+}
+
 func units(roles map[string]string, d Deps) []Unit {
 	var out []Unit
 	for u, role := range roles {
-		n := Unit{GAD: gad.KindG, Path: u, Label: unitLabel(u), Role: role, Callers: len(d.Callers[u]), Reach: -1, Test: IsTest(u)}
-		if len(d.Callers) > 0 {
+		n := Unit{GAD: gad.KindG, Path: u, Label: unitLabel(u), Subsystem: subsystemOf(u), Role: role, Callers: len(d.Callers[u]), Reach: -1, Test: IsTest(u)}
+		if (d.langs[u] != "" && d.Known(u)) || (d.langs[u] == "" && len(d.Callers) > 0) {
 			n.Reach = len(d.Reach(u))
 		}
 		out = append(out, n)

@@ -78,7 +78,7 @@ var (
 	// about the words and the disk. The places a key is absent where the fact
 	// is false, so the key sets above stay the ones every record carries, and
 	// these are allowed beside them.
-	omittedWhenFalseKeys = []string{"location_unread", "launch", "probe_only", "start_shown"}
+	omittedWhenFalseKeys = []string{"location_unread", "launch", "probe_only", "start_shown", "gate_config_named", "harness_config_named"}
 
 	executionKeys = []string{
 		"type", "schema_version", "seq", "recorded_at_unix_ms",
@@ -137,6 +137,9 @@ var (
 		// whole; and how many files the call deleted. Null below record scope
 		// v5 with the content fields (store.GateExecution).
 		"landed", "landed_complete", "landed_deleted",
+		// v14 (T0..T5). Lexical edit semantics class (0..4) and pre-edit sha256.
+		"edit_semantics",
+		"before_sha256",
 	}
 	// gateOutputKeys are a gate run's gate_output keys (card GATEOUT-WIRE1):
 	// three closed words -- the result kind, the parser's program name and,

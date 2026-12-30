@@ -8,15 +8,15 @@ F = "internal/verify/ownfailed.go"
 D = "internal/verify/declared.go"
 S = "internal/verify/snapshot.go"
 m("OF-1 a red row is rebuilt too", F,
-  "\tif s.State != Green || !g.otherWords(&fr[n-1]) {\n", "\tif !g.otherWords(&fr[n-1]) {\n", "TestOF1f_")
+  "\tif s.State != Green || !g.notOwnFull(&fr[n-1]) {\n", "\tif !g.notOwnFull(&fr[n-1]) {\n", "TestOF1f_")
 m("OF-1 a last run in the gate's own words is rebuilt", F,
-  "\tif s.State != Green || !g.otherWords(&fr[n-1]) {\n", "\tif s.State != Green {\n", "TestOF1e_")
+  "\tif s.State != Green || !g.notOwnFull(&fr[n-1]) {\n", "\tif s.State != Green {\n", "TestOF1e_")
 m("OF-1 the first run is read as the last", F,
-  "!g.otherWords(&fr[n-1])", "!g.otherWords(&fr[0])", "TestOF1a_|TestOF1b_")
+  "!g.notOwnFull(&fr[n-1])", "!g.notOwnFull(&fr[0])", "TestOF1a_|TestOF1b_")
 m("OF-1 the walk starts one run too early", F,
   "\tj := n - 2\n", "\tj := n - 3\n", "TestOF1a_")
 m("OF-1 the walk goes back over the gate's own runs", F,
-  "\tfor j >= 0 && g.otherWords(&fr[j]) {\n", "\tfor j >= 0 && !g.otherWords(&fr[j]) {\n", "TestOF1a_|TestOF1b_")
+  "\tfor j >= 0 && g.notOwnFull(&fr[j]) {\n", "\tfor j >= 0 && !g.notOwnFull(&fr[j]) {\n", "TestOF1a_|TestOF1b_")
 m("OF-1 a lone run in other words is walked back", F,
   "\tif j < 0 || resultOf(", "\tif false || resultOf(", "TestOF1n_")
 m("OF-1 an unnamed write before the failed run keeps the row", F,

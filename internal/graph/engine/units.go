@@ -176,9 +176,25 @@ func Units(g Reader, c corpus, target, rest []string, weights map[string]float64
 		}
 		return []UnitPick{{Class: ClassPartial, Of: of, Refused: "no unit names the head '" + head + "'"}}
 	}
+	genericTest := len(T) == 1 && isGenericTestStem(T[0])
+	hasProd := false
+	if genericTest {
+		for _, p := range picks {
+			if unitRole(p.Path) == roleProd && p.Covered >= UnitFloor*p.Of {
+				hasProd = true
+				break
+			}
+		}
+	}
+	rankFor := func(p UnitPick) int {
+		if hasProd && p.Class == ClassUnit && unitRole(p.Path) != roleProd {
+			return 5
+		}
+		return classRank(p.Class)
+	}
 	sort.Slice(picks, func(i, j int) bool {
 		a, b := picks[i], picks[j]
-		if ra, rb := classRank(a.Class), classRank(b.Class); ra != rb {
+		if ra, rb := rankFor(a), rankFor(b); ra != rb {
 			return ra < rb
 		}
 		if a.Covered != b.Covered {
@@ -190,6 +206,10 @@ func Units(g Reader, c corpus, target, rest []string, weights map[string]float64
 		return a.ID < b.ID
 	})
 	return settle(g, c, picks, len(T) == 1)
+}
+
+func isGenericTestStem(t string) bool {
+	return t == "test" || t == "tests"
 }
 
 // anyCovers is whether any pick's tokens hold t.

@@ -501,7 +501,7 @@ func gsyncKept(t *testing.T, root string) []string {
 	t.Helper()
 	var kept []string
 	for _, name := range setupList(t, filepath.Dir(setupPath(root))) {
-		if name != filepath.Base(setupPath(root)) && name != path.Base(graph.GraphFile) {
+		if name != filepath.Base(setupPath(root)) && name != path.Base(graph.GraphFile) && name != path.Base(graph.RidxFile) {
 			kept = append(kept, name)
 		}
 	}

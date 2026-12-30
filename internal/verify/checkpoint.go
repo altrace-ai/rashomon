@@ -238,6 +238,9 @@ func project(snap Snapshot) projected {
 		}
 		if g.kept {
 			p.gates[i].Tree = pinOf(g.read, g.bound)
+			if g.InertChanged > 0 && p.gates[i].Tree != nil && p.gates[i].Tree.State != nil {
+				p.gates[i].Tree.State.InertChanged = g.InertChanged
+			}
 		}
 		if g.State == Backgrounded {
 			p.background = append(p.background, BackgroundRef{Family: g.Family, Seq: s[0]})

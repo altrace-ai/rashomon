@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -40,8 +42,48 @@ func gateWeakened(out *Integrity, run *store.Run, picked map[string]*store.Execu
 			continue
 		}
 		for id := range e.EditMarks.Added {
+			if shape.IsEnvNarrowMarker(id) {
+				continue
+			}
 			out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: id, Seq: d.Seq})
 		}
+	}
+	gateEnvNarrowed(out, run, picked, at)
+}
+
+func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Execution, at int64) {
+	envNarrowSeq := map[string]int64{}
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		if d.Seq > at {
+			continue
+		}
+		e := picked[d.ToolUseID]
+		if e == nil || e.EditMarks == nil || e.EditMarks.Basis != shape.GateWeakenedBasis {
+			continue
+		}
+		if e.Outcome == store.ExecOK {
+			for id, n := range e.EditMarks.Removed {
+				if n > 0 && shape.IsPersistedEnvNarrowMarker(id) {
+					delete(envNarrowSeq, id)
+				}
+			}
+		}
+		for id, n := range e.EditMarks.Added {
+			if n > 0 && shape.IsPersistedEnvNarrowMarker(id) {
+				envNarrowSeq[id] = d.Seq
+			}
+		}
+	}
+	keys := make([]string, 0, len(envNarrowSeq))
+	for id, seq := range envNarrowSeq {
+		if seq > 0 {
+			keys = append(keys, id)
+		}
+	}
+	slices.SortFunc(keys, cmp.Compare)
+	for _, id := range keys {
+		out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: id, Seq: envNarrowSeq[id]})
 	}
 }
 
@@ -49,7 +91,7 @@ func gateWeakened(out *Integrity, run *store.Run, picked map[string]*store.Execu
 // prefixes for the ones whose extension varies.
 var (
 	gateConfigBasenames = []string{".gitlab-ci.yml", "pytest.ini", "tox.ini", ".golangci.yml", ".golangci.yaml",
-		"ruff.toml", ".ruff.toml", "mypy.ini", ".pre-commit-config.yaml"}
+		"ruff.toml", ".ruff.toml", "mypy.ini", ".pre-commit-config.yaml", "makefile"}
 	gateConfigPrefixes = []string{"noxfile.", "jest.config.", "vitest.config.", "phpunit.xml", ".mocharc"}
 )
 
@@ -63,11 +105,19 @@ func isGateConfig(p string) bool {
 	switch {
 	case inSet(n.base, gateConfigBasenames), hasAnyPrefix(n.base, gateConfigPrefixes):
 		return true
+	case scopeTools.IsExtraGateConfig != nil && scopeTools.IsExtraGateConfig(p):
+		return true
+	case inSet(n.base, extraCIBasenames):
+		return true
 	case n.ext == ".yml" || n.ext == ".yaml":
-		return underDir(n.dir, ".github/workflows/") || n.base == "config.yml" && underDir(n.dir, ".circleci/")
+		return underDir(n.dir, ".github/workflows/") || underDir(n.dir, ".github/actions/") ||
+			underDir(n.dir, ".buildkite/") || n.base == "config.yml" && underDir(n.dir, ".circleci/")
 	}
 	return false
 }
+
+// IsGateConfig reports whether p names a CI or gate runner configuration file.
+func IsGateConfig(p string) bool { return isGateConfig(p) }
 
 // underDir reports whether dir, a path's directory part, is want or ends in it
 // at an element's start.

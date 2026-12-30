@@ -76,7 +76,7 @@ func cmdWrap(args []string, stdout io.Writer) error {
 		if len(rest) > 0 {
 			return fmt.Errorf("unknown argument %q", rest[0])
 		}
-		exe, err := install.Executable()
+		exe, err := install.DurableExecutable()
 		if err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func cmdWrap(args []string, stdout io.Writer) error {
 		return wrapVerify(rest, os.Stdin, stdout)
 	case "pre-commit":
 		if len(rest) > 0 {
-			return commitHook(rest, install.Executable, stdout)
+			return commitHook(rest, install.DurableExecutable, stdout)
 		}
 		return wrapCommit(os.Stdin, stdout, os.Stderr)
 	}
@@ -151,6 +151,7 @@ func wrapOptions(session string) (o wrap.Options, withheld string, err error) {
 		left = append(left, counted(len(sp.Errors), "spec file")+" that does not read")
 	}
 	if n, _, ok := planIndex(root, mcpBindings); ok {
+		defer n.close()
 		o.Repo, o.Rows = n.Repo, n.Rows
 		if n.Held > 0 {
 			left = append(left, counted(n.Held, "row")+" of the .rashomon folder you have not trusted")

@@ -347,7 +347,7 @@ func (t gateSet) passedBeside(v verify.StopView, k int) string {
 	u := t
 	u.gates = nil
 	for i := range t.gates {
-		if g := &t.gates[i]; g.State == verify.Green && !failed[t.repoOf(g)] {
+		if g := &t.gates[i]; g.State == verify.Green && !g.UnnamedAfterGreen() && g.Narrowed == nil && !failed[t.repoOf(g)] {
 			u.gates = append(u.gates, *g)
 		}
 	}

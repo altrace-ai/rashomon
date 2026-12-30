@@ -35,7 +35,7 @@ func BriefingFor(ds []Directive, cutLine int, key string, openChecks string, dig
 			return stateBinding(qs, earlier, withheld, open, digest)
 		}
 	}
-	qs, withheld := quotesBefore(ds, cutLine)
+	qs, withheld := triageQuotesBefore(ds, cutLine, most)
 	for n := min(most, len(qs)); n >= least; n-- {
 		m, err := render.New(pattern.ContinuityBriefing, bind(qs[:n], len(qs)-n, withheld, nil))
 		if err != nil {
@@ -81,7 +81,7 @@ func OpenChecks(fr session.Frontier) string {
 		switch kind, rest, _ := strings.Cut(o.ID, ":"); kind {
 		case "conflict":
 			name = kind
-		case "rule", "gate", "integrity":
+		case "rule", "gate", "integrity", "contract", "strike":
 			name = rest
 		}
 		if slices.Contains(names, name) || slot.Approved(name).Validate() != nil {

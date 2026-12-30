@@ -102,8 +102,6 @@ type ScopeTools struct {
 	// UnitRel is a unit id's folder, and RunsUnit whether runner tests it.
 	UnitRel  func(id string) (rel string, ok bool)
 	RunsUnit func(runner, id string) bool
-	// GlobalConfig is a file whose edit may move any unit's tests.
-	GlobalConfig func(rel string) bool
 	// RequiresFlags is whether a run may leave out a flag the gate needs.
 	RequiresFlags func(runner string, gate []string) bool
 	// The commands a run is compared with, by digest alone.
@@ -112,7 +110,22 @@ type ScopeTools struct {
 	Units, UnitsBare func(runner string, gate, units, rows []string) [][]string
 	Unit             func(runner string, gate []string, unit string, rows []string) (kept, bare [][]string)
 	// Compare is what the command run covers of the gate's.
-	Compare func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
+	Compare                                                         func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool) TargetVerdict
+	EdgesWithOverlay                                                func(root string, dirty []string) (base string, edges [][3]string, whole bool)
+	RequiredRunFlags                                                func(root string, rels []string) []string
+	IsRepoWide, IsKnownNarrowed                                     func(runner string, argv []string) bool
+	FileMatchesRunner                                               func(runner, rel string) bool
+	FileMatchesRunnerAt                                             func(root, runner, rel string) bool
+	DefaultGateArgv                                                 func(runner string) []string
+	CompareWithReqs                                                 func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict
+	DeclKind                                                        func(rel string) uint8
+	GlobalConfig, IsHarnessFile, IsExtraGateConfig, IsDeclValidator func(rel string) bool
+	GateConfigRunners                                               func(rel string) []string
+	DeclProbeSpec                                                   func(prog string) (verbs []string, wrapPrefix string, subs []string)
+	MatchesDeclCheck                                                func(domain uint8, argv []string) bool
+	MatchesDeclFileCheck                                            func(rel string, domain uint8, argv []string) bool
+	MatchesProdBuild                                                func(runner string, argv, unbuilt []string) bool
+	CoveringTests                                                   func(root string, dirty, units []string) (covered, uncoveredProd []string, whole bool)
 }
 
 var scopeTools ScopeTools
@@ -134,9 +147,20 @@ type scopeGraph struct {
 }
 
 // scopeGraphAt reads the index at or above root; without one it is not whole.
-func scopeGraphAt(root string) *scopeGraph {
+func scopeGraphAt(root string, dirty ...[]string) *scopeGraph {
 	g := &scopeGraph{at: ".", up: map[string]string{}, reach: map[string][]string{}}
-	base, edges, whole := scopeTools.Edges(root)
+	var base string
+	var edges [][3]string
+	var whole bool
+	var rels []string
+	if len(dirty) > 0 {
+		rels = dirty[0]
+	}
+	if scopeTools.EdgesWithOverlay != nil {
+		base, edges, whole = scopeTools.EdgesWithOverlay(root, rels)
+	} else {
+		base, edges, whole = scopeTools.Edges(root)
+	}
 	if base == "" {
 		return g
 	}
@@ -194,14 +218,15 @@ func (g *scopeGraph) walk(from []string) (units []string, whole bool) {
 
 // scoper finds one declared gate's scope.
 type scoper struct {
-	g       *declaredGate
-	graph   *scopeGraph
-	key     []byte
-	root    string
-	writes  []write
-	unnamed []int64
-	unitOf  UnitOf
-	digests map[string][2]string
+	g            *declaredGate
+	graph        *scopeGraph
+	key          []byte
+	root         string
+	writes       []write
+	unnamed      []int64
+	unitOf       UnitOf
+	digests      map[string][2]string
+	narrowedGate bool
 }
 
 // evaluateGateScopes sets the scope of each green gate whose last run had
@@ -214,24 +239,56 @@ func evaluateGateScopes(gates []GateState, dgs []declaredGate, cands []lineRun, 
 	var graph *scopeGraph
 	for i := range gates {
 		g := &gates[i]
-		if g.State != Green || g.LastRun == nil || !g.LastRun.OtherArgs && g.LastRun.Wrapped == WrapNone {
-			continue
-		}
-		g.scope = gateScopeEval{scope: ScopePartial}
-		if !g.LastRun.OtherArgs {
+		if g.State != Green || g.LastRun == nil {
 			continue
 		}
 		j := slices.IndexFunc(dgs, func(d declaredGate) bool { return d.id == g.Gate })
-		if j < 0 || !c.checkScope || scopeTools.Compare == nil {
+		narrowedGate := j >= 0 && (g.Source == sourceCICommands || g.Source == SourceInferred) && isKnownNarrowed(dgs[j])
+		if !g.LastRun.OtherArgs && g.LastRun.Wrapped == WrapNone && !narrowedGate {
+			continue
+		}
+		g.scope = gateScopeEval{scope: ScopePartial}
+		if !g.LastRun.OtherArgs && !narrowedGate {
+			continue
+		}
+		if j < 0 || !c.checkScope || !hasScopeCompare() {
+			continue
+		}
+		dg := dgs[j]
+		if narrowedGate && scopeTools.DefaultGateArgv != nil {
+			if def := scopeTools.DefaultGateArgv(dg.runnerName); len(def) > 0 {
+				dg.primaryArgv = def
+			}
+		}
+		if fast, ok := judgeWholeOnly(&dg, dgRuns(&dg, cands, at), key, root, g.LastRun.Seq, at, c, narrowedGate); ok {
+			g.scope = fast
 			continue
 		}
 		if graph == nil {
-			graph = scopeGraphAt(root)
+			graph = scopeGraphAt(root, dirtyRelPaths(c, root, at))
 		}
-		s := scoper{g: &dgs[j], graph: graph, key: key, root: root, writes: c.writes, unnamed: c.unnamed, unitOf: c.unitOf,
-			digests: map[string][2]string{}}
+		s := scoper{g: &dg, graph: graph, key: key, root: root, writes: c.writes, unnamed: c.unnamed, unitOf: c.unitOf,
+			digests: map[string][2]string{}, narrowedGate: narrowedGate}
 		g.scope = s.eval(cands, g.LastRun.Seq, at)
 	}
+}
+
+func dgRuns(dg *declaredGate, cands []lineRun, at int64) []gateRun {
+	var fr []gateRun
+	for i := range cands {
+		c := &cands[i]
+		if seq, _ := landed(c.gateRun); seq > at {
+			continue
+		}
+		switch {
+		case dg.matches(c):
+			fr = append(fr, c.gateRun)
+		case dg.readBy(c):
+			fr = append(fr, wrapped(c.gateRun))
+		}
+	}
+	slices.SortFunc(fr, func(a, b gateRun) int { return cmp.Compare(a.Seq, b.Seq) })
+	return fr
 }
 
 // eval is the scope of the run at seq last. The edits it answers for are those
@@ -266,10 +323,10 @@ func (s *scoper) eval(cands []lineRun, last, at int64) gateScopeEval {
 		case failed(r):
 			red = true
 		case !green(r), r.Wrapped:
-		case !s.g.otherWords(r):
+		case !s.narrowedGate && !s.g.otherWords(r):
 			from, red = r.Seq, false
 		default:
-			if v, _ := s.judge(r, from, false); v.Scope == string(ScopeFull) || v.Scope == string(ScopeBlastComplete) && !red {
+			if v, _ := s.judge(r, from, false); v.Scope == string(ScopeFull) || (v.Scope == string(ScopeBlastComplete) && !red) {
 				from, red = r.Seq, false
 			}
 		}
@@ -298,35 +355,12 @@ func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
 	return e
 }
 
-// untouchedSince reports that no write after from and at or before to may
-// have moved a test of the gate: none the record cannot name, and none under
-// its root of a file that counts or that any unit may read. It asks nothing of
-// the index, since with no edit there is no cone to find.
-func (s *scoper) untouchedSince(from, to int64) bool {
-	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
-		return false
-	}
-	for i := range s.writes {
-		w := &s.writes[i]
-		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
-			continue
-		}
-		if w.Path == nil || Relevant(w.Class) {
-			return false
-		}
-		if rel, ok := placed(s.root, w); ok && scopeTools.GlobalConfig(path.Clean(rel)) {
-			return false
-		}
-	}
-	return true
-}
-
 // judge reads run r, over the edits after from and before it, as the command
 // whose digest is r's; known is false, and the scope partial, where none is.
 // probe also tries each unit alone, which a run that covers less than the
 // edits reach is read by.
 func (s *scoper) judge(r *gateRun, from int64, probe bool) (v TargetVerdict, known bool) {
-	impacted, near, whole := s.cone(from, r.Seq)
+	impacted, near, whole, extraFlags, foreign := s.coneExtras(from, r.Seq)
 	name, gate := s.g.runnerName, s.g.primaryArgv
 	rows := shape.SameWorkRows(name)
 	if own := shape.RunnerNameOf(r.RunnerID); own != "" {
@@ -335,7 +369,7 @@ func (s *scoper) judge(r *gateRun, from int64, probe bool) (v TargetVerdict, kno
 	try := func(argvs [][]string) bool {
 		for _, argv := range argvs {
 			if s.ran(r, argv) {
-				v, known = scopeTools.Compare(name, gate, "", argv, impacted, whole), true
+				v, known = compareTargets(name, gate, "", argv, impacted, whole, extraFlags, foreign), true
 				return true
 			}
 		}
@@ -413,16 +447,12 @@ func relTo(p, dir string) (string, bool) {
 	return under(p, dir)
 }
 
-// cone is the units the edits after from and at or before to reach, sorted;
-// near, the edited folders; and whether those units are all of them. They are
-// not where the index is not whole or none, where a call may have written a
-// file it does not name, where an edit is of a file the index does not hold
-// (one named as a test apart, whose unit is known by its folder; a helper in
-// a test folder is not one, since other units may import it), of one that may
-// move any unit, or of one no unit under the gate's folder holds.
-func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
+// coneExtras is the units the edits after from and at or before to reach,
+// sorted; near, the edited folders; whether those units are all of them; and
+// any global config flags or out-of-root foreign edits.
+func (s *scoper) coneExtras(from, to int64) (impacted, near []string, whole bool, extraFlags, foreign []string) {
 	clean := !slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to })
-	var files []string
+	var files, dirty []string
 	for i := range s.writes {
 		w := &s.writes[i]
 		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
@@ -442,6 +472,14 @@ func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
 		if !Relevant(w.Class) {
 			continue
 		}
+		if !slices.Contains(dirty, rel) {
+			dirty = append(dirty, rel)
+		}
+		if scopeTools.FileMatchesRunner != nil && s.g.runnerName != "" && !scopeTools.FileMatchesRunner(s.g.runnerName, rel) {
+			if !slices.Contains(foreign, rel) {
+				foreign = append(foreign, rel)
+			}
+		}
 		if dir, ok := relTo(path.Dir(rel), filepath.ToSlash(s.g.dir)); ok && !slices.Contains(near, dir) {
 			near = append(near, dir)
 		}
@@ -451,7 +489,8 @@ func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
 			continue
 		}
 		unit := ""
-		if s.unitOf != nil && isTestName(normalise(path.Base(rel))) {
+		if s.unitOf != nil && isTestName(normalise(path.Base(rel))) &&
+			!strings.Contains("/"+rel, "/main/") && len(s.graph.reach[file]) == 0 {
 			unit = localUnit(s.unitOf(rel))
 		}
 		if unit == "" {
@@ -467,10 +506,16 @@ func (s *scoper) cone(from, to int64) (impacted, near []string, whole bool) {
 			impacted = append(impacted, rel)
 		} else {
 			whole = false
+			if strings.HasPrefix(id, "unit:") && !slices.Contains(foreign, id) {
+				foreign = append(foreign, id)
+			}
 		}
 	}
+	if scopeTools.RequiredRunFlags != nil && len(dirty) > 0 {
+		extraFlags = scopeTools.RequiredRunFlags(s.root, dirty)
+	}
 	slices.Sort(impacted)
-	return slices.Compact(impacted), near, whole
+	return slices.Compact(impacted), near, whole, extraFlags, foreign
 }
 
 // localUnit is a unit's id as the index's own edges name it: what UnitOf

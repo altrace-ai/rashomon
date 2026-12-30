@@ -168,8 +168,8 @@ func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 	for _, c := range []struct {
 		name, steps, told, last string
 	}{
-		{"ten failures", "fefefefefefefefefef", "-l3-5---9-", ""},
-		{"the ninth", "fefefefefefefefef", "-l3-5---9", "'scripts/check.py' has failed 9 times with no passing run between them, at calls "},
+		{"ten failures", "fefefefefefefefefef", "-l3-------", ""},
+		{"the third", "fefef", "-l3", "'scripts/check.py' has failed 3 times with no passing run between them, at calls "},
 		{"re-run with no edit", "feffef", "-l-3", "has failed 3 times"},
 		{"passed between", "fefpef", "-l-", ""},
 		{"a hidden pass between", "fefmef", "-l3", "has failed 3 times with no passing run between them"},
@@ -177,8 +177,8 @@ func TestFailedLoop_TheCountsAChainIsToldAt(t *testing.T) {
 		{"another line passed, at the third", "fefPef", "-l3", "has failed 3 times with no passing run between them, at calls "},
 		{"a backgrounded pass between", "fefbef", "-l3", "has failed 3 times"},
 		{"only an rm between", "fefrf", "-l-", ""},
-		{"a subagent's third", "fefes", "-l-", ""},
-		{"the main agent after it", "fefesef", "-l-3", "has failed 4 times"},
+		{"a subagent's third", "fefes", "-l3", "has failed 3 times with no passing run between them"},
+		{"the main agent after it", "fefesef", "-l3-", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			told, last := chainTold(t, chainRun(t, c.steps))

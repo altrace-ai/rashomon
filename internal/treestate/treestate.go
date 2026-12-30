@@ -51,6 +51,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
@@ -207,9 +208,10 @@ func FileName(key []byte, role, toolUseID string) string {
 // Listed keeps a file by its project-relative path, slashed. Pruned skips a
 // folder by its project-relative path, slashed, with no closing slash; a
 // folder holding a file named in Markers is skipped too. The walk itself
-// skips the git folder and every other folder whose name starts with a dot
-// (the test, type and lint caches, tox and nox among them). Known limit: a
-// change inside a dot folder is not seen by state.
+// skips VCS, Rashomon internal store, and tool-cache dot-directories
+// (SkippedDotDir), while walking operational/CI/config dot-directories such as
+// .github, .cargo, and .config. Known limit: a change inside an excluded cache
+// or VCS dot-folder is not seen by state.
 //
 // Aside, where set, is asked once, after the walk has listed its files and
 // before its deadline is read the last time, with every listed path in walk
@@ -225,11 +227,35 @@ type Filter struct {
 
 // skipDir reports a folder the walk does not enter.
 func (f Filter) skipDir(path, rel, name string) bool {
-	if name != "" && name[0] == '.' || f.Pruned != nil && f.Pruned(rel) {
+	if SkippedDotDir(rel) || f.Pruned != nil && f.Pruned(rel) {
 		return true
 	}
 	for _, m := range f.Markers {
 		if _, err := os.Lstat(filepath.Join(path, m)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// SkippedDotDir reports whether rel contains a VCS, Rashomon internal store,
+// or tool-cache dot-directory segment excluded from treestate walks (FV-2.8.2).
+// Operational/CI/config dot-directories (.github, .cargo, .config, .gemini, etc.)
+// are walked.
+func SkippedDotDir(rel string) bool {
+	norm := filepath.ToSlash(rel)
+	parts := strings.Split(norm, "/")
+	for i, seg := range parts {
+		if seg == "rashomon" && i > 0 && parts[i-1] == ".claude" {
+			return true
+		}
+		if seg == "" || seg == "." || seg[0] != '.' {
+			continue
+		}
+		switch seg {
+		case ".git", ".hg", ".svn", ".rashomon", ".pgraph",
+			".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+			".tox", ".nox", ".venv", ".idea", ".vscode", ".next", ".nuxt":
 			return true
 		}
 	}

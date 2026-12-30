@@ -32,7 +32,7 @@ m("HEADLESS-2 the mark of one line stays on the next", T,
   "f.isMeta, f.isSidechain, f.isCompact, f.attIsMeta, f.origin = false, false, false, false, false",
   "TestHEADLESS2_ACallersPrompt")
 m("HEADLESS-2 every line is read by the table's paths", T,
-  "jsonscan.StreamOne(&lr, p.paths(), p.f.take)", "jsonscan.StreamOne(&lr, typedPaths[:], p.f.take)",
+  "jsonscan.NewStreamer(p.paths(), p.f.take)", "jsonscan.NewStreamer(typedPaths[:], p.f.take)",
   "TestHEADLESS2_AHeadlessReading")
 
 m("HEADLESS-2 the headless reader runs the default pass", H,

@@ -75,11 +75,12 @@ type doctorReport struct {
 	TotalFiles       int     `json:"total_files"`
 	ImportPct        float64 `json:"import_connectivity_pct"`
 
-	Runtimes      []doctorRuntime `json:"runtimes"`
-	Manifests     []string        `json:"manifests"`
-	Lockfiles     []string        `json:"lockfiles"`
-	EnvDirs       []string        `json:"env_dirs"`
-	PreflightNote string          `json:"preflight_note,omitempty"`
+	Runtimes      []doctorRuntime       `json:"runtimes"`
+	Manifests     []string              `json:"manifests"`
+	Lockfiles     []string              `json:"lockfiles"`
+	EnvDirs       []string              `json:"env_dirs"`
+	PreflightNote string                `json:"preflight_note,omitempty"`
+	Security      *doctorSecurityReport `json:"security,omitempty"`
 }
 
 // doctorEco is one runtime the project has a sign of, and a source file of it
@@ -110,13 +111,12 @@ func (d doctorEcos) see(eco lang.Ecosystem, sample string) {
 // and lacks, read from the index, the tree beside it and the project's own
 // version files. It is a report, so an index that is missing, stale or does
 // not load is a line of it and not an error; only arguments it does not take
-// and a DIR it cannot read are. It writes nothing.
+// and a DIR it cannot read are. It writes nothing unless --openvex-out FILE or
+// --approve-mcp is explicitly requested.
 func graphDoctor(args []string, stdout io.Writer) error {
-	args, asJSON := takeFlag(args, "--json")
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			return fmt.Errorf("unknown argument %q", a)
-		}
+	args, asJSON, secOpts, err := parseDoctorFlags(args)
+	if err != nil {
+		return err
 	}
 	dir, err := oneDir("graph doctor", args)
 	if err != nil {
@@ -144,11 +144,20 @@ func graphDoctor(args []string, stdout io.Writer) error {
 		return err
 	}
 	r.readRuntimes(ecos)
+	if secOpts.enabled {
+		wroteOut, err := r.runSecurity(secOpts, asJSON, stdout)
+		if err != nil || wroteOut {
+			return err
+		}
+	}
 	if asJSON {
 		return writeIndented(stdout, r)
 	}
 	var b bytes.Buffer
 	r.print(&b, reg)
+	if r.Security != nil {
+		printDoctorSecurity(&b, r.Security)
+	}
 	_, err = stdout.Write(b.Bytes())
 	return err
 }
@@ -165,10 +174,24 @@ func (r *doctorReport) readIndex(headErr error, ecos doctorEcos) {
 		r.GraphBytes = info.Size()
 		r.GraphPct = doctorPct(r.GraphBytes, r.MaxGraphBytes)
 	}
-	s, h, err := graph.LoadFile(r.Root)
+	s, h, err := graph.LoadView(r.Root)
 	if err != nil {
 		r.IndexStatus, r.IndexError = indexUnreadable, err.Error()
 		return
+	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
+	if rx, ok := s.(*graph.RidxReader); ok {
+		if derr := rx.VerifyContentDigest(); derr != nil {
+			r.IndexStatus, r.IndexError = indexUnreadable, derr.Error()
+			return
+		}
+		if h.Schema == graph.SchemaRidx {
+			if rinfo, serr := os.Stat(filepath.Join(r.Root, filepath.FromSlash(graph.RidxFile))); serr == nil {
+				r.GraphBytes = rinfo.Size()
+				r.MaxGraphBytes = graph.MaxRidxFileBytes
+				r.GraphPct = doctorPct(r.GraphBytes, r.MaxGraphBytes)
+			}
+		}
 	}
 	r.IndexCommit, r.Producers = h.Rev.Commit, h.Producers
 	r.CommitMatch = r.HeadCommit != "" && r.HeadCommit == r.IndexCommit
@@ -187,7 +210,7 @@ func (r *doctorReport) readIndex(headErr error, ecos doctorEcos) {
 }
 
 // readRecords counts the index's units, files and imports.
-func (r *doctorReport) readRecords(s *graph.Store, rev graph.Rev, ecos doctorEcos) {
+func (r *doctorReport) readRecords(s graph.View, rev graph.Rev, ecos doctorEcos) {
 	nodes, edges := s.Nodes(rev), s.Edges(rev)
 	r.TotalNodes, r.TotalEdges = len(nodes), len(edges)
 	units := map[string]int{}
@@ -244,7 +267,7 @@ type importEnd struct {
 
 // importEndOf is the end of the imports of dst. It walks every edge into
 // dst, so it is asked once for each dst and not once for each import.
-func importEndOf(s *graph.Store, rev graph.Rev, dst graph.ID) importEnd {
+func importEndOf(s graph.View, rev graph.Rev, dst graph.ID) importEnd {
 	if n, ok := s.Node(dst, rev); ok && n.Kind != "pkg" {
 		return importEnd{only: dst}
 	}

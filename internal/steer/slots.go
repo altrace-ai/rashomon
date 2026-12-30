@@ -103,6 +103,12 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 			err = putJSON(put, s.Name, string(v))
 		case slot.Revision:
 			err = putJSON(put, s.Name, string(v))
+		case slot.Site:
+			err = putSiteJSON(put, s.Name, v)
+		case slot.SiteList:
+			err = putSiteListJSON(put, s.Name, v)
+		case slot.SigDelta:
+			err = putJSON(put, s.Name, string(v))
 		case slot.Self:
 			if v.ByPath() {
 				err = fmt.Errorf("%w: %q holds the binary's path", errSlot, s.Name)
@@ -119,6 +125,29 @@ func slotsFrom(slots []render.Slot) (map[string]json.RawMessage, error) {
 		}
 	}
 	return out, nil
+}
+
+func putSiteJSON(put func(string, json.RawMessage) error, name string, v slot.Site) error {
+	raw := string(v.Path())
+	if v.Line() > 0 {
+		raw += ":" + strconv.Itoa(v.Line())
+	}
+	return putJSON(put, name, raw)
+}
+
+func putSiteListJSON(put func(string, json.RawMessage) error, name string, v slot.SiteList) error {
+	sites := v.Sites()
+	names := make([]string, len(sites))
+	for i, st := range sites {
+		names[i] = string(st.Path())
+		if st.Line() > 0 {
+			names[i] += ":" + strconv.Itoa(st.Line())
+		}
+	}
+	if err := putJSON(put, name, names); err != nil {
+		return err
+	}
+	return put("more", json.RawMessage(strconv.Itoa(v.More())))
 }
 
 // saidJSON is a quote of the person's words as its line records it: the

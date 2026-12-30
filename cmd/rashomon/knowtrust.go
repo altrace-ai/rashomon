@@ -82,10 +82,11 @@ func loadKnowView(stdout io.Writer) (knowView, error) {
 	if err != nil {
 		return knowView{}, err
 	}
-	s, h, err := graph.LoadFile(root)
+	s, h, err := graph.LoadView(root)
 	if err != nil {
 		return knowView{}, err
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	rows, err := knowledge.ReadDir(root)
 	if err != nil {
 		return knowView{}, err
@@ -475,10 +476,11 @@ func knowImportTail(root string, before []hook.KnowItem, stdout io.Writer) error
 			return err
 		}
 	}
-	s, h, err := graph.LoadFile(root)
+	s, h, err := graph.LoadView(root)
 	if err != nil {
 		return err
 	}
+	defer graph.CloseView(s) //nolint:errcheck // read only
 	rows, err := knowledge.ReadDir(root)
 	if err != nil {
 		return err

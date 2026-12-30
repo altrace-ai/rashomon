@@ -309,9 +309,20 @@ func generatedFile(file string) bool {
 // shape.WeakenedGate names, counted once, on the gate_weakened basis; nil for
 // any other line. It holds a constant and never a byte of the line.
 func gateMarks(tool string, input []byte) *store.EditMarks {
-	id := shape.WeakenedGate(tool, input)
-	if id == "" {
+	ids := shape.WeakenedGates(tool, input)
+	cleared := shape.ClearedEnvGates(tool, input)
+	if len(ids) == 0 && len(cleared) == 0 {
 		return nil
 	}
-	return &store.EditMarks{Added: map[string]int{id: 1}, Removed: map[string]int{}, Basis: shape.GateWeakenedBasis, Version: editmarks.Version}
+	added := map[string]int{}
+	removed := map[string]int{}
+	for _, id := range ids {
+		added[id] = 1
+	}
+	for _, c := range cleared {
+		if added[c] == 0 {
+			removed[c] = 1
+		}
+	}
+	return &store.EditMarks{Added: added, Removed: removed, Basis: shape.GateWeakenedBasis, Version: editmarks.Version}
 }

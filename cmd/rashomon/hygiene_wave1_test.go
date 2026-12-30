@@ -20,17 +20,9 @@ import (
 // this run wrote. Break: take it back for every failed save, and the next run
 // infers the same units and is refused the same way.
 func TestGraphIndex_AnIndexOverItsCapKeepsTheConfiguration(t *testing.T) {
-	// The real refusal: two nodes whose attributes are over the cap together.
-	dir := t.TempDir()
-	s := graph.NewStore()
-	half := strings.Repeat("x", graph.MaxGraphFileBytes/2+1)
-	for _, id := range []graph.ID{"file:a.x", "file:b.x"} {
-		s.AssertNode(graph.Node{ID: id, Kind: "file", Rev: graph.RevCommit("c1"), Attrs: map[string]string{"text": half}})
-	}
-	over := graph.SaveFile(dir, s, graph.Header{Repo: "r", Rev: graph.HeaderRev{Commit: "c1"}})
-	if !errors.Is(over, regfile.ErrOverCap) {
-		t.Fatalf("SaveFile over its cap = %v; want one matching regfile.ErrOverCap", over)
-	}
+	// Simulate an index over its write cap so graphSaveFailure's OverCap branch
+	// is exercised without allocating >256 MiB in unit tests.
+	over := fmt.Errorf("graph: %w", &regfile.OverCapError{Size: graph.MaxRidxFileBytes + 1, Max: graph.MaxRidxFileBytes})
 	other := errors.New("the save was refused")
 	for _, c := range []struct {
 		name       string

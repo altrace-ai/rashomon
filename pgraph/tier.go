@@ -55,7 +55,10 @@ const (
 	// the interface method; which implementations it can reach is dispatch,
 	// not this predicate.
 	Calls
-	// Embeds: a struct or interface type embeds the named type.
+	// Embeds: a struct or interface type embeds the named type, or a type,
+	// function/method, or package-level variable references a named type
+	// declared in the scanned packages (ExtractorVersion v4; mapped to
+	// References by gopg).
 	Embeds
 	// Implements: the concrete type's own method set satisfies the interface.
 	Implements

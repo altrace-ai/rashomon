@@ -25,20 +25,21 @@ const sessionBytes = 2 << 30
 
 // Model is everything the page shows.
 type Model struct {
-	Name     string    `json:"name"`
-	At       string    `json:"at"`
-	Seconds  float64   `json:"seconds"`
-	Sessions int       `json:"sessions"`
-	Agents   []Agent   `json:"agents"` // whose sessions they are, the most first
-	Unread   int       `json:"unread"` // transcripts or lines left out
-	From     string    `json:"graphFrom"`
-	Amnesia  Amnesia   `json:"amnesia"`
-	Mistakes Mistakes  `json:"mistakes"`
-	Hotspots []Hotspot `json:"hotspots"`
-	Card     Card      `json:"card"`
-	Known    Known     `json:"known"`
-	CardSVG  string    `json:"cardSVG"`
-	CardMD   string    `json:"cardMD"`
+	Name     string        `json:"name"`
+	At       string        `json:"at"`
+	Seconds  float64       `json:"seconds"`
+	Sessions int           `json:"sessions"`
+	Agents   []Agent       `json:"agents"` // whose sessions they are, the most first
+	Unread   int           `json:"unread"` // transcripts or lines left out
+	From     string        `json:"graphFrom"`
+	Amnesia  Amnesia       `json:"amnesia"`
+	Mistakes Mistakes      `json:"mistakes"`
+	Hotspots []Hotspot     `json:"hotspots"`
+	Steering NoteTelemetry `json:"steering"`
+	Card     Card          `json:"card"`
+	Known    Known         `json:"known"`
+	CardSVG  string        `json:"cardSVG"`
+	CardMD   string        `json:"cardMD"`
 	// Explorer is the file name of the graph page written beside this one.
 	Explorer string `json:"explorer"`
 	// Sample is set when the sessions are made up, to show the page.
@@ -46,6 +47,9 @@ type Model struct {
 	// Day0 is what the code alone shows, where no session was read, nil with
 	// one or where the root is no directory.
 	Day0 *Day0 `json:"day0,omitempty"`
+	// Security summarizes bounded, projectRoot-confined execution-boundary
+	// findings regardless of whether agent sessions exist.
+	Security *SecurityPosture `json:"security,omitempty"`
 }
 
 // Agent is how many of the sessions one coding agent ran.
@@ -162,15 +166,28 @@ func dropOutput(steps []trace.Step) {
 
 // BuildModel measures the sessions against the graph.
 func BuildModel(name string, ss []Session, unread int, g Graph, now time.Time, sample bool) Model {
+	return BuildModelWithStore(name, ss, unread, g, "", now, sample)
+}
+
+// BuildModelWithStore measures sessions against the graph and, when storeRoot
+// exists on disk, joins closed-loop AutoSteer telemetry read-only.
+func BuildModelWithStore(name string, ss []Session, unread int, g Graph, storeRoot string, now time.Time, sample bool) Model {
+	st := MeasureNoteTelemetry(ss, storeRoot)
 	m := Model{
 		Name: pagetext.Clean(filepath.Base(name), 60), At: now.Format("January 2, 2006 15:04"), Sessions: len(ss), Agents: agentsOf(ss), Unread: unread,
 		From: g.From, Sample: sample, Amnesia: MeasureAmnesia(ss), Mistakes: FindMistakes(ss), Hotspots: FindHotspots(g.Store, g.Rev, ss),
+		Steering: st,
 	}
 	if len(ss) == 0 {
-		m.Day0 = BuildDay0(name, g)
+		m.Day0 = BuildDay0WithStore(name, g, storeRoot)
+	}
+	if m.Day0 != nil && m.Day0.Security != nil {
+		m.Security = m.Day0.Security
+	} else if !sample {
+		m.Security = securityPostureOf(name, storeRoot)
 	}
 	m.Known = Known{GAD: gad.KindG, Units: len(graphview.DepsOf(g.Store, g.Rev).Units), Notes: len(g.Rows)}
-	m.Card = CardOf(m.Sessions, m.Amnesia, m.Mistakes)
+	m.Card = CardOfWithTelemetry(m.Sessions, m.Amnesia, m.Mistakes, m.Steering)
 	m.Card.Sample = sample
 	m.CardSVG, m.CardMD = m.Card.SVG(), m.Card.Markdown()
 	return m

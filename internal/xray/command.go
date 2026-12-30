@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/graphview"
 	"github.com/altrace-ai/rashomon/v2/internal/ui/pagetext"
 )
@@ -152,6 +153,9 @@ func whole(b []byte) func(io.Writer) error {
 
 func (o options) transcripts() (Found, error) {
 	if len(o.dirs) == 0 {
+		if o.sample {
+			return Discover("", o.root, Query{Sample: true})
+		}
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return Found{}, err
@@ -184,7 +188,16 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	m := BuildModel(o.root, ss, unread, g, time.Now(), o.sample)
+	defer g.Close() //nolint:errcheck // read only
+	storeRoot := ""
+	if !o.sample {
+		if root, rerr := store.DefaultRoot(); rerr == nil && root != "" {
+			if _, serr := os.Stat(root); serr == nil {
+				storeRoot = root
+			}
+		}
+	}
+	m := BuildModelWithStore(o.root, ss, unread, g, storeRoot, time.Now(), o.sample)
 	// With no graph there is nothing for the graph page to draw: an empty
 	// page is not written, and this page does not link to one. Both pages are
 	// made before either is written, so a page that cannot be made writes
@@ -237,7 +250,9 @@ func (o options) load(stderr io.Writer) (ss []Session, unread int, g Graph, err 
 		}
 		fmt.Fprintf(stderr, "xray: some sessions could not be looked for: %v\n", err)
 	}
-	if g, err = LoadGraph(o.graphRoot); err != nil {
+	if o.sample && len(o.dirs) == 0 {
+		g = loadSampleGraph(o.graphRoot)
+	} else if g, err = LoadGraph(o.graphRoot); err != nil {
 		return nil, 0, g, err
 	}
 	ss, unread = LoadSessions(found.Files)
@@ -256,6 +271,7 @@ func View(root, out string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer g.Close() //nolint:errcheck // read only
 	if g.Store == nil {
 		return errors.New(g.From)
 	}
@@ -293,9 +309,13 @@ func summary(m Model, out string) string {
 // written beside it, which the graph page links back to, "" when the graph
 // page is written alone. m is told the name the page is written under.
 func explorerPage(o options, ss []Session, g Graph, m *Model, back string) ([]byte, error) {
-	in := graphview.Input{Name: m.Name, Store: g.Store, Rev: g.Rev, Rows: g.Rows, From: g.From, Sample: m.Sample, Back: back, Gates: gatesOf(o.root), Header: g.Header}
+	var gates []graphview.Gate
+	if !g.sampleSkipWalk {
+		gates = gatesOf(o.root)
+	}
+	in := graphview.Input{Name: m.Name, Store: g.Store, Rev: g.Rev, Rows: g.Rows, From: g.From, Sample: m.Sample, Back: back, Gates: gates, Header: g.Header}
 	switch {
-	case len(ss) > 0:
+	case len(ss) > 0, g.sampleSkipWalk:
 	case m.Day0 != nil:
 		in.Completeness = m.Day0.seen // the X-Ray page has looked already
 	default:

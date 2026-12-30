@@ -29,7 +29,7 @@ var (
 		"Failure", "OutputEvidence", "EditMarks", "HeadAfter", "GateOutput", "CredMech", "ContentSHA256", "ExecutedCommandWithheld",
 		"FailureWithheld", "OutputEvidenceWithheld", "EditMarksWithheld", "HeadAfterWithheld", "HarnessID",
 		"HarnessToolName", "DeclaredVia", "OutcomeSource", "FailureType", "MCPServerSource",
-		"TreeState", "CallState", "TreeSkipped", "GateCounts", "Landed", "LandedComplete", "LandedDeleted"}
+		"TreeState", "CallState", "TreeSkipped", "GateCounts", "Landed", "LandedComplete", "LandedDeleted", "EditSemantics", "BeforeSHA"}
 )
 
 // TestB39_PostCopiesTheShapesMaskedTriple: the execution record takes

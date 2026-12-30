@@ -43,10 +43,11 @@ func turnBrief(ri *index.RepoIndex, view graph.FilteredReader, prompt string, op
 // state (hook.KnowState) and the same check (KnowBindings.Check); repo, rows
 // and trust are read only when s holds a knowledge node at all.
 // TestHeldView_ReadsAsHoldKnowledgeLeavesTheStore holds the two together.
-func heldView(s *graph.Store, rev graph.Rev, repo func() string, rows func() []knowledge.Row, trust func() *hook.KnowBindings) (graph.FilteredReader, hook.KnowHold) {
+func heldView(s graph.View, rev graph.Rev, repo func() string, rows func() []knowledge.Row, trust func() *hook.KnowBindings) (graph.FilteredReader, hook.KnowHold) {
 	var h hook.KnowHold
 	trusted := map[graph.ID]bool{}
-	if ids := s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) }); len(ids) > 0 {
+	knowIDs := s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) })
+	if len(knowIDs) > 0 {
 		h.Any = true
 		var disk []knowledge.Row
 		if rows != nil {
@@ -92,29 +93,13 @@ func heldView(s *graph.Store, rev graph.Rev, repo func() string, rows func() []k
 		return graph.FilteredReader{Store: s}, h
 	}
 	if len(held) == 0 &&
-		!slices.ContainsFunc(s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) }), func(id graph.ID) bool { return !trusted[id] }) &&
+		!slices.ContainsFunc(knowIDs, func(id graph.ID) bool { return !trusted[id] }) &&
 		!slices.ContainsFunc(s.EdgesByPred(rev, graph.AppliesTo), func(e graph.Edge) bool { return !trusted[e.Src] }) {
 		return graph.FilteredReader{Store: s}, h
 	}
 	return graph.FilteredReader{Store: s, Held: held,
 		DropNode: func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) && !trusted[n.ID] },
 		DropEdge: func(e graph.Edge) bool { return e.Pred == graph.AppliesTo && !trusted[e.Src] }}, h
-}
-
-// planStore is s for a caller that holds knowledge in the store itself (the
-// plan check's hook.HoldKnowledge): s while it holds no knowledge node, since
-// the hold then deletes nothing and the store may stay shared; else the same
-// index built again for this caller alone, so what it deletes is deleted for
-// no other reader.
-func planStore(s *graph.Store, h graph.Header, root string) (*graph.Store, graph.Header, bool) {
-	if len(s.NodeIDs(func(n graph.Node) bool { return engine.IsKnowledge(n.Kind) })) == 0 {
-		return s, h, true
-	}
-	res, err := index.BuildAutoInMemory(root, h.Rev.Commit, index.AutoIndexBudget)
-	if err != nil {
-		return nil, graph.Header{}, false
-	}
-	return res.Store, res.Header, true
 }
 
 // syncColdTurn1 keeps, for a typed request that names no code, the index

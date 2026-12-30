@@ -96,6 +96,9 @@ var scopeTextPins = map[int]string{
 	// the live-session index and the peer-edit note (#469), brief-fit's
 	// weights and intercept (#474) and marks.json's modification time (#477).
 	22: "446832c9d8f0f413f6c361c96706d38716800862b03d297fbc8a4a05b1019e34",
+	// 23 names .rashomon/graph.ridx beside .rashomon/graph.jsonl and the
+	// four-line .rashomon/.gitignore.
+	23: "afceca76527cfd32259c5e73f510ca7b7b8a65bd2247e2607b01b9e18837d445",
 }
 
 // scopeTextDigest is the sha256 of every screen paragraph and unit

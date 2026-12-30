@@ -10,6 +10,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/treestate"
 )
 
 // The kinds of a gate run: the runner lists' two words, and custom where
@@ -444,6 +445,30 @@ func classifyWith(run *store.Run, picked map[string]*store.Execution) (runs []ga
 	return runs, writes, unnamed, rewritten, keys
 }
 
+func classifyDeclRuns(run *store.Run, picked map[string]*store.Execution) []gateRun {
+	if run == nil || scopeTools.IsDeclValidator == nil {
+		return nil
+	}
+	joins := taskEnds(run)
+	var declRuns []gateRun
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		e := picked[d.ToolUseID]
+		if e == nil || d.ToolName != "Bash" {
+			continue
+		}
+		masked, runner, _, _, _ := asRan(d, e)
+		if isGateRun(d, masked, runner) || d.Shape.Program == nil || !scopeTools.IsDeclValidator(*d.Shape.Program) {
+			continue
+		}
+		g := newRun(d, e, masked, runner, false, joins[d.ToolUseID])
+		g.Kind = kindCustom
+		declRuns = append(declRuns, g)
+	}
+	sort.SliceStable(declRuns, func(i, j int) bool { return declRuns[i].Seq < declRuns[j].Seq })
+	return declRuns
+}
+
 // outranks reports whether cur, the execution picked so far for a call, wins
 // over e, the next one read: the copy of report.outcomeRecord's rule over
 // report.executionsByID's order, which is the source and must stay equal to
@@ -686,7 +711,7 @@ func appendWrites(writes []write, unnamed []int64, d *store.Declaration, x *stor
 			seq = at
 		}
 		i++
-		writes = append(writes, write{Seq: seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName})
+		writes = append(writes, write{Seq: seq, decl: d, Path: &rel, Class: refineWriteClass(rel, ClassOf(rel), x), Tool: d.ToolName})
 	}
 	blind := func() {
 		writes = append(writes, write{Seq: d.Seq, decl: d, Tool: d.ToolName})
@@ -704,7 +729,7 @@ func appendWrites(writes []write, unnamed []int64, d *store.Declaration, x *stor
 	case d.ToolName == "Bash" && ar == nil && x != nil && x.LandedComplete != nil:
 		for _, lw := range x.Landed {
 			rel := path.Clean(slashed(lw.Path))
-			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: ClassOf(rel), Tool: d.ToolName, SHA: lw.ContentSHA256})
+			writes = append(writes, write{Seq: d.Seq, decl: d, Path: &rel, Class: refineWriteClass(rel, ClassOf(rel), x), Tool: d.ToolName, SHA: lw.ContentSHA256})
 		}
 		for _, p := range shell {
 			if rel := relativise(p, d.Project, d.CWD); strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -780,12 +805,10 @@ func afterRunSkipsWalk(d *store.Declaration) bool {
 		if rel == "" || strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
 			return true
 		}
-		// Any directory segment starting with "." (excluding ".") is skipped by treestate.
+		// Any directory segment skipped by treestate (VCS, Rashomon store, caches).
 		parts := strings.Split(rel, "/")
-		for _, seg := range parts[:len(parts)-1] {
-			if len(seg) > 1 && strings.HasPrefix(seg, ".") {
-				return true
-			}
+		if len(parts) > 1 && treestate.SkippedDotDir(strings.Join(parts[:len(parts)-1], "/")) {
+			return true
 		}
 	}
 	return false

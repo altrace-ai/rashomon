@@ -95,27 +95,27 @@ const NamedOnlyAttr = "named_only"
 // and did not declare at prev, with its edges: the index holds it under the
 // file that defines it, or will once it is built again. One that file did
 // declare then is the index's own, and stays.
-func (s *Store) withoutNamed(file ID, prev Rev, recs []Record) []Record {
+func withoutNamed(r View, file ID, prev Rev, recs []Record) []Record {
 	var declared, drop map[ID]bool
-	for _, r := range recs {
-		if r.Node == nil || r.Node.Attrs[NamedOnlyAttr] == "" {
+	for _, rec := range recs {
+		if rec.Node == nil || rec.Node.Attrs[NamedOnlyAttr] == "" {
 			continue
 		}
 		if declared == nil {
 			declared, drop = map[ID]bool{}, map[ID]bool{}
-			for _, d := range s.Out(file, prev, Declares) {
+			for _, d := range r.Out(file, prev, Declares) {
 				declared[d.Dst] = true
 			}
 		}
-		if !declared[r.Node.ID] {
-			drop[r.Node.ID] = true
+		if !declared[rec.Node.ID] {
+			drop[rec.Node.ID] = true
 		}
 	}
 	if len(drop) == 0 {
 		return recs
 	}
-	return slices.DeleteFunc(slices.Clone(recs), func(r Record) bool {
-		return r.Node != nil && drop[r.Node.ID] || r.Edge != nil && (drop[r.Edge.Src] || drop[r.Edge.Dst])
+	return slices.DeleteFunc(slices.Clone(recs), func(rec Record) bool {
+		return rec.Node != nil && drop[rec.Node.ID] || rec.Edge != nil && (drop[rec.Edge.Src] || drop[rec.Edge.Dst])
 	})
 }
 
@@ -138,50 +138,54 @@ func (s *Store) ApplyOverlay(file ID, content []byte, recs []Record, rev Rev, ca
 // digest and not the content: a replay of the session log, whose file node
 // carries the digest. The two write the same records and the same Overlay.
 func (s *Store) ApplyOverlayDigest(file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
+	return applyOverlayDigest(s, s, file, digest, recs, rev, carried)
+}
+
+func applyOverlayDigest(r View, target *Store, file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
 	prev := Rev{Kind: RevKindOverlay, Commit: rev.Commit, Seq: rev.Seq - 1}
-	recs = s.withoutNamed(file, prev, recs)
+	recs = withoutNamed(r, file, prev, recs)
 	kept := map[ID]bool{}
 	produced := map[string]bool{}
-	for _, r := range recs {
-		if r.Node != nil {
-			kept[r.Node.ID] = true
+	for _, rec := range recs {
+		if rec.Node != nil {
+			kept[rec.Node.ID] = true
 		}
-		if r.Edge != nil {
-			produced[r.Edge.Key()] = true
+		if rec.Edge != nil {
+			produced[rec.Edge.Key()] = true
 		}
 	}
-	for _, d := range s.Out(file, prev, Declares) {
+	for _, d := range r.Out(file, prev, Declares) {
 		gone := !kept[d.Dst]
 		if gone {
-			s.RetractNode(d.Dst, rev)
-			s.RetractEdge(d.Src, d.Pred, d.Dst, rev)
+			target.RetractNode(d.Dst, rev)
+			target.RetractEdge(d.Src, d.Pred, d.Dst, rev)
 		}
-		for _, e := range s.Out(d.Dst, prev) {
+		for _, e := range r.Out(d.Dst, prev) {
 			if !produced[e.Key()] && (gone || carried.Has(e.Pred)) {
-				s.RetractEdge(e.Src, e.Pred, e.Dst, rev)
+				target.RetractEdge(e.Src, e.Pred, e.Dst, rev)
 			}
 		}
 	}
-	for _, e := range s.Out(file, prev) {
+	for _, e := range r.Out(file, prev) {
 		if !produced[e.Key()] && carried.Has(e.Pred) {
-			s.RetractEdge(e.Src, e.Pred, e.Dst, rev)
+			target.RetractEdge(e.Src, e.Pred, e.Dst, rev)
 		}
 	}
-	for _, r := range recs {
-		if r.Node != nil {
-			n := *r.Node
+	for _, rec := range recs {
+		if rec.Node != nil {
+			n := *rec.Node
 			n.Rev = rev
-			s.AssertNode(n)
+			target.AssertNode(n)
 		}
-		if r.Edge != nil {
-			e := *r.Edge
+		if rec.Edge != nil {
+			e := *rec.Edge
 			e.Rev = rev
-			s.AssertEdge(e)
+			target.AssertEdge(e)
 		}
 	}
 	ov := Overlay{ID: "ov:" + strconv.FormatInt(rev.Seq, 10), File: file, Base: rev.Commit, Seq: rev.Seq,
 		Digest: digest, State: OverlayLive, Records: len(recs)}
-	s.overlays = append(s.overlays, ov)
+	target.overlays = append(target.overlays, ov)
 	return ov
 }
 
@@ -204,4 +208,84 @@ func (s *Store) Reconcile(commit string, digests map[ID]string) {
 			ov.State = OverlayStale
 		}
 	}
+}
+
+// ResolveNamedOnlyEdges resolves overlay declarations carrying NamedOnlyAttr
+// (such as C/C++ header prototypes whose defining body lives in another unit
+// file) against Declares edges in baseRev, emitting synthetic Declares edges
+// from file to each matching defining symbol so blast-cone traversal sees callers
+// through header prototypes (P1-8).
+func ResolveNamedOnlyEdges(base View, baseRev Rev, file ID, recs []Record) []Record {
+	if base == nil || len(recs) == 0 {
+		return recs
+	}
+	var pending []Node
+	for _, rec := range recs {
+		if rec.Node != nil && rec.Node.Attrs[NamedOnlyAttr] == "true" {
+			pending = append(pending, *rec.Node)
+		}
+	}
+	if len(pending) == 0 {
+		return recs
+	}
+	fileRel := strings.TrimPrefix(string(file), "file:")
+	baseDecl := base.EdgesByPred(baseRev, Declares)
+	out := slices.Clone(recs)
+	seen := map[ID]bool{}
+	for _, n := range pending {
+		langKey, unit, kind, qual, ok := splitNamedSym(string(n.ID), fileRel)
+		if !ok {
+			continue
+		}
+		prefix := "sym:" + langKey + ":" + unit + ":" + kind + ":"
+		suffix := "." + qual
+		for _, e := range baseDecl {
+			if e.Src == file || !strings.HasPrefix(string(e.Src), "file:") {
+				continue
+			}
+			dst := string(e.Dst)
+			if strings.HasPrefix(dst, prefix) && strings.HasSuffix(dst, suffix) && !seen[e.Dst] {
+				seen[e.Dst] = true
+				out = append(out, Record{Edge: &Edge{
+					Src:  file,
+					Pred: Declares,
+					Dst:  e.Dst,
+					Tier: Algorithmic,
+					Conf: 1.0,
+					Rev:  n.Rev,
+				}})
+			}
+		}
+	}
+	return out
+}
+
+func splitNamedSym(id, fileRel string) (langKey, unit, kind, qual string, ok bool) {
+	rest, isSym := strings.CutPrefix(id, "sym:")
+	if !isSym {
+		return "", "", "", "", false
+	}
+	parts := strings.SplitN(rest, ":", 4)
+	if len(parts) != 4 || parts[0] == "" || parts[2] == "" || parts[3] == "" {
+		return "", "", "", "", false
+	}
+	langKey, unit, kind, fullQual := parts[0], parts[1], parts[2], parts[3]
+	headerStem := fileRel
+	if dot := strings.LastIndex(headerStem, "."); dot >= 0 {
+		headerStem = headerStem[:dot]
+	}
+	shortStem := strings.TrimPrefix(headerStem, unit+"/")
+	switch {
+	case strings.HasPrefix(fullQual, headerStem+"."):
+		qual = fullQual[len(headerStem)+1:]
+	case strings.HasPrefix(fullQual, shortStem+"."):
+		qual = fullQual[len(shortStem)+1:]
+	default:
+		dot := strings.LastIndex(fullQual, ".")
+		if dot < 0 || dot+1 >= len(fullQual) {
+			return "", "", "", "", false
+		}
+		qual = fullQual[dot+1:]
+	}
+	return langKey, unit, kind, qual, qual != ""
 }

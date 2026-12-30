@@ -27,7 +27,7 @@ const (
 
 // impactView is the index as one impact call reads it.
 type impactView struct {
-	s    *graph.Store
+	s    graph.View
 	hdr  graph.Header
 	rev  graph.Rev
 	root string
@@ -55,6 +55,9 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 	s, h, root, err := m.loadGraph(abs)
 	if err != nil {
 		return a, err
+	}
+	if s != m.autoStore {
+		defer graph.CloseView(s) //nolint:errcheck // read only
 	}
 	v := impactView{s: s, hdr: h, rev: graph.RevCommit(h.Rev.Commit), root: root, rel: relTo(abs, root)}
 	var b strings.Builder

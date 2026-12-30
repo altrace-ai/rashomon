@@ -355,8 +355,9 @@ type GateState struct {
 	// and TreeGone counts those gone, where that reading made the gate
 	// stale (TreeChangedReason). In memory only: the recap's line names them
 	// and the checkpoint keeps the reason alone.
-	TreeChanged []string `json:"-"`
-	TreeGone    int      `json:"-"`
+	TreeChanged  []string `json:"-"`
+	TreeGone     int      `json:"-"`
+	InertChanged int      `json:"-"`
 	// TreeIgnored names the git-ignored files that the check by file state
 	// reads as new or changed since the green last run ended, in path order,
 	// and TreeIgnoredGone counts those removed (StateVerdict.IgnoredChanged
@@ -500,6 +501,13 @@ func (g *GateState) OwnPass() bool {
 // three take.
 func (g *GateState) UnnamedAfterGreen() bool {
 	return g.State == Green && g.UnknownTarget > 0 && !g.stateClears || g.heldBind()
+}
+
+// VerifiedGreen is the single kernel predicate for whether g is green with
+// uncompromised full or blast-complete scope, clean tree/unnamed state, and
+// non-narrowed counts (02_socratic §3.1, P1-2).
+func (g *GateState) VerifiedGreen() bool {
+	return g.State == Green && !g.PartialScope() && !g.UnnamedAfterGreen() && g.Narrowed == nil
 }
 
 // OnTurn reports whether a call of the Stop's turn ran in the gate's project:
@@ -789,6 +797,8 @@ type Snapshot struct {
 	Claims           []ClaimVerdict `json:"claims"`
 	SpecVerdicts     []RuleVerdict  `json:"spec_verdicts"`
 	Integrity        Integrity      `json:"integrity"`
+	HarnessTamper    bool           `json:"-"`
+	ActiveStrike3    bool           `json:"-"`
 	Practice         *Practice      `json:"practice"`
 	RecordGreen      bool           `json:"record_green"`
 	RecordGreenAtSeq *int64         `json:"record_green_at_seq"`
@@ -803,6 +813,9 @@ type Snapshot struct {
 	// nil at every other point; the checkpoint copies it (header).
 	// Unexported, as written is.
 	stop *StopPins
+	// ActiveStrikes holds active Strike-3 chains in memory so Stop auto-continue
+	// can suppress only the striking check's cause (never unrelated causes).
+	ActiveStrikes []StrikeState `json:"-"`
 }
 
 // CheckpointMaxBytes bounds a checkpoint record (2.2.10); over it, lists are

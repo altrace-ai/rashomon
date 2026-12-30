@@ -9,10 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
@@ -90,14 +92,30 @@ func TestFenceRedirectReadsJSONLAndJSONSidecars(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(kdir, "fence-pay.jsonl"), []byte(jsonl), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h, ok := fenceHit(root, newRailChange("pay/charge.go", []byte("if seen(id) { return nil }"), []byte("return send(id)")))
+	// Untrusted sidecar without knowledge-trust.json MUST fail closed (P1-66).
+	if h, ok := fenceHit(root, newRailChange("pay/charge.go", []byte("if seen(id) { return nil }"), []byte("return send(id)"))); ok {
+		t.Fatalf("P1-66: untrusted fence sidecar fired without knowledge-trust.json: %+v", h)
+	}
+	// Once bound in knowledge-trust.json with matching declDigest under the store root, trusted sidecars fire.
+	storeRoot := t.TempDir()
+	if err := hook.WriteKnowBindings(storeRoot, &hook.KnowBindings{
+		Bindings: []hook.KnowBinding{{
+			Repo: baseline.Key(root),
+			ID:   "fence-abc123",
+			Decl: fenceRowDeclDigest([]byte(strings.TrimSpace(jsonl))),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	trust := hook.TrustRoot(&store.Run{}, storeRoot, 0)
+	h, ok := fenceHitTrusted(root, trust, newRailChange("pay/charge.go", []byte("if seen(id) { return nil }"), []byte("return send(id)")))
 	if clause, _ := joinClauses([]railHit{h}); !ok || h.rule() != "guardrail-chesterton-fence" || !strings.Contains(clause, "abc123") {
-		t.Fatalf("expected fence redirect citing abc123, got ok=%v clause=%q", ok, clause)
+		t.Fatalf("expected trusted fence redirect citing abc123, got ok=%v clause=%q", ok, clause)
 	}
 	// The sidecar gives the guard's line, so an edit that leaves it is none.
 	const guarded = "package pay\n\nfunc Charge(id string) error {\n\tif seen(id) {\n\t\treturn nil\n\t}\n\tif slow {\n\t\twarn()\n\t}\n\treturn send(id)\n}\n"
 	other := strings.Replace(guarded, "\tif slow {\n\t\twarn()\n\t}\n", "", 1)
-	if h, ok := fenceHit(root, newRailChange("pay/charge.go", []byte(guarded), []byte(other))); ok {
+	if h, ok := fenceHitTrusted(root, trust, newRailChange("pay/charge.go", []byte(guarded), []byte(other))); ok {
 		t.Errorf("the fenced guard stands and the edit was told %q", h.clauses)
 	}
 }

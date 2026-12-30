@@ -91,6 +91,10 @@ var (
 	docsRootSegments = []string{"docs", "doc"}
 	docsExtensions   = []string{".md", ".rst", ".adoc"}
 	docsBasenames    = []string{"license", "changelog", "authors", "notice"}
+	extraDocsExt     = []string{".markdown", ".org", ".tex"}
+	extraDocsBase    = []string{"contributing", "security", "maintainers", "support"}
+	harnessBasenames = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json"}
+	harnessSegments  = []string{".claude", ".altrace", ".rashomon", ".gemini", ".claude-plugin"}
 
 	// Rule 5, config. With every dotfile, and requirements*.txt and
 	// constraints*.txt in isConfigName. The extension list already covers
@@ -132,6 +136,17 @@ var (
 // hand it any length, which costs O(len) and nothing else.
 func ClassOf(p string) PathClass {
 	n := normalise(p)
+	base := classOfBase(n)
+	if base == ClassGenerated {
+		return ClassGenerated
+	}
+	if c, ok := classOfOverride(n); ok {
+		return c
+	}
+	return base
+}
+
+func classOfBase(n normalised) PathClass {
 	switch {
 	case hasSegment(n.dir, generatedSegments) || inSet(n.first, generatedRootSegments) || hasAnySuffix(n.base, generatedSuffixes) || hasAnyPrefix(n.base, generatedPrefixes) || inSet(n.base, generatedBasenames):
 		return ClassGenerated
@@ -146,6 +161,41 @@ func ClassOf(p string) PathClass {
 	}
 	return ClassSource
 }
+
+func classOfOverride(n normalised) (PathClass, bool) {
+	switch {
+	case n.ext == ".mdx":
+		return ClassSource, true
+	case inSet(n.base, harnessBasenames) || hasSegment(n.dir, harnessSegments) ||
+		(underDir(n.dir, ".github/") && n.base == "copilot-instructions.md") ||
+		isHarnessMarkdownPath(n):
+		return ClassConfig, true
+	case isRootDocsSegment(n.first) && n.ext == ".json" && (n.base == "store-schema.json" || strings.Contains(n.base, "schema")):
+		return ClassConfig, true
+	case hasSegment(n.dir, []string{"requirements"}) && n.ext == ".txt" ||
+		strings.HasSuffix(n.base, ".txt") && strings.Contains(n.base, "constraints") ||
+		strings.HasPrefix(n.base, ".env"):
+		return ClassConfig, true
+	case hasSegment(n.dir, ciSegments) || inSet(n.base, ciBasenames):
+		return "", false
+	case !isTestName(n) && (inSet(n.ext, extraDocsExt) || inSet(n.base, extraDocsBase)):
+		return ClassDocs, true
+	case !isTestName(n) && hasSegment(n.dir, testSegments) && !hasSegment(n.dir, []string{"testdata"}) && (inSet(n.ext, docsExtensions) || inSet(n.base, docsBasenames)):
+		return ClassDocs, true
+	case hasSegment(n.dir, docsRootSegments) && n.ext == ".svg":
+		return ClassDocs, true
+	}
+	return "", false
+}
+
+func isHarnessMarkdownPath(n normalised) bool {
+	if n.ext != ".md" || isRootDocsSegment(n.first) {
+		return false
+	}
+	return underDir(n.dir, "commands/") || underDir(n.dir, "agents/")
+}
+
+func isRootDocsSegment(seg string) bool { return seg == "docs" || seg == "doc" }
 
 // normalised is a path split for ClassOf: dir, first, base and ext lower case
 // with slashes for separators; raw is the basename as written.

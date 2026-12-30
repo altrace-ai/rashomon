@@ -7,26 +7,29 @@
 # The guard rows (I10, I10k, J4, J13) break the other way: they refuse a link
 # the fix must follow. The mode row mirrors SRR-1's: a named pipe opened
 # without blocking reads as empty, not as refused.
-GRAPH_RET = "\treturn rootio.ReplaceFile(r, filepath.FromSlash(GraphFile), 0o600, MaxGraphFileBytes, func(w io.Writer) error { return Save(w, s, h) })\n"
+GRAPH_RET = ("\tfor _, t := range targets {\n"
+             "\t\tif err := rootio.ReplaceFile(r, t.rel, 0o600, t.cap, t.fn); err != nil {\n"
+             "\t\t\treturn err\n"
+             "\t\t}\n"
+             "\t}\n"
+             "\treturn nil\n")
 # Since screen 20, SaveFile first creates .rashomon/.gitignore through the
 # root (EnsureIgnoreBeside), which refuses the same links before the write is
 # reached. This row drops that step too, so it breaks the whole save path; a
 # break of the write line alone is held by the ignore step and is no row.
 IGNORE_STEP = "\tif err := EnsureIgnoreBeside(r); err != nil {\n\t\treturn err\n\t}\n"
 m("WS-1 the index is saved by path through a linked directory", "internal/graph/persist.go",
-  IGNORE_STEP + GRAPH_RET,
-  "\tpath := filepath.Join(root, filepath.FromSlash(GraphFile))\n"
-  "\tif err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {\n\t\treturn err\n\t}\n"
-  "\tf, err := os.CreateTemp(filepath.Dir(path), \"graph-*.tmp\")\n\tif err != nil {\n\t\treturn err\n\t}\n"
-  "\tif err := Save(f, s, h); err != nil {\n\t\tf.Close()\n\t\treturn err\n\t}\n\tf.Close()\n"
-  "\t_ = rootio.ReplaceFile\n\treturn os.Rename(f.Name(), path)\n",
+  IGNORE_STEP,
+  "\t_ = EnsureIgnoreBeside\n",
   "TestWS1_I1_|TestWS1_I7_|TestWS1_I10b_")
 m("WS-1 the index is written by opening graph.jsonl", "internal/graph/persist.go",
   GRAPH_RET,
   "\t_ = rootio.ReplaceFile\n"
   "\tif err := r.MkdirAll(filepath.Dir(filepath.FromSlash(GraphFile)), 0o755); err != nil {\n\t\treturn err\n\t}\n"
-  "\tf, err := os.Create(filepath.Join(root, filepath.FromSlash(GraphFile)))\n\tif err != nil {\n\t\treturn err\n\t}\n"
-  "\tdefer f.Close()\n\treturn Save(f, s, h)\n",
+  "\tfor _, t := range targets {\n"
+  "\t\tf, err := os.Create(filepath.Join(root, t.rel))\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n"
+  "\t\terr = t.fn(f)\n\t\t_ = f.Close()\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n"
+  "\t}\n\treturn nil\n",
   "TestWS1_I5_")
 m("WS-1 every link at .rashomon is refused for the index", "internal/graph/persist.go",
   GRAPH_RET,

@@ -21,6 +21,8 @@ type nodeLister interface {
 }
 
 var _ nodeLister = (*graph.Store)(nil)
+var _ nodeLister = (*graph.RidxReader)(nil)
+var _ nodeLister = (*graph.Layered)(nil)
 
 // duplicateConflicts flags each callable the diff adds (a func or method
 // whose id is not also removed) that shares at least DuplicateMinStems

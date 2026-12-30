@@ -123,6 +123,7 @@ type SyncOptions struct {
 type SyncReport struct {
 	Proven, Algorithmic      Delta
 	Stats                    ExtractStats
+	SkippedPackages          []string
 	ProvenTime, DispatchTime time.Duration
 }
 
@@ -145,11 +146,24 @@ func SyncIncremental(l *Log, progs []*Program, commit string, opt SyncOptions) (
 		if p.cfg.String() != cfg {
 			return SyncReport{}, fmt.Errorf("pgraph: programs loaded under %s and %s", cfg, p.cfg.String())
 		}
+		if err := p.Partial(); err != nil {
+			return SyncReport{}, fmt.Errorf("pgraph: partial load: %w", err)
+		}
 	}
 	if err := onePackagePerPath(progs); err != nil {
 		return SyncReport{}, err
 	}
 	var r SyncReport
+	skippedSet := map[string]bool{}
+	for _, p := range progs {
+		for _, sp := range p.SkippedPackages() {
+			skippedSet[sp] = true
+		}
+	}
+	for sp := range skippedSet {
+		r.SkippedPackages = append(r.SkippedPackages, sp)
+	}
+	sort.Strings(r.SkippedPackages)
 	var pt, at []Triple
 	start := time.Now()
 	if !opt.KeepDispatch {

@@ -43,14 +43,12 @@ m("PY-N the SQL loop is put back, a table read from a string", pylite,
   "\t}\n",
   "TestPYN_TheIndexAndTheOverlayKeepNoSourceText")
 m("PY-N graph index carries the older index", persist,
-  "\treturn rootio.ReplaceFile(r, filepath.FromSlash(GraphFile), 0o600, MaxGraphFileBytes, func(w io.Writer) error { return Save(w, s, h) })\n",
-  "\told, _ := r.ReadFile(filepath.FromSlash(GraphFile))\n"
-  "\treturn rootio.ReplaceFile(r, filepath.FromSlash(GraphFile), 0o600, MaxGraphFileBytes, func(w io.Writer) error {\n"
-  "\t\tif _, err := w.Write(old); err != nil {\n"
-  "\t\t\treturn err\n"
-  "\t\t}\n"
-  "\t\treturn Save(w, s, h)\n"
-  "\t})\n",
+  "\t\t\t\tif fits {\n\t\t\t\t\treturn Save(w, s, h2)\n\t\t\t\t}\n",
+  "\t\t\t\told, _ := r.ReadFile(filepath.FromSlash(GraphFile))\n"
+  "\t\t\t\tif _, err := w.Write(old); err != nil {\n"
+  "\t\t\t\t\treturn err\n"
+  "\t\t\t\t}\n"
+  "\t\t\t\tif fits {\n\t\t\t\t\treturn Save(w, s, h2)\n\t\t\t\t}\n",
   "TestPYN_GraphIndexWritesTheIndexWhole")
 m("PY-N lines are read with strings and comments as written", pylite,
   '\tsrc := blank(strings.TrimPrefix(string(content), "\\xef\\xbb\\xbf"))\n', '\tsrc := string(content)\n',

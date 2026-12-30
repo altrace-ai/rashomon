@@ -186,26 +186,38 @@ func beside(p string) bool {
 // held, and the error says which: it is not known to lead out.
 func held(dir, p string) (bool, error) {
 	at := filepath.Join(dir, filepath.FromSlash(p))
-	real, err := filepath.EvalSymlinks(filepath.Join(at, filepath.FromSlash(graph.GraphFile)))
-	if errors.Is(err, fs.ErrNotExist) {
-		real, err = filepath.EvalSymlinks(at)
+	in := dir
+	if c := path.Clean(p); c == ".." || strings.HasPrefix(c, "../") {
+		in = filepath.Dir(dir)
 	}
+	in, err := filepath.EvalSymlinks(in)
+	if err != nil {
+		return false, err
+	}
+	within := func(target string) (bool, error) {
+		rel, err := filepath.Rel(in, target)
+		return err == nil && filepath.IsLocal(rel), nil
+	}
+	for _, sub := range []string{graph.GraphFile, graph.RidxFile} {
+		real, err := filepath.EvalSymlinks(filepath.Join(at, filepath.FromSlash(sub)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if ok, err := within(real); err != nil || !ok {
+			return ok, err
+		}
+	}
+	real, err := filepath.EvalSymlinks(at)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	in := dir
-	if c := path.Clean(p); c == ".." || strings.HasPrefix(c, "../") {
-		in = filepath.Dir(dir)
-	}
-	in, err = filepath.EvalSymlinks(in)
-	if err != nil {
-		return false, err
-	}
-	rel, err := filepath.Rel(in, real)
-	return err == nil && filepath.IsLocal(rel), nil
+	return within(real)
 }
 
 // unresolved is why a listed path that held could not follow is left out: the

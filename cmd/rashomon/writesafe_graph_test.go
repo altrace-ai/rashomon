@@ -78,7 +78,7 @@ func TestWS1_I7_GraphIndexFailsLoudOnALinkedIndexDirOutside(t *testing.T) {
 	}
 	writeSafeLink(t, moved, filepath.Join(dir, ".rashomon"))
 	writeSafeLoud(t, "graph index", graphIndex([]string{dir}, io.Discard), filepath.Join(dir, ".rashomon"))
-	writeSafeKept(t, moved, "graph.jsonl", "graph.json", "graph.jsonl")
+	writeSafeKept(t, moved, "graph.jsonl", "graph.json", "graph.jsonl", "graph.ridx")
 }
 
 // TestWS1_I7k_GraphKnowledgeImportFailsLoudOnALinkedKnowledgeDirOutside:

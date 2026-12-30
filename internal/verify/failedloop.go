@@ -3,8 +3,11 @@ package verify
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
@@ -55,7 +58,21 @@ func (c checkRun) runner() string {
 // says nothing of the check.
 func (c checkRun) failed() bool {
 	return c.x.Outcome == store.ExecFailed && c.x.ExitCode != nil &&
-		*c.x.ExitCode != 0 && *c.x.ExitCode != exitNotFound && *c.x.ExitCode != exitNotRunnable
+		*c.x.ExitCode != 0 && *c.x.ExitCode != exitNotFound && *c.x.ExitCode != exitNotRunnable ||
+		c.pipedFailed()
+}
+
+func (c checkRun) pipedFailed() bool {
+	if c.x.Outcome != store.ExecOK || c.x.Backgrounded || c.x.GateOutput == nil {
+		return false
+	}
+	switch c.x.GateOutput.Kind {
+	case outSummaryFail, outPrintedFail:
+		return true
+	case outFailLine:
+		return gateout.FailLineDecides(c.x.GateOutput.Parser)
+	}
+	return false
 }
 
 // exitNotRunnable is a shell's exit for a file it could not execute.
@@ -67,10 +84,40 @@ func (c checkRun) masked() bool {
 	return c.x.MaskedBy != nil || shape.StatusHidden(c.x.StatusMasked) || shape.StatusHidden(c.d.Shape.StatusMasked)
 }
 
-// unmaskedPass reports a run that ended ok and whose ok is the check's: the ok
-// of a backgrounded command is its launch's.
+// unmaskedPass reports a run that ended ok and whose ok is the check's: either
+// unmasked, or a piped pass whose output summary/printed status proves the
+// runner passed (matching gates.go readsOutput/readsPrinted).
 func (c checkRun) unmaskedPass() bool {
-	return c.x.Outcome == store.ExecOK && !c.x.Backgrounded && !c.masked()
+	if c.pipedFailed() || c.x.Outcome != store.ExecOK || c.x.Backgrounded {
+		return false
+	}
+	if !c.masked() {
+		return true
+	}
+	return c.pipedPassed()
+}
+
+func (c checkRun) pipedPassed() bool {
+	if c.x.GateOutput == nil {
+		return false
+	}
+	prog := nameOf(c.d.Shape.Program)
+	switch c.x.GateOutput.Kind {
+	case outSummaryPass:
+		if c.x.MaskedBy == nil || !shape.MaskedByKeeps(*c.x.MaskedBy) {
+			return false
+		}
+		if gateout.Delegated(prog) {
+			return false
+		}
+		if gateout.PerUnit(prog) && *c.x.MaskedBy == "tail" && !gateout.WholeRun(prog) {
+			return false
+		}
+		return true
+	case outPrintedPass:
+		return true
+	}
+	return false
 }
 
 // sameCommand reports two calls of one command line in one directory: the same
@@ -103,6 +150,9 @@ func sameCheck(a, b checkRun) bool {
 	if a.d.CWDDigest != b.d.CWDDigest {
 		return false
 	}
+	if fa, fb := runnerFamily(a), runnerFamily(b); fa != "" || fb != "" {
+		return fa != "" && fa == fb
+	}
 	if r := a.runner(); r != "" || b.runner() != "" {
 		return r == b.runner()
 	}
@@ -113,15 +163,27 @@ func sameCheck(a, b checkRun) bool {
 		*a.d.Shape.Program == *b.d.Shape.Program && scriptFile(*a.d.Shape.Program)
 }
 
-// scriptFile reports a program named as a script file is, by an extension: a
-// shell or an interpreter has none.
+// scriptFile reports a program named as a script file is, by a non-numeric
+// extension: a shell or versioned interpreter (`python3.11`) has none.
 func scriptFile(program string) bool {
-	for i := len(program) - 1; i > 0; i-- {
-		if program[i] == '.' {
-			return i < len(program)-1
+	base := path.Base(program)
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 || dot >= len(base)-1 {
+		return false
+	}
+	ext := base[dot+1:]
+	hasLetter := false
+	for i := 0; i < len(ext); i++ {
+		c := ext[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			hasLetter = true
+		case c >= '0' && c <= '9':
+		default:
+			return false
 		}
 	}
-	return false
+	return hasLetter
 }
 
 // bashRuns is the Bash calls that landed at or before at, in declaration
@@ -246,22 +308,9 @@ func failureChain(run *store.Run, picked map[string]*store.Execution, runs []che
 // the chain has reached it and had not at the main agent's failure before this
 // one, so failures a subagent added are not lost between two counts. A
 // subagent's own call is told none.
-func crossedThreshold(chain []checkRun, pt Point) int {
-	n := len(chain)
-	if n < 3 || pt.AgentID != nil && *pt.AgentID != "" {
-		return 0
-	}
-	prevMain := 0
-	for i := n - 2; i >= 0; i-- {
-		if a := chain[i].d.AgentID; a == nil || *a == "" {
-			prevMain = i + 1
-			break
-		}
-	}
-	for _, th := range [...]int{9, 5, 3} {
-		if prevMain < th && n >= th {
-			return th
-		}
+func crossedThreshold(chain []checkRun, _ Point) int {
+	if len(chain) == 3 {
+		return 3
 	}
 	return 0
 }
@@ -412,6 +461,9 @@ func loopOtherPassForms(b render.FailedLoopBinding, program slot.Program, n, pas
 // its kind passes the note window (steer.PassesWindow).
 func againFinding(chain []checkRun, pt Point, script string, th int, otherPass int64) []steer.Finding {
 	last := chain[len(chain)-1]
+	if th == 3 && otherPass == 0 {
+		return strike3Finding(chain, pt, script, strikeFingerprint(last))
+	}
 	times, pass := slot.Count(len(chain)), slot.Count(otherPass)
 	shown := chain[max(0, len(chain)-maxChainCalls):]
 	calls, evidence := make(slot.Calls, len(shown)), make([]int64, len(shown))

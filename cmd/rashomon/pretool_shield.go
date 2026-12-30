@@ -60,9 +60,11 @@ func pretoolConcerns(p *hookio.Payload) bool {
 	if p == nil {
 		return false
 	}
-	tool := p.Value(hookio.ToolName)
-	return bytes.Equal(tool, []byte(`"Bash"`)) || bytes.Equal(tool, []byte(`"Edit"`)) || bytes.Equal(tool, []byte(`"MultiEdit"`)) ||
-		bytes.Equal(tool, []byte(`"Write"`)) || bytes.Equal(tool, []byte(`"NotebookEdit"`)) || shieldConcerns(p)
+	switch string(p.Value(hookio.ToolName)) {
+	case `"Bash"`, `"Edit"`, `"MultiEdit"`, `"Write"`, `"NotebookEdit"`:
+		return true
+	}
+	return isStrikeMCPHandoffBytes(p.Value(hookio.ToolName)) || shieldConcerns(p)
 }
 
 // pretoolAt is one call as every regime before it reads it: the payload's
@@ -88,10 +90,15 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	if b := specDeny(st, &at); len(b) > 0 {
 		return b
 	}
-	if !shieldConcerns(p) {
-		return nil
+	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
+		return b
 	}
-	return shieldNote(st, &at)
+	if raw := rawEditPath(at.tool, at.input); shieldConcerns(p) || (raw != "" && isSymlinkEdit(at.root, at.CWD, raw)) || bashNeedsShield(at.tool, at.input, at.root, at.CWD) {
+		if b := shieldNote(st, &at); len(b) > 0 {
+			return b
+		}
+	}
+	return pretoolFenceNote(st, &at)
 }
 
 // pretoolContext is the steer context of the call under sp and env.
@@ -129,26 +136,10 @@ func (at *pretoolAt) denied(st *store.Store, client steer.Client, v steer.Violat
 // refused before the tool runs; a repository forbid_command or forbid_code rule
 // is an obligation judged on the landed call and held at Stop.
 func pretoolSeverity(dr *spec.DeclaredRule) steer.Severity {
-	switch spec.RuleKind(dr.Rule.Kind) {
-	case spec.ProtectPath:
+	if dr.Rule.Kind == string(spec.ProtectPath) || (dr.Rule.Kind == string(spec.ForbidCommand) && dr.Source == spec.SourceImplied) {
 		return steer.SevHardControl
-	case spec.ForbidCommand:
-		if dr.Source == spec.SourceImplied {
-			return steer.SevHardControl
-		}
 	}
 	return steer.SevObligation
-}
-
-// pretoolRule reports a rule a call can be refused for before it runs.
-func pretoolRule(dr *spec.DeclaredRule) bool {
-	return dr.Rule.ID != "" && pretoolSeverity(dr) == steer.SevHardControl
-}
-
-// hasPretoolSpecRule reports a spec with a rule a call is judged against
-// before it runs.
-func hasPretoolSpecRule(sp *spec.Compiled) bool {
-	return sp != nil && slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool { return pretoolRule(&dr) })
 }
 
 // specDeny is the refusal of a call a trusted rule names. The spec is read with
@@ -160,12 +151,10 @@ func withSessionDirectives(sp *spec.Compiled, rules []spec.DeclaredRule) *spec.C
 	if len(rules) == 0 {
 		return sp
 	}
-	var out spec.Compiled
+	out := spec.Compiled{Trust: spec.Builtin}
 	if sp != nil {
 		out = *sp
 		out.Rules = slices.Clone(sp.Rules)
-	} else {
-		out.Trust = spec.Builtin
 	}
 	out.Rules = append(out.Rules, rules...)
 	return &out
@@ -178,7 +167,9 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 		dirRules = directive.ProjectRules(session.LoadFrontier(st, at.SessionID).Directives)
 	}
 	sp := withSessionDirectives(hook.DiscoverSpecIn(at.CWD, at.root, projectDir, managedDir, st.Root(), hook.TrustedRoot{}), dirRules)
-	if !hasPretoolSpecRule(sp) {
+	if sp == nil || !slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool {
+		return dr.Rule.ID != "" && pretoolSeverity(&dr) == steer.SevHardControl
+	}) {
 		return nil
 	}
 	call := readPretoolCall(at)
@@ -255,8 +246,10 @@ func readPretoolCall(at *pretoolAt) *pretoolCall {
 			c.write(at, name, true)
 		}
 		for _, src := range mvSources(c.cmds) {
-			if rel, ok := projectRel(at.root, at.CWD, src); ok && !slices.Contains(c.writes, pretoolWrite{rel, "delete"}) {
-				c.writes = append(c.writes, pretoolWrite{rel, "delete"})
+			for _, rel := range allProjectRels(at.root, at.CWD, src) {
+				if !slices.Contains(c.writes, pretoolWrite{rel, "delete"}) {
+					c.writes = append(c.writes, pretoolWrite{rel, "delete"})
+				}
 			}
 		}
 		return c
@@ -310,21 +303,34 @@ func mvSources(cmds []shape.Command) []string {
 
 // write adds the file name to what the call writes, where it is the project's.
 func (c *pretoolCall) write(at *pretoolAt, name string, shell bool) {
-	rel, ok := projectRel(at.root, at.CWD, name)
-	if !ok {
+	rels := allProjectRels(at.root, at.CWD, name)
+	if len(rels) == 0 {
 		return
 	}
-	w := pretoolWrite{rel, "modify"}
-	info, err := os.Lstat(filepath.Join(at.root, filepath.FromSlash(rel)))
-	switch {
-	case shell && c.names("rm", name):
-		w.mode = "delete"
-	case err != nil:
-		w.mode = "create"
-	case shell && info.IsDir() && c.names("mkdir", name):
-		return // it is there already, and nothing in it changes
+	for _, rel := range rels {
+		w := pretoolWrite{rel, "modify"}
+		info, err := os.Lstat(filepath.Join(at.root, filepath.FromSlash(rel)))
+		switch {
+		case shell && c.names("rm", name):
+			w.mode = "delete"
+		case err != nil:
+			w.mode = "create"
+		case shell && info.IsDir() && c.names("mkdir", name):
+			continue // it is there already, and nothing in it changes
+		}
+		if !slices.Contains(c.writes, w) {
+			c.writes = append(c.writes, w)
+		}
 	}
-	c.writes = append(c.writes, w)
+}
+
+func allProjectRels(root, cwd, name string) []string {
+	return shield.CollectProjectRels(
+		func() (string, bool) { return projectRel(root, cwd, name) },
+		func() (string, bool) {
+			return shield.DeclaredProjectRel(root, resolveFilePath(root), cwd, baseline.Resolve(cwd), name)
+		},
+	)
 }
 
 // names reports a command of the line that runs program with name as a word.
@@ -348,7 +354,7 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 	var out []*spec.DeclaredRule
 	for i := range sp.Rules {
 		dr := &sp.Rules[i]
-		if !pretoolRule(dr) {
+		if dr.Rule.ID == "" || pretoolSeverity(dr) != steer.SevHardControl {
 			continue
 		}
 		found := false
@@ -367,39 +373,26 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 	return out
 }
 
-func replacedBy(root string, ch lang.LandedChange) []string {
-	if !ch.Whole {
-		return ch.From
-	}
-	b, _ := readForShield(filepath.Join(root, filepath.FromSlash(ch.Rel)))
-	return []string{string(b)}
-}
-
 // projectRel is name, as a call run in cwd writes it, as a slash path in the
 // project at root. Either may be spelled through a link the other resolves.
 func projectRel(root, cwd, name string) (string, bool) {
-	if root == "" || name == "" {
-		return "", false
-	}
 	abs := name
-	if !filepath.IsAbs(abs) {
+	if name != "" && !filepath.IsAbs(abs) {
 		abs = filepath.Join(cwd, name)
 	}
-	inside := func(p string) (string, bool) {
-		rel, err := filepath.Rel(root, p)
-		return filepath.ToSlash(rel), err == nil && rel != "." && filepath.IsLocal(rel)
-	}
-	if rel, ok := inside(abs); ok {
-		return rel, true
-	}
-	if rel, ok := inside(resolveFilePath(abs)); ok {
-		return rel, true
-	}
-	// A file whose directory is not there yet resolves by the call's own.
-	if in, err := filepath.Rel(cwd, abs); err == nil && filepath.IsLocal(in) {
-		return inside(filepath.Join(baseline.Resolve(cwd), in))
-	}
-	return "", false
+	fi, lerr := os.Lstat(abs)
+	isSym := name != "" && lerr == nil && fi.Mode()&os.ModeSymlink != 0
+	return shield.ProjectRel(root, resolveFilePath(root), cwd, baseline.Resolve(cwd), name, isSym, resolveSymlinkTarget(abs))
+}
+
+func resolveSymlinkTarget(abs string) string {
+	return shield.ResolveSymlinkTarget(abs, baseline.Resolve, resolveFilePath, func(cur string) (string, bool) {
+		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			link, rerr := os.Readlink(cur)
+			return link, rerr == nil
+		}
+		return "", false
+	})
 }
 
 // pretoolEditChange is the file an edit names and the texts its input says it
@@ -437,10 +430,7 @@ func spanText(buf []byte, s jsonscan.Span) string {
 	if s.Kind != jsonscan.String {
 		return ""
 	}
-	text, err := jsonscan.DecodeString(buf, s)
-	if err != nil {
-		return ""
-	}
+	text, _ := jsonscan.DecodeString(buf, s)
 	return text
 }
 
@@ -466,15 +456,96 @@ func shieldNote(st *store.Store, at *pretoolAt) []byte {
 // in the project, "" for a command.
 func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Finding, rel string, ok bool) {
 	if line, isCommand := shape.CommandLine(tool, input, store.MaxCommandBytes); isCommand {
-		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
-		return f, "", ok
+		if f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield); ok {
+			return f, "", true
+		}
+		return checkBashWrittenTargets(tool, input, line, cwd, root)
 	}
-	ch, ok := pretoolEditChange(root, cwd, tool, input)
-	if !ok {
+	if tool == "Bash" {
+		return shield.Finding{Rule: shield.RuleExec, Clause: "command exceeds size cap or cannot be decoded; boundary not verified"}, "", true
+	}
+	ch, inProj := pretoolEditChange(root, cwd, tool, input)
+	if !inProj {
+		if raw := rawEditPath(tool, input); raw != "" {
+			home, _ := os.UserHomeDir()
+			if hostPath, escaped := shield.EditHostTarget(home, cwd, raw, resolveSymlinkTarget); escaped {
+				f, ok = shield.EditHost(hostPath)
+				return f, hostPath, ok
+			}
+		}
 		return shield.Finding{}, "", false
 	}
-	f, ok = shield.Edit(ch.Rel, replacedBy(root, ch), ch.To)
+	b, readOK := readForShield(filepath.Join(root, filepath.FromSlash(ch.Rel)))
+	before, after := shield.EditDiffHunks(b, readOK, ch.Whole, ch.From, ch.To, editReplaceAllFlags(tool, input, len(ch.To)))
+	f, ok = shield.Edit(ch.Rel, before, after)
 	return f, ch.Rel, ok
+}
+
+func editReplaceAllFlags(tool string, input []byte, count int) []bool {
+	flags := make([]bool, count)
+	if !bytes.Contains(input, []byte(`"replace_all"`)) {
+		return flags
+	}
+	if tool == "Edit" {
+		if v, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "replace_all"); err == nil && v.Kind == jsonscan.True {
+			for i := range flags {
+				flags[i] = true
+			}
+		}
+	} else if tool == "MultiEdit" {
+		if edits, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "edits"); err == nil && edits.Kind == jsonscan.Array {
+			i := 0
+			_ = jsonscan.Elements(input, edits, func(el jsonscan.Span) bool {
+				if v, verr := jsonscan.Lookup(input, el, "replace_all"); verr == nil && v.Kind == jsonscan.True && i < len(flags) {
+					flags[i] = true
+				}
+				i++
+				return true
+			})
+		}
+	}
+	return flags
+}
+
+func rawEditPath(tool string, input []byte) string {
+	var sp [5]jsonscan.Span
+	if tool == "Bash" || jsonscan.Top(input, editKeySet(), sp[:]) != nil {
+		return ""
+	}
+	return spanText(input, sp[0])
+}
+
+func isSymlinkEdit(root, cwd, raw string) bool {
+	home, _ := os.UserHomeDir()
+	exp := filepath.FromSlash(lang.ExpandHostPath(home, cwd, raw))
+	return shield.HasSymlinkComponent(exp, []string{root, resolveFilePath(root), cwd, home}, func(p string) bool {
+		fi, err := os.Lstat(p)
+		return err == nil && fi.Mode()&os.ModeSymlink != 0
+	})
+}
+
+func bashNeedsShield(tool string, input []byte, root, cwd string) bool {
+	if tool != "Bash" {
+		return false
+	}
+	if len(input) > store.MaxCommandBytes {
+		return true
+	}
+	home, _ := os.UserHomeDir()
+	targets, _ := shape.WrittenPaths(tool, input)
+	return shield.AnyTargetSymlink(targets, home, cwd, []string{root, resolveFilePath(root), cwd, home}, func(p string) bool {
+		fi, err := os.Lstat(p)
+		return err == nil && fi.Mode()&os.ModeSymlink != 0
+	})
+}
+
+func checkBashWrittenTargets(tool string, input []byte, line, cwd, root string) (shield.Finding, string, bool) {
+	targets, _ := shape.WrittenPaths(tool, input)
+	home, _ := os.UserHomeDir()
+	return shield.CheckWrittenTargets(targets, line,
+		func(t string) (string, bool) { return projectRel(root, cwd, t) },
+		func(t string) (string, bool) { return shield.EditHostTarget(home, cwd, t, resolveSymlinkTarget) },
+	)
 }
 
 // readForShield is the shield's reader (shield.Reader): a regular file, whole,

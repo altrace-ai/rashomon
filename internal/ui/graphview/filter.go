@@ -9,15 +9,21 @@ import (
 // testSegments are the directory names that mark code no user of the project
 // runs: its tests, their data, and what shows or measures it.
 var testSegments = [...]string{"fixtures", "testdata", "benchmarks", "benchmark", "examples", "runtime-tests", "__tests__", "e2e",
-	"test", "tests", "spec"}
+	"test", "tests"}
+
+// topLevelTestSegments mark spec trees only when they sit at the unit root so
+// nested production packages like internal/spec or pkg/spec are not hidden.
+var topLevelTestSegments = [...]string{"spec"}
 
 // IsTest reports a unit one of whose directories is a test, a fixture, a
 // benchmark or an example. A directory is matched whole: contest is none.
 func IsTest(unit string) bool {
+	idx := 0
 	for seg := range strings.SplitSeq(unit, "/") {
-		if slices.Contains(testSegments[:], seg) {
+		if slices.Contains(testSegments[:], seg) || (idx == 0 && slices.Contains(topLevelTestSegments[:], seg)) {
 			return true
 		}
+		idx++
 	}
 	return false
 }
