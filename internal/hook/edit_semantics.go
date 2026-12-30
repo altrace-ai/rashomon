@@ -224,20 +224,19 @@ func relForGateCheck(projRoot, cwd, raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if projRoot == "" {
-		return raw
-	}
 	abs := raw
 	if !filepath.IsAbs(abs) && cwd != "" {
 		abs = filepath.Join(cwd, raw)
 	}
 	abs = filepath.Clean(abs)
-	if rel, err := filepath.Rel(projRoot, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return filepath.ToSlash(rel)
+	if projRoot != "" {
+		if rel, err := filepath.Rel(projRoot, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel)
+		}
 	}
 	if cwd != "" {
 		if rel, err := filepath.Rel(filepath.Clean(cwd), abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			if baseline.Key(cwd) == projRoot {
+			if projRoot == "" || baseline.Key(cwd) == projRoot {
 				return filepath.ToSlash(rel)
 			}
 		}

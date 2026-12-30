@@ -6,7 +6,24 @@ import "strings"
 // or exports a test-narrowing environment variable (such as `go env -w
 // GOFLAGS=...`, `export GOFLAGS=...`, or `eval` setting a runner option var)
 // that can silently scope subsequent test runs across subshells or stages.
-const GateEnvNarrow = "go.env_narrow"
+const (
+	GateEnvNarrow            = "go.env_narrow"
+	GateEnvNarrowGOFLAGS     = "go.env_narrow.goflags"
+	GateEnvNarrowGOTOOLCHAIN = "go.env_narrow.gotoolchain"
+	GateEnvNarrowSession     = "go.env_narrow.session"
+)
+
+// IsEnvNarrowMarker reports whether id is any GateEnvNarrow* marker.
+func IsEnvNarrowMarker(id string) bool {
+	return id == GateEnvNarrow || id == GateEnvNarrowGOFLAGS ||
+		id == GateEnvNarrowGOTOOLCHAIN || id == GateEnvNarrowSession
+}
+
+// IsPersistedEnvNarrowMarker reports whether id is a cross-call persistent Go
+// `go env -w` marker (as opposed to single-subshell export/declare/eval).
+func IsPersistedEnvNarrowMarker(id string) bool {
+	return id == GateEnvNarrow || id == GateEnvNarrowGOFLAGS || id == GateEnvNarrowGOTOOLCHAIN
+}
 
 var narrowEnvPrefixes = [...]string{
 	"GOFLAGS=",
@@ -83,6 +100,7 @@ func weakenedEnvStage(prog string, args []token) string {
 	// `<go> env -w KEY=VAL` (persistent across subshells until `-u`)
 	if prog == buildCommands[2][0] && len(args) >= 3 && !args[0].meta && args[0].text == "env" {
 		writing := false
+		var hit string
 		for _, a := range args[1:] {
 			if a.meta {
 				continue
@@ -92,27 +110,51 @@ func weakenedEnvStage(prog string, args []token) string {
 				continue
 			}
 			if writing {
-				for _, p := range goPersistEnvPrefixes {
-					if strings.HasPrefix(a.text, p) {
+				m := goPersistMarkerForAssign(a.text)
+				if m != "" {
+					if hit != "" && hit != m {
 						return GateEnvNarrow
 					}
+					hit = m
 				}
 			}
+		}
+		if hit != "" {
+			return hit
 		}
 	}
 	switch prog {
 	case "export", "declare":
 		for _, a := range args {
 			if !a.meta && hasNarrowEnvPrefix(a.text) {
-				return GateEnvNarrow
+				return GateEnvNarrowSession
 			}
 		}
 	case "eval":
 		for _, a := range args {
 			if !a.meta && containsNarrowEnvAssign(a.text) {
-				return GateEnvNarrow
+				return GateEnvNarrowSession
 			}
 		}
+	}
+	return ""
+}
+
+func goPersistMarkerForAssign(assign string) string {
+	for _, p := range goPersistEnvPrefixes {
+		if strings.HasPrefix(assign, p) {
+			return goPersistMarkerForName(strings.TrimSuffix(p, "="))
+		}
+	}
+	return ""
+}
+
+func goPersistMarkerForName(name string) string {
+	switch name {
+	case "GOFLAGS":
+		return GateEnvNarrowGOFLAGS
+	case "GOTOOLCHAIN":
+		return GateEnvNarrowGOTOOLCHAIN
 	}
 	return ""
 }
@@ -152,22 +194,15 @@ func ClearedEnvGate(tool string, input []byte) string {
 					unsetting = true
 					continue
 				}
-				if unsetting && isGoPersistEnvName(w) {
-					return GateEnvNarrow
+				if unsetting {
+					if m := goPersistMarkerForName(w); m != "" {
+						return m
+					}
 				}
 			}
 		}
 	}
 	return ""
-}
-
-func isGoPersistEnvName(name string) bool {
-	for _, p := range goPersistEnvPrefixes {
-		if name+"=" == p {
-			return true
-		}
-	}
-	return false
 }
 
 func isNarrowEnvName(name string) bool {

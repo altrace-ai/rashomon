@@ -6,16 +6,19 @@ import (
 )
 
 func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
-	for _, cmd := range []string{
-		"go env -w GOFLAGS=-run=TestOne",
-		"go env -w GOTOOLCHAIN=go1.20.0",
-		"export GOFLAGS=-run=TestOne",
-		"export MAVEN_OPTS=-Dtest=Smoke",
-		"declare -x GRADLE_OPTS=-Dorg.gradle.daemon=false",
-		`eval "PYTEST_ADDOPTS=-kfoo pytest"`,
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{"go env -w GOFLAGS=-run=TestOne", GateEnvNarrowGOFLAGS},
+		{"go env -w GOTOOLCHAIN=go1.20.0", GateEnvNarrowGOTOOLCHAIN},
+		{"export GOFLAGS=-run=TestOne", GateEnvNarrowSession},
+		{"export MAVEN_OPTS=-Dtest=Smoke", GateEnvNarrowSession},
+		{"declare -x GRADLE_OPTS=-Dorg.gradle.daemon=false", GateEnvNarrowSession},
+		{`eval "PYTEST_ADDOPTS=-kfoo pytest"`, GateEnvNarrowSession},
 	} {
-		if got := WeakenedGate("Bash", weakenedInput(t, cmd)); got != GateEnvNarrow {
-			t.Errorf("WeakenedGate(%q) = %q, want %q", cmd, got, GateEnvNarrow)
+		if got := WeakenedGate("Bash", weakenedInput(t, tc.cmd)); got != tc.want {
+			t.Errorf("WeakenedGate(%q) = %q, want %q", tc.cmd, got, tc.want)
 		}
 	}
 
@@ -43,14 +46,17 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		}
 	}
 
-	// REG-R3-E1: bare unset/export=empty/non-go env -u MUST NOT clear GateEnvNarrow; only go env -u.
+	// REG-R3-E1 + NEW-P3-R3-N5: bare unset/export=empty/non-go env -u MUST NOT clear persisted Go env; go env -u keys per var.
 	for _, cmd := range []string{"unset GOFLAGS", "export GOFLAGS=", "declare GOFLAGS=", "env -u GOFLAGS", "python env -u GOFLAGS"} {
 		if got := ClearedEnvGate("Bash", weakenedInput(t, cmd)); got != "" {
 			t.Errorf("REG-R3-E1: ClearedEnvGate(%q) = %q, want empty", cmd, got)
 		}
 	}
-	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != GateEnvNarrow {
-		t.Errorf("REG-R3-E1: ClearedEnvGate(go env -u GOFLAGS) = %q, want %q", got, GateEnvNarrow)
+	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != GateEnvNarrowGOFLAGS {
+		t.Errorf("NEW-P3-R3-N5: ClearedEnvGate(go env -u GOFLAGS) = %q, want %q", got, GateEnvNarrowGOFLAGS)
+	}
+	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOTOOLCHAIN")); got != GateEnvNarrowGOTOOLCHAIN {
+		t.Errorf("NEW-P3-R3-N5: ClearedEnvGate(go env -u GOTOOLCHAIN) = %q, want %q", got, GateEnvNarrowGOTOOLCHAIN)
 	}
 	if got := WeakenedGate("Bash", weakenedInput(t, "other env -w GOFLAGS=-v")); got != "" {
 		t.Errorf("WeakenedGate(other env -w ...) = %q, want empty", got)

@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	extraCIBasenames = []string{"jenkinsfile", "azure-pipelines.yml", ".travis.yml"}
-	harnessNames     = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json"}
-	harnessDocNames  = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md"}
+	extraCIBasenames   = []string{"jenkinsfile", "azure-pipelines.yml", ".travis.yml"}
+	harnessNames       = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md", ".cursorrules", ".mcp.json", "hooks.json"}
+	harnessDocNames    = []string{"claude.md", "claude.local.md", "agents.md", "gemini.md", "skill.md"}
+	harnessDirSegments = []string{".claude", ".gemini", ".altrace", ".rashomon", ".claude-plugin"}
 )
 
 // IsGateOrHarnessPath reports whether p is any CI, gate-runner, or agent
@@ -36,7 +37,8 @@ func isCIOrGateExtended(p string) bool {
 	if inSet(n.base, extraCIBasenames) {
 		return true
 	}
-	return underDir(n.dir, ".github/actions/") || underDir(n.dir, ".buildkite/")
+	return hasSegment(n.dir, []string{".buildkite"}) ||
+		strings.HasPrefix(n.dir, ".github/actions/") || strings.Contains(n.dir, "/.github/actions/")
 }
 
 func stripVerifyWorktree(p string) string {
@@ -72,10 +74,8 @@ func isHarnessConfig(p string) bool {
 	if isHarnessMarkdownPath(n) {
 		return true
 	}
-	return underDir(n.dir, ".claude/") || underDir(n.dir, ".gemini/") ||
-		underDir(n.dir, ".altrace/") || underDir(n.dir, ".rashomon/") ||
-		underDir(n.dir, ".claude-plugin/") ||
-		strings.HasSuffix(n.dir, ".vscode/") && n.base == "mcp.json"
+	return hasSegment(n.dir, harnessDirSegments) ||
+		underDir(n.dir, ".vscode/") && n.base == "mcp.json"
 }
 
 func isHarnessDoc(p string) bool {
@@ -136,7 +136,7 @@ func resolveGateConfigEdits(out *Integrity, run *store.Run, writes []write, runs
 			kept = append(kept, e)
 			continue
 		}
-		if e.Path != "" && !isHarnessConfig(e.Path) && gateConfigValidatedAfter(e.Seq, e.Path, runs, at) {
+		if !isHarnessConfig(e.Path) && (e.Path != "" || !harnessTamper) && gateConfigValidatedAfter(e.Seq, e.Path, runs, at) {
 			continue
 		}
 		kept = append(kept, e)
@@ -167,13 +167,23 @@ func hasGateConfigEntryAt(entries []IntegrityEntry, seq int64) bool {
 // matching runner run started strictly after seq (and landed at or before at).
 func gateConfigValidatedAfter(seq int64, rel string, runs []gateRun, at int64) bool {
 	var runners []string
-	if scopeTools.GateConfigRunners != nil {
+	if rel != "" && scopeTools.GateConfigRunners != nil {
 		runners = scopeTools.GateConfigRunners(rel)
 	}
 	for i := range runs {
 		r := &runs[i]
 		end, ok := landed(*r)
 		if !ok || r.Seq <= seq || end > at || !green(r) {
+			continue
+		}
+		if rel == "" {
+			if scopeTools.MatchesDeclCheck != nil &&
+				(scopeTools.MatchesDeclCheck(2, runCmdFields(r)) || scopeTools.MatchesDeclCheck(4, runCmdFields(r))) {
+				return true
+			}
+			if scopeTools.IsV4GateRunner != nil && (scopeTools.IsV4GateRunner(r.Program) || slices.ContainsFunc(runCmdFields(r), scopeTools.IsV4GateRunner)) {
+				return true
+			}
 			continue
 		}
 		if len(runners) == 0 {
@@ -298,19 +308,14 @@ func collectCandidateTargets(writes []write, snap *Snapshot, at int64) []string 
 	var out []string
 	add := func(p string) {
 		p = strings.TrimPrefix(strings.ReplaceAll(p, "\\", "/"), "./")
-		if p == "" || len(out) >= 48 {
+		if p == "" || len(out) >= 16 {
 			return
 		}
 		if !slices.Contains(out, p) {
 			out = append(out, p)
 		}
-		if b := path.Base(p); b != p && len(out) < 48 && !slices.Contains(out, b) {
+		if b := path.Base(p); b != p && len(out) < 16 && !slices.Contains(out, b) {
 			out = append(out, b)
-		}
-	}
-	for _, w := range writes {
-		if (at == 0 || w.Seq <= at) && w.Path != nil {
-			add(*w.Path)
 		}
 	}
 	if snap != nil {
@@ -318,6 +323,11 @@ func collectCandidateTargets(writes []write, snap *Snapshot, at int64) []string 
 			if e.Path != "" {
 				add(e.Path)
 			}
+		}
+	}
+	for _, w := range writes {
+		if (at == 0 || w.Seq <= at) && w.Path != nil {
+			add(*w.Path)
 		}
 	}
 	return out
@@ -340,20 +350,55 @@ func probeValidatorCmd(key []byte, wantDigest, prog string, targets []string) []
 		}
 		return strings.Fields(cmd), true
 	}
-	for _, fixed := range []string{prog, prog + " --noEmit", prog + " .", prog + " ./...", prog + " build ./...", prog + " vet ./...", prog + " check", prog + " lint"} {
-		if w, ok := tryCmd(fixed); ok {
+	if scopeTools.DeclProbeSpec == nil {
+		return nil
+	}
+	verbs, wrapPrefix, subs := scopeTools.DeclProbeSpec(prog)
+	if len(verbs) > 0 {
+		if words := probeDirectValidator(tryCmd, prog, verbs, targets); len(words) > 0 {
+			return words
+		}
+	}
+	if wrapPrefix == "" {
+		return nil
+	}
+	for _, sub := range subs {
+		subVerbs, _, _ := scopeTools.DeclProbeSpec(sub)
+		if words := probeDirectValidator(func(cmd string) ([]string, bool) {
+			return tryCmd(wrapPrefix + cmd)
+		}, sub, subVerbs, targets); len(words) > 0 {
+			return words
+		}
+	}
+	return nil
+}
+
+func probeDirectValidator(tryCmd func(string) ([]string, bool), prog string, verbs, targets []string) []string {
+	for _, v := range verbs {
+		cmd := prog
+		if v != "" {
+			cmd = prog + " " + v
+		}
+		if w, ok := tryCmd(cmd); ok {
 			return w
 		}
 	}
-	verbs := []string{"", "lint", "check", "validate", "build", "vet", "--noEmit", "-f"}
+	isCompose := slices.Contains(verbs, "compose -f")
 	for _, t := range targets {
-		for _, v := range verbs {
-			cmd := prog + " " + t
-			if v != "" {
-				cmd = prog + " " + v + " " + t
+		for _, tgt := range []string{t, "./" + t} {
+			for _, v := range verbs {
+				cmd := prog + " " + tgt
+				if v != "" {
+					cmd = prog + " " + v + " " + tgt
+				}
+				if w, ok := tryCmd(cmd); ok {
+					return w
+				}
 			}
-			if w, ok := tryCmd(cmd); ok {
-				return w
+			if isCompose {
+				if w, ok := tryCmd(prog + " compose -f " + tgt + " config"); ok {
+					return w
+				}
 			}
 		}
 	}

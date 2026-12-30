@@ -236,16 +236,19 @@ func (p *pyLex) scanComment() bool {
 		p.i++
 	}
 	cmt := p.src[start:p.i]
-	if p.lineNo == 1 && bytes.HasPrefix(cmt, []byte("#!")) {
-		p.h.Put(lang.TokDirective, bytes.TrimSpace(cmt))
-		return true
-	}
 	if p.lineNo <= 2 && bytes.Contains(cmt, []byte("coding")) &&
 		(bytes.Contains(cmt, []byte("coding:")) || bytes.Contains(cmt, []byte("coding="))) {
 		if !isAllowedPyCoding(cmt) {
 			return false
 		}
 		p.h.Put(lang.TokEncoding, bytes.TrimSpace(cmt))
+		if p.lineNo == 1 && bytes.HasPrefix(cmt, []byte("#!")) {
+			p.h.Put(lang.TokDirective, bytes.TrimSpace(cmt))
+		}
+		return true
+	}
+	if p.lineNo == 1 && bytes.HasPrefix(cmt, []byte("#!")) {
+		p.h.Put(lang.TokDirective, bytes.TrimSpace(cmt))
 		return true
 	}
 	if bytes.Contains(cmt, []byte("type:")) || bytes.Contains(cmt, []byte("type: ignore")) || bytes.Contains(cmt, []byte("type:ignore")) ||

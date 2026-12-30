@@ -96,13 +96,13 @@ func TestFenceRedirectReadsJSONLAndJSONSidecars(t *testing.T) {
 	if h, ok := fenceHit(root, newRailChange("pay/charge.go", []byte("if seen(id) { return nil }"), []byte("return send(id)"))); ok {
 		t.Fatalf("P1-66: untrusted fence sidecar fired without knowledge-trust.json: %+v", h)
 	}
-	// Once bound in knowledge-trust.json with matching content SHA-256 under the store root, trusted sidecars fire.
+	// Once bound in knowledge-trust.json with matching declDigest under the store root, trusted sidecars fire.
 	storeRoot := t.TempDir()
 	if err := hook.WriteKnowBindings(storeRoot, &hook.KnowBindings{
 		Bindings: []hook.KnowBinding{{
 			Repo: baseline.Key(root),
 			ID:   "fence-abc123",
-			Decl: fenceRowDigest([]byte(strings.TrimSpace(jsonl))),
+			Decl: fenceRowDeclDigest([]byte(strings.TrimSpace(jsonl))),
 		}},
 	}); err != nil {
 		t.Fatal(err)
