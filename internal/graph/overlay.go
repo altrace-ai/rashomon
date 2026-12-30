@@ -141,6 +141,37 @@ func (s *Store) ApplyOverlayDigest(file ID, digest string, recs []Record, rev Re
 	return applyOverlayDigest(s, s, file, digest, recs, rev, carried)
 }
 
+// ApplyOverlay applies an edit's records for file onto l.Overlay at rev while
+// reading prior declarations and outgoing edges through l (including *RidxReader).
+func (l *Layered) ApplyOverlay(file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
+	if l.Overlay == nil {
+		l.Overlay = NewStore()
+	}
+	return applyOverlayDigest(l, l.Overlay, file, digest, recs, rev, carried)
+}
+
+// RetractDeletedFile retracts file, every symbol it declared at prev, and every
+// outgoing edge from file or those symbols into l.Overlay at rev.
+func (l *Layered) RetractDeletedFile(file ID, prev, rev Rev) {
+	if l.Overlay == nil {
+		l.Overlay = NewStore()
+	}
+	for _, d := range l.Out(file, prev, Declares) {
+		l.Overlay.RetractNode(d.Dst, rev)
+		l.Overlay.RetractEdge(d.Src, d.Pred, d.Dst, rev)
+		for _, e := range l.Out(d.Dst, prev) {
+			l.Overlay.RetractEdge(e.Src, e.Pred, e.Dst, rev)
+		}
+	}
+	for _, e := range l.Out(file, prev) {
+		l.Overlay.RetractEdge(e.Src, e.Pred, e.Dst, rev)
+	}
+	for _, inc := range l.In(file, prev, Contains) {
+		l.Overlay.RetractEdge(inc.Src, inc.Pred, inc.Dst, rev)
+	}
+	l.Overlay.RetractNode(file, rev)
+}
+
 func applyOverlayDigest(r View, target *Store, file ID, digest string, recs []Record, rev Rev, carried Carried) Overlay {
 	prev := Rev{Kind: RevKindOverlay, Commit: rev.Commit, Seq: rev.Seq - 1}
 	recs = withoutNamed(r, file, prev, recs)

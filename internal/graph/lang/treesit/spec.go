@@ -97,7 +97,7 @@ var specs = [...]spec{
 		line: []string{"//"}, block: true, nested: true, quotes: `"'`, triple: true, field: "${", dollar: true, // fields by a prefix alone
 		open: openJVM, prefixed: prefixedScala, read: readScala, targets: targetsScala, also: contractsJVM,
 		calls: callsScala, callee: calleeScala},
-	{lang: "kotlin", name: "Kotlin", manifests: []string{"pom.xml", "build.gradle", "build.gradle.kts"},
+	{lang: "kotlin", name: "Kotlin", manifests: []string{"pom.xml", "build.gradle", "build.gradle.kts", "build.sbt"},
 		suffixes: []string{".kt", ".kts"}, counted: true,
 		line: []string{"//"}, block: true, nested: true, quotes: `"'`, triple: true, field: "${", fielded: `"`, dollar: true,
 		open: openJVM, read: readKotlin, targets: targetsKotlin, also: contractsJVM,

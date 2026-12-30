@@ -186,8 +186,19 @@ above need no setup; to add this, index the repository once:
 
     rashomon graph index
 
-That writes `.rashomon/graph.jsonl` in the repository, and `.rashomon/graph.json`,
-the configuration it inferred from your manifest files, when none is there.
+That writes `.rashomon/graph.jsonl` and `.rashomon/graph.ridx` in the repository,
+and `.rashomon/graph.json`, the configuration it inferred from your repository's
+projects across all covered languages, when none is there. For zero-flag dynamic
+project evolution, incremental SHA-256 file-digest updates, and architectural
+community/hub reporting (`GRAPH_REPORT.md`), run:
+
+    rashomon graph update
+    rashomon graph report --out GRAPH_REPORT.md
+
+Or refresh `.rashomon/graph.json` units directly during `graph index` (while
+preserving `service_map` and `knowledge`) with:
+
+    rashomon graph index --refresh
 With the plugin, once consent to this build is on file, a hook does this for
 you in the background at session start and each time Claude finishes a reply,
 in a Git repository holding a project in a language the index reads (a Go

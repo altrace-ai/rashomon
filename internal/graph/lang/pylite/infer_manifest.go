@@ -296,6 +296,9 @@ func claim(p, from string, rels []string, src, fallback bool, h ManifestHints) (
 		for _, d := range containers(rels, atTop) {
 			take(d, d, "", placeContainer)
 		}
+		for _, d := range nestedContainers(rels, atTop) {
+			take(d, d, "", placeContainer)
+		}
 	}
 	return us, rels
 }

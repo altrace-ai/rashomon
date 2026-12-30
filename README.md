@@ -195,8 +195,8 @@ rashomon spec trust .claude/rashomon/spec.json
 
 | Job | Commands |
 | --- | --- |
-| **Try & See** *(0 setup)* | `rashomon demo` · `rashomon xray` · `rashomon graph view` · `rashomon graph impact NAME` · `rashomon graph workspace [--write]` · `rashomon audit` |
-| **Set Up & Guard** | `rashomon watch [--agent all] [--index]` · `rashomon edit-marks on` · `rashomon shield on` · `rashomon mcp` · `rashomon wrap` · `rashomon graph index` |
+| **Try & See** *(0 setup)* | `rashomon demo` · `rashomon xray` · `rashomon graph view` · `rashomon graph report` · `rashomon graph impact NAME` · `rashomon graph workspace [--write]` · `rashomon audit` |
+| **Set Up & Guard** | `rashomon watch [--agent all] [--index]` · `rashomon edit-marks on` · `rashomon shield on` · `rashomon mcp` · `rashomon wrap` · `rashomon graph index` · `rashomon graph update` |
 | **Learn & Enforce** | `rashomon diagnose` · `rashomon learn mine [--agent all]` · `rashomon learn corrections [--draft\|--apply]` · `rashomon spec compile` · `rashomon spec backtest` · `rashomon spec trust` · `rashomon learn report [--apply]` · `rashomon learn promote` / `share` |
 | **Inspect & Control** | `rashomon report [--html]` · `rashomon status` · `rashomon steer off\|on` · `rashomon learn off\|on` · `rashomon detach` · `rashomon forget` · `rashomon purge` · `rashomon version` |
 

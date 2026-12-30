@@ -23,63 +23,14 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
-	"github.com/altrace-ai/rashomon/v2/internal/steer"
-	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
-	"github.com/altrace-ai/rashomon/v2/internal/steer/render"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// graphUsage is the graph verb's lines on the usage screen (TRU2c: every
-// sub-command and flag a disclosure paragraph names is a word here).
-const graphUsage = `  rashomon graph index [--source] [DIR]
-                               build DIR/.rashomon/graph.jsonl (default the
-                               working directory) from DIR/.rashomon/graph.json:
-                               the units' files through each language's
-                               producer, the declared knowledge, and the rows
-                               under DIR/.rashomon/knowledge/. When nothing is
-                               at DIR/.rashomon/graph.json, write there once
-                               the index is built, as a new file, the
-                               configuration inferred from the repository's
-                               manifest files; write nothing there when a
-                               file, a directory or a link is already at that
-                               name, when DIR/.rashomon is a link, when no unit
-                               is inferred, when the configuration would be
-                               over 64 KiB, or when the index cannot be built;
-                               --source reads Go from its files where pgraph
-                               has not synced DIR, with no call proven
-  rashomon graph brief --prompt TEXT [--tf|--idf|--lessons] [--explain [--top N]] [DIR]
-                               print the brief the prompt hook would deliver
-                               for TEXT from DIR (--explain adds the scored
-                               scope and candidate tables, capped at --top N,
-                               default 50, --top 0 for all); the scorer flag
-                               picks tf, idf or lessons (the hook reads
-                               RASHOMON_GRAPH_SCORER)
-  rashomon graph knowledge import FILE...
-                               write the decisions, lessons and requirements
-                               FILE... hold (a failure ledger, decision lines,
-                               a directory of decision records, a truth table)
-                               under .rashomon/knowledge/
-                               of the index at or above the working directory,
-                               each row keyed to this repository, then index
-                               again; a new row is held until you trust it
-  rashomon graph knowledge trust [--all] [ID...]
-                               with no ID, list the rows of this repository's
-                               .rashomon folder that are held: the agent is
-                               not sent them until you trust them. With IDs,
-                               or --all for every row held, show each row
-                               whole on the terminal; they count as trusted
-                               once the digest's first 8 characters are typed
-                               back there, until their words or files change
-  rashomon graph knowledge untrust ID...
-                               take that trust back
-
-` + graphCollisionsUsage + graphDoctorUsage + graphReconcileUsage
-
 // cmdGraph is the repository graph's person-typed entry (graphUsage).
 func cmdGraph(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("graph takes index, brief, knowledge, view, impact, enrich, workspace, collisions or doctor")
+		return errors.New("graph takes index, update, report, brief, knowledge, view, impact, enrich, workspace, collisions or doctor")
 	}
 	if strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("unknown argument %q", args[0])
@@ -87,6 +38,10 @@ func cmdGraph(args []string, stdout io.Writer) error {
 	switch args[0] {
 	case "index":
 		return graphIndex(args[1:], stdout)
+	case "update":
+		return graphUpdate(args[1:], stdout)
+	case "report":
+		return graphArchReport(args[1:], stdout)
 	case "brief":
 		return graphBriefCmd(args[1:], stdout)
 	case "knowledge":
@@ -127,12 +82,21 @@ func cmdGraph(args []string, stdout io.Writer) error {
 // With --source a language whose tool has not run is read from its own source
 // (index.BuildFromSource), so a Go module needs no pgraph, and the last line
 // says what that index lacks (sourceNote).
+type graphIndexRunOpts struct {
+	dir         string
+	source      bool
+	refresh     bool
+	incremental bool
+	autoSource  bool
+	pulse       bool
+	reportOut   string
+	viewOut     string
+}
+
 func graphIndex(args []string, stdout io.Writer) error {
-	dir, build := ".", index.Build
+	dir := "."
 	args, source := takeFlag(args, flagSource)
-	if source {
-		build = index.BuildFromSource
-	}
+	args, refresh := takeFlag(args, "--refresh")
 	if len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("unknown argument %q", args[0])
 	}
@@ -141,15 +105,29 @@ func graphIndex(args []string, stdout io.Writer) error {
 	} else if len(args) > 1 {
 		return errors.New("graph index takes at most one DIR")
 	}
-	root, err := filepath.Abs(dir)
+	return runGraphIndex(graphIndexRunOpts{dir: dir, source: source, refresh: refresh}, stdout)
+}
+
+func runGraphIndex(opts graphIndexRunOpts, stdout io.Writer) error {
+	root, err := filepath.Abs(opts.dir)
 	if err != nil {
 		return err
 	}
-	su, err := graphConfig(root, stdout)
+	var su setup
+	if opts.refresh {
+		su, err = graphRefreshConfig(root, stdout)
+	} else {
+		su, err = graphConfig(root, stdout)
+	}
 	if err != nil {
 		return err
 	}
 	cfg := su.cfg
+	source := opts.source || (opts.autoSource && index.WantsTool(root, cfg.Units))
+	build := selectGraphBuilder(false, opts.incremental)
+	if source {
+		build = selectGraphBuilder(true, opts.incremental)
+	}
 	start := time.Now()
 	commit, err := headCommit(root)
 	if err != nil {
@@ -161,12 +139,13 @@ func graphIndex(args []string, stdout io.Writer) error {
 	}
 	wrote := false
 	unwrite := func(cause error) error {
-		if wrote {
+		if wrote && su.inf != nil {
 			return graphUnwrite(root, su.inf.Bytes, cause)
 		}
 		return cause
 	}
-	if su.inf != nil {
+	switch {
+	case su.inf != nil:
 		var read index.Config
 		read, wrote, err = graphWriteConfig(root, su.inf, stdout)
 		if err != nil {
@@ -174,14 +153,34 @@ func graphIndex(args []string, stdout io.Writer) error {
 		}
 		if !reflect.DeepEqual(read, cfg) {
 			cfg = read
+			build = selectGraphBuilder(opts.source || (opts.autoSource && index.WantsTool(root, cfg.Units)), opts.incremental)
 			if r, err = build(root, commit, cfg); err != nil {
 				return unwrite(indexError(root, err))
+			}
+		}
+	case su.ref != nil:
+		read, rerr := graphWriteRefreshedConfig(root, su.ref, stdout)
+		if rerr != nil {
+			return rerr
+		}
+		if !reflect.DeepEqual(read, cfg) {
+			cfg = read
+			build = selectGraphBuilder(opts.source || (opts.autoSource && index.WantsTool(root, cfg.Units)), opts.incremental)
+			if r, err = build(root, commit, cfg); err != nil {
+				return indexError(root, err)
 			}
 		}
 	}
 	if err := graph.SaveFile(root, r.Store, r.Header); err != nil {
 		return graphSaveFailure(root, wrote, su.inf, stdout, err)
 	}
+	if err := reportGraphIndex(root, opts.dir, start, su, cfg, r, stdout); err != nil {
+		return err
+	}
+	return finishGraphUpdateOutputs(root, r, opts, stdout)
+}
+
+func reportGraphIndex(root, dir string, start time.Time, su setup, cfg index.Config, r index.Result, stdout io.Writer) error {
 	if graph.HasIgnoreWithoutRidx(root) {
 		fmt.Fprintln(stdout, "note: .rashomon/.gitignore does not list graph.ridx; add it to ignore the binary index.")
 	}
@@ -198,6 +197,17 @@ func graphIndex(args []string, stdout io.Writer) error {
 	if n := len(r.Left) - graph.MaxRefusedNamed; n > 0 {
 		fmt.Fprintf(stdout, "warning: %d more dir(s) not indexed\n", n)
 	}
+	if su.inf == nil && su.ref == nil && (hasOmittedUnits(r.Left) || r.UnconfiguredManifests > 0) {
+		fmt.Fprintf(stdout, "hint: %s omits project directories; run 'rashomon graph index --refresh' to discover and add new units.\n", index.ConfigFile)
+	}
+	if r.Incremental.Active {
+		reused := ""
+		if r.Incremental.ReusedLangs > 0 {
+			reused = fmt.Sprintf(" (reused %d unchanged language graph(s))", r.Incremental.ReusedLangs)
+		}
+		fmt.Fprintf(stdout, "incremental: %d unchanged, %d modified, %d added, %d removed file(s)%s\n",
+			r.Incremental.Unchanged, r.Incremental.Modified, r.Incremental.Added, r.Incremental.Removed, reused)
+	}
 	skippedLines(stdout, r.Skipped)
 	unclaimedLines(stdout, r.Header.Unclaimed)
 	for _, k := range cfg.Knowledge {
@@ -212,7 +222,7 @@ func graphIndex(args []string, stdout io.Writer) error {
 	if len(r.Refused) > 0 {
 		refused = fmt.Sprintf(", %d refused", len(r.Refused))
 	}
-	_, err = fmt.Fprintf(stdout, "indexed %d file(s)%s: %d node(s), %d edge(s) at %s in %s -> %s; repo %s\n",
+	_, err := fmt.Fprintf(stdout, "indexed %d file(s)%s: %d node(s), %d edge(s) at %s in %s -> %s; repo %s\n",
 		r.Files, refused, len(r.Store.Nodes(rev)), len(r.Store.Edges(rev)), rev, time.Since(start).Round(time.Millisecond), graph.GraphFile, shown(r.Header.Repo))
 	return errors.Join(err, sourceNote(stdout, r.Header, dir))
 }
@@ -328,10 +338,10 @@ func graphBriefCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	defer graph.CloseView(base) //nolint:errcheck // read only
+	base, rev, _ := index.OverlayWorkingTree(root, base, h.Rev.Commit, index.DefaultDirtyOverlayBudget)
 	// The typed brief is the prompt's: a row the person has not trusted is
 	// held from it, read under the store raw as the verbs read it; with no
 	// store, or bindings that do not read, every row is held.
-	rev := graph.RevCommit(h.Rev.Commit)
 	s, kh := heldView(base, rev, func() string { return baseline.Key(root) }, knowRowsAt(root), func() *hook.KnowBindings {
 		st, err := openStoreForRead()
 		if err != nil {
@@ -552,43 +562,6 @@ func relTo(cwd, root string) func(string) string {
 	}
 }
 
-// keyGraph is the graph brief's key among the prompt's task-preflight
-// findings, beside the request's note (intent's note and brief keys).
-const keyGraph = "graph"
-
-// graphFinding is the prompt's graph brief as a task-preflight finding
-// under key (keyGraph), routed in preflightNote's one Route call beside the
-// request's note: its message, and its record form (Brief.Record) where the
-// record scope keeps digests (digest set).
-func graphFinding(b indexBrief, key string, afterSeq int64, digest func(string) string) (steer.Finding, bool) {
-	if b.Empty() {
-		return steer.Finding{}, false
-	}
-	var rec render.Message
-	if digest != nil {
-		r, err := b.Record(digest)
-		if err != nil {
-			return steer.Finding{}, false
-		}
-		rec = r
-	}
-	return briefFinding(b, b.Message, rec, key, afterSeq), true
-}
-
-// briefFinding is a brief's message as a task-preflight finding under key:
-// the prompt's graph brief (graphFinding) and a unit's brief at the post of
-// an edit in it (unitBriefJoin, under the unit's head). A nudge with no stop
-// form, rec its record form where the record scope keeps digests (the
-// message itself where rec is empty); its source the graph row its first
-// keyed line is keyed on and its unit that row's unit (AD19), none when the
-// brief says its unit is not known.
-func briefFinding(b indexBrief, m, rec render.Message, key string, afterSeq int64) steer.Finding {
-	prio, _ := pattern.Priority(pattern.TaskPreflight)
-	return steer.Finding{Pattern: pattern.TaskPreflight, Key: key, Priority: prio, MaxLevel: steer.LevelNudge,
-		StopForm: steer.StopFormNone, Message: m, Record: rec, AfterSeq: afterSeq, Unit: string(b.Unit),
-		Source: steer.Source{Kind: steer.SourceGraph, ID: string(b.First), Tier: string(b.Tier)}}
-}
-
 // writeGraphEvidence writes b's evidence and text under storeRoot at
 // graph/<session>-<prompt>.txt where the store's record scope is v5. The
 // file names the brief's ids and paths in clear; at v4 the steer line keeps
@@ -616,12 +589,4 @@ func writeGraphEvidence(storeRoot, sessionID, promptID string, b engine.Brief, v
 		_, err := io.WriteString(w, text)
 		return err
 	})
-}
-
-// hookScorer is the scorer the hook path uses: the inverse-document-
-// frequency weights, unless RASHOMON_GRAPH_SCORER=tf asks for the plain
-// count. The variable exists for the comparison runs.
-func hookScorer() engine.Options {
-	scorer := os.Getenv("RASHOMON_GRAPH_SCORER")
-	return engine.Options{IDF: scorer != "tf", Lessons: scorer == "lessons", Turn1Routing: true}
 }

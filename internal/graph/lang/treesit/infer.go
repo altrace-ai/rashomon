@@ -22,19 +22,35 @@ const (
 func (r Resolver) Infer(files []string) lang.Inferred { return r.InferAmong(files, nil) }
 
 // manifestsOf is the project manifest names of language of. C/C++ and
-// TypeScript/JavaScript additionally recognize SCons, GYP and Autoconf roots
-// while keeping spec.manifests[0] unchanged for package-name readers.
+// TypeScript/JavaScript additionally recognize SCons, GYP, Autoconf, Deno and
+// TS/JS config roots while keeping spec.manifests[0] unchanged for package-name
+// readers.
 func manifestsOf(of string) []string {
 	switch of {
 	case "cpp":
 		return []string{"CMakeLists.txt", "meson.build", "SConstruct", "SCsub", "node.gyp", "configure.ac"}
 	case "ts":
-		return []string{"package.json", "node.gyp"}
+		return []string{"package.json", "node.gyp", "deno.json", "deno.jsonc", "tsconfig.json", "jsconfig.json"}
 	}
 	if sp := specOf(of); sp != nil {
 		return slices.Clone(sp.manifests)
 	}
 	return nil
+}
+
+// isWeakManifest reports whether name marks a project only where no strong
+// manifest of language of sits at or above its directory (e.g. a src/tsconfig.json
+// inside a package.json project does not split the package, whereas web/tsconfig.json
+// in a polyglot repository without package.json marks web as a TS unit).
+func isWeakManifest(of, name string) bool {
+	return of == "ts" && (name == "tsconfig.json" || name == "jsconfig.json")
+}
+
+// isExtraManifest reports whether name marks a project of language of by a
+// convention not listed as an exact filename in Manifests (Makefile for C/C++,
+// *.gemspec for Ruby).
+func isExtraManifest(of, name string) bool {
+	return of == "cpp" && name == "Makefile" || of == "ruby" && strings.HasSuffix(name, ".gemspec")
 }
 
 // InferAmong is the language's units under a root with no configuration, by
@@ -52,20 +68,34 @@ func (r Resolver) InferAmong(files, others []string) lang.Inferred {
 		return lang.Inferred{}
 	}
 	manifests := manifestsOf(r.Of)
-	marks := map[string]string{} // a directory: the first manifest in it
+	marks, weak := map[string]string{}, map[string]string{} // a directory: the first manifest in it
 	bare, sawRootMark := true, false
 	for _, f := range files {
 		if underTestdata(f) || underVendored(f) {
 			continue
 		}
 		name, d := path.Base(f), path.Dir(f)
-		if d == "." && isKnownRootManifest(name) {
+		if d == "." && (isKnownRootManifest(name) || isExtraManifest(r.Of, name)) {
 			sawRootMark = true
 			if suppressesBare(r.Of, name) {
 				bare = false
 			}
 		}
-		if (slices.Contains(manifests, name) || r.Of == "cpp" && name == "Makefile") && (marks[d] == "" || f < marks[d]) {
+		if slices.Contains(manifests, name) || isExtraManifest(r.Of, name) {
+			at := marks
+			if isWeakManifest(r.Of, name) {
+				at = weak
+			}
+			if at[d] == "" || f < at[d] {
+				at[d] = f
+			}
+			if !isWeakManifest(r.Of, name) {
+				bare = bare && d != "."
+			}
+		}
+	}
+	for d, f := range weak {
+		if _, ok := projectOf(d, marks, sp.outermost); !ok {
 			marks[d] = f
 			bare = bare && d != "."
 		}
@@ -120,23 +150,19 @@ func underVendored(p string) bool {
 // isKnownRootManifest reports whether name is a project manifest of any
 // ecosystem recognized at the repository root.
 func isKnownRootManifest(name string) bool {
-	if slices.Contains(lang.BuildManifests, name) {
-		return true
-	}
-	switch name {
-	case "go.work", "setup.cfg", "requirements.txt", "Pipfile", "meson.build", "SConstruct", "SCsub", "node.gyp", "configure.ac":
-		return true
-	}
-	return false
+	return lang.IsProjectManifestName(name)
 }
 
 // suppressesBare reports whether a root manifest named name prevents bare
-// unit discovery for language of. Scripting and web manifests (Python, Node,
-// Ruby, PHP) never suppress compiled/systems/JVM discovery, and Python or C/C++
-// manifests never suppress TypeScript/JavaScript discovery.
+// unit discovery for language of. Compiled, systems and JVM languages are
+// suppressed only by their own ecosystem's root manifests (which mark "."
+// directly), while TypeScript/JavaScript, PHP and Ruby are suppressed only by
+// their own root manifests or by a Go module/workspace root (go.mod, go.work).
 func suppressesBare(of, name string) bool {
 	switch of {
-	case "cpp", "rust":
+	case "cpp":
+		return name == "Makefile" || slices.Contains(manifestsOf(of), name)
+	case "rust":
 		return slices.Contains(manifestsOf(of), name)
 	case "java", "scala", "kotlin":
 		switch name {
@@ -144,13 +170,11 @@ func suppressesBare(of, name string) bool {
 			return true
 		}
 		return false
-	case "ts":
-		switch name {
-		case "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile",
-			"CMakeLists.txt", "meson.build", "SConstruct", "SCsub", "configure.ac":
-			return false
+	case "ts", "php", "ruby":
+		if name == "go.mod" || name == "go.work" {
+			return true
 		}
-		return true
+		return isExtraManifest(of, name) || slices.Contains(manifestsOf(of), name)
 	}
 	return true
 }

@@ -196,6 +196,16 @@ func (r *doctorReport) printNext(w io.Writer) {
 	if r.RefusedFiles > 0 {
 		next = append(next, "what a refused file declares or uses is in no answer: read those files yourself")
 	}
+	if hasOmittedUnits(r.LeftOutSample) {
+		refreshCmd := "rashomon graph index --refresh"
+		if index.FromSource(graph.Header{Producers: r.Producers}) {
+			refreshCmd += " " + flagSource
+		}
+		if !sameDir(r.Root, cwd) {
+			refreshCmd += " " + pathWord(r.Root)
+		}
+		next = append(next, "discover and add unconfigured project units: "+refreshCmd)
+	}
 	if r.UnclaimedFiles > 0 {
 		next = append(next, "a use in a file with no reader is not seen: search those files by text before you trust a count of 0")
 	}

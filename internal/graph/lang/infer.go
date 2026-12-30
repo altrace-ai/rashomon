@@ -70,6 +70,20 @@ var BuildManifests = []string{"go.mod", "package.json", "pyproject.toml", "setup
 	"build.gradle", "build.gradle.kts", "build.sbt", "CMakeLists.txt", "Gemfile", MixManifest, "composer.json",
 	"Package.swift", "pubspec.yaml"}
 
+// IsProjectManifestName reports whether name is a recognized project or workspace
+// manifest filename of any ecosystem, including fallback and config-root manifests.
+func IsProjectManifestName(name string) bool {
+	if slices.Contains(BuildManifests, name) {
+		return true
+	}
+	switch name {
+	case "go.work", "setup.cfg", "requirements.txt", "Pipfile", "meson.build", "SConstruct", "SCsub", "node.gyp", "configure.ac",
+		"deno.json", "deno.jsonc", "tsconfig.json", "jsconfig.json":
+		return true
+	}
+	return false
+}
+
 // MixManifest is the build manifest of a Mix project, the file Elixir's build
 // tool reads at a project's root. It is named here, where a language's file
 // names live, so that the test gate, which reads its presence at a root as it
