@@ -735,6 +735,14 @@ prod:
 			{"oracle_thin_semi_in_pw", "jdbc:oracle:thin:scott/ti;ger@db:1521/orcl", []string{"scott", "ti;ger", "ti"}},
 			{"db2_pw_first", "jdbc:db2:SAMPLE:password=P@ss;user=u;", []string{"P@ss", "@ss", "user=u"}},
 			{"pg_slash_q_eq_in_pw", "postgres://app:Ab/9x?z=1@db.internal", []string{"app", "Ab/9x", "z=1"}},
+			// Pass 8 REG-P7-A5-1: multi-host, IPv6, digit-pw+;k=v, Oracle :/;, username@+query password=@.
+			{"mysql_multihost_pw_at", "jdbc:mysql://h1:3306,h2:3306/app?user=root&password=P@ssw0rd", []string{"root", "P@ssw0rd", "ssw0rd"}},
+			{"sqlserver_ipv6_pw_at", "jdbc:sqlserver://[::1]:1433;user=sa;password=P@ssw0rd", []string{"sa", "P@ssw0rd", "ssw0rd"}},
+			{"pg_digit_pw_semi_kv", "postgres://app:123;k=v@db.internal/prod", []string{"app", "123", "k=v"}},
+			{"oracle_thin_colon_eq_in_pw", "jdbc:oracle:thin:scott/a:b=c@db:1521/orcl", []string{"scott", "a:b=c", "b=c"}},
+			{"oracle_thin_semi_eq_in_pw", "jdbc:oracle:thin:scott/ti;g=er@db:1521/orcl", []string{"scott", "ti;g=er", "g=er"}},
+			{"mysql_user_and_query_pw_at", "jdbc:mysql://root@db:3306/app?password=P@ssw0rd&serverTimezone=America/New_York", []string{"root", "P@ssw0rd", "ssw0rd", "New_York"}},
+			{"pg_user_and_query_pw_at", "postgres://app@db:5432?password=P@ssw0rd", []string{"app", "P@ssw0rd", "ssw0rd"}},
 		} {
 			kind, tmpl, _, _, _ := classifyResource("dsn", tc.val, "t1", false)
 			if kind != "sql" {

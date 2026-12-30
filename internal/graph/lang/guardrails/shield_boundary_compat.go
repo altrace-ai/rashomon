@@ -433,11 +433,39 @@ func stageHasShellSink(st string) bool {
 }
 
 func stageSubcommands(st string) []string {
-	t := strings.TrimSpace(st)
+	t := stripLeadingGroupKeywords(st)
 	for (strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")")) || (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) {
-		t = strings.TrimSpace(t[1 : len(t)-1])
+		t = stripLeadingGroupKeywords(t[1 : len(t)-1])
 	}
 	return splitShellSegments(t)
+}
+
+func stripLeadingGroupKeywords(s string) string {
+	t := strings.TrimSpace(s)
+	for {
+		i := 0
+		for i < len(t) && t[i] != ' ' && t[i] != '\t' && t[i] != '\n' {
+			i++
+		}
+		if i > 0 && isShellCmdKeyword(t[:i]) {
+			t = strings.TrimSpace(t[i:])
+			continue
+		}
+		return t
+	}
+}
+
+func expandGroupSegments(line string) []string {
+	var out []string
+	for _, seg := range splitShellSegments(line) {
+		t := stripLeadingGroupKeywords(seg)
+		if (strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}")) || (strings.HasPrefix(t, "(") && strings.HasSuffix(t, ")")) {
+			out = append(out, expandGroupSegments(t[1:len(t)-1])...)
+			continue
+		}
+		out = append(out, seg)
+	}
+	return out
 }
 
 func isKnownReadOnlyViewer(prog string) bool {

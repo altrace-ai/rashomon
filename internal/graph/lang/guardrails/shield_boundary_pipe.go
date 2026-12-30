@@ -68,7 +68,7 @@ func subshellDownloadToExec(line string) bool {
 	if !hasSub {
 		return false
 	}
-	for _, seg := range splitShellSegments(line) {
+	for _, seg := range expandGroupSegments(line) {
 		fields := shellFields(seg)
 		prog := unwrapStageProgram(fields)
 		if isShellInterpreter(prog) || prog == "eval" || prog == "source" || prog == "." {
@@ -101,7 +101,7 @@ func hasDownloadSubstitution(low, tool string) bool {
 // downloadThenExec detects downloading to a file (curl -o/--output/> or wget -O/>)
 // and executing that file in a subsequent segment of the same command line.
 func downloadThenExec(line string) bool {
-	segs := splitShellSegments(line)
+	segs := expandGroupSegments(line)
 	if len(segs) < 2 {
 		return false
 	}
@@ -192,7 +192,7 @@ func unwrapStageAt(fields []string) (string, []string) {
 	i := 0
 	for i < len(fields) && i < maxLaunch {
 		w := strings.Trim(fields[i], `"'(){};`)
-		if w == "" || isEnvAssignmentToken(w) {
+		if w == "" || isEnvAssignmentToken(w) || isShellCmdKeyword(w) || w == "{" {
 			i++
 			continue
 		}
@@ -291,24 +291,23 @@ func splitShellSegmentsMode(line string, trackBraces bool) ([]string, bool) {
 	}
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if quote == '\'' || quote == '"' {
-			if c == '\\' && quote == '"' && i+1 < len(line) {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
+		if quote != 0 {
+			quote, i = stepQuotedByte(line, i, quote)
 			continue
 		}
 		if c == '\\' && i+1 < len(line) {
 			if tokStart < 0 && cmdPos {
 				tokStart = i
 			}
-			cmdPos = false
-			i++
+			cmdPos, i = false, i+1
 			continue
 		}
 		if paramDepth > 0 {
 			paramDepth, quote, i = stepParamExpansion(line, i, paramDepth, quote)
+			continue
+		}
+		if c == '#' && (i == 0 || isShellCommentLead(line[i-1])) {
+			i = skipToEOL(line, i)
 			continue
 		}
 		if c == '$' && i+1 < len(line) && line[i+1] == '{' {
@@ -376,7 +375,7 @@ func splitShellSegmentsMode(line string, trackBraces bool) ([]string, bool) {
 		}
 	}
 	emit(len(line))
-	return out, braceDepth == 0
+	return out, braceDepth == 0 && paramDepth == 0
 }
 
 func scanAmpSeparator(line string, i int) (split bool, nextStart int, cmdPos bool) {
@@ -390,32 +389,6 @@ func scanAmpSeparator(line string, i int) (split bool, nextStart int, cmdPos boo
 		return true, i + 2, true
 	}
 	return true, i + 1, true
-}
-
-func stepParamExpansion(line string, i, paramDepth int, quote byte) (int, byte, int) {
-	switch line[i] {
-	case '\'', '"':
-		return paramDepth, line[i], i
-	case '$':
-		if i+1 < len(line) && line[i+1] == '{' {
-			return paramDepth + 1, quote, i + 1
-		}
-	case '}':
-		return paramDepth - 1, quote, i
-	}
-	return paramDepth, quote, i
-}
-
-func isBraceGroupOpen(line string, i int) bool {
-	return i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t' || line[i+1] == '\n' || line[i+1] == '('
-}
-
-func isShellCmdKeyword(tok string) bool {
-	switch tok {
-	case "time", "!", "then", "do", "else", "elif":
-		return true
-	}
-	return false
 }
 
 // splitPipelineStages splits a single command segment on unquoted single `|`

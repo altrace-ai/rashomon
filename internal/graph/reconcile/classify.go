@@ -354,10 +354,22 @@ func stripJDBCSecrets(s string) string {
 	if strings.HasPrefix(strings.ToLower(after), "sqlite:") {
 		return stripDSNUserinfo(after)
 	}
-	// Only strip ;k=v / :k=v properties BEFORE '@' when '@' is actually inside a
-	// key=value property (e.g. jdbc:h2:~/db;USER=sa;PASSWORD=P@ssw0rd or
-	// jdbc:db2:SAMPLE:password=P@ss;user=u;), NOT when ';' is part of an Oracle
-	// thin password (jdbc:oracle:thin:scott/ti;ger@db:1521/orcl).
+	// A5-1c: Oracle thin/oci URLs place user/pass before '@' even if the password contains ';' or ':'.
+	if strings.HasPrefix(strings.ToLower(s), "jdbc:oracle:") {
+		if at := strings.LastIndexByte(s, '@'); at >= 0 {
+			head, tail := s[:at], s[at:]
+			if semi := strings.IndexByte(tail, ';'); semi >= 0 {
+				tail = stripSemicolonSecrets(tail)
+			}
+			if q := strings.IndexByte(tail, '?'); q >= 0 {
+				tail = tail[:q]
+			}
+			if col := oracleDriverColonEnd(head); col >= 0 {
+				return head[:col+1] + tail
+			}
+			return tail
+		}
+	}
 	at := strings.LastIndexByte(s, '@')
 	if at < 0 || hasJDBCPropAssignBeforeAt(s[:at]) {
 		if semi := strings.IndexByte(s, ';'); semi >= 0 {
@@ -366,10 +378,8 @@ func stripJDBCSecrets(s string) string {
 		s = stripTrailingJDBCColonKV(s)
 		at = strings.LastIndexByte(s, '@')
 	}
-	// e.g. jdbc:oracle:thin:scott/ti:ger@db:1521/orcl -> keep jdbc:oracle:thin: + tail
 	if at >= 0 {
-		head := s[:at]
-		tail := s[at:]
+		head, tail := s[:at], s[at:]
 		if semi := strings.IndexByte(tail, ';'); semi >= 0 {
 			tail = stripSemicolonSecrets(tail)
 		}

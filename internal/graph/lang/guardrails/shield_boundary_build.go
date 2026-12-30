@@ -47,9 +47,9 @@ func isKnownBuildFileWriter(fields []string) bool {
 	case "cp", "mv", "install", "ln", "tee", "dd", "truncate", "touch", "sponge", "chmod", "chown", "patch", "rsync":
 		return true
 	case "curl":
-		return hasBuildOutputFlag(args, "-o", "--output")
+		return hasBuildDownloadOutput(args, 'o', 'O', "--output", "--remote-name")
 	case "wget":
-		return hasBuildOutputFlag(args, "-O", "--output-document")
+		return hasBuildDownloadOutput(args, 'O', 0, "--output-document", "")
 	case "sed", "perl", "ruby", "yq":
 		return hasInPlaceBuildFlag(prog, args)
 	case "find":
@@ -62,15 +62,55 @@ func isKnownBuildFileWriter(fields []string) bool {
 	return false
 }
 
-func hasBuildOutputFlag(args []string, shortFlag, longFlag string) bool {
-	for _, f := range args {
-		t := strings.Trim(f, `"'`)
-		if t == shortFlag || strings.HasPrefix(t, shortFlag) && len(t) > len(shortFlag) ||
-			t == longFlag || strings.HasPrefix(t, longFlag+"=") {
-			return true
+func hasBuildDownloadOutput(args []string, shortOut, shortRemote byte, longOut, longRemote string) bool {
+	explicitOut := false
+	explicitNonNull := false
+	remoteName := false
+	for i := 0; i < len(args); i++ {
+		t := strings.Trim(args[i], `"'`)
+		if t == "--" {
+			break
+		}
+		if t == longOut && i+1 < len(args) {
+			explicitOut = true
+			if val := strings.Trim(args[i+1], `"'`); val != "/dev/null" && val != "-" {
+				explicitNonNull = true
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(t, longOut+"=") {
+			explicitOut = true
+			if val := strings.TrimPrefix(t, longOut+"="); val != "/dev/null" && val != "-" {
+				explicitNonNull = true
+			}
+			continue
+		}
+		if longRemote != "" && (t == longRemote || t == longRemote+"-all") {
+			remoteName = true
+			continue
+		}
+		if len(t) > 1 && t[0] == '-' && t[1] != '-' {
+			for j := 1; j < len(t); j++ {
+				if t[j] == shortOut {
+					explicitOut = true
+					val := t[j+1:]
+					if val == "" && i+1 < len(args) {
+						val = strings.Trim(args[i+1], `"'`)
+						i++
+					}
+					if val != "/dev/null" && val != "-" {
+						explicitNonNull = true
+					}
+					break
+				}
+				if shortRemote != 0 && t[j] == shortRemote {
+					remoteName = true
+				}
+			}
 		}
 	}
-	return false
+	return explicitNonNull || (remoteName && !explicitOut)
 }
 
 func hasInPlaceBuildFlag(prog string, args []string) bool {
@@ -79,17 +119,89 @@ func hasInPlaceBuildFlag(prog string, args []string) bool {
 		if t == "--" {
 			break
 		}
-		if t == "-i" || t == "--in-place" || strings.HasPrefix(t, "--in-place=") {
+		if t == "-i" || t == "--in-place" || strings.HasPrefix(t, "--in-place=") ||
+			(prog == "yq" && (t == "--inplace" || strings.HasPrefix(t, "--inplace="))) {
 			return true
 		}
 		if prog == "sed" && (t == "-I" || strings.HasPrefix(t, "-I")) {
 			return true
 		}
-		if len(t) > 1 && t[0] == '-' && t[1] != '-' {
-			if strings.ContainsRune(t[1:], 'i') || (prog == "sed" && strings.ContainsRune(t[1:], 'I')) {
-				return true
-			}
+		if len(t) > 1 && t[0] == '-' && t[1] != '-' && shortClusterIsInPlace(prog, t[1:]) {
+			return true
 		}
+	}
+	return false
+}
+
+func shortClusterIsInPlace(prog, cluster string) bool {
+	for i := 0; i < len(cluster); i++ {
+		c := cluster[i]
+		if c == 'i' || (prog == "sed" && c == 'I') {
+			return true
+		}
+		switch prog {
+		case "sed":
+			if !strings.ContainsRune("Elnrsuzg", rune(c)) {
+				return false
+			}
+		case "perl":
+			if !strings.ContainsRune("0aclnpsUwWX", rune(c)) {
+				return false
+			}
+		case "ruby":
+			if !strings.ContainsRune("0acdlnpsvwW", rune(c)) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func stepParamExpansion(line string, i, paramDepth int, quote byte) (int, byte, int) {
+	switch line[i] {
+	case '\'', '"':
+		return paramDepth, line[i], i
+	case '$':
+		if i+1 < len(line) && line[i+1] == '{' {
+			return paramDepth + 1, quote, i + 1
+		}
+	case '}':
+		return paramDepth - 1, quote, i
+	}
+	return paramDepth, quote, i
+}
+
+func stepQuotedByte(line string, i int, quote byte) (byte, int) {
+	if line[i] == '\\' && quote == '"' && i+1 < len(line) {
+		return quote, i + 1
+	}
+	if line[i] == quote {
+		return 0, i
+	}
+	return quote, i
+}
+
+func skipToEOL(line string, i int) int {
+	for i+1 < len(line) && line[i+1] != '\n' {
+		i++
+	}
+	return i
+}
+
+func isShellCommentLead(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == ';' || b == '&' || b == '|' || b == '(' || b == '{'
+}
+
+func isBraceGroupOpen(line string, i int) bool {
+	return i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t' || line[i+1] == '\n' || line[i+1] == '('
+}
+
+func isShellCmdKeyword(tok string) bool {
+	switch tok {
+	case "time", "!", "if", "then", "else", "elif", "while", "until", "do":
+		return true
 	}
 	return false
 }

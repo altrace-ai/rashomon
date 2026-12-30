@@ -162,21 +162,16 @@ func stripDSNUserinfo(raw string) string {
 	return s
 }
 
-func stripURLSecrets(s string, fromJDBC bool) string {
+func stripURLSecrets(s string, _ bool) string {
 	scheme, rest, _ := strings.Cut(s, "://")
-	_ = fromJDBC
-	var queryPart, colonProps, semiProps string
-	if hasHostHeadWithKVPropsBeforeAt(rest) {
-		rest, queryPart = splitRealQuery(rest)
-		rest, colonProps = splitColonKVProps(rest)
-		rest, semiProps = splitSemiKVProps(rest)
-		rest = stripAuthorityUserinfo(rest)
+	if idx := findTrailingCredOrDSNProps(rest); idx >= 0 {
+		rest = stripAuthorityUserinfoFirst(rest[:idx]) + rest[idx:]
 	} else {
 		rest = stripAuthorityUserinfoFirst(rest)
-		rest, queryPart = splitRealQuery(rest)
-		rest, colonProps = splitColonKVProps(rest)
-		rest, semiProps = splitSemiKVProps(rest)
 	}
+	rest, queryPart := splitRealQuery(rest)
+	rest, colonProps := splitColonKVProps(rest)
+	rest, semiProps := splitSemiKVProps(rest)
 	if colonProps != "" {
 		if kept := stripSemicolonSecrets("h;" + colonProps); strings.HasPrefix(kept, "h;") {
 			rest += ":" + strings.TrimPrefix(kept, "h;")
@@ -193,67 +188,82 @@ func stripURLSecrets(s string, fromJDBC bool) string {
 	return scheme + "://" + rest
 }
 
-func hasHostHeadWithKVPropsBeforeAt(rest string) bool {
-	firstSep := strings.IndexAny(rest, "/?;")
-	if firstSep < 0 {
-		return false
-	}
-	head := rest[:firstSep]
-	if strings.ContainsRune(head, '@') {
-		return false
-	}
-	if colon := strings.IndexByte(head, ':'); colon >= 0 && !isDigits(head[colon+1:]) {
-		return false
-	}
-	at := strings.IndexByte(rest, '@')
-	if at <= firstSep {
-		return false
-	}
-	between := rest[firstSep:at]
-	for i := 0; i < len(between); i++ {
-		switch between[i] {
-		case '?', ';', '&', ':':
-			if hasKVAssignPrefix(between[i+1:]) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func stripAuthorityUserinfoFirst(rest string) string {
-	if len(rest) == 0 || rest[0] == '/' {
-		return rest
-	}
-	for end := len(rest); end > 0; {
-		at := strings.LastIndexByte(rest[:end], '@')
-		if at < 0 {
-			return rest
-		}
-		// Skip '@' inside a real ?query=value@domain tail after host/path.
-		slash := strings.IndexByte(rest[:at], '/')
-		qmark := strings.IndexByte(rest[:at], '?')
-		if slash >= 0 && qmark > slash && hasHostBeforeSlash(rest[:slash]) &&
-			hasKVAssignPrefix(rest[qmark+1:at]) && !strings.ContainsAny(rest[at+1:], "/:") {
-			end = at
+func findTrailingCredOrDSNProps(rest string) int {
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c != '?' && c != ';' && (c != ':' || !strings.ContainsRune(rest[:i], '/')) {
 			continue
 		}
-		return rest[at+1:]
+		if !isCredOrDSNKeyStart(rest[i+1:]) {
+			continue
+		}
+		if isValidAuthorityAndPath(rest[:i]) {
+			return i
+		}
 	}
-	return rest
+	return -1
+}
+
+func isCredOrDSNKeyStart(s string) bool {
+	eq := strings.IndexByte(s, '=')
+	if eq <= 0 {
+		return false
+	}
+	k := strings.ToLower(strings.TrimSpace(s[:eq]))
+	if strings.ContainsAny(k, "/@?;") {
+		return false
+	}
+	return isDSNSecretParam(k) || isDSNAllowedParam(k)
+}
+
+func isValidAuthorityAndPath(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	if at := strings.LastIndexByte(prefix, '@'); at >= 0 {
+		prefix = prefix[at+1:]
+	}
+	if slash := strings.IndexByte(prefix, '/'); slash >= 0 {
+		prefix = prefix[:slash]
+	}
+	return isValidHostList(prefix)
+}
+
+func isValidHostList(hosts string) bool {
+	if hosts == "" {
+		return false
+	}
+	for _, h := range strings.Split(hosts, ",") {
+		if !isValidHostPortToken(strings.TrimSpace(h)) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidHostPortToken(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	if strings.HasPrefix(tok, "[") {
+		closeIdx := strings.IndexByte(tok, ']')
+		if closeIdx <= 1 {
+			return false
+		}
+		after := tok[closeIdx+1:]
+		return after == "" || (strings.HasPrefix(after, ":") && isDigits(after[1:]))
+	}
+	if colon := strings.IndexByte(tok, ':'); colon >= 0 {
+		return colon > 0 && isDigits(tok[colon+1:])
+	}
+	return true
 }
 
 func hasHostBeforeSlash(preSlash string) bool {
 	if at := strings.LastIndexByte(preSlash, '@'); at >= 0 {
 		preSlash = preSlash[at+1:]
 	}
-	if preSlash == "" {
-		return false
-	}
-	if colon := strings.IndexByte(preSlash, ':'); colon >= 0 {
-		return isDigits(preSlash[colon+1:])
-	}
-	return true
+	return isValidHostList(preSlash)
 }
 
 func splitRealQuery(rest string) (head, query string) {
@@ -472,9 +482,30 @@ func splitSpaceKVTokens(s string) []string {
 	return out
 }
 
+func stripAuthorityUserinfoFirst(rest string) string {
+	if len(rest) == 0 || rest[0] == '/' {
+		return rest
+	}
+	for end := len(rest); end > 0; {
+		at := strings.LastIndexByte(rest[:end], '@')
+		if at < 0 {
+			return rest
+		}
+		slash := strings.IndexByte(rest[:at], '/')
+		qmark := strings.IndexByte(rest[:at], '?')
+		if slash >= 0 && qmark > slash && hasHostBeforeSlash(rest[:slash]) &&
+			hasKVAssignPrefix(rest[qmark+1:at]) && !strings.ContainsAny(rest[at+1:], "/:") {
+			end = at
+			continue
+		}
+		return rest[at+1:]
+	}
+	return rest
+}
+
 func isDSNSecretParam(lk string) bool {
 	switch lk {
-	case "user", "username", "uid", "user id", "password", "passwd", "pwd", "pass", "passfile", "token", "secret", "apikey", "api_key", "access_token":
+	case "user", "username", "usr", "uid", "user id", "password", "passwd", "pwd", "pass", "passfile", "token", "secret", "auth", "apikey", "api_key", "access_token":
 		return true
 	}
 	return false
