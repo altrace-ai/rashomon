@@ -560,7 +560,7 @@ function save(name, blob) {
 }
 
 function shareScorecardMD() {
-  const m = M.mistakes, rep = m.retries + m.failures + m.regressions + m.reverts;
+  const m = M.mistakes, rep = nonRoutine(m);
   const k = M.known, a = M.amnesia;
   const lines = [
     "### Rashomon X-Ray Scorecard",

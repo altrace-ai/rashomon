@@ -633,4 +633,74 @@ func TestSpotlight_Remediations(t *testing.T) {
 	if strings.ContainsAny(c.Summary+c.RootFile+c.Steps[0].Template+out.String(), "\x1b\x07") {
 		t.Errorf("raw terminal escape leaked from anchor text: card=%+v out=%q", c, out.String())
 	}
+
+	// Pass 5 regressions (R4-1..5, R4-9):
+	// R4-1: requestid=abc123 tid=w7 must capture w7 (not abc123).
+	// R4-2: SGR \x1b[1;31mworker-1 must keep worker-1 cleanly without splitting on ';'.
+	// R4-3: severity-ranked 512 anchor cap keeps FATAL/ERROR anchors when >512 INFO anchors precede them,
+	//       and FormatFlowCards surfaces AnchorsDropped.
+	// R4-4: INFO ... err=nil stays INFO (not SevError).
+	// R4-5: ANSI-split secret in sample/tid is sanitized before Redact so secret is redacted.
+	// R4-9: \xc2\x07\x9b invalid UTF-8 bytes + BEL must not coalesce into \xc2\x9b (C1 CSI).
+	ranked := make([]Anchor, 515)
+	for i := 0; i < 512; i++ {
+		ranked[i], _ = buildAnchor("info.go", i+1, "", "slog.Info", fmt.Sprintf("ordinary info entry %04d", i), SevInfo, nil)
+	}
+	errAnch, _ := buildAnchor("err.go", 42, "", "slog.Error", "critical downstream failure on %s", SevError, nil)
+	ranked[512] = errAnch
+	ranked[513], _ = buildAnchor("info2.go", 1, "", "slog.Info", "extra trailing info alpha", SevInfo, nil)
+	ranked[514], _ = buildAnchor("info3.go", 2, "", "slog.Info", "extra trailing info beta", SevInfo, nil)
+	p5Logs := strings.Join([]string{
+		"2026-12-29T10:00:00Z [requestid=abc123 tid=\x1b[1;31mworker-1\x1b[0m] INFO ordinary info entry 0000 err=nil",
+		"2026-12-29T10:00:01Z [tid=w7] ERROR critical downstream failure on shard-9 token=sk-ant-api03-secret\x1b[0mvalue1234567890abcdef",
+		"2026-12-29T10:00:02Z [tid=\x1b[1;31mw8\x1b[0m] INFO ordinary info entry 0001 err=nil",
+	}, "\n") + "\n"
+	p5Res, err := DemuxLog(strings.NewReader(p5Logs), ranked)
+	if err != nil {
+		t.Fatalf("DemuxLog Pass 5: %v", err)
+	}
+	if p5Res.Stats.AnchorsDropped != 3 {
+		t.Errorf("AnchorsDropped = %d, want 3", p5Res.Stats.AnchorsDropped)
+	}
+	var foundErr, foundWorker1, foundW8 bool
+	for _, card := range p5Res.Cards {
+		if card.RootAnchorID == errAnch.ID && card.ThreadID == "w7" {
+			foundErr = true
+			if strings.Contains(card.SampleLine, "secretvalue1234567890abcdef") {
+				t.Errorf("R4-5 ANSI-split secret leaked: %q", card.SampleLine)
+			}
+		}
+		if card.ThreadID == "worker-1" {
+			foundWorker1 = true
+			if card.Severity != SevInfo {
+				t.Errorf("R4-4 err=nil escalated INFO card to %s", card.Severity)
+			}
+		}
+		if card.ThreadID == "w8" {
+			foundW8 = true
+			if card.Severity != SevInfo {
+				t.Errorf("R4-4 err=nil escalated INFO card to %s", card.Severity)
+			}
+		}
+		if card.ThreadID == "abc123" || card.ThreadID == "" {
+			t.Errorf("R4-1/R4-2 bad ThreadID %q", card.ThreadID)
+		}
+	}
+	if !foundErr {
+		t.Errorf("R4-3 ERROR anchor after 512 INFO anchors was dropped: %+v", p5Res.Cards)
+	}
+	if !foundWorker1 || !foundW8 {
+		t.Errorf("R4-1/R4-2 SGR thread workers missing from cards (worker1=%v w8=%v): %+v", foundWorker1, foundW8, p5Res.Cards)
+	}
+	var cliOut bytes.Buffer
+	if err := FormatFlowCards(&cliOut, p5Res); err != nil {
+		t.Fatalf("FormatFlowCards: %v", err)
+	}
+	if !strings.Contains(cliOut.String(), "3 anchors dropped") {
+		t.Errorf("R4-3 FormatFlowCards hid AnchorsDropped: %q", cliOut.String())
+	}
+	san := sanitizeTerminal("ok-\xc2\x07\x9b31m-done")
+	if strings.Contains(san, "\xc2\x9b") || strings.ContainsAny(san, "\xc2\x9b\x07") {
+		t.Errorf("R4-9 sanitizeTerminal joined invalid UTF-8 into C1 CSI: %q", []byte(san))
+	}
 }
