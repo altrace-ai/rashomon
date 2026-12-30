@@ -1,7 +1,7 @@
 # BlastBench-30 Efficacy Report (`v1.0`, `n = 8` Live Paired RCT)
 
 **Date:** 2026-12-29  
-**System Under Test:** Wave-2 `rashomon` + `pgraph` (`/Users/karthik/.gemini/antigravity/scratch/wave2-industrial/bin/{rashomon,pgraph}`)  
+**System Under Test:** Wave-2 `rashomon` + `pgraph` release binaries  
 **Model:** `claude-sonnet-5-6` (`--model sonnet`, Claude Code `2.1.354`)  
 **Benchmark Harness:** `BlastBench-30` (`FROZEN.sha256` manifest `95823c9eeee31a0e`, `243` files, `12` git repos)  
 **Pre-Registered Statistical Protocol:** Exact two-sided Fisher exact test + 6-suite step-down Holm-Bonferroni (`alpha = 0.05`), plus paired McNemar exact test and exact 95% Clopper-Pearson / Wilson confidence intervals (`lib/stats.py`).
