@@ -255,6 +255,7 @@ func (h *Handler) capture(payload *hookio.Payload) error {
 	if decl.Project != nil {
 		projRoot = *decl.Project
 	}
+	decl.HarnessConfigNamed = isHarnessConfigWrittenAt(projRoot, p.CWD, declared, written)
 	decl.GateConfigNamed = isGateConfigWrittenAt(projRoot, p.CWD, declared, written)
 	// The record-scope gate, after every field is filled and before the
 	// caps: a content field the consent on file does not cover is left out

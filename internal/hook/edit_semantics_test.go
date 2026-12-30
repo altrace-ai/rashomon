@@ -84,4 +84,25 @@ func TestHook_EditSemanticsAndSchema14Persistence(t *testing.T) {
 	if gm == nil || gm.Added[shape.GateEnvNarrowSession] != 1 || gm.Added[shape.GateEnvNarrowGOFLAGS] != 1 || gm.Added[shape.GateEnvNarrowGOTOOLCHAIN] != 1 || gm.Added[shape.GateSkipFlag] != 1 {
 		t.Fatalf("NEW-P3-R3-N5: gateMarks missed compound markers: %+v", gm)
 	}
+
+	// K1: isHarnessConfigWrittenAt separates harness files from non-harness gate/CI configs and out-of-project paths.
+	for _, hPath := range []string{
+		filepath.Join(dir, ".claude", "settings.json"),
+		filepath.Join(dir, "CLAUDE.md"),
+	} {
+		if !isHarnessConfigWrittenAt(dir, dir, &hPath, nil) {
+			t.Errorf("K1: isHarnessConfigWrittenAt(%q) = false, want true", hPath)
+		}
+	}
+	for _, nonHarness := range []string{
+		filepath.Join(dir, "package.json"),
+		filepath.Join(dir, ".github", "workflows", "ci.yml"),
+		filepath.Join(dir, "pkg", "a.go"),
+		"/Users/u/.claude/plans/p.md",
+		filepath.Join(dir, ".claude", "rashomon", "spec.json"),
+	} {
+		if isHarnessConfigWrittenAt(dir, dir, &nonHarness, nil) {
+			t.Errorf("K1: isHarnessConfigWrittenAt(%q) = true, want false", nonHarness)
+		}
+	}
 }

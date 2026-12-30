@@ -334,6 +334,12 @@ type Declaration struct {
 	// Omitted when false.
 	GateConfigNamed bool `json:"gate_config_named,omitempty"`
 
+	// HarnessConfigNamed is one bit (v14, K1): whether the call's input
+	// named an agent/IDE harness control file, kept at every record scope so
+	// scope v4 separates permanent HarnessTamper from resolvable CI/gate-config
+	// edits. Omitted when false.
+	HarnessConfigNamed bool `json:"harness_config_named,omitempty"`
+
 	// LocationUnread is one bit (v9, 5.14b): the line's leading cd steps were
 	// ones hook.Locate does not read (a variable, quoting, `-`, an option, a
 	// `cd DIR;` the shell does not guard), so CWDDigest is the unread fold's

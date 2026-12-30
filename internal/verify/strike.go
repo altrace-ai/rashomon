@@ -203,7 +203,6 @@ func ActiveStrike3(run *store.Run, sp *spec.Compiled, at int64) []StrikeState {
 		}
 		lk := strikeLoopKey(c)
 		if seenKey[lk] || passedCmds[cmdIdentity(c)] {
-			seenKey[lk] = true
 			continue
 		}
 		seenKey[lk] = true

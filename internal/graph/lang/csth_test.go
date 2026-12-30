@@ -525,3 +525,70 @@ func TestPass4_CSTH_Remediations(t *testing.T) {
 		t.Error("NEW-P3-R3-N4: out-of-project .gemini path flagged as harness file")
 	}
 }
+
+func TestPass5_CSTH_Remediations(t *testing.T) {
+	// NEW-P5-L1: await / a and yield / a never mislex division as regex; await /re/ fails closed.
+	for _, kw := range []string{"await", "yield"} {
+		a := []byte("var " + kw + "=8,a=2,n,s; n = " + kw + " / a; s = \"/ // \"; evil();\n")
+		b := []byte("var " + kw + "=8,a=2,n,s; n = " + kw + " / a; s = \"/ // \"; good();\n")
+		if lang.TokensIdentical("a.js", a, b) {
+			t.Errorf("NEW-P5-L1: %s / a was mislexed as regex and dropped evil()", kw)
+		}
+		if _, ok := lang.CodeTokenDigest("a.js", []byte(kw+" /re/.test(x)\n")); ok {
+			t.Errorf("NEW-P5-L1: %s /re/ did not fail closed", kw)
+		}
+	}
+	if lang.TokensIdentical("a.tsx",
+		[]byte("async function f(){ return await <A>/*{evil()}*/</A>/1; }\n"),
+		[]byte("async function f(){ return await <A>/*{good()}*/</A>/1; }\n")) {
+		t.Error("NEW-P5-L1: await <A>/*{evil()}*/</A> in tsx missed JSX expression")
+	}
+
+	// NEW-P5-L2: < after '}' (maybeAmbig) enters tryJSXOpen in .jsx/.tsx and fails closed on <ident in .js/.ts.
+	for _, ext := range []string{"a.jsx", "a.tsx"} {
+		ja := []byte("function f(){}\n<A>/*{evil()}*/</A>/1;\n")
+		jb := []byte("function f(){}\n<A>/*{good()}*/</A>/1;\n")
+		if lang.TokensIdentical(ext, ja, jb) {
+			t.Errorf("NEW-P5-L2 (%s): <A> after } skipped tryJSXOpen", ext)
+		}
+	}
+	for _, ext := range []string{"a.js", "a.ts"} {
+		if _, ok := lang.CodeTokenDigest(ext, []byte("function f(){}\n<A>/*{evil()}*/</A>/1;\n")); ok {
+			t.Errorf("NEW-P5-L2 (%s): <ident after } did not fail closed", ext)
+		}
+	}
+	if _, ok := lang.CodeTokenDigest("a.js", []byte("const x = {}; {} + 1;\n")); !ok {
+		t.Error("NEW-P5-L2: valid JS block after {} rejected")
+	}
+
+	// NEW-P5-L3: prefix ++/-- before / fails closed while postfix i++ / n remains division.
+	if _, ok := lang.CodeTokenDigest("a.js", []byte("x = ++/[//]/.lastIndex; evil();\n")); ok {
+		t.Error("NEW-P5-L3: prefix ++/[//]/ did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.js", []byte("x = ++y;\n")); !ok {
+		t.Error("NEW-P5-L3: normal prefix ++y rejected")
+	}
+	if lang.TokensIdentical("a.js",
+		[]byte("i++ / n; s = \"/ // \"; evil();\n"),
+		[]byte("i++ / n; s = \"/ // \"; good();\n")) {
+		t.Error("NEW-P5-L3: postfix i++ / n broke division tracking")
+	}
+
+	// L1: .c must NOT lex C++11 raw strings R"..."; .h fails closed on R"; .cpp keeps raw strings.
+	if lang.TokensIdentical("a.c",
+		[]byte("#define U R\"(\" /* )\"\n// */ +evil()\n"),
+		[]byte("#define U R\"(\" /* )\"\n// */ +good()\n")) {
+		t.Error("L1: .c macro R\"(\" treated as C++ raw string and dropped +evil()")
+	}
+	if lang.TokensIdentical("a.c",
+		[]byte("x = R\"(\" /* )\";\n// */ +evil();\n"),
+		[]byte("x = R\"(\" /* )\";\n// */ +good();\n")) {
+		t.Error("L1: .c expression R\"(\" treated as C++ raw string and dropped +evil()")
+	}
+	if _, ok := lang.CodeTokenDigest("a.h", []byte("#define U R\"(\" /* )\"\n// */ +evil()\n")); ok {
+		t.Error("L1: .h ambiguous R\"(\" did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("const char *s = R\"(raw)\";\n")); !ok {
+		t.Error("L1: valid C++ raw string rejected in .cpp")
+	}
+}
