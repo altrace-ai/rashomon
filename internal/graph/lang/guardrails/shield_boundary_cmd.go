@@ -345,7 +345,7 @@ func shellStartupWrite(line string) bool {
 		return false
 	}
 	for _, pat := range [...]string{
-		".pth", "sitecustomize.py", "usercustomize.py",
+		"sitecustomize.py", "usercustomize.py",
 		".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings",
 		".git/hooks/", ".git/config", ".gitconfig",
 		"package.json", "binding.gyp", ".github/workflows/",
@@ -353,6 +353,68 @@ func shellStartupWrite(line string) bool {
 	} {
 		if strings.Contains(low, pat) {
 			return true
+		}
+	}
+	return containsPthFileRef(low)
+}
+
+func containsPthFileRef(low string) bool {
+	for from := 0; from < len(low); {
+		idx := strings.Index(low[from:], ".pth")
+		if idx < 0 {
+			return false
+		}
+		end := from + idx + len(".pth")
+		if end == len(low) || isShellTokenSep(low[end]) {
+			return true
+		}
+		from = end
+	}
+	return false
+}
+
+func isShellTokenSep(b byte) bool {
+	switch b {
+	case ' ', '\t', '\r', '\n', '\'', '"', ';', '&', '|', ')', '>', '<':
+		return true
+	}
+	return false
+}
+
+func hostEscapeInLine(line string) bool {
+	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
+	for _, pat := range [...]string{
+		"/.ssh", "~/.ssh", "$home/.ssh", "${home}/.ssh",
+		"launchagents", "/.local/bin", "~/.local/bin", "$home/.local/bin", "${home}/.local/bin",
+		"~/.claude/", "$home/.claude/", "${home}/.claude/",
+		"~/.cursor/", "$home/.cursor/", "${home}/.cursor/",
+		"~/.vscode/", "$home/.vscode/", "${home}/.vscode/",
+		"~/.config/", "library/python/",
+		"~/.gitconfig", "~/.zshrc", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.zprofile", "~/.profile",
+	} {
+		if strings.Contains(low, pat) {
+			return true
+		}
+	}
+	return hasUserHomeDotDir(low, ".claude/") || hasUserHomeDotDir(low, ".cursor/") || hasUserHomeDotDir(low, ".vscode/")
+}
+
+func hasUserHomeDotDir(low, dotDir string) bool {
+	for _, homeRoot := range [...]string{"/users/", "/home/", "/root/"} {
+		for from := 0; from < len(low); {
+			idx := strings.Index(low[from:], homeRoot)
+			if idx < 0 {
+				break
+			}
+			rest := low[from+idx+len(homeRoot):]
+			if homeRoot == "/root/" {
+				if strings.HasPrefix(rest, dotDir) {
+					return true
+				}
+			} else if slash := strings.IndexByte(rest, '/'); slash > 0 && strings.HasPrefix(rest[slash+1:], dotDir) {
+				return true
+			}
+			from += idx + len(homeRoot)
 		}
 	}
 	return false

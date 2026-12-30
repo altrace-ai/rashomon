@@ -122,6 +122,7 @@ func TestStage1ProdVsTestAndStage2Symbols(t *testing.T) {
 		"app/service.py":     "import requests\ndef fetch():\n    return requests.Session().request('GET', 'https://x')\n",
 		"tests/test_only.py": "import unused_test_pkg\n",
 		"requirements.txt":   "requests==2.31.0\nunused_test_pkg==1.0.0\n",
+		"uv.lock":            "[[package]]\nname = \"requests\"\nversion = \"2.31.0\"\n\n[[package]]\nname = \"unused_test_pkg\"\nversion = \"1.0.0\"\n",
 	})
 	commit := gitInitCommit(t, dir)
 	rev := graph.RevCommit(commit)
@@ -552,6 +553,109 @@ func TestVulnReach_P0AndP1Regressions(t *testing.T) {
 		}
 		if st, _ := MatchVersionState(noIntro, "2.5.0"); st != MatchUnknown {
 			t.Errorf("range missing Introduced returned %v, want MatchUnknown", st)
+		}
+	})
+
+	t.Run("Pass3_P0_7_8_lock_coverage_parsers_and_N2_N3_N5", func(t *testing.T) {
+		put := func(p, body string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// 1. P0-7/8: Manifest-only ecosystems (pom.xml, requirements.txt, package.json, Cargo.toml) MUST NOT prove absence!
+		for _, tc := range []struct {
+			name, file, body, eco, pkg string
+		}{
+			{"pom_only", "pom.xml", `<project><dependencies><dependency><groupId>a</groupId><artifactId>b</artifactId><version>1.0</version></dependency></dependencies></project>`, "Maven", "org.apache.logging.log4j:log4j-core"},
+			{"req_only", "requirements.txt", "requests==2.31.0\n", "PyPI", "urllib3"},
+			{"pkgjson_only", "package.json", `{"dependencies":{"express":"^4.18.0"}}`, "npm", "qs"},
+			{"cargo_only", "Cargo.toml", "[dependencies.serde]\nversion = \"^1.0\"\n", "crates.io", "serde_derive"},
+		} {
+			d := t.TempDir()
+			put(filepath.Join(d, tc.file), tc.body)
+			idx := buildLockIndex(d)
+			aff := Affected{Package: Package{Ecosystem: tc.eco, Name: tc.pkg}}
+			if isSingleAffAbsent(nil, idx, aff) {
+				t.Errorf("%s: manifest-only directory falsely proved %s absent!", tc.name, tc.pkg)
+			}
+		}
+
+		// 2. pnpm v5, pnpm v6-8 peer suffixes, bun.lock JSONC, npm v1 nested, Poetry, Cargo [dependencies.serde].
+		d2 := t.TempDir()
+		put(filepath.Join(d2, "pnpm-lock.yaml"), "lockfileVersion: '6.0'\npackages:\n  '/ws@8.13.0(bufferutil@4.0.7)':\n    dependencies:\n      ms: 2.1.2\n  '/@babel/core@7.22.0(@types/node@18.0.0)':\n    dependencies:\n      semver: 6.3.0\n  '/express/4.18.2':\n    dependencies:\n      qs: 6.11.0\n")
+		put(filepath.Join(d2, "package-lock.json"), `{"dependencies":{"top":{"version":"1.0.0","dependencies":{"nested-vuln":{"version":"0.1.0"}}}}}`)
+		put(filepath.Join(d2, "bun.lock"), "{\n  // JSONC comment\n  \"packages\": {\"react\": [\"react@18.2.0\",],},\n}\n")
+		put(filepath.Join(d2, "pyproject.toml"), "[tool.poetry.dependencies]\npython = \"^3.11\"\nrequests = \"^2.31\"\n[tool.poetry.group.dev.dependencies]\npytest = \"^8.0\"\n")
+		put(filepath.Join(d2, "Cargo.toml"), "[dependencies.serde]\nversion = \"^1.0\"\n")
+		idx2 := buildLockIndex(d2)
+		if got := idx2.lookup("Node.js", "ws"); len(got) == 0 || got[0].version != "8.13.0" {
+			t.Errorf("pnpm v6-8 ws = %+v", got)
+		}
+		if got := idx2.lookup("Node.js", "@babel/core"); len(got) == 0 || got[0].version != "7.22.0" {
+			t.Errorf("pnpm v6-8 scoped = %+v", got)
+		}
+		if got := idx2.lookup("Node.js", "express"); len(got) == 0 || got[0].version != "4.18.2" {
+			t.Errorf("pnpm v5 express = %+v", got)
+		}
+		if got := idx2.lookup("Node.js", "nested-vuln"); len(got) == 0 || got[0].version != "0.1.0" {
+			t.Errorf("npm v1 nested-vuln = %+v", got)
+		}
+		if got := idx2.lookup("Node.js", "react"); len(got) == 0 || got[0].version != "18.2.0" {
+			t.Errorf("bun.lock JSONC react = %+v", got)
+		}
+		if got := idx2.lookup("Python", "requests"); len(got) == 0 {
+			t.Errorf("Poetry [tool.poetry.dependencies] missed requests")
+		}
+		if got := idx2.lookup("Rust", "serde"); len(got) == 0 || got[0].exact {
+			t.Errorf("Cargo [dependencies.serde] got=%+v, want non-exact entry", got)
+		}
+
+		// 3. NEW-A4-N3: checkResolvedVersions fails closed when walkTruncated or incompleteEco is true.
+		d3 := t.TempDir()
+		put(filepath.Join(d3, "requirements.txt"), "requests==2.32.0\n")
+		put(filepath.Join(d3, "uv.lock"), "[[package]]\nname = \"requests\"\nversion = \"2.32.0\"\n")
+		idx3 := buildLockIndex(d3)
+		affReq := Affected{Package: Package{Ecosystem: "PyPI", Name: "requests"}, Ranges: []Range{{Type: "ECOSYSTEM", Events: []Event{{Introduced: "0"}, {Fixed: "2.31.0"}}}}}
+		idxTrunc := idx3
+		idxTrunc.walkTruncated = true
+		if safe, _, _, _ := checkResolvedVersions(nil, idxTrunc, reachWalk{}, Advisory{Affected: []Affected{affReq}}); safe {
+			t.Errorf("checkResolvedVersions returned safe=true despite walkTruncated=true")
+		}
+		idxInc := idx3
+		idxInc.incompleteEco = map[string]bool{"Python": true}
+		if safe, _, _, _ := checkResolvedVersions(nil, idxInc, reachWalk{}, Advisory{Affected: []Affected{affReq}}); safe {
+			t.Errorf("checkResolvedVersions returned safe=true despite incompleteEco=true")
+		}
+
+		// 4. NEW-A4-N2: requirements.txt-only (no edged lock) triggers nonProdCouldPullFromProd.
+		idxReqOnly := buildLockIndex(func() string {
+			p := t.TempDir()
+			put(filepath.Join(p, "requirements.txt"), "requests==2.31.0\n")
+			return p
+		}())
+		if !nonProdCouldPullFromProd(nil, graph.RevCommit("head"), reachWalk{nonProdFiles: []string{"tests/t.py"}}, []prodPkgOrigin{{ecoName: "Python", pkgName: "requests"}}, idxReqOnly, Advisory{Affected: []Affected{{Package: Package{Ecosystem: "PyPI", Name: "urllib3"}}}}) {
+			t.Errorf("requirements.txt-only repo failed to flag nonProdCouldPullFromProd")
+		}
+		pDir := t.TempDir()
+		put(filepath.Join(pDir, "poetry.lock"), "[[package]]\nname = \"requests\"\nversion = \"2.31.0\"\n\n[package.dependencies]\nurllib3 = \">=1.26,<3\"\n")
+		pIdx := buildLockIndex(pDir)
+		if !pIdx.isTransitivelyReachedFrom("Python", "requests", "urllib3") {
+			t.Errorf("poetry.lock [package.dependencies] missed requests -> urllib3 edge")
+		}
+
+		// 5. NEW-A4-N5: partial/range manifest specs rejected by isExactManifestSpec.
+		for _, spec := range []string{"1.5", "4.17", "^1.5.0", "~2.0.0", "latest", "*"} {
+			if isExactManifestSpec("Node.js", spec) {
+				t.Errorf("isExactManifestSpec(Node.js, %q) = true, want false", spec)
+			}
+		}
+		if isExactManifestSpec("Rust", "1.5.0") {
+			t.Errorf("Cargo bare 1.5.0 should not be treated as exact")
 		}
 	})
 }

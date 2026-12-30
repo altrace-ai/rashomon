@@ -519,4 +519,66 @@ prod:
 			t.Errorf("fleetFromConfigs did not sanitize AMI/BaseImage: %+v", repos)
 		}
 	})
+
+	t.Run("Pass3_P0_10_REG_P3_A5_1_NEW_A5_10d_10e", func(t *testing.T) {
+		// P0-10: semicolon in password, oracle thin, db2 colon props, braced/quoted/spaced KV DSNs.
+		dsnCases := []struct {
+			name, val string
+			forbidden []string
+		}{
+			{"semi_pw_url", "postgres://app:S3cr;t@db.internal/tenant_a", []string{"S3cr", "app"}},
+			{"oracle_thin", "jdbc:oracle:thin:scott/tiger@//h.internal:1521/svc", []string{"scott", "tiger"}},
+			{"db2_colon_props", "jdbc:db2://h.internal:50000/SAMPLE:password=Hunter2;user=db2u;", []string{"Hunter2", "db2u"}},
+			{"braced_kv", "Server=h.internal;Database=tenant_a;Password={abc;SuperSecret}", []string{"SuperSecret", "abc"}},
+			{"quoted_kv", "host=h.internal dbname=tenant_a password='my secret pw'", []string{"my secret pw", "password"}},
+			{"spaced_kv", "host = h.internal dbname = tenant_a password = S3cr3t", []string{"S3cr3t", "password"}},
+		}
+		for _, c := range dsnCases {
+			kind, tmpl, _ := classifyResource("dsn", c.val, "tenant_a")
+			if kind != "sql" {
+				t.Errorf("%s: kind=%q, want sql (tmpl=%q)", c.name, kind, tmpl)
+			}
+			for _, bad := range c.forbidden {
+				if strings.Contains(tmpl, bad) {
+					t.Errorf("%s: tmpl %q leaked %q", c.name, tmpl, bad)
+				}
+			}
+		}
+
+		// NEW-A5-10d & P2: credential key variants + s3 userinfo stripping.
+		for _, k := range []string{"s3_pass", "s3_key", "bucket_auth", "s3_pwd_prod"} {
+			if kind, _, _ := classifyResource(k, "hunter2-secret", "t1"); kind != "" {
+				t.Errorf("%s classified as %q, want empty", k, kind)
+			}
+		}
+		if kind, tmpl, _ := classifyResource("bucket", "s3://KEY:SECRET@tenant_a-data/logs", "tenant_a"); kind != "s3" || strings.Contains(tmpl, "SECRET") || strings.Contains(tmpl, "KEY") {
+			t.Errorf("s3 userinfo leaked: kind=%q tmpl=%q", kind, tmpl)
+		}
+
+		// REG-P3-A5-1: clients/acme.yaml & clients/globex.yaml distinct tenants; clients/acme/config.yaml -> acme; tenants/evil/victim.yaml -> evil + mismatch victim.
+		if tc, ok, err := parseTenantConfigChecked("clients/acme.yaml", []byte("bucket: s3://b/1\n")); err != nil || !ok || tc.Tenant != "acme" || tc.TenantMismatch != "" {
+			t.Errorf("clients/acme.yaml = %+v, err=%v", tc, err)
+		}
+		if tc, ok, err := parseTenantConfigChecked("clients/globex.yaml", []byte("bucket: s3://b/2\n")); err != nil || !ok || tc.Tenant != "globex" || tc.TenantMismatch != "" {
+			t.Errorf("clients/globex.yaml = %+v, err=%v", tc, err)
+		}
+		if tc, ok, err := parseTenantConfigChecked("clients/acme/config.yaml", []byte("bucket: s3://b/3\n")); err != nil || !ok || tc.Tenant != "acme" || tc.TenantMismatch != "" {
+			t.Errorf("clients/acme/config.yaml = %+v, err=%v", tc, err)
+		}
+		if tc, ok, err := parseTenantConfigChecked("tenants/evil/victim.yaml", []byte("bucket: s3://b/4\n")); err != nil || !ok || tc.Tenant != "evil" || tc.TenantMismatch != "victim" {
+			t.Errorf("tenants/evil/victim.yaml = %+v, err=%v", tc, err)
+		}
+
+		// NEW-A5-10e: fleetFromConfigs ignores image_pull_secret and strips scheme-less user:pass@.
+		repos := fleetFromConfigs([]TenantConfig{{
+			Tenant: "t1",
+			Entries: []ConfigEntry{
+				{Key: "image_pull_secret", Value: "tok-12345"},
+				{Key: "base_image", Value: "ci:pw99@ghcr.io/org/app@sha256:deadbeef"},
+			},
+		}})
+		if len(repos) != 1 || repos[0].BaseImage != "ghcr.io/org/app@sha256:deadbeef" {
+			t.Errorf("fleetFromConfigs got %+v, want ghcr.io/org/app@sha256:deadbeef", repos)
+		}
+	})
 }
