@@ -60,9 +60,11 @@ func pretoolConcerns(p *hookio.Payload) bool {
 	if p == nil {
 		return false
 	}
-	tool := p.Value(hookio.ToolName)
-	return bytes.Equal(tool, []byte(`"Bash"`)) || bytes.Equal(tool, []byte(`"Edit"`)) || bytes.Equal(tool, []byte(`"MultiEdit"`)) ||
-		bytes.Equal(tool, []byte(`"Write"`)) || bytes.Equal(tool, []byte(`"NotebookEdit"`)) || isStrikeMCPHandoffBytes(tool) || shieldConcerns(p)
+	switch string(p.Value(hookio.ToolName)) {
+	case `"Bash"`, `"Edit"`, `"MultiEdit"`, `"Write"`, `"NotebookEdit"`:
+		return true
+	}
+	return isStrikeMCPHandoffBytes(p.Value(hookio.ToolName)) || shieldConcerns(p)
 }
 
 // pretoolAt is one call as every regime before it reads it: the payload's
@@ -91,7 +93,7 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	if b := pretoolStrikeDeny(st, &at); len(b) > 0 {
 		return b
 	}
-	if shieldConcerns(p) || isSymlinkEdit(at.CWD, at.tool, at.input) {
+	if raw := rawEditPath(at.tool, at.input); shieldConcerns(p) || (raw != "" && isSymlinkEdit(at.CWD, raw)) {
 		if b := shieldNote(st, &at); len(b) > 0 {
 			return b
 		}
@@ -134,24 +136,16 @@ func (at *pretoolAt) denied(st *store.Store, client steer.Client, v steer.Violat
 // refused before the tool runs; a repository forbid_command or forbid_code rule
 // is an obligation judged on the landed call and held at Stop.
 func pretoolSeverity(dr *spec.DeclaredRule) steer.Severity {
-	switch spec.RuleKind(dr.Rule.Kind) {
-	case spec.ProtectPath:
+	if dr.Rule.Kind == string(spec.ProtectPath) || (dr.Rule.Kind == string(spec.ForbidCommand) && dr.Source == spec.SourceImplied) {
 		return steer.SevHardControl
-	case spec.ForbidCommand:
-		if dr.Source == spec.SourceImplied {
-			return steer.SevHardControl
-		}
 	}
 	return steer.SevObligation
 }
 
-// pretoolRule reports a rule a call can be refused for before it runs.
 func pretoolRule(dr *spec.DeclaredRule) bool {
 	return dr.Rule.ID != "" && pretoolSeverity(dr) == steer.SevHardControl
 }
 
-// hasPretoolSpecRule reports a spec with a rule a call is judged against
-// before it runs.
 func hasPretoolSpecRule(sp *spec.Compiled) bool {
 	return sp != nil && slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool { return pretoolRule(&dr) })
 }
@@ -165,12 +159,10 @@ func withSessionDirectives(sp *spec.Compiled, rules []spec.DeclaredRule) *spec.C
 	if len(rules) == 0 {
 		return sp
 	}
-	var out spec.Compiled
+	out := spec.Compiled{Trust: spec.Builtin}
 	if sp != nil {
 		out = *sp
 		out.Rules = slices.Clone(sp.Rules)
-	} else {
-		out.Trust = spec.Builtin
 	}
 	out.Rules = append(out.Rules, rules...)
 	return &out
@@ -372,14 +364,6 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 	return out
 }
 
-func replacedBy(root string, ch lang.LandedChange) []string {
-	if !ch.Whole {
-		return ch.From
-	}
-	b, _ := readForShield(filepath.Join(root, filepath.FromSlash(ch.Rel)))
-	return []string{string(b)}
-}
-
 // projectRel is name, as a call run in cwd writes it, as a slash path in the
 // project at root. Either may be spelled through a link the other resolves.
 func projectRel(root, cwd, name string) (string, bool) {
@@ -390,26 +374,35 @@ func projectRel(root, cwd, name string) (string, bool) {
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(cwd, name)
 	}
+	resolvedRoot := resolveFilePath(root)
 	inside := func(p string) (string, bool) {
-		rel, err := filepath.Rel(root, p)
-		return filepath.ToSlash(rel), err == nil && rel != "." && filepath.IsLocal(rel)
+		for _, r := range [...]string{root, resolvedRoot} {
+			if r != "" {
+				if rel, err := filepath.Rel(r, p); err == nil && rel != "." && filepath.IsLocal(rel) {
+					return filepath.ToSlash(rel), true
+				}
+			}
+		}
+		return "", false
 	}
-	// Resolve symlinks on the target file itself first (P1-16) so in-root links
-	// to boundary files (e.g. notes.txt -> .git/config) are audited as their target.
-	if resolved := resolveSymlinkTarget(abs); resolved != "" && resolved != abs {
+	// Resolve symlinks first (P1-16, REG-P3-A3-1); refuse fallback when a symlink escapes root.
+	fi, lerr := os.Lstat(abs)
+	isSym := lerr == nil && fi.Mode()&os.ModeSymlink != 0
+	if resolved := resolveSymlinkTarget(abs); resolved != "" {
 		if rel, ok := inside(resolved); ok {
 			return rel, true
 		}
+		if isSym || resolved != abs {
+			return "", false
+		}
 	}
-	if rel, ok := inside(abs); ok {
-		return rel, true
-	}
-	if rel, ok := inside(resolveFilePath(abs)); ok {
-		return rel, true
-	}
-	// A file whose directory is not there yet resolves by the call's own.
-	if in, err := filepath.Rel(cwd, abs); err == nil && filepath.IsLocal(in) {
-		return inside(filepath.Join(baseline.Resolve(cwd), in))
+	if !isSym {
+		if rel, ok := inside(abs); ok {
+			return rel, true
+		}
+		if in, err := filepath.Rel(cwd, abs); err == nil && filepath.IsLocal(in) {
+			return inside(filepath.Join(baseline.Resolve(cwd), in))
+		}
 	}
 	return "", false
 }
@@ -464,10 +457,7 @@ func spanText(buf []byte, s jsonscan.Span) string {
 	if s.Kind != jsonscan.String {
 		return ""
 	}
-	text, err := jsonscan.DecodeString(buf, s)
-	if err != nil {
-		return ""
-	}
+	text, _ := jsonscan.DecodeString(buf, s)
 	return text
 }
 
@@ -504,58 +494,58 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 	}
 	ch, inProj := pretoolEditChange(root, cwd, tool, input)
 	if !inProj {
-		if hostPath, escaped := hostEscapeEditTarget(cwd, tool, input); escaped {
-			f, ok = shield.EditHost(hostPath)
-			return f, hostPath, ok
+		if raw := rawEditPath(tool, input); raw != "" {
+			home, _ := os.UserHomeDir()
+			if hostPath, escaped := shield.EditHostTarget(home, cwd, raw, resolveSymlinkTarget); escaped {
+				f, ok = shield.EditHost(hostPath)
+				return f, hostPath, ok
+			}
 		}
 		return shield.Finding{}, "", false
 	}
-	replaceAll := false
-	if tool == "Edit" && bytes.Contains(input, []byte(`"replace_all"`)) {
-		if v, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "replace_all"); err == nil && v.Kind == jsonscan.True {
-			replaceAll = true
-		}
-	}
 	b, readOK := readForShield(filepath.Join(root, filepath.FromSlash(ch.Rel)))
-	before, after := shield.EditDiffAll(b, readOK, ch.Whole, replaceAll, ch.From, ch.To)
+	before, after := shield.EditDiffHunks(b, readOK, ch.Whole, ch.From, ch.To, editReplaceAllFlags(tool, input, len(ch.To)))
 	f, ok = shield.Edit(ch.Rel, before, after)
 	return f, ch.Rel, ok
 }
 
-func hostEscapeEditTarget(cwd, tool string, input []byte) (string, bool) {
-	var sp [5]jsonscan.Span
-	if tool == "Bash" || jsonscan.Top(input, editKeySet(), sp[:]) != nil {
-		return "", false
+func editReplaceAllFlags(tool string, input []byte, count int) []bool {
+	flags := make([]bool, count)
+	if !bytes.Contains(input, []byte(`"replace_all"`)) {
+		return flags
 	}
-	raw := spanText(input, sp[0])
-	if raw == "" {
-		return "", false
-	}
-	home, _ := os.UserHomeDir()
-	exp := lang.ExpandHostPath(home, cwd, raw)
-	for _, c := range [...]string{raw, exp, resolveSymlinkTarget(filepath.FromSlash(exp))} {
-		if lang.IsOutOfRootBoundary(c) {
-			return filepath.ToSlash(c), true
+	if tool == "Edit" {
+		if v, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "replace_all"); err == nil && v.Kind == jsonscan.True {
+			for i := range flags {
+				flags[i] = true
+			}
+		}
+	} else if tool == "MultiEdit" {
+		if edits, err := jsonscan.Lookup(input, jsonscan.ValueSpan(input), "edits"); err == nil && edits.Kind == jsonscan.Array {
+			i := 0
+			_ = jsonscan.Elements(input, edits, func(el jsonscan.Span) bool {
+				if v, verr := jsonscan.Lookup(input, el, "replace_all"); verr == nil && v.Kind == jsonscan.True && i < len(flags) {
+					flags[i] = true
+				}
+				i++
+				return true
+			})
 		}
 	}
-	return "", false
+	return flags
 }
 
-func isSymlinkEdit(cwd, tool string, input []byte) bool {
-	if tool == "Bash" {
-		return false
-	}
+func rawEditPath(tool string, input []byte) string {
 	var sp [5]jsonscan.Span
-	if jsonscan.Top(input, editKeySet(), sp[:]) != nil {
-		return false
+	if tool == "Bash" || jsonscan.Top(input, editKeySet(), sp[:]) != nil {
+		return ""
 	}
-	raw := spanText(input, sp[0])
-	if raw == "" {
-		return false
-	}
+	return spanText(input, sp[0])
+}
+
+func isSymlinkEdit(cwd, raw string) bool {
 	home, _ := os.UserHomeDir()
-	exp := filepath.FromSlash(lang.ExpandHostPath(home, cwd, raw))
-	fi, err := os.Lstat(exp)
+	fi, err := os.Lstat(filepath.FromSlash(lang.ExpandHostPath(home, cwd, raw)))
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
 

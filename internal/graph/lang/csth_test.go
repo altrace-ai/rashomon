@@ -387,3 +387,91 @@ func TestPass2_CSTH_And_DeclGatesRemediations(t *testing.T) {
 		t.Errorf("NEW-R3-K3: worktree harness config classified as %d, want DeclHarness", d)
 	}
 }
+
+func TestPass3_CSTH_And_DeclGatesRemediations(t *testing.T) {
+	// NEW-P0-L1: scanCppPreproc tracks strings before // or /* so "http://x" /* a\n// */ +evil() fails closed.
+	if _, ok := lang.CodeTokenDigest("a.cpp", []byte("#define U \"http://x\" /* a\n// */ +evil()\n")); ok {
+		t.Error("NEW-P0-L1: string containing // before multiline /* in #define did not fail closed")
+	}
+
+	// NEW-P3-R3-N3: 0xe+R pp-number must not split at + into C++ raw string R"(...)".
+	ppA := []byte("F(0xe+R\"(\" )\" // \"; evil();\n")
+	ppB := []byte("F(0xe+R\"(\" )\" // \"; good();\n")
+	if lang.TokensIdentical("a.cpp", ppA, ppB) {
+		t.Error("NEW-P3-R3-N3: 0xe+R pp-number desynced C++ raw string and dropped evil()")
+	}
+
+	// NEW-P0-L1-B: C/C++ ambiguous quote after digit/alpha/dot/$ fails closed.
+	for _, src := range []string{
+		"int x = 1'0';\n",
+		"int x = 1'g';\n",
+		"#define M 1..'0'\n",
+		"int x = 1$'0';\n",
+	} {
+		if _, ok := lang.CodeTokenDigest("a.cpp", []byte(src)); ok {
+			t.Errorf("NEW-P0-L1-B: %q did not fail closed", src)
+		}
+	}
+
+	// NEW-P0-L2: line-1 #!coding:utf-7 fails closed while #!/usr/bin/env python3 passes.
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("#!coding:utf-7\nx = 1\n# +AAo-evil()\n")); ok {
+		t.Error("NEW-P0-L2: #!coding:utf-7 on line 1 did not fail closed")
+	}
+	if _, ok := lang.CodeTokenDigest("a.py", []byte("#!/usr/bin/env python3\nx = 1\n")); !ok {
+		t.Error("NEW-P0-L2: valid #! shebang rejected")
+	}
+
+	// NEW-P3-L1: m.default / a and m?.default / a lex division, not regex.
+	divA := []byte("n = m.default / a; s = \"/ // \"; evil();\n")
+	divB := []byte("n = m.default / a; s = \"/ // \"; good();\n")
+	if lang.TokensIdentical("a.ts", divA, divB) {
+		t.Error("NEW-P3-L1: m.default / a lexed division as regex literal")
+	}
+	optA := []byte("n = m?.default / a; s = \"/ // \"; evil();\n")
+	optB := []byte("n = m?.default / a; s = \"/ // \"; good();\n")
+	if lang.TokensIdentical("a.ts", optA, optB) {
+		t.Error("NEW-P3-L1: m?.default / a lexed division as regex literal")
+	}
+
+	// NEW-P3-L2: plain .js/.mjs/.cjs does NOT enter JSX mode on `of<a>b`.
+	for _, ext := range []string{"a.js", "a.mjs", "a.cjs"} {
+		ofA := []byte("let of=1,a=2,b=3,s; of<a>b; s = \"{ // \"; evil(); {}\n")
+		ofB := []byte("let of=1,a=2,b=3,s; of<a>b; s = \"{ // \"; good(); {}\n")
+		if lang.TokensIdentical(ext, ofA, ofB) {
+			t.Errorf("NEW-P3-L2 (%s): of<a>b triggered JSX mode and dropped evil()", ext)
+		}
+	}
+
+	// P1-55: Go /* want ... */ block comment is directive-bearing.
+	if lang.TokensIdentical("a.go", []byte("package p\n/* want \"err\" */\n"), []byte("package p\n/* want \"other\" */\n")) {
+		t.Error("P1-55: Go /* want */ block comment treated as inert")
+	}
+
+	// P1-60: unknown bare directory unit is NOT cleared by tsc/mypy/cargo; rust lang alias works.
+	if lang.MatchesProdBuild("tsc", []string{"tsc", "--noEmit"}, []string{"pkg/newunindexed"}) {
+		t.Error("P1-60: tsc cleared unindexed unknown unit")
+	}
+	if !lang.MatchesProdBuild("cargo check", []string{"cargo", "check"}, []string{"unit:rust:crates/core"}) {
+		t.Error("P1-60: cargo check failed to clear unit:rust:...")
+	}
+
+	// NEW-R3-N7: legitimate targetless declarative validators succeed while target-requiring fail closed.
+	for _, tc := range []struct {
+		rel  string
+		dom  lang.DeclDomain
+		argv []string
+		want bool
+	}{
+		{".github/workflows/ci.yml", lang.DeclCI, []string{"actionlint"}, true},
+		{"infra/main.tf", lang.DeclContainer, []string{"terraform", "validate"}, true},
+		{"proto/svc.proto", lang.DeclWireSchema, []string{"buf", "lint"}, true},
+		{"sql/query.sql", lang.DeclSQL, []string{"sqlc", "compile"}, true},
+		{"docker-compose.yml", lang.DeclContainer, []string{"docker", "compose", "-f", "docker-compose.yml", "config"}, true},
+		{"Dockerfile", lang.DeclContainer, []string{"hadolint"}, false},
+		{"styles.css", lang.DeclWebAsset, []string{"stylelint"}, false},
+	} {
+		if got := lang.MatchesDeclarativeFileCheck(tc.rel, uint8(tc.dom), tc.argv); got != tc.want {
+			t.Errorf("NEW-R3-N7: MatchesDeclarativeFileCheck(%q, %v) = %v, want %v", tc.rel, tc.argv, got, tc.want)
+		}
+	}
+}

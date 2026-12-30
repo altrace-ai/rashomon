@@ -207,7 +207,7 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 	if len(words) < 2 || path.Base(words[0]) != "git" {
 		return false
 	}
-	if hasUnquotedRedirectOrPipe(line) {
+	if hasUnquotedRedirectOrPipe(line) || hasUnsafeCommandSubstitution(line) {
 		return false
 	}
 	switch words[1] {
@@ -326,15 +326,17 @@ func hostEscapeInLine(line string) bool {
 		"/.local/bin", "~/.local/bin", "$HOME/.local/bin", "${HOME}/.local/bin",
 		"/.config/systemd/user", "~/.config/systemd/user",
 		"~/.zshrc", "~/.zprofile", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.profile",
-		"~/.gitconfig", "~/.claude/settings",
-		"$HOME/.zshrc", "$HOME/.bashrc", "$HOME/.gitconfig", "$HOME/.claude/settings",
-		"${HOME}/.zshrc", "${HOME}/.bashrc", "${HOME}/.gitconfig", "${HOME}/.claude/settings",
+		"~/.gitconfig", "~/.claude/", "~/.cursor/", "~/.vscode/", "~/.config/",
+		"$HOME/.zshrc", "$HOME/.bashrc", "$HOME/.gitconfig", "$HOME/.claude/", "$HOME/.cursor/", "$HOME/.vscode/",
+		"${HOME}/.zshrc", "${HOME}/.bashrc", "${HOME}/.gitconfig", "${HOME}/.claude/", "${HOME}/.cursor/", "${HOME}/.vscode/",
 	} {
 		if strings.Contains(line, pat) {
 			return true
 		}
 	}
-	return false
+	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
+	return strings.Contains(low, "library/python/") ||
+		hasUserHomeDotDir(low, ".claude/") || hasUserHomeDotDir(low, ".cursor/") || hasUserHomeDotDir(low, ".vscode/")
 }
 
 func gitConfigCommandRuling(words []string) (Ruling, bool) {
@@ -446,21 +448,24 @@ func isDangerousGitConfigKey(key, val string) bool {
 }
 
 func shellStartupWrite(words []string, line string) bool {
-	hasTarget := false
-	for _, pat := range [...]string{
-		".pth", "sitecustomize.py", "usercustomize.py",
-		"sitecustomize/__init__.py", "usercustomize/__init__.py",
-		".mcp.json", ".cursor/mcp.json", ".claude/settings", ".git/hooks/", ".git/config",
-	} {
-		if strings.Contains(line, pat) {
-			hasTarget = true
-			break
+	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
+	hasTarget := containsPthFileRef(low)
+	if !hasTarget {
+		for _, pat := range [...]string{
+			"sitecustomize.py", "usercustomize.py",
+			"sitecustomize/__init__.py", "usercustomize/__init__.py",
+			".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", ".claude/settings", ".git/hooks/", ".git/config",
+		} {
+			if strings.Contains(low, pat) {
+				hasTarget = true
+				break
+			}
 		}
 	}
 	if !hasTarget {
 		return false
 	}
-	if strings.Contains(line, ">") {
+	if hasNonNullOutputRedirect(line) {
 		return true
 	}
 	if len(words) == 0 {

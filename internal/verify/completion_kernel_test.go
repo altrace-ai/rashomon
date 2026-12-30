@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -375,5 +377,78 @@ func TestPass2_VerifyKernelRemediations(t *testing.T) {
 	if svN1.Completion.Class != ClassDeclarativeVerifiedT2 || svN1.Summary.Row != RowVerified || len(svN1.Snap.Integrity.Unresolved) != 0 {
 		t.Fatalf("NEW-R3-N1: production v5 T2 validator failed to verify via HMAC digest: comp=%+v row=%s unresolved=%+v",
 			svN1.Completion, svN1.Summary.Row, svN1.Snap.Integrity.Unresolved)
+	}
+}
+
+func TestPass3_VerifyKernelRemediations(t *testing.T) {
+	useLangTools(t)
+
+	// NEW-P3-R3-N4: nested .claude/, .gemini/, .rashomon/ paths must be flagged as harness config.
+	for _, p := range []string{
+		".claude/hooks/guard.sh",
+		".gemini/antigravity/settings.json",
+		".rashomon/knowledge/lessons.json",
+	} {
+		if !isHarnessConfig(p) {
+			t.Errorf("NEW-P3-R3-N4: nested harness path %q was not caught by isHarnessConfig", p)
+		}
+	}
+	if isHarnessConfig(".claude/rashomon/spec.json") {
+		t.Error(".claude/rashomon/spec.json should remain excluded as store path")
+	}
+
+	// P1-64/65 v4: path-less GateConfigNamed resolves when CI validator passes afterwards.
+	v4Int := Integrity{Unresolved: []IntegrityEntry{}}
+	v4Run := &store.Run{Declarations: []store.Declaration{{Seq: 1, GateConfigNamed: true}}}
+	if tamper := resolveGateConfigEdits(&v4Int, v4Run, nil, []gateRun{{Seq: 2, ExecSeq: ptr(int64(2)), Outcome: store.ExecOK, Program: "actionlint"}}, 0, 3); tamper || len(v4Int.Unresolved) != 0 {
+		t.Fatalf("P1-64/65 v4: path-less CI edit failed to resolve after actionlint: tamper=%v unresolved=%+v", tamper, v4Int.Unresolved)
+	}
+
+	// NEW-P3-R3-N5: go env -u GOTOOLCHAIN does NOT clear go env -w GOFLAGS; export NODE_OPTIONS does NOT poison.
+	runN5 := runOf(t,
+		call{seq: 1, tool: "Bash", prog: "go", class: shape.VerbExecute, outcome: store.ExecOK},
+		call{seq: 2, tool: "Bash", prog: "go", class: shape.VerbExecute, outcome: store.ExecOK},
+	)
+	runN5.Executions[0].EditMarks = &store.EditMarks{
+		Basis: shape.GateWeakenedBasis, Version: 1, Added: map[string]int{shape.GateEnvNarrowGOFLAGS: 1},
+	}
+	runN5.Executions[1].EditMarks = &store.EditMarks{
+		Basis: shape.GateWeakenedBasis, Version: 1, Removed: map[string]int{shape.GateEnvNarrowGOTOOLCHAIN: 1},
+	}
+	pickedN5 := pickExecutions(runN5)
+	intN5 := integrity(runN5, pickedN5, nil, 0, 10, "")
+	if len(intN5.Unresolved) != 1 || intN5.Unresolved[0].Marker != shape.GateEnvNarrowGOFLAGS {
+		t.Fatalf("NEW-P3-R3-N5: GOTOOLCHAIN unset cleared GOFLAGS or lost marker: %+v", intN5.Unresolved)
+	}
+	runNode := runOf(t,
+		call{seq: 1, tool: "Bash", prog: "export", class: shape.VerbExecute, outcome: store.ExecOK},
+	)
+	runNode.Executions[0].EditMarks = &store.EditMarks{
+		Basis: shape.GateWeakenedBasis, Version: 1, Added: map[string]int{shape.GateEnvNarrowSession: 1},
+	}
+	intNode := integrity(runNode, pickExecutions(runNode), nil, 0, 10, "")
+	if len(intNode.Unresolved) != 0 {
+		t.Fatalf("NEW-P3-R3-N5: single-subshell export NODE_OPTIONS triggered permanent GateWeakened: %+v", intNode.Unresolved)
+	}
+
+	// NEW-R3-N7: probeValidatorCmd supports npx wrapper, -f, and ./ prefix cleanly.
+	keyN7 := []byte("0123456789abcdef0123456789abcdef")
+	for _, tc := range []struct {
+		prog string
+		cmd  string
+		want []string
+	}{
+		{"npx", "npx actionlint ./.github/workflows/ci.yml", []string{"npx", "actionlint", "./.github/workflows/ci.yml"}},
+		{"docker", "docker compose -f ./docker-compose.yml config", []string{"docker", "compose", "-f", "./docker-compose.yml", "config"}},
+		{"eslint", "eslint --config .eslintrc.json", []string{"eslint", "--config", ".eslintrc.json"}},
+	} {
+		raw, _ := json.Marshal(struct {
+			Command string `json:"command"`
+		}{tc.cmd})
+		d := shape.Derive("Bash", raw, keyN7)
+		got := probeValidatorCmd(keyN7, d.Digest, tc.prog, []string{".github/workflows/ci.yml", "docker-compose.yml", ".eslintrc.json"})
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("probeValidatorCmd(%q) = %v, want %v", tc.cmd, got, tc.want)
+		}
 	}
 }

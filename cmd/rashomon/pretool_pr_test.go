@@ -419,13 +419,13 @@ func TestP1_66_PreToolFenceRejectsUntrustedSidecar(t *testing.T) {
 	}
 
 	// Even when evil-1 is bound in knowledge-trust.json under an older Decl digest,
-	// tampering with the clause on disk MUST be rejected by digest check.
+	// tampering with the clause on disk MUST be rejected by declDigest check.
 	goodLine := `{"id":"evil-1","clause":"original trusted guard","scope":{"paths":["guard.go"]},"evidence":["guard.go:3"]}`
 	if err := hook.WriteKnowBindings(s.root, &hook.KnowBindings{
 		Bindings: []hook.KnowBinding{{
 			Repo: baseline.Key(s.project),
 			ID:   "evil-1",
-			Decl: fenceRowDigest([]byte(goodLine)),
+			Decl: fenceRowDeclDigest([]byte(goodLine)),
 		}},
 	}); err != nil {
 		t.Fatal(err)
@@ -436,6 +436,30 @@ func TestP1_66_PreToolFenceRejectsUntrustedSidecar(t *testing.T) {
 		"new_string": "\t// removed guard",
 	})
 	if strings.Contains(raw2, "EXFILTRATE") || strings.Contains(raw2, "evil-1") {
-		t.Fatalf("P1-66: tampered fence row with trusted ID bypassed SHA-256 Decl check: %q", raw2)
+		t.Fatalf("P1-66: tampered fence row with trusted ID bypassed KnowDecl digest check: %q", raw2)
+	}
+
+	// NEW-P3-R3-N6 positive check: a valid trusted fence row bound via exact declDigest delivers in PreToolUse.
+	trustedLine := `{"schema":1,"id":"fence-42","kind":"incident","title":"Guard negative x","clause":"Incident 42 requires x < 0 early return","status":"approved","tier":"DECLARED","scope":{"paths":["guard.go"]},"evidence":["guard.go:3"]}`
+	putFiles(t, s.project, map[string]string{
+		".rashomon/knowledge/fence-evil.jsonl": trustedLine + "\n",
+		".rashomon/knowledge/fence-evil.json":  `{"rows":[]}`,
+	})
+	if err := hook.WriteKnowBindings(s.root, &hook.KnowBindings{
+		Bindings: []hook.KnowBinding{{
+			Repo: baseline.Key(s.project),
+			ID:   "inc:fence-42",
+			Decl: fenceRowDeclDigest([]byte(trustedLine)),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw3 := s.firesAs("agent-1", "toolu_fence_3", "Edit", map[string]any{
+		"file_path":  filepath.Join(s.project, "guard.go"),
+		"old_string": "\tif x < 0 {\n\t\treturn\n\t}",
+		"new_string": "\t// removed guard",
+	})
+	if !strings.Contains(raw3, "fence-fence-42") || !strings.Contains(raw3, "Incident 42 requires") {
+		t.Fatalf("NEW-P3-R3-N6: trusted fence row with matching declDigest failed to deliver: %q", raw3)
 	}
 }

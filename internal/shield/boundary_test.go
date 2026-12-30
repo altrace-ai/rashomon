@@ -359,4 +359,26 @@ func TestShieldBoundary_P0AndP1Regressions(t *testing.T) {
 	if f, ok := Edit("venv/site.pth", beforeAll, afterAll); !ok || f.Rule != RuleExec {
 		t.Errorf("Edit after EditDiffAll replaceAll failed to catch split tokens: (%+v, %v)", f, ok)
 	}
+
+	// Pass 3: REG-P3-A3-2, P1-9 nested-paren & non-redirect cmdsub, P2 2>&1/.pth boundary.
+	for _, c := range []struct {
+		name, line string
+		wantBlock  bool
+	}{
+		{"in_project_worktree_claude", `cd /repo/.claude/worktrees/w1 && go test ./...`, false},
+		{"in_project_rel_claude", `cat ./.claude/notes.md`, false},
+		{"in_project_cursor_rules", `cat .cursor/rules/foo.mdc`, false},
+		{"home_claude_escape", `cp /tmp/x ~/.claude/settings.json`, true},
+		{"users_cursor_escape", `echo '{}' > /Users/alice/.cursor/mcp.json`, true},
+		{"nested_paren_cmdsub_redirect", `git status "$( (echo k) >> ~/.ssh/authorized_keys )"`, true},
+		{"non_redirect_cmdsub_cp", `git log "$(cp /tmp/k ~/.ssh/authorized_keys)"`, true},
+		{"cat_pkg_2_to_1_ok", `cat package.json 2>&1`, false},
+		{"cat_pth_suffix_ok", `cat package.json.pth_bak`, false},
+	} {
+		f, ok := Command(c.line, "/r/app", "/r", disk{}.read)
+		got := ok && f.Rule == RuleExec
+		if got != c.wantBlock {
+			t.Errorf("%s: Command(%q) deny=%v (ok=%v, %+v), want %v", c.name, c.line, got, ok, f, c.wantBlock)
+		}
+	}
 }

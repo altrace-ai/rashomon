@@ -127,8 +127,9 @@ func isSQLDSN(lv string) bool {
 	if strings.Contains(lv, "@tcp(") || strings.Contains(lv, "@unix(") || strings.HasPrefix(lv, "tcp(") {
 		return true
 	}
-	hasHost := strings.Contains(lv, "host=") || strings.Contains(lv, "server=") || strings.Contains(lv, "data source=")
-	hasDB := strings.Contains(lv, "dbname=") || strings.Contains(lv, "database=") || strings.Contains(lv, "initial catalog=")
+	norm := strings.ReplaceAll(lv, " ", "")
+	hasHost := strings.Contains(norm, "host=") || strings.Contains(norm, "server=") || strings.Contains(norm, "datasource=")
+	hasDB := strings.Contains(norm, "dbname=") || strings.Contains(norm, "database=") || strings.Contains(norm, "initialcatalog=")
 	return hasHost && hasDB
 }
 
@@ -149,6 +150,10 @@ func normalizeS3Template(raw, tenant string, tenantInferred bool) string {
 	if _, svc, _, _, res, ok := parseAWSARN(s); ok && svc == "s3" {
 		s = "s3://" + res
 	} else if after, ok := cutPrefixFold(s, "s3://"); ok {
+		slash := strings.IndexByte(after, '/')
+		if at := strings.IndexByte(after, '@'); at >= 0 && (slash < 0 || at < slash) {
+			after = after[at+1:]
+		}
 		s = "s3://" + after
 	}
 	s = strings.TrimRight(s, "/")

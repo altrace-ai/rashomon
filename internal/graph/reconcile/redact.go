@@ -27,11 +27,15 @@ func isSecretConfigKey(key string) bool {
 	if secretshape.SecretNamed(leaf) {
 		return true
 	}
-	switch leaf {
-	case "password", "passwd", "pass", "pwd", "secret", "token", "apikey",
-		"passphrase", "credential", "credentials", "auth", "cookie", "pat",
-		"private", "secretkey", "accesskey", "sessionkey":
-		return true
+	for _, tok := range strings.FieldsFunc(strings.ToLower(key), func(r rune) bool {
+		return r == '_' || r == '.' || r == '-' || r == '/' || r == ':'
+	}) {
+		switch tok {
+		case "password", "passwd", "pass", "pwd", "secret", "token", "apikey",
+			"passphrase", "credential", "credentials", "auth", "cookie", "pat",
+			"private", "secretkey", "accesskey", "sessionkey", "key":
+			return true
+		}
 	}
 	return false
 }
@@ -146,17 +150,11 @@ func stripDSNUserinfo(raw string) string {
 }
 
 func stripAuthorityUserinfo(rest string) string {
-	// Cut path first? No: password may contain '?' (e.g. u:p?w@h/db), whereas
-	// '/' begins the path after host[:port]. Find the first '/' and check if
-	// an '@' precedes it; if no '/', check the whole authority.
-	slash := strings.IndexByte(rest, '/')
-	semi := strings.IndexByte(rest, ';')
+	// Password may contain '?' or ';' (e.g. u:p;w@h/db), whereas '/' begins
+	// the path after host[:port]. Only stop authority search at '/'.
 	authEnd := len(rest)
-	if slash >= 0 && slash < authEnd {
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
 		authEnd = slash
-	}
-	if semi >= 0 && semi < authEnd {
-		authEnd = semi
 	}
 	if at := strings.LastIndexByte(rest[:authEnd], '@'); at >= 0 {
 		return rest[at+1:]
@@ -165,8 +163,17 @@ func stripAuthorityUserinfo(rest string) string {
 }
 
 func stripSemicolonSecrets(rest string) string {
-	parts := strings.Split(rest, ";")
-	kept := parts[:1]
+	parts := splitKVTokens(rest, ';')
+	if len(parts) == 0 {
+		return rest
+	}
+	head := parts[0]
+	if slash := strings.IndexByte(head, '/'); slash >= 0 {
+		if col := strings.IndexByte(head[slash:], ':'); col >= 0 && strings.Contains(head[slash+col:], "=") {
+			head = head[:slash+col]
+		}
+	}
+	kept := []string{head}
 	for _, p := range parts[1:] {
 		k, _, ok := strings.Cut(p, "=")
 		if !ok {
@@ -213,9 +220,9 @@ func stripJDBCSecrets(s string) string {
 }
 
 func isKeyValueDSN(s string) bool {
-	low := strings.ToLower(s)
-	hasHost := strings.Contains(low, "host=") || strings.Contains(low, "server=") || strings.Contains(low, "data source=")
-	hasSecret := strings.Contains(low, "password=") || strings.Contains(low, "pwd=") || strings.Contains(low, "user=") || strings.Contains(low, "dbname=")
+	norm := strings.ReplaceAll(strings.ToLower(s), " ", "")
+	hasHost := strings.Contains(norm, "host=") || strings.Contains(norm, "server=") || strings.Contains(norm, "datasource=")
+	hasSecret := strings.Contains(norm, "password=") || strings.Contains(norm, "pwd=") || strings.Contains(norm, "user=") || strings.Contains(norm, "dbname=") || strings.Contains(norm, "database=")
 	return hasHost && hasSecret
 }
 
@@ -224,9 +231,9 @@ func stripKeyValueDSNSecrets(s string) string {
 	var parts []string
 	if strings.Contains(s, ";") {
 		sep = ";"
-		parts = strings.Split(s, ";")
+		parts = splitKVTokens(s, ';')
 	} else {
-		parts = strings.Fields(s)
+		parts = splitSpaceKVTokens(s)
 	}
 	kept := make([]string, 0, len(parts))
 	for _, p := range parts {
@@ -236,10 +243,90 @@ func stripKeyValueDSNSecrets(s string) string {
 			if isDSNSecretParam(lk) || !isDSNAllowedParam(lk) {
 				continue
 			}
+			kept = append(kept, strings.TrimSpace(p))
 		}
-		kept = append(kept, p)
 	}
 	return strings.Join(kept, sep)
+}
+
+func splitKVTokens(s string, delim byte) []string {
+	var out []string
+	start, brace := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		default:
+			if c == delim && brace == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, s[start:])
+	return out
+}
+
+func splitSpaceKVTokens(s string) []string {
+	var out []string
+	i := 0
+	for i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		start := i
+		for i < len(s) && s[i] != '=' && s[i] != ' ' && s[i] != '\t' {
+			i++
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) || s[i] != '=' {
+			continue
+		}
+		i++
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i < len(s) && (s[i] == '\'' || s[i] == '"') {
+			q := s[i]
+			i++
+			for i < len(s) && s[i] != q {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+		} else {
+			for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+				i++
+			}
+		}
+		out = append(out, s[start:i])
+	}
+	return out
 }
 
 func isDSNSecretParam(lk string) bool {

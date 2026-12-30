@@ -220,7 +220,7 @@ func MatchesDeclarativeFileCheck(rel string, domain uint8, argv []string) bool {
 	}
 	targets := declCheckTargets(argv)
 	if len(targets) == 0 {
-		return false
+		return allowsEmptyTargets(DeclDomain(domain), argv)
 	}
 	cleanRel := path.Clean(strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./"))
 	base := path.Base(cleanRel)
@@ -297,17 +297,37 @@ func declCheckTargets(argv []string) []string {
 	if (prog == "docker" || prog == "terraform" || prog == "tofu" || prog == "go" || prog == "cargo" || prog == "buf" || prog == "sqlc" || prog == "sqlfluff") && len(argv) >= 2 && !strings.HasPrefix(argv[1], "-") {
 		start = 2
 	}
+	isDockerCompose := prog == "docker" && len(argv) >= 2 && argv[1] == "compose"
 	var targets []string
 	skipNext := false
+	addFileNext := false
 	for _, a := range argv[start:] {
+		if addFileNext {
+			addFileNext = false
+			targets = append(targets, a)
+			continue
+		}
 		if skipNext {
 			skipNext = false
 			continue
 		}
 		if strings.HasPrefix(a, "-") {
+			if prog == "docker" && (a == "-f" || a == "--file") {
+				addFileNext = true
+				continue
+			}
+			if prog == "docker" && (strings.HasPrefix(a, "-f=") || strings.HasPrefix(a, "--file=")) {
+				if _, v, ok := strings.Cut(a, "="); ok && v != "" {
+					targets = append(targets, v)
+				}
+				continue
+			}
 			if !strings.Contains(a, "=") && (a == "-c" || a == "--config" || a == "-f" || a == "--file" || a == "-p" || a == "--project" || a == "--ext" || a == "-d" || a == "--dialect") {
 				skipNext = true
 			}
+			continue
+		}
+		if isDockerCompose && (a == "config" || a == "build" || a == "up" || a == "pull") {
 			continue
 		}
 		targets = append(targets, a)
@@ -324,7 +344,7 @@ func MatchesProdBuild(runner string, argv, unbuiltUnits []string) bool {
 	prog := path.Base(argv[0])
 	lowRun := strings.ToLower(runner)
 	if prog == "go" && len(argv) >= 2 && (argv[1] == "build" || argv[1] == "vet" || argv[1] == "test") {
-		if !allUnitsMatchLang(unbuiltUnits, "go", true) {
+		if !allUnitsMatchLang(unbuiltUnits, "go", false) {
 			return false
 		}
 		if slices.Contains(argv[2:], repoTree) {
@@ -333,16 +353,40 @@ func MatchesProdBuild(runner string, argv, unbuiltUnits []string) bool {
 		return allUnitsNamed(argv[2:], unbuiltUnits)
 	}
 	if prog == "tsc" || strings.Contains(lowRun, "tsc") {
-		return allUnitsMatchLang(unbuiltUnits, "ts", true)
+		return allUnitsMatchLang(unbuiltUnits, "ts", false)
 	}
 	if prog == "mypy" || prog == "pyright" ||
 		((prog == "python" || prog == "python3") && len(argv) >= 3 && argv[1] == "-m" &&
 			(argv[2] == "py_compile" || argv[2] == "compileall" || argv[2] == "mypy")) {
-		return allUnitsMatchLang(unbuiltUnits, "py", true)
+		return allUnitsMatchLang(unbuiltUnits, "py", false)
 	}
 	if strings.Contains(lowRun, "cargo check") || strings.Contains(lowRun, "cargo build") ||
 		(prog == "cargo" && len(argv) >= 2 && (argv[1] == "check" || argv[1] == "build")) {
-		return allUnitsMatchLang(unbuiltUnits, "rs", true)
+		return allUnitsMatchLang(unbuiltUnits, "rs", false)
+	}
+	return false
+}
+
+func allowsEmptyTargets(dom DeclDomain, argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	prog := path.Base(argv[0])
+	switch dom {
+	case DeclCI:
+		return prog == "actionlint"
+	case DeclContainer:
+		if (prog == "terraform" || prog == "tofu") && (len(argv) < 2 || argv[1] == "validate") {
+			return true
+		}
+		return prog == "docker" && len(argv) >= 2 && argv[1] == "compose" &&
+			(slices.Contains(argv[2:], "config") || slices.Contains(argv[2:], "-f"))
+	case DeclBuildConfig:
+		return prog == "go" || prog == "cargo" || prog == "tsc" || prog == "pytest"
+	case DeclWireSchema:
+		return prog == "buf"
+	case DeclSQL:
+		return prog == "sqlc" && (len(argv) < 2 || argv[1] == "compile" || argv[1] == "vet" || argv[1] == "generate" || argv[1] == "verify")
 	}
 	return false
 }
@@ -359,8 +403,11 @@ func allUnitsMatchLang(units []string, want string, allowUnknown bool) bool {
 			}
 			continue
 		}
-		if langName == "js" || langName == "jsx" || langName == "tsx" {
+		switch langName {
+		case "js", "jsx", "tsx":
 			langName = "ts"
+		case "rust":
+			langName = "rs"
 		}
 		if langName != want {
 			return false

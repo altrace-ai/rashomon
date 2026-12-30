@@ -1,6 +1,7 @@
 package shield
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
@@ -80,6 +81,21 @@ func EditHost(hostPath string) (Finding, bool) {
 	return Finding{}, false
 }
 
+// EditHostTarget checks raw, expanded, and resolved paths for out-of-root boundary escapes.
+func EditHostTarget(home, cwd, raw string, resolve func(string) string) (string, bool) {
+	exp := lang.ExpandHostPath(home, cwd, raw)
+	var resolved string
+	if resolve != nil {
+		resolved = resolve(filepath.FromSlash(exp))
+	}
+	for _, c := range [...]string{raw, exp, resolved} {
+		if lang.IsOutOfRootBoundary(c) {
+			return filepath.ToSlash(c), true
+		}
+	}
+	return "", false
+}
+
 // EditDiff builds memory-applied before/after slices for Edit/MultiEdit when
 // existing file bytes match all from hunks, falling back to the raw hunks.
 func EditDiff(existing []byte, readOK, whole bool, from, to []string) (before, after []string) {
@@ -88,6 +104,18 @@ func EditDiff(existing []byte, readOK, whole bool, from, to []string) (before, a
 
 // EditDiffAll builds memory-applied before/after slices, honoring replaceAll.
 func EditDiffAll(existing []byte, readOK, whole, replaceAll bool, from, to []string) (before, after []string) {
+	flags := make([]bool, len(to))
+	if replaceAll {
+		for i := range flags {
+			flags[i] = true
+		}
+	}
+	return EditDiffHunks(existing, readOK, whole, from, to, flags)
+}
+
+// EditDiffHunks builds memory-applied before/after slices, honoring per-hunk
+// replaceAll flags for both Edit and MultiEdit.
+func EditDiffHunks(existing []byte, readOK, whole bool, from, to []string, replaceAll []bool) (before, after []string) {
 	if whole {
 		return []string{string(existing)}, to
 	}
@@ -107,7 +135,7 @@ func EditDiffAll(existing []byte, readOK, whole, replaceAll bool, from, to []str
 				ok = false
 				break
 			}
-			if replaceAll {
+			if i < len(replaceAll) && replaceAll[i] {
 				cur = strings.ReplaceAll(cur, from[i], to[i])
 			} else {
 				cur = strings.Replace(cur, from[i], to[i], 1)

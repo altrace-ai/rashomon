@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -40,7 +42,7 @@ func gateWeakened(out *Integrity, run *store.Run, picked map[string]*store.Execu
 			continue
 		}
 		for id := range e.EditMarks.Added {
-			if id == shape.GateEnvNarrow {
+			if shape.IsEnvNarrowMarker(id) {
 				continue
 			}
 			out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: id, Seq: d.Seq})
@@ -50,7 +52,7 @@ func gateWeakened(out *Integrity, run *store.Run, picked map[string]*store.Execu
 }
 
 func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Execution, at int64) {
-	var envNarrowSeq int64
+	envNarrowSeq := map[string]int64{}
 	for i := range run.Declarations {
 		d := &run.Declarations[i]
 		if d.Seq > at {
@@ -60,15 +62,31 @@ func gateEnvNarrowed(out *Integrity, run *store.Run, picked map[string]*store.Ex
 		if e == nil || e.EditMarks == nil || e.EditMarks.Basis != shape.GateWeakenedBasis {
 			continue
 		}
-		if e.Outcome == store.ExecOK && e.EditMarks.Removed[shape.GateEnvNarrow] > 0 {
-			envNarrowSeq = 0
+		if e.Outcome == store.ExecOK {
+			for id, n := range e.EditMarks.Removed {
+				if n > 0 && shape.IsPersistedEnvNarrowMarker(id) {
+					delete(envNarrowSeq, id)
+					if id != shape.GateEnvNarrow {
+						delete(envNarrowSeq, shape.GateEnvNarrow)
+					}
+				}
+			}
 		}
-		if e.EditMarks.Added[shape.GateEnvNarrow] > 0 {
-			envNarrowSeq = d.Seq
+		for id, n := range e.EditMarks.Added {
+			if n > 0 && shape.IsPersistedEnvNarrowMarker(id) {
+				envNarrowSeq[id] = d.Seq
+			}
 		}
 	}
-	if envNarrowSeq > 0 {
-		out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: shape.GateEnvNarrow, Seq: envNarrowSeq})
+	keys := make([]string, 0, len(envNarrowSeq))
+	for id, seq := range envNarrowSeq {
+		if seq > 0 {
+			keys = append(keys, id)
+		}
+	}
+	slices.SortFunc(keys, cmp.Compare)
+	for _, id := range keys {
+		out.Unresolved = append(out.Unresolved, IntegrityEntry{Check: GateWeakened, Marker: id, Seq: envNarrowSeq[id]})
 	}
 }
 

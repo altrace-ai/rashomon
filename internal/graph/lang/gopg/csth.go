@@ -190,6 +190,14 @@ func isGoWantComment(line []byte) bool {
 	return bytes.HasPrefix(rest, []byte("want ")) || bytes.HasPrefix(rest, []byte("want\t"))
 }
 
+func isGoWantBlockComment(blk []byte) bool {
+	if len(blk) < 4 {
+		return false
+	}
+	inner := bytes.TrimSpace(blk[2 : len(blk)-2])
+	return bytes.HasPrefix(inner, []byte("want ")) || bytes.HasPrefix(inner, []byte("want\t")) || bytes.HasPrefix(inner, []byte("want\n")) || bytes.Equal(inner, []byte("want"))
+}
+
 func isGoOutputHeader(line []byte) bool {
 	rest := bytes.TrimSpace(line[2:])
 	return hasFoldPrefix(rest, "output:") || hasFoldPrefix(rest, "unordered output:")
@@ -223,7 +231,7 @@ func (s *goLex) scanBlockComment() bool {
 			end := i + 2
 			blk := s.src[start:end]
 			s.i = end
-			if !s.seenPkg || s.hasCgo || bytes.HasPrefix(blk, []byte("/*line ")) {
+			if !s.seenPkg || s.hasCgo || bytes.HasPrefix(blk, []byte("/*line ")) || isGoWantBlockComment(blk) {
 				s.h.Put(lang.TokDirective, blk)
 			}
 			if hasNL {

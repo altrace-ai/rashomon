@@ -11,10 +11,11 @@ import (
 )
 
 func (idx *lockIndex) parseBunLock(ecoName, rel string, data []byte) {
+	norm := stripTrailingJSONCommas(lang.NormalizeJSONC(data))
 	var doc struct {
 		Packages map[string]json.RawMessage `json:"packages"`
 	}
-	if json.Unmarshal(data, &doc) != nil || len(doc.Packages) == 0 {
+	if json.Unmarshal(norm, &doc) != nil || len(doc.Packages) == 0 {
 		idx.incompleteEco[ecoName] = true
 		return
 	}
@@ -281,132 +282,142 @@ func (idx *lockIndex) parseNodeModulePkgDeps(data []byte) {
 	}
 }
 
-func (idx *lockIndex) parsePnpmLock(ecoName, rel string, data []byte) {
-	curPkg := ""
-	inDeps := false
+func stripTrailingJSONCommas(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	var quote byte
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if quote != 0 {
+			out = append(out, c)
+			if c == '\\' && i+1 < len(b) {
+				i++
+				out = append(out, b[i])
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			out = append(out, c)
+			continue
+		}
+		if c == ',' {
+			j := i + 1
+			for j < len(b) && (b[j] == ' ' || b[j] == '\t' || b[j] == '\r' || b[j] == '\n') {
+				j++
+			}
+			if j < len(b) && (b[j] == '}' || b[j] == ']') {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (idx *lockIndex) parseRequirements(ecoName, rel string, data []byte) {
+	for line := range strings.Lines(string(data)) {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "-") {
+			continue
+		}
+		if i := strings.Index(t, " #"); i >= 0 {
+			t = strings.TrimSpace(t[:i])
+		}
+		if pkg, ver, ok := strings.Cut(t, "=="); ok {
+			pkg, _, _ = strings.Cut(pkg, "[")
+			ver, _, _ = strings.Cut(ver, ";")
+			ver = strings.TrimSpace(ver)
+			idx.addPkg(ecoName, strings.TrimSpace(pkg), ver, rel, ver != "")
+			continue
+		}
+		if idxSep := strings.IndexAny(t, "<>!~;[ "); idxSep > 0 {
+			idx.addPkg(ecoName, strings.TrimSpace(t[:idxSep]), t[idxSep:], rel, false)
+		} else {
+			idx.addPkg(ecoName, t, "", rel, false)
+		}
+	}
+}
+
+func (idx *lockIndex) parsePipfileLock(ecoName, rel string, data []byte) {
+	var doc struct {
+		Default map[string]struct {
+			Version string `json:"version"`
+		} `json:"default"`
+		Develop map[string]struct {
+			Version string `json:"version"`
+		} `json:"develop"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		idx.incompleteEco[ecoName] = true
+		return
+	}
+	for k, v := range doc.Default {
+		ver := strings.TrimPrefix(v.Version, "==")
+		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
+	}
+	for k, v := range doc.Develop {
+		ver := strings.TrimPrefix(v.Version, "==")
+		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
+		idx.markTestDeclared(ecoName, k)
+	}
+}
+
+func (idx *lockIndex) parsePyManifest(ecoName, rel string, data []byte) {
+	section := ""
+	inDepArray := false
 	for line := range strings.Lines(string(data)) {
 		t := strings.TrimSpace(line)
 		if t == "" || strings.HasPrefix(t, "#") {
 			continue
 		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if indent <= 2 {
-			inDeps = false
-			if k, _, ok := strings.Cut(t, ":"); ok {
-				k = strings.TrimPrefix(trimQuotes(k), "/")
-				if at := strings.LastIndexByte(k, '@'); at > 0 {
-					curPkg = k[:at]
-					idx.addPkg(ecoName, curPkg, k[at+1:], rel, true)
-				} else {
-					curPkg = ""
+		if strings.HasPrefix(t, "[") && !inDepArray {
+			section = strings.ToLower(t)
+			continue
+		}
+		isTestSec := strings.Contains(section, "optional-dependencies") || strings.Contains(section, "dependency-groups") ||
+			strings.Contains(section, "dev-dependencies") || strings.Contains(section, "dev-packages") ||
+			strings.Contains(section, ".dev") || strings.Contains(section, ".test")
+		if strings.HasPrefix(t, "dependencies") && strings.Contains(t, "[") {
+			inDepArray = !strings.Contains(t, "]")
+			addPyDepListTokens(idx, ecoName, rel, t, isTestSec)
+			continue
+		}
+		if inDepArray {
+			addPyDepListTokens(idx, ecoName, rel, t, isTestSec)
+			if strings.Contains(t, "]") {
+				inDepArray = false
+			}
+			continue
+		}
+		if k, v, ok := strings.Cut(t, "="); ok && (strings.Contains(section, "dependencies") || strings.Contains(section, "packages")) {
+			pkg := trimQuotes(strings.TrimSpace(k))
+			if pkg != "" && !isRuntimeOrStdlibPkg(ecoName, pkg) && pkg != "dependencies" && pkg != "requires" {
+				val := trimQuotes(strings.TrimSpace(v))
+				exact := strings.HasPrefix(val, "==") && !strings.ContainsAny(val, ", *")
+				idx.addPkg(ecoName, pkg, strings.TrimPrefix(val, "=="), rel, exact)
+				if isTestSec {
+					idx.markTestDeclared(ecoName, pkg)
 				}
-			}
-			continue
-		}
-		if curPkg != "" && t == "dependencies:" {
-			inDeps = true
-			continue
-		}
-		if inDeps && curPkg != "" {
-			if k, _, ok := strings.Cut(t, ":"); ok {
-				idx.addEdge(ecoName, curPkg, trimQuotes(k))
+				continue
 			}
 		}
+		addPyDepListTokens(idx, ecoName, rel, t, isTestSec)
 	}
 }
 
-func (idx *lockIndex) parseYarnLock(ecoName, rel string, data []byte) {
-	var pkgs []string
-	inDeps := false
-	for line := range strings.Lines(string(data)) {
-		if len(line) > 0 && line[0] != ' ' && line[0] != '\t' && !strings.HasPrefix(line, "#") {
-			pkgs = pkgs[:0]
-			inDeps = false
-			for _, part := range strings.Split(strings.TrimRight(line, ":\r\n"), ",") {
-				p := trimQuotes(strings.TrimSpace(part))
-				if at := strings.LastIndexByte(p, '@'); at > 0 {
-					pkgs = append(pkgs, p[:at])
-				}
-			}
+func addPyDepListTokens(idx *lockIndex, ecoName, rel, line string, isTest bool) {
+	for _, tok := range parseTOMLDepTokens(line) {
+		if i := strings.IndexAny(tok, "<>=!~;[ ("); i > 0 {
+			tok = strings.TrimSpace(tok[:i])
+		}
+		if tok == "" || isRuntimeOrStdlibPkg(ecoName, tok) {
 			continue
 		}
-		t := strings.TrimSpace(line)
-		if after, ok := strings.CutPrefix(t, "version"); ok {
-			ver := trimQuotes(strings.TrimSpace(strings.TrimLeft(after, ": ")))
-			for _, p := range pkgs {
-				idx.addPkg(ecoName, p, ver, rel, ver != "")
-			}
-			continue
-		}
-		if t == "dependencies:" {
-			inDeps = true
-			continue
-		}
-		if inDeps {
-			if f := strings.Fields(t); len(f) >= 2 {
-				dep := trimQuotes(strings.TrimSuffix(f[0], ":"))
-				for _, p := range pkgs {
-					idx.addEdge(ecoName, p, dep)
-				}
-			}
-		}
-	}
-}
-
-func (idx *lockIndex) parseGoMod(ecoName, rel string, data []byte) {
-	inReq := false
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if i := strings.Index(t, "//"); i >= 0 {
-			t = strings.TrimSpace(t[:i])
-		}
-		if t == "" {
-			continue
-		}
-		if strings.HasPrefix(t, "require (") || t == "require(" {
-			inReq = true
-			continue
-		}
-		if inReq && t == ")" {
-			inReq = false
-			continue
-		}
-		t = strings.TrimPrefix(t, "require ")
-		if f := strings.Fields(t); len(f) >= 2 && (inReq || strings.Contains(f[0], ".")) {
-			idx.addPkg(ecoName, f[0], f[1], rel, false)
-		}
-	}
-}
-
-func (idx *lockIndex) parseGoSum(ecoName, rel string, data []byte) {
-	for line := range strings.Lines(string(data)) {
-		f := strings.Fields(line)
-		if len(f) >= 2 {
-			ver := f[1]
-			if i := strings.IndexByte(ver, '/'); i >= 0 {
-				ver = ver[:i]
-			}
-			idx.addPkg(ecoName, f[0], ver, rel, ver != "")
-		}
-	}
-}
-
-func (idx *lockIndex) parseCargoToml(ecoName, rel string, data []byte) {
-	inDeps := false
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "[") {
-			inDeps = strings.Contains(t, "dependencies")
-			continue
-		}
-		if !inDeps || t == "" || strings.HasPrefix(t, "#") {
-			continue
-		}
-		if k, v, ok := strings.Cut(t, "="); ok {
-			val := trimQuotes(strings.TrimSpace(v))
-			// Cargo bare versions are caret ranges unless prefixed with '='.
-			exact := strings.HasPrefix(val, "=") && !strings.HasPrefix(val, "==")
-			idx.addPkg(ecoName, strings.TrimSpace(k), val, rel, exact)
+		idx.addPkg(ecoName, tok, "", rel, false)
+		if isTest {
+			idx.markTestDeclared(ecoName, tok)
 		}
 	}
 }

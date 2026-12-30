@@ -299,6 +299,12 @@ func declDigest(rows []knowledge.Row) string {
 	return knowDigest(ds)
 }
 
+// KnowRowDeclDigest computes the canonical declDigest for a single knowledge
+// row, matching the Decl field recorded by `rashomon graph knowledge trust`.
+func KnowRowDeclDigest(r knowledge.Row) string {
+	return declDigest([]knowledge.Row{r})
+}
+
 // KnowState is each knowledge id the index or the disk rows hold, by id: an
 // id with a node version of a knowledge kind at any revision, or a disk row
 // the index would hold.

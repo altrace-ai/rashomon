@@ -10,7 +10,34 @@ import (
 // or exports a test-narrowing environment variable (such as `go env -w
 // GOFLAGS=...`, `export GOFLAGS=...`, or `eval` setting a runner option var)
 // that can silently scope subsequent test runs across subshells or stages.
-const GateEnvNarrow = "go.env_narrow"
+const (
+	GateEnvNarrow            = "go.env_narrow"
+	GateEnvNarrowGOFLAGS     = "go.env_narrow.goflags"
+	GateEnvNarrowGOTOOLCHAIN = "go.env_narrow.gotoolchain"
+	GateEnvNarrowSession     = "go.env_narrow.session"
+)
+
+// IsEnvNarrowMarker reports whether id is any GateEnvNarrow* marker.
+func IsEnvNarrowMarker(id string) bool {
+	return id == GateEnvNarrow || id == GateEnvNarrowGOFLAGS ||
+		id == GateEnvNarrowGOTOOLCHAIN || id == GateEnvNarrowSession
+}
+
+// IsPersistedEnvNarrowMarker reports whether id is a cross-call persistent Go
+// `go env -w` marker (as opposed to single-subshell export/declare/eval).
+func IsPersistedEnvNarrowMarker(id string) bool {
+	return id == GateEnvNarrow || id == GateEnvNarrowGOFLAGS || id == GateEnvNarrowGOTOOLCHAIN
+}
+
+func goPersistMarkerForName(name string) string {
+	switch name {
+	case "GOFLAGS":
+		return GateEnvNarrowGOFLAGS
+	case "GOTOOLCHAIN":
+		return GateEnvNarrowGOTOOLCHAIN
+	}
+	return GateEnvNarrow
+}
 
 var dedicatedNarrowEnvNames = [...]string{
 	"GOFLAGS",
@@ -247,6 +274,7 @@ func weakenedEnvStage(prog string, args []token, stageNarrowed map[string]bool) 
 	// `<go> env -w KEY=VAL` (persistent across subshells until `-u`)
 	if prog == buildCommands[2][0] && len(args) >= 3 && !args[0].meta && args[0].text == "env" {
 		writing := false
+		var hit string
 		for _, a := range args[1:] {
 			if a.meta {
 				continue
@@ -258,9 +286,16 @@ func weakenedEnvStage(prog string, args []token, stageNarrowed map[string]bool) 
 			if writing {
 				name, val, has := strings.Cut(a.text, "=")
 				if has && val != "" && isGoPersistEnvName(name) {
-					return GateEnvNarrow
+					m := goPersistMarkerForName(name)
+					if hit != "" && hit != m {
+						return GateEnvNarrow
+					}
+					hit = m
 				}
 			}
+		}
+		if hit != "" {
+			return hit
 		}
 	}
 	switch {
@@ -271,13 +306,13 @@ func weakenedEnvStage(prog string, args []token, stageNarrowed map[string]bool) 
 		}
 		for _, op := range ops {
 			if isNarrowEnvAssign(op) || isDedicatedNarrowEnvName(op) || stageNarrowed[op] {
-				return GateEnvNarrow
+				return GateEnvNarrowSession
 			}
 		}
 	case prog == "eval":
 		for _, a := range args {
 			if !a.meta && evalContainsNarrowEnv(a.text) {
-				return GateEnvNarrow
+				return GateEnvNarrowSession
 			}
 		}
 	}
@@ -385,7 +420,8 @@ func WeakenedGateChanges(toolName string, toolInput json.RawMessage) (added, rem
 	toks, _ := tokenizeList(cmd)
 	var stageNarrowed map[string]bool
 	var nonEnvAdded string
-	envAdded, envCleared := false, false
+	var envAdded string
+	envCleared := false
 	for s := 0; s < len(toks); {
 		e, next := stageEnd(toks, s)
 		st := toks[s:e]
@@ -397,8 +433,10 @@ func WeakenedGateChanges(toolName string, toolInput json.RawMessage) (added, rem
 			if cleared {
 				envCleared = true
 			}
-			if id == GateEnvNarrow {
-				envAdded = true
+			if IsEnvNarrowMarker(id) {
+				if envAdded == "" || IsPersistedEnvNarrowMarker(id) {
+					envAdded = id
+				}
 			} else if id != "" && nonEnvAdded == "" {
 				nonEnvAdded = id
 			}
@@ -407,8 +445,8 @@ func WeakenedGateChanges(toolName string, toolInput json.RawMessage) (added, rem
 	}
 	if nonEnvAdded != "" {
 		added = nonEnvAdded
-	} else if envAdded {
-		added = GateEnvNarrow
+	} else if envAdded != "" {
+		added = envAdded
 	}
 	if envCleared {
 		removed = GateEnvNarrow
@@ -463,7 +501,7 @@ func ClearedEnvGate(toolName string, toolInput json.RawMessage) string {
 					continue
 				}
 				if unsetting && isGoPersistEnvName(w) {
-					return GateEnvNarrow
+					return goPersistMarkerForName(w)
 				}
 			}
 		}

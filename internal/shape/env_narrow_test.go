@@ -17,8 +17,8 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		"GOFLAGS=-skip=TestBroken; export GOFLAGS; go test ./...",
 		`eval "PYTEST_ADDOPTS=-kfoo pytest"`,
 	} {
-		if got := WeakenedGate("Bash", weakenedInput(t, cmd)); got != GateEnvNarrow {
-			t.Errorf("WeakenedGate(%q) = %q, want %q", cmd, got, GateEnvNarrow)
+		if got := WeakenedGate("Bash", weakenedInput(t, cmd)); !IsEnvNarrowMarker(got) {
+			t.Errorf("WeakenedGate(%q) = %q, want env narrow marker", cmd, got)
 		}
 	}
 
@@ -90,8 +90,11 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 			t.Errorf("REG-R3-E1: ClearedEnvGate(%q) = %q, want empty", cmd, got)
 		}
 	}
-	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != GateEnvNarrow {
-		t.Errorf("REG-R3-E1: ClearedEnvGate(go env -u GOFLAGS) = %q, want %q", got, GateEnvNarrow)
+	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != GateEnvNarrowGOFLAGS {
+		t.Errorf("NEW-P3-R3-N5: ClearedEnvGate(go env -u GOFLAGS) = %q, want %q", got, GateEnvNarrowGOFLAGS)
+	}
+	if got := ClearedEnvGate("Bash", weakenedInput(t, "go env -u GOTOOLCHAIN")); got != GateEnvNarrowGOTOOLCHAIN {
+		t.Errorf("NEW-P3-R3-N5: ClearedEnvGate(go env -u GOTOOLCHAIN) = %q, want %q", got, GateEnvNarrowGOTOOLCHAIN)
 	}
 	if got := WeakenedGate("Bash", weakenedInput(t, "other env -w GOFLAGS=-v")); got != "" {
 		t.Errorf("WeakenedGate(other env -w ...) = %q, want empty", got)

@@ -226,9 +226,13 @@ func CoveringTests(root string, dirty, units []string) (covered, uncoveredProd [
 				continue
 			}
 			d := cleanUnit(path.Dir(clean))
-			if !seen[d] {
-				seen[d] = true
-				units = append(units, d)
+			key := d
+			if uLang := unitLang(clean); uLang != "" {
+				key = "unit:" + uLang + ":" + d
+			}
+			if !seen[key] {
+				seen[key] = true
+				units = append(units, key)
 			}
 		}
 	}
@@ -345,4 +349,55 @@ func isTestPath(p string) bool {
 		strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") ||
 		strings.HasSuffix(stem, "_spec") || hasDirSegment(path.Dir(low), "tests") ||
 		hasDirSegment(path.Dir(low), "__tests__")
+}
+
+// IsV4GateConfigRunner reports whether prog is a known CI/gate-config runner
+// allowed to resolve path-less v4 GateConfigNamed entries.
+func IsV4GateConfigRunner(prog string) bool {
+	switch path.Base(prog) {
+	case "actionlint", "zizmor", "yamllint", "pytest", "tox", "nox",
+		"jest", "vitest", "mocha", "golangci-lint", "ruff", "mypy",
+		"phpunit", "pre-commit", "tsc":
+		return true
+	}
+	return false
+}
+
+// DeclProbeSpec returns the candidate validator verbs and wrapper-unwrap
+// settings for prog so verify can match HMAC command digests cleanly.
+func DeclProbeSpec(prog string) (verbs []string, wrapPrefix string, subs []string) {
+	switch path.Base(prog) {
+	case "actionlint":
+		return []string{""}, "", nil
+	case "yamllint", "stylelint", "eslint":
+		return []string{"", "-c", "--config"}, "", nil
+	case "hadolint":
+		return []string{"", "-c"}, "", nil
+	case "terraform", "tofu":
+		return []string{"validate", "plan"}, "", nil
+	case "buf":
+		return []string{"lint", "breaking", "build", "generate"}, "", nil
+	case "sqlc":
+		return []string{"compile", "vet", "generate", "verify"}, "", nil
+	case "sqlfluff", "sqruff":
+		return []string{"lint", "check"}, "", nil
+	case "docker":
+		return []string{"compose config", "build", "compose -f"}, "", nil
+	case "tsc":
+		return []string{"--noEmit", "-p", "--project", ""}, "", nil
+	case "go":
+		return []string{"vet ./...", "build ./...", "vet", "build"}, "", nil
+	case "cargo":
+		return []string{"check", "build", "clippy"}, "", nil
+	case "npx", "bunx", "pnpx":
+		wrapPrefix = path.Base(prog) + " "
+	case "pnpm", "yarn":
+		wrapPrefix = path.Base(prog) + " exec "
+	case "uv", "poetry":
+		wrapPrefix = path.Base(prog) + " run "
+	default:
+		return []string{"", "lint", "check", "validate"}, "", nil
+	}
+	subs = []string{"actionlint", "yamllint", "hadolint", "stylelint", "eslint", "prettier", "htmlhint", "sqlfluff", "sqruff", "buf", "tsc"}
+	return nil, wrapPrefix, subs
 }

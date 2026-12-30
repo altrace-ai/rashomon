@@ -132,13 +132,15 @@ func isUncertainEdge(e graph.Edge) bool {
 }
 
 func nodeStratum(view graph.View, rev graph.Rev, id graph.ID) graph.Stratum {
-	if rx, ok := view.(*graph.RidxReader); ok {
-		if st := rx.StratumOf(id); st != graph.StratumUnknown {
-			return st
+	if view != nil {
+		if rx, ok := view.(*graph.RidxReader); ok {
+			if st := rx.StratumOf(id); st != graph.StratumUnknown {
+				return st
+			}
 		}
-	}
-	if n, ok := view.Node(id, rev); ok {
-		return graph.DefaultNodeStratum(n)
+		if n, ok := view.Node(id, rev); ok {
+			return graph.DefaultNodeStratum(n)
+		}
 	}
 	if rel, ok := strings.CutPrefix(string(id), "file:"); ok {
 		return graph.ClassifyPathStratum(rel)
@@ -147,7 +149,7 @@ func nodeStratum(view graph.View, rev graph.Rev, id graph.ID) graph.Stratum {
 }
 
 func checkResolvedVersions(tcTree *toolchain.Tree, lockIdx lockIndex, walk reachWalk, adv Advisory) (safe bool, fixed, resolvedVer, resolvedSrc string) {
-	if len(adv.Affected) == 0 {
+	if len(adv.Affected) == 0 || lockIdx.walkTruncated {
 		return false, "", "", ""
 	}
 	samples := collectVersionSamples(walk)
@@ -157,7 +159,7 @@ func checkResolvedVersions(tcTree *toolchain.Tree, lockIdx lockIndex, walk reach
 			fixed = firstFixed(aff)
 		}
 		ecoName := ecosystemNameForOSV(aff.Package.Ecosystem, aff.Package.PURL)
-		if ecoName == "" {
+		if ecoName == "" || lockIdx.incompleteEco[ecoName] {
 			return false, fixed, resolvedVer, resolvedSrc
 		}
 		versions := resolveAllCandidates(tcTree, lockIdx, ecoName, aff.Package.Name, samples)
@@ -214,13 +216,14 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 		if eco, ok := ecosystemByName(ecoName); ok {
 			for _, sample := range samples {
 				if dep, ok := lang.ResolvePackage(tcTree, eco, sample, pkgName); ok {
-					if dep.Kind.String() == "manifest" && strings.ContainsAny(dep.RawSpec, "^~><*") {
-						continue
-					}
 					ver := dep.RawSpec
 					if dep.Version.Parts > 0 && ver == "" {
 						ver = dep.Version.String()
 					}
+					if dep.Kind.String() == "manifest" && !isExactManifestSpec(ecoName, ver) {
+						continue
+					}
+					ver = strings.TrimPrefix(strings.TrimPrefix(ver, "=="), "=")
 					add(ver, dep.Source)
 				}
 			}
@@ -235,6 +238,24 @@ func resolveAllCandidates(tcTree *toolchain.Tree, lockIdx lockIndex, ecoName, pk
 	return out
 }
 
+func isExactManifestSpec(ecoName, raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.EqualFold(s, "latest") || strings.ContainsAny(s, "^~><*|xX, ") {
+		return false
+	}
+	hasEq := strings.HasPrefix(s, "==")
+	hasSingleEq := strings.HasPrefix(s, "=") && !hasEq
+	if ecoName == "Rust" && !hasSingleEq {
+		return false
+	}
+	v := strings.TrimPrefix(strings.TrimPrefix(s, "=="), "=")
+	if v == "" || strings.Count(v, ".") < 2 {
+		return false
+	}
+	pv, ok := ParseVersion(v)
+	return ok && pv.Parts >= 3
+}
+
 func isSingleAffAbsent(tcTree *toolchain.Tree, lockIdx lockIndex, aff Affected) bool {
 	if lockIdx.walkTruncated {
 		return false
@@ -244,7 +265,7 @@ func isSingleAffAbsent(tcTree *toolchain.Tree, lockIdx lockIndex, aff Affected) 
 	if !ok || isRuntimeOrStdlibPkg(ecoName, aff.Package.Name) {
 		return false
 	}
-	if !lockIdx.hasEcoFile[ecoName] || lockIdx.incompleteEco[ecoName] {
+	if !lockIdx.hasCompleteLockCoverage(ecoName) || lockIdx.incompleteEco[ecoName] {
 		return false
 	}
 	if len(lockIdx.lookup(ecoName, aff.Package.Name)) > 0 {
@@ -253,6 +274,11 @@ func isSingleAffAbsent(tcTree *toolchain.Tree, lockIdx lockIndex, aff Affected) 
 	if tcTree != nil {
 		if _, found := lang.ResolvePackage(tcTree, eco, ".", aff.Package.Name); found {
 			return false
+		}
+		for dir := range lockIdx.manifestDirs[ecoName] {
+			if _, found := lang.ResolvePackage(tcTree, eco, dir, aff.Package.Name); found {
+				return false
+			}
 		}
 	}
 	return true
@@ -292,6 +318,9 @@ func nonProdCouldPullFromProd(view graph.View, rev graph.Rev, walk reachWalk, pr
 				continue
 			}
 			hasProdInEco = true
+			if lockIdx.isTransitivelyReachedFrom(ecoName, pp.pkgName, aff.Package.Name) {
+				return true
+			}
 			if hasEco {
 				for _, comp := range lang.CompanionPackages(eco, pp.pkgName) {
 					if canonicalPkgKey(ecoName, comp) == targetKey {
@@ -300,7 +329,7 @@ func nonProdCouldPullFromProd(view graph.View, rev graph.Rev, walk reachWalk, pr
 				}
 			}
 		}
-		if hasProdInEco && ecoName == "Python" && lockIdx.hasPyProject && !lockIdx.hasEdgedLock[ecoName] && !lockIdx.testDeclared[ecoName][targetKey] {
+		if hasProdInEco && !lockIdx.hasEdgedLockCoverage(ecoName) && !lockIdx.testDeclared[ecoName][targetKey] {
 			return true
 		}
 	}

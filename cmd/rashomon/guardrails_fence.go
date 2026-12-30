@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"path/filepath"
@@ -336,9 +334,78 @@ func readFenceRows(root, rel string) []fenceRow {
 	return out
 }
 
-func fenceRowDigest(raw []byte) string {
-	sum := sha256.Sum256(bytes.TrimSpace(raw))
-	return hex.EncodeToString(sum[:])
+var (
+	knowRowKeysOnce sync.Once
+	knowRowKeysVal  *jsonscan.KeySet
+	srcKeysOnce     sync.Once
+	srcKeysVal      *jsonscan.KeySet
+	predKeysOnce    sync.Once
+	predKeysVal     *jsonscan.KeySet
+)
+
+func knowRowKeySet() *jsonscan.KeySet {
+	knowRowKeysOnce.Do(func() {
+		knowRowKeysVal = jsonscan.NewKeySet("id", "kind", "title", "clause", "text", "source", "status", "tier", "evidence", "predicates", "invalid_at")
+	})
+	return knowRowKeysVal
+}
+
+func srcKeySet() *jsonscan.KeySet {
+	srcKeysOnce.Do(func() {
+		srcKeysVal = jsonscan.NewKeySet("file", "row")
+	})
+	return srcKeysVal
+}
+
+func predKeySet() *jsonscan.KeySet {
+	predKeysOnce.Do(func() {
+		predKeysVal = jsonscan.NewKeySet("kind", "arg")
+	})
+	return predKeysVal
+}
+
+func fenceRowDeclDigest(raw []byte) string {
+	raw = bytes.TrimSpace(raw)
+	var sp [11]jsonscan.Span
+	if jsonscan.Top(raw, knowRowKeySet(), sp[:]) != nil {
+		return ""
+	}
+	var r knowledge.Row
+	r.ID = spanText(raw, sp[0])
+	r.Kind = spanText(raw, sp[1])
+	r.Title = spanText(raw, sp[2])
+	r.Clause = spanText(raw, sp[3])
+	r.Text = spanText(raw, sp[4])
+	if sp[5].Kind == jsonscan.Object {
+		var src [2]jsonscan.Span
+		if jsonscan.Field(raw, sp[5], srcKeySet(), src[:]) == nil {
+			r.Source.File = spanText(raw, src[0])
+			r.Source.Row = spanText(raw, src[1])
+		}
+	}
+	r.Status = spanText(raw, sp[6])
+	r.Tier = spanText(raw, sp[7])
+	if sp[8].Kind == jsonscan.Array {
+		r.Evidence = []string{}
+		_ = jsonscan.Elements(raw, sp[8], func(el jsonscan.Span) bool {
+			r.Evidence = append(r.Evidence, spanText(raw, el))
+			return true
+		})
+	}
+	if sp[9].Kind == jsonscan.Array {
+		r.Predicates = []knowledge.Predicate{}
+		_ = jsonscan.Elements(raw, sp[9], func(el jsonscan.Span) bool {
+			if el.Kind == jsonscan.Object {
+				var ps [2]jsonscan.Span
+				if jsonscan.Field(raw, el, predKeySet(), ps[:]) == nil {
+					r.Predicates = append(r.Predicates, knowledge.Predicate{Kind: spanText(raw, ps[0]), Arg: spanText(raw, ps[1])})
+				}
+			}
+			return true
+		})
+	}
+	r.InvalidAt = spanText(raw, sp[10])
+	return hook.KnowRowDeclDigest(r)
 }
 
 func scanFenceLine(buf []byte, wantRel string) (fenceRow, bool) {
@@ -348,7 +415,7 @@ func scanFenceLine(buf []byte, wantRel string) (fenceRow, bool) {
 	}
 	fr, ok := parseFenceSpans(buf, sp, wantRel)
 	if ok {
-		fr.digest = fenceRowDigest(buf)
+		fr.digest = fenceRowDeclDigest(buf)
 	}
 	return fr, ok
 }
@@ -360,7 +427,7 @@ func scanFenceObj(buf []byte, obj jsonscan.Span, wantRel string) (fenceRow, bool
 	}
 	fr, ok := parseFenceSpans(buf, sp, wantRel)
 	if ok {
-		fr.digest = fenceRowDigest(obj.Raw(buf))
+		fr.digest = fenceRowDeclDigest(obj.Raw(buf))
 	}
 	return fr, ok
 }

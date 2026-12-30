@@ -139,6 +139,7 @@ func isTSBlockDirective(blk []byte) bool {
 func (l *csthLex) scanCppPreproc() bool {
 	start := l.i
 	inBlk := false
+	var inStr byte
 	for l.i < len(l.src) {
 		c := l.src[l.i]
 		if !inBlk && c == '\\' && l.i+1 < len(l.src) {
@@ -160,6 +161,29 @@ func (l *csthLex) scanCppPreproc() bool {
 			if c == '\n' {
 				return false // block comment spanning preprocessor newline fails closed
 			}
+			l.i++
+			continue
+		}
+		if inStr != 0 {
+			if c == '\\' && l.i+1 < len(l.src) {
+				l.i += 2
+				continue
+			}
+			if c == '\n' {
+				inStr = 0
+				break
+			}
+			if c == inStr {
+				inStr = 0
+			}
+			l.i++
+			continue
+		}
+		if c == '"' || c == '\'' {
+			if c == '\'' && cppInvalidQuotePrefix(l.src, l.i) {
+				return false
+			}
+			inStr = c
 			l.i++
 			continue
 		}

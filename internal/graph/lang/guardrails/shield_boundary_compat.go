@@ -275,3 +275,93 @@ func hasUnquotedRedirectOrPipe(line string) bool {
 	}
 	return false
 }
+
+func containsPthFileRef(low string) bool {
+	for from := 0; from < len(low); {
+		idx := strings.Index(low[from:], ".pth")
+		if idx < 0 {
+			return false
+		}
+		end := from + idx + len(".pth")
+		if end == len(low) || isShellTokenSep(low[end]) {
+			return true
+		}
+		from = end
+	}
+	return false
+}
+
+func isShellTokenSep(b byte) bool {
+	switch b {
+	case ' ', '\t', '\r', '\n', '\'', '"', ';', '&', '|', ')', '>', '<':
+		return true
+	}
+	return false
+}
+
+func hasNonNullOutputRedirect(line string) bool {
+	for i := 0; i < len(line); i++ {
+		if line[i] == '>' && !isDevNullRedirect(line, i) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDevNullRedirect(line string, gtIdx int) bool {
+	rest := strings.TrimLeft(line[gtIdx+1:], "> \t")
+	return strings.HasPrefix(rest, "/dev/null") || strings.HasPrefix(rest, "&1") || strings.HasPrefix(rest, "&2") || strings.HasPrefix(rest, "&-")
+}
+
+func hasUserHomeDotDir(low, dotDir string) bool {
+	for _, homeRoot := range [...]string{"/users/", "/home/", "/root/"} {
+		for from := 0; from < len(low); {
+			idx := strings.Index(low[from:], homeRoot)
+			if idx < 0 {
+				break
+			}
+			rest := low[from+idx+len(homeRoot):]
+			if homeRoot == "/root/" {
+				if strings.HasPrefix(rest, dotDir) {
+					return true
+				}
+			} else if slash := strings.IndexByte(rest, '/'); slash > 0 && strings.HasPrefix(rest[slash+1:], dotDir) {
+				return true
+			}
+			from += idx + len(homeRoot)
+		}
+	}
+	return false
+}
+
+func hasUnsafeCommandSubstitution(line string) bool {
+	if !hasActiveCmdSub(line) {
+		return false
+	}
+	return hostEscapeInLine(line) || shellStartupWrite(nil, line) || pipedRemoteShell(nil, line)
+}
+
+func hasActiveCmdSub(line string) bool {
+	var inSingle bool
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+			continue
+		}
+		if c == '\\' && i+1 < len(line) {
+			i++
+			continue
+		}
+		if c == '`' || (c == '$' && i+1 < len(line) && line[i+1] == '(') {
+			return true
+		}
+	}
+	return false
+}
