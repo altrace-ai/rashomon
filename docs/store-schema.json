@@ -294,6 +294,10 @@
           "description": "Schema 14 (FV-2.7.1). One bit: whether the call's input named a gate, CI, or harness configuration file. Omitted when false.",
           "type": "boolean"
         },
+        "harness_config_named": {
+          "description": "Schema 14 (K1). One bit: whether the call's input named an agent or IDE harness control file. Omitted when false.",
+          "type": "boolean"
+        },
         "file_label": {
           "description": "Schema 3, RESERVED. What the file this call named looks like, derived at hook time from the path's basename and suffix alone; the path itself is never stored. A LABEL and not a finding: it says what the path looks like, not what the call did to it. `none` is a real answer about a real path that matched no row; `unknown` is a path that could not be read at all, absent, non-string or empty -- and the two are kept apart because the first is a measurement and the second is its absence. Null on a tool that names no file, which is a third thing again: nobody looked, because there was nothing to look at. The vocabulary is closed and lives in shape.Labels(); it is declared here so the layer that populates it adds behaviour rather than a fourth schema version.",
           "type": [

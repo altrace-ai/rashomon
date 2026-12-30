@@ -389,3 +389,22 @@ func DeclProbeSpec(prog string) (verbs []string, wrapPrefix string, subs []strin
 	subs = []string{"actionlint", "yamllint", "hadolint", "stylelint", "eslint", "prettier", "htmlhint", "sqlfluff", "sqruff", "buf", "tsc"}
 	return nil, wrapPrefix, subs
 }
+
+var v4NonHarnessGateRunners = []string{
+	"npm", "pnpm", "yarn", "jest", "vitest", "mocha", "make",
+	"ruff", "mypy", "flake8", "golangci-lint", "uv", "poetry",
+	"tox", "nox", "phpunit", "pre-commit",
+}
+
+// MatchesV4GateConfigRun reports whether argv runs a recognized v4 non-harness
+// CI or gate-config validator or runner.
+func MatchesV4GateConfigRun(argv []string) bool {
+	if MatchesDeclarativeCheck(uint8(DeclCI), argv) || MatchesDeclarativeCheck(uint8(DeclBuildConfig), argv) {
+		return true
+	}
+	argv = unwrapDeclArgv(argv)
+	if len(argv) == 0 {
+		return false
+	}
+	return slices.Contains(v4NonHarnessGateRunners, path.Base(argv[0]))
+}

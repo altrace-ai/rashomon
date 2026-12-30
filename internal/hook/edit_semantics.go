@@ -205,15 +205,23 @@ func isGateConfigWritten(filePath *string, written []string) bool {
 }
 
 func isGateConfigWrittenAt(projRoot, cwd string, filePath *string, written []string) bool {
-	check := func(raw string) bool {
-		rel := relForGateCheck(projRoot, cwd, raw)
+	return anyNamedPathMatches(projRoot, cwd, filePath, written, func(rel string) bool {
 		return verify.IsGateOrHarnessPath(rel) || lang.ClassifyDeclarative(rel) == lang.DeclCI || lang.IsHarnessFile(rel) || lang.IsExtraGateConfig(rel)
-	}
-	if filePath != nil && check(*filePath) {
+	})
+}
+
+func isHarnessConfigWrittenAt(projRoot, cwd string, filePath *string, written []string) bool {
+	return anyNamedPathMatches(projRoot, cwd, filePath, written, func(rel string) bool {
+		return verify.IsHarnessPath(rel) || (!verify.IsOutsideProject(rel) && lang.IsHarnessFile(rel))
+	})
+}
+
+func anyNamedPathMatches(projRoot, cwd string, filePath *string, written []string, pred func(rel string) bool) bool {
+	if filePath != nil && pred(relForGateCheck(projRoot, cwd, *filePath)) {
 		return true
 	}
 	for _, w := range written {
-		if check(w) {
+		if pred(relForGateCheck(projRoot, cwd, w)) {
 			return true
 		}
 	}

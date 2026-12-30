@@ -78,7 +78,7 @@ var (
 	// about the words and the disk. The places a key is absent where the fact
 	// is false, so the key sets above stay the ones every record carries, and
 	// these are allowed beside them.
-	omittedWhenFalseKeys = []string{"location_unread", "launch", "probe_only", "start_shown", "gate_config_named"}
+	omittedWhenFalseKeys = []string{"location_unread", "launch", "probe_only", "start_shown", "gate_config_named", "harness_config_named"}
 
 	executionKeys = []string{
 		"type", "schema_version", "seq", "recorded_at_unix_ms",

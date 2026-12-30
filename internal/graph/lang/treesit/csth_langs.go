@@ -179,8 +179,11 @@ func (l *csthLex) scanCppPreproc() bool {
 			l.i++
 			continue
 		}
-		if l.i == start || !isCppIdentByte(l.src[l.i-1]) {
+		if l.cppRaw != 0 && (l.i == start || !isCppIdentByte(l.src[l.i-1])) {
 			if qPos := cppRawQuotePos(l.src, l.i); qPos >= 0 {
+				if l.cppRaw == 2 {
+					return false // ambiguous C/C++ header (.h): fail closed on R"..."
+				}
 				if !l.advanceCppRawPreproc(qPos) {
 					return false
 				}
@@ -248,7 +251,7 @@ func (l *csthLex) scanQuoted(q byte) bool {
 		if c == q {
 			l.i++
 			l.h.Put(lang.TokStr, l.src[start:l.i])
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, true, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = false, false, true, false, false, false
 			return true
 		}
 		l.i++
@@ -300,7 +303,7 @@ func (l *csthLex) scanJSRegex() bool {
 				l.i++
 			}
 			l.h.Put(lang.TokRegex, l.src[start:l.i])
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL = false, false, true, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.afterAmbig = false, false, true, false, false
 			return true
 		}
 		l.i++
@@ -336,13 +339,13 @@ func (l *csthLex) scanJSTemplateTail(start int) bool {
 			if !l.pushNest(nestTpl) {
 				return false
 			}
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = true, false, false, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = true, false, false, false, false, false
 			return true
 		}
 		if c == '`' {
 			l.i++
 			l.h.Put(lang.TokStr, l.src[start:l.i])
-			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl = false, false, true, false, false
+			l.canRegex, l.maybeAmbig, l.asiSemi, l.strictNL, l.lastCtrl, l.afterAmbig = false, false, true, false, false, false
 			return true
 		}
 		l.i++
@@ -400,9 +403,15 @@ func (l *csthLex) advanceCppRawPreproc(quotePos int) bool {
 }
 
 func (l *csthLex) scanCppSpecial(c byte) (ok, handled bool) {
+	if l.cppRaw == 0 {
+		return true, false
+	}
 	qPos := cppRawQuotePos(l.src, l.i)
 	if qPos < 0 {
 		return true, false
+	}
+	if l.cppRaw == 2 {
+		return false, true
 	}
 	return l.scanCppRawString(qPos), true
 }
