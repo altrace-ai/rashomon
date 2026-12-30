@@ -80,7 +80,7 @@ func TestHook_EditSemanticsAndSchema14Persistence(t *testing.T) {
 	}
 
 	// NEW-P3-R3-N5-A/B: gateMarks records all stage/var markers on compound Bash calls.
-	gm := gateMarks("Bash", []byte(`{"command":"export NODE_OPTIONS=x && go env -w GOFLAGS=-run=NONE GOTOOLCHAIN=local && git commit --no-verify"}`))
+	gm := gateMarks("Bash", []byte(`{"command":"export NODE_OPTIONS=--require=./skip.js && go env -w GOFLAGS=-run=NONE GOTOOLCHAIN=local && git commit --no-verify"}`))
 	if gm == nil || gm.Added[shape.GateEnvNarrowSession] != 1 || gm.Added[shape.GateEnvNarrowGOFLAGS] != 1 || gm.Added[shape.GateEnvNarrowGOTOOLCHAIN] != 1 || gm.Added[shape.GateSkipFlag] != 1 {
 		t.Fatalf("NEW-P3-R3-N5: gateMarks missed compound markers: %+v", gm)
 	}

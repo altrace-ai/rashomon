@@ -10,6 +10,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/toolchain"
 )
 
@@ -23,6 +24,8 @@ const (
 // Options configures a 2-stage + Stage-0 vulnerability reachability analysis.
 type Options struct {
 	Root          string
+	StoreRoot     string
+	StoreKey      []byte
 	Advisories    []Advisory
 	AdvisoryFiles []string
 	HarnessReport *harnessaudit.Report
@@ -40,6 +43,8 @@ type IndexHealth struct {
 	Commit           string `json:"commit,omitempty"`
 	CommitMatch      bool   `json:"commit_match"`
 	ProducersOK      bool   `json:"producers_ok"`
+	WorkTreeClean    bool   `json:"work_tree_clean"`
+	HarnessComplete  bool   `json:"harness_complete"`
 	HarnessTruncated bool   `json:"harness_truncated,omitempty"`
 	HarnessUnread    int    `json:"harness_unread,omitempty"`
 	Refused          int    `json:"refused"`
@@ -94,7 +99,7 @@ func Analyze(opts Options) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	hRep, err := loadHarnessReport(absRoot, opts.HarnessReport)
+	hRep, err := loadHarnessReport(absRoot, opts)
 	if err != nil {
 		return Report{}, err
 	}
@@ -145,14 +150,55 @@ func loadAllAdvisories(opts Options) ([]Advisory, error) {
 		}
 		out = append(out, parsed...)
 	}
-	return out, nil
+	return dedupeAdvisories(out), nil
 }
 
-func loadHarnessReport(absRoot string, provided *harnessaudit.Report) (harnessaudit.Report, error) {
-	if provided != nil {
-		return *provided, nil
+func dedupeAdvisories(in []Advisory) []Advisory {
+	if len(in) <= 1 {
+		return in
 	}
-	return harnessaudit.Run(absRoot, harnessaudit.Options{})
+	byID := make(map[string]int, len(in))
+	out := make([]Advisory, 0, len(in))
+	for _, adv := range in {
+		if idx, exists := byID[adv.ID]; exists {
+			cur := &out[idx]
+			cur.Affected = append(cur.Affected, adv.Affected...)
+			for _, al := range adv.Aliases {
+				if !slices.Contains(cur.Aliases, al) {
+					cur.Aliases = append(cur.Aliases, al)
+				}
+			}
+			if cur.Summary == "" {
+				cur.Summary = adv.Summary
+			}
+			if cur.Details == "" {
+				cur.Details = adv.Details
+			}
+			continue
+		}
+		byID[adv.ID] = len(out)
+		out = append(out, adv)
+	}
+	return out
+}
+
+func loadHarnessReport(absRoot string, opts Options) (harnessaudit.Report, error) {
+	if opts.HarnessReport != nil {
+		return *opts.HarnessReport, nil
+	}
+	hOpts := harnessaudit.Options{
+		StoreRoot: opts.StoreRoot,
+		StoreKey:  opts.StoreKey,
+	}
+	if hOpts.StoreRoot == "" {
+		if stRoot, err := store.DefaultRoot(); err == nil {
+			if st, err := store.OpenExisting(stRoot); err == nil {
+				hOpts.StoreRoot = st.Root()
+				hOpts.StoreKey = st.Key()
+			}
+		}
+	}
+	return harnessaudit.Run(absRoot, hOpts)
 }
 
 func openIndexForReach(absRoot string, opts Options, hRep harnessaudit.Report) (graph.View, graph.Header, IndexHealth, func()) {
@@ -189,6 +235,8 @@ func buildIndexHealth(base string, h graph.Header, found, readable bool, hRep ha
 		Commit:           h.Rev.Commit,
 		CommitMatch:      h.Rev.Commit != "" && lang.HeadMatchesCommit(base, h.Rev.Commit),
 		ProducersOK:      lang.ProducersCurrent(h.Producers),
+		WorkTreeClean:    lang.WorkTreeClean(base),
+		HarnessComplete:  !hRep.Truncated && hRep.UnreadCount == 0,
 		HarnessTruncated: hRep.Truncated,
 		HarnessUnread:    hRep.UnreadCount,
 		Refused:          h.Refused,
@@ -196,7 +244,7 @@ func buildIndexHealth(base string, h graph.Header, found, readable bool, hRep ha
 		Unclaimed:        len(h.Unclaimed),
 	}
 	ih.Complete = ih.Found && ih.Readable && ih.CommitMatch && ih.ProducersOK &&
-		!ih.HarnessTruncated && ih.HarnessUnread == 0 &&
+		ih.WorkTreeClean && ih.HarnessComplete &&
 		ih.Refused == 0 && ih.LeftOut == 0 && ih.Unclaimed == 0
 	switch {
 	case !ih.Found:
@@ -207,7 +255,9 @@ func buildIndexHealth(base string, h graph.Header, found, readable bool, hRep ha
 		ih.Reason = "index commit does not match HEAD"
 	case !ih.ProducersOK:
 		ih.Reason = "index producers outdated or missing"
-	case ih.HarnessTruncated || ih.HarnessUnread > 0:
+	case !ih.WorkTreeClean:
+		ih.Reason = "work tree has uncommitted changes"
+	case !ih.HarnessComplete:
 		ih.Reason = "harness audit incomplete (truncated or unread boundary files)"
 	case ih.Refused > 0 || ih.LeftOut > 0 || ih.Unclaimed > 0:
 		ih.Reason = "index incomplete (refused, left_out, or unclaimed files non-zero)"
@@ -313,7 +363,7 @@ func evaluateAdvisory(
 		res.Stage = "ami"
 		if ih.Complete {
 			res.Status = StatusNotAffected
-			res.Justification = JustificationNotInExecutePath
+			res.Justification = JustificationNotPresent
 			res.ImpactStatement = reason
 		} else {
 			res.Status = StatusUnderInvestigation

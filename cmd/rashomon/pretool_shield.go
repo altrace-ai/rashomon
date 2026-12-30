@@ -64,7 +64,7 @@ func pretoolConcerns(p *hookio.Payload) bool {
 	case `"Bash"`, `"Edit"`, `"MultiEdit"`, `"Write"`, `"NotebookEdit"`:
 		return true
 	}
-	return bytes.Contains(p.Value(hookio.ToolName), []byte("pull_request")) || shieldConcerns(p)
+	return isStrikeMCPHandoffBytes(p.Value(hookio.ToolName)) || shieldConcerns(p)
 }
 
 // pretoolAt is one call as every regime before it reads it: the payload's
@@ -485,6 +485,12 @@ func shieldFinding(tool string, input []byte, cwd, root string) (f shield.Findin
 	if line, isCommand := shape.CommandLine(tool, input, store.MaxCommandBytes); isCommand {
 		f, ok = shield.Command(line, baseline.Resolve(cwd), root, readForShield)
 		return f, "", ok
+	}
+	if tool == "Bash" && lang.BoundaryHint([]byte(`"Bash"`), input) {
+		return shield.Finding{
+			Rule:   shield.RuleExec,
+			Clause: "command exceeds size cap or cannot be decoded; boundary not verified",
+		}, "", true
 	}
 	ch, inProj := pretoolEditChange(root, cwd, tool, input)
 	if !inProj {

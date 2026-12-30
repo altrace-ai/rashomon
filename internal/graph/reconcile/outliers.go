@@ -2,8 +2,6 @@ package reconcile
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"maps"
 	"math"
 	"slices"
@@ -40,34 +38,27 @@ type valBucket struct {
 type keyGroupAccum struct {
 	key        string
 	targetKind string
-	perTenant  map[string]string
+	seen       map[string]bool
+	buckets    map[string]*valBucket
 }
 
 // DetectOutliers finds config keys across K tenant configs where minority
 // values exhibit statistically significant drift from the majority under
-// 95% Wilson score confidence intervals.
+// disjoint 95% Wilson score confidence intervals.
 func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 	if len(configs) < 2 {
 		return nil
 	}
-	allTenants := make([]string, 0, len(configs))
-	for _, tc := range configs {
-		if !slices.Contains(allTenants, tc.Tenant) {
-			allTenants = append(allTenants, tc.Tenant)
-		}
-	}
-	totalTenants := len(allTenants)
-	if totalTenants < 2 {
-		return nil
-	}
-
 	groups := map[string]*keyGroupAccum{}
 	for _, tc := range configs {
 		for _, e := range tc.Entries {
+			if e.Redacted {
+				continue
+			}
 			if isPerTenantIdentityKey(e.Key) && e.Kind == "" {
 				continue
 			}
-			val := outlierDisplayValue(e)
+			val := outlierValue(e)
 			if val == "" {
 				continue
 			}
@@ -77,18 +68,34 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 				g = &keyGroupAccum{
 					key:        e.Key,
 					targetKind: e.Kind,
-					perTenant:  map[string]string{},
+					seen:       map[string]bool{},
+					buckets:    map[string]*valBucket{},
 				}
 				groups[nk] = g
 			}
 			if g.targetKind == "" && e.Kind != "" {
 				g.targetKind = e.Kind
 			}
-			// Last-wins deduplication per tenant ensures denominator never exceeds len(allTenants).
-			g.perTenant[tc.Tenant] = val
+			g.seen[tc.Tenant] = true
+			b, ok := g.buckets[val]
+			if !ok {
+				b = &valBucket{display: val}
+				g.buckets[val] = b
+			}
+			if !slices.Contains(b.tenants, tc.Tenant) {
+				b.tenants = append(b.tenants, tc.Tenant)
+			}
 		}
 	}
 
+	allTenants := make([]string, 0, len(configs))
+	seenTenants := map[string]bool{}
+	for _, tc := range configs {
+		if !seenTenants[tc.Tenant] {
+			seenTenants[tc.Tenant] = true
+			allTenants = append(allTenants, tc.Tenant)
+		}
+	}
 	var out []OutlierGroup
 	for _, nk := range slices.Sorted(maps.Keys(groups)) {
 		if og, ok := evaluateOutlierGroup(groups[nk], allTenants); ok {
@@ -98,44 +105,33 @@ func DetectOutliers(configs []TenantConfig) []OutlierGroup {
 	return out
 }
 
-func outlierDisplayValue(e ConfigEntry) string {
-	if e.Kind != "" && e.Template != "" {
-		return e.Template
+func outlierValue(e ConfigEntry) string {
+	val := e.Template
+	if val == "" {
+		val = e.Value
 	}
-	if e.Value == "" {
+	if val == "" {
 		return ""
 	}
-	// 128-bit salted digest so non-resource secrets never appear in outlier reports (P0-10/P2).
-	sum := sha256.Sum256([]byte("reconcile-outlier-v1\x00" + e.Key + "\x00" + e.Value))
-	return "sha256:" + hex.EncodeToString(sum[:16])
+	if e.Kind == "ddb" && (e.Region != "" || e.Account != "") {
+		return e.Region + ":" + e.Account + ":" + val
+	}
+	return val
 }
 
 func evaluateOutlierGroup(g *keyGroupAccum, allTenants []string) (OutlierGroup, bool) {
 	total := len(allTenants)
-	if total < 2 || len(g.perTenant) == 0 {
+	if total < 2 {
 		return OutlierGroup{}, false
 	}
-	buckets := map[string]*valBucket{}
-	addBucket := func(val, tenant string) {
-		b, ok := buckets[val]
-		if !ok {
-			b = &valBucket{display: val}
-			buckets[val] = b
-		}
-		b.tenants = append(b.tenants, tenant)
-	}
-	for _, tenant := range allTenants {
-		if val, ok := g.perTenant[tenant]; ok {
-			addBucket(val, tenant)
-		} else {
-			addBucket("<missing>", tenant)
+	var missing []string
+	for _, t := range allTenants {
+		if !g.seen[t] {
+			missing = append(missing, t)
 		}
 	}
-	if len(buckets) < 2 {
-		return OutlierGroup{}, false
-	}
-	cands := make([]OutlierCandidate, 0, len(buckets))
-	for _, b := range buckets {
+	cands := make([]OutlierCandidate, 0, len(g.buckets)+1)
+	for _, b := range g.buckets {
 		slices.Sort(b.tenants)
 		cands = append(cands, OutlierCandidate{
 			Value:   b.display,
@@ -144,6 +140,19 @@ func evaluateOutlierGroup(g *keyGroupAccum, allTenants []string) (OutlierGroup, 
 			Wilson:  WilsonScore95(len(b.tenants), total),
 			Tenants: b.tenants,
 		})
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		cands = append(cands, OutlierCandidate{
+			Value:   "<missing>",
+			Count:   len(missing),
+			Total:   total,
+			Wilson:  WilsonScore95(len(missing), total),
+			Tenants: missing,
+		})
+	}
+	if len(cands) < 2 {
+		return OutlierGroup{}, false
 	}
 	slices.SortFunc(cands, func(a, b OutlierCandidate) int {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Value, b.Value))

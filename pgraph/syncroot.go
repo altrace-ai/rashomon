@@ -146,6 +146,9 @@ func SyncIncremental(l *Log, progs []*Program, commit string, opt SyncOptions) (
 		if p.cfg.String() != cfg {
 			return SyncReport{}, fmt.Errorf("pgraph: programs loaded under %s and %s", cfg, p.cfg.String())
 		}
+		if err := p.Partial(); err != nil {
+			return SyncReport{}, fmt.Errorf("pgraph: partial load: %w", err)
+		}
 	}
 	if err := onePackagePerPath(progs); err != nil {
 		return SyncReport{}, err
@@ -181,14 +184,8 @@ func SyncIncremental(l *Log, progs []*Program, commit string, opt SyncOptions) (
 		r.Stats.PkgsCached += st.PkgsCached
 		r.Stats.PkgsExtracted += st.PkgsExtracted
 	}
-	var preserve func(Fact) bool
-	if len(skippedSet) > 0 {
-		preserve = func(f Fact) bool {
-			return skippedSet[ownerPackage(f.t.Subject)] || skippedSet[ownerPackage(f.t.Object)]
-		}
-	}
 	var err error
-	if r.Proven, err = l.ReconcileExcept(gotypesProducer(), cfg, commit, pt, preserve); err != nil {
+	if r.Proven, err = l.Reconcile(gotypesProducer(), cfg, commit, pt); err != nil {
 		return SyncReport{}, err
 	}
 	r.ProvenTime = time.Since(start)
@@ -196,7 +193,7 @@ func SyncIncremental(l *Log, progs []*Program, commit string, opt SyncOptions) (
 		return r, nil
 	}
 	start = time.Now()
-	if r.Algorithmic, err = l.ReconcileExcept(chaProducer(), cfg, commit, at, preserve); err != nil {
+	if r.Algorithmic, err = l.Reconcile(chaProducer(), cfg, commit, at); err != nil {
 		return SyncReport{}, err
 	}
 	r.DispatchTime += time.Since(start)

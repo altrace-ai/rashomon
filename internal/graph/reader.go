@@ -505,7 +505,7 @@ func (r FilteredReader) Edge(src ID, pred Pred, dst ID, at Rev) (Edge, bool) {
 		return s.edgeAtRev(slot, at, r.dropEdge)
 	}
 	e, ok := r.Store.Edge(src, pred, dst, at)
-	if !ok || ViewErr(r.Store) != nil || r.dropEdge(e) {
+	if !ok || r.dropEdge(e) {
 		return Edge{}, false
 	}
 	return e, true
@@ -518,9 +518,6 @@ func (r FilteredReader) Nodes(at Rev) []Node {
 	}
 	out := []Node{}
 	r.ForEachNode(at, func(n Node) { out = append(out, n) })
-	if ViewErr(r.Store) != nil {
-		return nil
-	}
 	return out
 }
 
@@ -560,11 +557,7 @@ func (r FilteredReader) Edges(at Rev) []Edge {
 	if s, ok := r.Store.(*Store); ok {
 		return s.pick(s.edgeSlots(), at, nil, r.dropEdge)
 	}
-	es := r.Store.Edges(at)
-	if ViewErr(r.Store) != nil {
-		return nil
-	}
-	return r.filterEdges(es)
+	return r.filterEdges(r.Store.Edges(at))
 }
 
 // EdgesByPred is Store.EdgesByPred over the versions that are not hidden.
@@ -572,11 +565,7 @@ func (r FilteredReader) EdgesByPred(at Rev, preds ...Pred) []Edge {
 	if r.plain() {
 		return r.Store.EdgesByPred(at, preds...)
 	}
-	es := r.Store.EdgesByPred(at, preds...)
-	if ViewErr(r.Store) != nil {
-		return nil
-	}
-	return r.filterEdges(es)
+	return r.filterEdges(r.Store.EdgesByPred(at, preds...))
 }
 
 // HasNode reports whether the store holds a visible version of id.
@@ -584,23 +573,36 @@ func (r FilteredReader) HasNode(id ID) bool {
 	if r.plain() {
 		return r.Store.HasNode(id)
 	}
-	if ViewErr(r.Store) != nil || !r.Store.HasNode(id) {
+	if r.DropNode == nil {
+		return !r.Held[id] && r.Store.HasNode(id)
+	}
+	return r.hasVisibleNode(r.Store, id)
+}
+
+func (r FilteredReader) hasVisibleNode(v View, id ID) bool {
+	if v == nil {
 		return false
 	}
-	if r.DropNode == nil {
-		return !r.Held[id]
-	}
-	if s, ok := r.Store.(*Store); ok {
-		slot, exists := s.nodes[id]
-		return exists && s.anyNode(slot, func(v Node) bool { return !r.dropNode(v) })
-	}
-	if l, ok := r.Store.(*Layered); ok {
-		if l.Overlay != nil && (FilteredReader{Store: l.Overlay, Held: r.Held, DropNode: r.DropNode, DropEdge: r.DropEdge}).HasNode(id) {
+	switch x := v.(type) {
+	case *Store:
+		slot, ok := x.nodes[id]
+		if !ok {
+			return false
+		}
+		return x.anyNode(slot, func(n Node) bool { return !r.dropNode(n) })
+	case *RidxReader:
+		return x.hasNodeMatching(id, r.dropNode)
+	case *Layered:
+		if x.Overlay != nil && r.hasVisibleNode(x.Overlay, id) {
 			return true
 		}
-		return l.Base != nil && (FilteredReader{Store: l.Base, Held: r.Held, DropNode: r.DropNode, DropEdge: r.DropEdge}).HasNode(id)
+		return r.hasVisibleNode(x.Base, id)
+	default:
+		if !v.HasNode(id) {
+			return false
+		}
+		return slices.Contains(v.NodeIDs(func(n Node) bool { return n.ID == id && !r.dropNode(n) }), id)
 	}
-	return slices.Contains(r.Store.NodeIDs(func(v Node) bool { return v.ID == id && !r.dropNode(v) }), id)
 }
 
 // NodeIDs is Store.NodeIDs over the versions that are not hidden. Like the

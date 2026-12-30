@@ -60,6 +60,9 @@ type Header struct {
 	// reader, sorted by Files descending then Ext ascending. Left out when
 	// empty so headers without unclaimed files stay byte-equal to before.
 	Unclaimed []UnclaimedLang `json:"unclaimed,omitempty"`
+	// RidxFallbackErr records why LoadView fell back from graph.ridx to
+	// schema-1 JSONL; never serialized to disk.
+	RidxFallbackErr string `json:"-"`
 }
 
 // UnclaimedLang counts tracked source files of an extension no reader claimed.
@@ -189,7 +192,47 @@ func (c *capCheckWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// estimateJSONLUpperBound returns a conservative upper bound on the JSONL byte
+// size for s at h's commit, avoiding a double JSON encode when clearly under cap.
+func estimateJSONLUpperBound(s *Store, h Header) int64 {
+	rev := RevCommit(h.Rev.Commit)
+	nodes, edges := s.Nodes(rev), s.Edges(rev)
+	// Base header + per-record JSON structural overhead (conservatively padded
+	// 6x on string lengths for worst-case \uXXXX JSON escaping).
+	est := int64(4096)
+	for _, r := range h.RefusedFiles {
+		est += 6*int64(len(r.Path)+len(r.Reason)) + 64
+	}
+	for _, d := range h.LeftOutDirs {
+		est += 6*int64(len(d.Path)+len(d.Why)) + 64
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		est += 256 + 6*int64(len(n.ID)+len(n.Kind)+len(n.Tier)+len(n.Status)+len(n.Rev.Commit)+len(n.Prov.Extractor)+len(n.Prov.Version))
+		for k, v := range n.Attrs {
+			est += 6*int64(len(k)+len(v)) + 16
+		}
+		for _, ev := range n.Prov.Evidence {
+			est += 6*int64(len(ev)) + 8
+		}
+	}
+	for i := range edges {
+		e := &edges[i]
+		est += 256 + 6*int64(len(e.Src)+len(e.Pred)+len(e.Dst)+len(e.Tier)+len(e.Status)+len(e.Rev.Commit)+len(e.Prov.Extractor)+len(e.Prov.Version))
+		for k, v := range e.Attrs {
+			est += 6*int64(len(k)+len(v)) + 16
+		}
+		for _, ev := range e.Prov.Evidence {
+			est += 6*int64(len(ev)) + 8
+		}
+	}
+	return est
+}
+
 func jsonFitsInCap(s *Store, h Header, maxBytes int64) (bool, error) {
+	if h.Repo != "" && h.Rev.Commit != "" && estimateJSONLUpperBound(s, h) <= maxBytes {
+		return true, nil
+	}
 	cw := capCheckWriter{max: maxBytes}
 	err := Save(&cw, s, h)
 	if errors.Is(err, errJSONOverCap) {
@@ -199,6 +242,17 @@ func jsonFitsInCap(s *Store, h Header, maxBytes int64) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func countDistinctPreds(s *Store, rev Rev) int {
+	seen := map[Pred]struct{}{}
+	for _, e := range s.Edges(rev) {
+		seen[e.Pred] = struct{}{}
+		if len(seen) > 255 {
+			return len(seen)
+		}
+	}
+	return len(seen)
 }
 
 // Load reads a store from r: the header, then every record. A file under
@@ -235,18 +289,13 @@ func loadRecords(h Header, dec *json.Decoder) (*Store, Header, error) {
 	return s, h, nil
 }
 
-func storeFromView(v View, rev Rev) (*Store, error) {
+func storeFromView(v View, rev Rev) *Store {
 	s := NewStore()
 	v.ForEachNode(rev, func(n Node) { s.AssertNode(n) })
 	for _, e := range v.Edges(rev) {
 		s.AssertEdge(e)
 	}
-	if rx, ok := v.(*RidxReader); ok {
-		if err := rx.Err(); err != nil {
-			return nil, err
-		}
-	}
-	return s, nil
+	return s
 }
 
 // SaveFile writes graph.ridx and graph.jsonl under root through a single
@@ -263,19 +312,21 @@ func SaveFile(root string, s *Store, h Header) error {
 		return err
 	}
 	var ridxDigest [32]byte
-	// Measure JSONL size including the 64-hex Ridx digest field.
 	probe := h
 	probe.Ridx = "0000000000000000000000000000000000000000000000000000000000000000"
 	fits, err := jsonFitsInCap(s, probe, MaxGraphFileBytes)
 	if err != nil {
 		return err
 	}
-	targets := [2]struct {
+	type saveTarget struct {
 		rel string
 		cap int64
 		fn  func(io.Writer) error
-	}{
-		{
+	}
+	var targets []saveTarget
+	skipRidx := fits && h.Rev.Commit != "" && countDistinctPreds(s, RevCommit(h.Rev.Commit)) > 255
+	if !skipRidx {
+		targets = append(targets, saveTarget{
 			rel: filepath.FromSlash(RidxFile),
 			cap: ridxWriteCap,
 			fn: func(w io.Writer) error {
@@ -283,20 +334,24 @@ func SaveFile(root string, s *Store, h Header) error {
 				ridxDigest, werr = WriteRidxDigest(w, s, h, DefaultNodeStratum)
 				return werr
 			},
-		},
-		{
-			rel: filepath.FromSlash(GraphFile),
-			cap: MaxGraphFileBytes,
-			fn: func(w io.Writer) error {
-				h2 := h
+		})
+	}
+	targets = append(targets, saveTarget{
+		rel: filepath.FromSlash(GraphFile),
+		cap: MaxGraphFileBytes,
+		fn: func(w io.Writer) error {
+			h2 := h
+			if !skipRidx {
 				h2.Ridx = hex.EncodeToString(ridxDigest[:])
 				if fits {
 					return Save(w, s, h2)
 				}
 				return SavePointer(w, s, h2)
-			},
+			}
+			h2.Ridx = ""
+			return Save(w, s, h2)
 		},
-	}
+	})
 	for _, t := range targets {
 		if err := rootio.ReplaceFile(r, t.rel, 0o600, t.cap, t.fn); err != nil {
 			return err
@@ -306,8 +361,8 @@ func SaveFile(root string, s *Store, h Header) error {
 }
 
 // LoadView opens the index under root as a View, preferring zero-copy mmap of
-// graph.ridx when its digest matches graph.jsonl's header, and falling back to
-// JSONL on schema-1 files when .ridx is absent or mismatched.
+// graph.ridx when its digest and content verify against graph.jsonl's header,
+// and falling back to JSONL on schema-1 files when .ridx is absent or damaged.
 func LoadView(root string) (View, Header, error) {
 	rc, err := regfile.OpenCapped(filepath.Join(root, filepath.FromSlash(GraphFile)), MaxGraphFileBytes)
 	if err != nil {
@@ -326,28 +381,35 @@ func LoadView(root string) (View, Header, error) {
 		return nil, h, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
 	}
 	if h.Ridx != "" {
-		ridx, rerr := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+		ridx, rerr := openVerifiedRidx(root, h)
 		if rerr == nil {
-			if ridx.HeaderDigest() == h.Ridx && ridx.Header().Rev.Commit == h.Rev.Commit {
-				if ridx.FileSize() <= MaxGraphFileBytes {
-					rerr = ridx.VerifyContentDigest()
-				}
-				if rerr == nil {
-					return ridx, h, nil
-				}
-			} else {
-				rerr = fmt.Errorf("graph: ridx digest mismatch")
-			}
-			_ = ridx.Close()
+			return ridx, h, nil
 		}
 		if h.Schema == SchemaRidx {
-			return nil, h, overCap(rerr)
+			return nil, h, overCapFor(RidxFile, rerr)
 		}
+		h.RidxFallbackErr = rerr.Error()
 	} else if h.Schema == SchemaRidx {
 		return nil, h, errors.New("graph: schema 2 index missing ridx digest")
 	}
 	s, h, err := loadRecords(h, dec)
 	return s, h, overCap(err)
+}
+
+func openVerifiedRidx(root string, h Header) (*RidxReader, error) {
+	ridx, err := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	if ridx.HeaderDigest() != h.Ridx || ridx.Header().Rev.Commit != h.Rev.Commit {
+		_ = ridx.Close()
+		return nil, errors.New("graph: ridx digest mismatch")
+	}
+	if err := ridx.VerifyIfUncached(); err != nil {
+		_ = ridx.Close()
+		return nil, err
+	}
+	return ridx, nil
 }
 
 // LoadFile reads the index under root into an in-memory *Store; ErrNoGraph when
@@ -370,22 +432,20 @@ func LoadFile(root string) (*Store, Header, error) {
 		if h.Ridx == "" {
 			return nil, h, errors.New("graph: schema 2 index missing ridx digest")
 		}
-		ridx, rerr := OpenRidx(filepath.Join(root, filepath.FromSlash(RidxFile)), MaxRidxFileBytes)
+		ridx, rerr := openVerifiedRidx(root, h)
 		if rerr != nil {
-			return nil, h, overCap(rerr)
+			return nil, h, overCapFor(RidxFile, rerr)
 		}
 		defer ridx.Close() //nolint:errcheck // read only
-		if ridx.HeaderDigest() != h.Ridx || ridx.Header().Rev.Commit != h.Rev.Commit {
-			return nil, h, errors.New("graph: ridx digest mismatch")
+		rev := RevCommit(h.Rev.Commit)
+		st := storeFromView(ridx, rev)
+		if err := ridx.Err(); err != nil {
+			return nil, h, err
 		}
-		if verr := ridx.VerifyContentDigest(); verr != nil {
-			return nil, h, verr
+		if st.CountRecords(rev) != h.Records {
+			return nil, h, errRidxCorrupt
 		}
-		s, err := storeFromView(ridx, RevCommit(h.Rev.Commit))
-		if err != nil {
-			return nil, h, overCap(err)
-		}
-		return s, h, nil
+		return st, h, nil
 	}
 	if Schema != h.Schema {
 		return nil, h, fmt.Errorf("graph: index schema %d, want %d; run rashomon graph index", h.Schema, Schema)
@@ -397,14 +457,13 @@ func LoadFile(root string) (*Store, Header, error) {
 // overCap is err, or, where err refused the index over its cap, the line a
 // person reads for it, wrapping the refusal.
 func overCap(err error) error {
+	return overCapFor(GraphFile, err)
+}
+
+func overCapFor(file string, err error) error {
 	var oc *regfile.OverCapError
 	if errors.As(err, &oc) {
-		name := GraphFile
-		var pe *os.PathError
-		if errors.As(err, &pe) && filepath.Base(pe.Path) == filepath.Base(RidxFile) {
-			name = RidxFile
-		}
-		return fmt.Errorf("graph: the index %s is %w; run rashomon graph index to write it again", name, oc)
+		return fmt.Errorf("graph: the index %s is %w; run rashomon graph index to write it again", file, oc)
 	}
 	return err
 }

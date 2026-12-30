@@ -23,7 +23,12 @@ const (
 	defaultMaxFileBytes = 4 << 20
 	defaultMaxDepth     = 16
 	headProbeBytes      = 4096
+	maxFindingsPerFile  = 20
 )
+
+// DefaultMaxFileBytes is the default per-file read cap shared with callers
+// such as Stage-0 reachability inspection so boundary audits stay consistent.
+const DefaultMaxFileBytes = defaultMaxFileBytes
 
 // Severity ranks a finding's risk level.
 type Severity string
@@ -57,13 +62,14 @@ type Options struct {
 
 // Report is the deterministic result of Run.
 type Report struct {
-	Root          string    `json:"root"`
-	Findings      []Finding `json:"findings,omitempty"`
-	FilesScanned  int       `json:"files_scanned"`
-	DirsScanned   int       `json:"dirs_scanned"`
-	UnreadCount   int       `json:"unread_count"`
-	UnreadReasons []string  `json:"unread_reasons,omitempty"`
-	Truncated     bool      `json:"truncated,omitempty"`
+	Root               string    `json:"root"`
+	Findings           []Finding `json:"findings,omitempty"`
+	FilesScanned       int       `json:"files_scanned"`
+	DirsScanned        int       `json:"dirs_scanned"`
+	UnreadCount        int       `json:"unread_count"`
+	UnreadReasons      []string  `json:"unread_reasons,omitempty"`
+	Truncated          bool      `json:"truncated,omitempty"`
+	MCPBaselineChecked bool      `json:"mcp_baseline_checked,omitempty"`
 }
 
 func (o Options) withDefaults() Options {
@@ -79,25 +85,6 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-type auditState struct {
-	absRoot      string
-	resolvedRoot string
-	opts         Options
-	rep          *Report
-	mcpTrack     *mcpTracker
-	visited      map[string]bool
-	unreadSeen   map[string]bool
-	vendorDirs   []string
-}
-
-func (st *auditState) addUnread(reason string) {
-	st.rep.UnreadCount++
-	if reason != "" && !st.unreadSeen[reason] && len(st.rep.UnreadReasons) < 16 {
-		st.unreadSeen[reason] = true
-		st.rep.UnreadReasons = append(st.rep.UnreadReasons, reason)
-	}
-}
-
 // Run audits root strictly within projectRoot confinement (TestCRIT4).
 func Run(root string, opts Options) (Report, error) {
 	opts = opts.withDefaults()
@@ -106,7 +93,14 @@ func Run(root string, opts Options) (Report, error) {
 		return Report{}, err
 	}
 	absRoot = filepath.Clean(absRoot)
-	fi, err := os.Lstat(absRoot)
+	// Resolve symlinks on the root itself (e.g. /tmp -> /private/tmp or symlinked repo);
+	// symlinks inside root are strictly confined and never escape absRoot.
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return Report{}, err
+	}
+	absRoot = filepath.Clean(realRoot)
+	fi, err := os.Stat(absRoot)
 	if err != nil {
 		return Report{}, err
 	}
@@ -114,39 +108,38 @@ func Run(root string, opts Options) (Report, error) {
 		return Report{}, errors.New("harnessaudit: root is not a directory")
 	}
 
-	resolvedRoot, rerr := filepath.EvalSymlinks(absRoot)
-	if rerr != nil {
-		resolvedRoot = absRoot
-	}
 	rep := Report{Root: absRoot}
-	st := &auditState{
-		absRoot:      absRoot,
-		resolvedRoot: resolvedRoot,
-		opts:         opts,
-		rep:          &rep,
-		mcpTrack:     newMCPTracker(absRoot, opts),
-		visited:      map[string]bool{},
-		unreadSeen:   map[string]bool{},
+	mcpTrack := newMCPTracker(absRoot, opts)
+	unreadSeen := map[string]bool{}
+	addUnread := func(reason string) {
+		rep.UnreadCount++
+		if reason != "" && !unreadSeen[reason] && len(rep.UnreadReasons) < 16 {
+			unreadSeen[reason] = true
+			rep.UnreadReasons = append(rep.UnreadReasons, reason)
+		}
 	}
 
-	// Phase 0: scan targeted execution-boundary paths before the general walk
-	// so large vendor/venv trees cannot crowd them out of the file budget.
-	st.scanPriorityBoundaries()
+	seenRel := map[string]bool{}
+	auditWellKnownBoundaries(absRoot, opts, &rep, mcpTrack, addUnread, seenRel)
 
-	// Phase 1: walk non-vendor/non-venv tree under opts.MaxFiles.
-	if err := st.walkSubtree(absRoot, true); err != nil {
+	walkFiles := 0
+	var deferredDirs []string
+	if err = walkAuditSubtree(absRoot, absRoot, opts, &rep, mcpTrack, addUnread, seenRel, &walkFiles, true, &deferredDirs); err != nil {
 		return rep, err
 	}
-
-	// Phase 2: walk vendor/venv subtrees under a separate opts.MaxFiles budget.
-	for _, vdir := range st.vendorDirs {
-		if err := st.walkSubtree(vdir, false); err != nil {
+	for _, vd := range deferredDirs {
+		if walkFiles >= opts.MaxFiles {
+			rep.Truncated = true
+			addUnread("max files cap reached")
+			break
+		}
+		if err = walkAuditSubtree(absRoot, vd, opts, &rep, mcpTrack, addUnread, seenRel, &walkFiles, false, nil); err != nil {
 			return rep, err
 		}
 	}
 
 	checkSessionEscapes(opts.SessionEscapes, &rep)
-	if err := st.mcpTrack.finalize(&rep); err != nil {
+	if err := mcpTrack.finalize(&rep); err != nil {
 		return rep, err
 	}
 
@@ -156,20 +149,19 @@ func Run(root string, opts Options) (Report, error) {
 	return rep, nil
 }
 
-func (st *auditState) walkSubtree(startDir string, deferVendor bool) error {
-	budgetUsed := 0
+func walkAuditSubtree(absRoot, startDir string, opts Options, rep *Report, mcpTrack *mcpTracker, addUnread func(string), seenRel map[string]bool, walkFiles *int, deferHeavy bool, deferredDirs *[]string) error {
 	return filepath.WalkDir(startDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			st.addUnread("walk error")
+			addUnread("walk error")
 			return nil
 		}
-		if p == st.absRoot {
-			st.rep.DirsScanned++
+		if p == absRoot {
+			rep.DirsScanned++
 			return nil
 		}
-		relOS, err := filepath.Rel(st.absRoot, p)
+		relOS, err := filepath.Rel(absRoot, p)
 		if err != nil || relOS == ".." || strings.HasPrefix(relOS, ".."+string(filepath.Separator)) || filepath.IsAbs(relOS) {
-			st.addUnread("path outside root")
+			addUnread("path outside root")
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -177,264 +169,142 @@ func (st *auditState) walkSubtree(startDir string, deferVendor bool) error {
 		}
 		rel := filepath.ToSlash(relOS)
 		if d.Type()&fs.ModeSymlink != 0 {
-			return st.handleSymlink(p, rel, d, !deferVendor)
+			auditSymlinkAlias(absRoot, p, rel, opts, rep, mcpTrack, addUnread, seenRel)
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		depth := 1 + strings.Count(rel, "/")
 		if d.IsDir() {
 			if shouldSkipGitDir(rel) {
 				return filepath.SkipDir
 			}
-			if deferVendor && p != startDir && isVendorOrVenvDir(d.Name()) {
-				st.vendorDirs = append(st.vendorDirs, p)
+			if deferHeavy && deferredDirs != nil && p != startDir && isHeavyVendorDir(d.Name()) {
+				*deferredDirs = append(*deferredDirs, p)
 				return filepath.SkipDir
 			}
-			if depth > st.opts.MaxDepth {
-				st.rep.Truncated = true
-				st.addUnread("max depth reached")
+			if depth > opts.MaxDepth {
+				rep.Truncated = true
+				addUnread("max depth reached")
 				return filepath.SkipDir
 			}
-			st.rep.DirsScanned++
+			rep.DirsScanned++
 			return nil
 		}
-		if st.visited[rel] {
+		if seenRel[rel] {
 			return nil
 		}
-		if budgetUsed >= st.opts.MaxFiles {
-			st.rep.Truncated = true
-			st.addUnread("max files cap reached")
+		if *walkFiles >= opts.MaxFiles {
+			rep.Truncated = true
+			addUnread("max files cap reached")
 			return filepath.SkipAll
 		}
-		budgetUsed++
-		st.visited[rel] = true
-		st.rep.FilesScanned++
-		st.auditFile(p, rel)
+		*walkFiles++
+		seenRel[rel] = true
+		rep.FilesScanned++
+		auditFile(p, rel, opts, rep, mcpTrack, addUnread)
 		return nil
 	})
 }
 
-func (st *auditState) handleSymlink(p, rel string, d fs.DirEntry, inVendor bool) error {
-	if st.visited[rel] {
-		if d.IsDir() {
-			return filepath.SkipDir
-		}
-		return nil
-	}
-	st.visited[rel] = true
-	if d.IsDir() {
-		if !inVendor {
-			st.addUnread("symlink skipped")
-		}
-		return filepath.SkipDir
-	}
-	target, err := filepath.EvalSymlinks(p)
-	if err != nil || (!isConfined(st.absRoot, target) && !isConfined(st.resolvedRoot, target)) {
-		if !inVendor || needsFullScan(rel) {
-			st.addUnread("symlink skipped")
-		}
-		if needsFullScan(rel) {
-			st.rep.Findings = append(st.rep.Findings, Finding{
-				Kind:     "boundary_symlink_escape",
-				Severity: SeverityCritical,
-				Path:     rel,
-				Detail:   "execution-boundary symlink points outside project root",
-			})
-		}
-		return nil
-	}
-	info, err := os.Stat(target)
-	if err != nil || !info.Mode().IsRegular() {
-		if !inVendor || needsFullScan(rel) {
-			st.addUnread("symlink skipped")
-		}
-		return nil
-	}
-	if needsFullScan(rel) {
-		st.rep.FilesScanned++
-		st.auditFile(target, rel)
-	}
-	return nil
-}
-
-func isConfined(absRoot, target string) bool {
-	rel, err := filepath.Rel(absRoot, filepath.Clean(target))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
-}
-
-func (st *auditState) scanPriorityBoundaries() {
-	if st.opts.MaxFiles <= 1 {
-		// Preserve strict small-cap bounds tests (e.g. MaxFiles: 1).
-		return
-	}
-	st.scanPriorityDir(st.absRoot, 0)
-	for _, sub := range [...]string{".claude", ".cursor", ".vscode", ".github", ".github/workflows", ".git", ".git/hooks"} {
-		st.scanPriorityNamedDir(sub)
-	}
-}
-
-func (st *auditState) scanPriorityNamedDir(relDir string) {
-	p := filepath.Join(st.absRoot, filepath.FromSlash(relDir))
-	info, err := os.Lstat(p)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return
-	}
-	entries, err := os.ReadDir(p)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if st.rep.FilesScanned >= st.opts.MaxFiles {
-			return
-		}
-		childRel := relDir + "/" + e.Name()
-		childPath := filepath.Join(p, e.Name())
-		if e.Type()&fs.ModeSymlink != 0 {
-			_ = st.handleSymlink(childPath, childRel, e, false)
-			continue
-		}
-		if e.IsDir() || !e.Type().IsRegular() || st.visited[childRel] {
-			continue
-		}
-		if needsFullScan(childRel) || isGitHookRel(childRel) {
-			st.visited[childRel] = true
-			st.rep.FilesScanned++
-			st.auditFile(childPath, childRel)
-		}
-	}
-}
-
-func (st *auditState) scanPriorityDir(dir string, depth int) {
-	if depth > 2 {
-		return
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if st.rep.FilesScanned >= st.opts.MaxFiles {
-			return
-		}
-		p := filepath.Join(dir, e.Name())
-		relOS, err := filepath.Rel(st.absRoot, p)
-		if err != nil {
-			continue
-		}
-		rel := filepath.ToSlash(relOS)
-		if e.Type()&fs.ModeSymlink != 0 {
-			_ = st.handleSymlink(p, rel, e, false)
-			continue
-		}
-		if e.IsDir() {
-			low := strings.ToLower(e.Name())
-			if depth == 0 && (low == ".venv" || low == "venv") {
-				st.scanPriorityVenvPth(p, rel, 0)
-			}
-			continue
-		}
-		if !e.Type().IsRegular() || st.visited[rel] {
-			continue
-		}
-		if needsFullScan(rel) {
-			st.visited[rel] = true
-			st.rep.FilesScanned++
-			st.auditFile(p, rel)
-		}
-	}
-}
-
-func (st *auditState) scanPriorityVenvPth(dir, relDir string, depth int) {
-	if depth > 4 || st.rep.FilesScanned >= st.opts.MaxFiles {
-		return
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		p := filepath.Join(dir, e.Name())
-		rel := relDir + "/" + e.Name()
-		if e.Type()&fs.ModeSymlink != 0 {
-			_ = st.handleSymlink(p, rel, e, true)
-			continue
-		}
-		if e.IsDir() {
-			st.scanPriorityVenvPth(p, rel, depth+1)
-			continue
-		}
-		if e.Type().IsRegular() && !st.visited[rel] && lang.IsPythonStartupFile(e.Name()) {
-			st.visited[rel] = true
-			st.rep.FilesScanned++
-			st.auditFile(p, rel)
-		}
-	}
-}
-
-func isVendorOrVenvDir(name string) bool {
+func isHeavyVendorDir(name string) bool {
 	switch strings.ToLower(name) {
-	case "node_modules", ".venv", "venv", "vendor", "__pycache__", "dist", "build", "target", ".tox", ".nox":
+	case "node_modules", "vendor", "__pycache__", "dist", "build", "target", ".tox", ".nox":
 		return true
 	}
 	return false
 }
 
 func shouldSkipGitDir(rel string) bool {
-	low := strings.ToLower(rel)
-	if !strings.HasPrefix(low, ".git/") && !strings.Contains(low, "/.git/") {
+	if !strings.HasPrefix(rel, ".git/") && !strings.Contains(rel, "/.git/") {
 		return false
 	}
-	base := low
-	if idx := strings.LastIndex(low, ".git/"); idx >= 0 {
-		base = low[idx+len(".git/"):]
+	sub := rel
+	if idx := strings.LastIndex(rel, ".git/"); idx >= 0 {
+		sub = rel[idx+len(".git/"):]
 	}
-	switch base {
-	case "", "hooks", "modules":
+	switch sub {
+	case "", "hooks", "modules", "worktrees":
 		return false
 	}
-	if strings.HasPrefix(base, "modules/") && strings.Count(base, "/") <= 2 {
+	if strings.HasPrefix(sub, "modules/") || strings.HasPrefix(sub, "worktrees/") {
+		base := filepath.Base(sub)
+		switch base {
+		case "objects", "logs", "refs", "info", "rr-cache", "branches":
+			return true
+		}
 		return false
 	}
 	return true
 }
 
-func (st *auditState) auditFile(absPath, rel string) {
-	head, sizeTooLarge, err := readHead(absPath, headProbeBytes)
+func auditFile(absPath, rel string, opts Options, rep *Report, mcpTrack *mcpTracker, addUnread func(string)) {
+	head, sizeTooLarge, err := readHead(absPath, headProbeBytes, opts.MaxFileBytes)
 	if err != nil {
-		st.addUnread("unreadable file")
-		return
-	}
-	if bf, ok := detectBinary(rel, head); ok {
-		st.rep.Findings = append(st.rep.Findings, bf)
-		return
-	}
-	if sizeTooLarge && !needsFullScan(rel) {
-		return
-	}
-	data, err := regfile.ReadCapped(absPath, st.opts.MaxFileBytes)
-	if err != nil {
-		st.addUnread("file over size cap or non-regular")
-		if needsFullScan(rel) {
-			st.rep.Findings = append(st.rep.Findings, Finding{
-				Kind:     "boundary_file_over_cap",
-				Severity: SeverityHigh,
-				Path:     rel,
-				Detail:   "execution-boundary file exceeds audit size cap",
-			})
-		}
+		addUnread("unreadable file")
 		return
 	}
 	base := filepath.Base(rel)
+	isBoundary := isBoundaryTarget(absPath, rel, base)
+	isText := isTextAuditTarget(rel, base)
+	if bf, ok := detectBinary(rel, head); ok {
+		rep.Findings = append(rep.Findings, bf)
+		if !isBoundary {
+			return
+		}
+	}
+	if !isBoundary && !isText {
+		return
+	}
+	if sizeTooLarge {
+		if isBoundary {
+			rep.Findings = append(rep.Findings, Finding{
+				Kind:     "boundary_file_over_cap",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Detail:   "execution-boundary file exceeds audit size cap; contents not verified",
+			})
+			addUnread("boundary file over size cap")
+			return
+		}
+		addUnread("file over size cap")
+		return
+	}
+	data, err := regfile.ReadCapped(absPath, opts.MaxFileBytes)
+	if err != nil {
+		if isBoundary && errors.Is(err, regfile.ErrOverCap) {
+			rep.Findings = append(rep.Findings, Finding{
+				Kind:     "boundary_file_over_cap",
+				Severity: SeverityHigh,
+				Path:     rel,
+				Detail:   "execution-boundary file exceeds audit size cap; contents not verified",
+			})
+			addUnread("boundary file over size cap")
+			return
+		}
+		addUnread("file over size cap or non-regular")
+		return
+	}
+	runBoundaryAuditors(absPath, rel, base, data, rep, mcpTrack, addUnread)
+	if isText {
+		rep.Findings = append(rep.Findings, auditTextBiDi(rel, data)...)
+	}
+}
+
+func runBoundaryAuditors(absPath, rel, base string, data []byte, rep *Report, mcpTrack *mcpTracker, addUnread func(string)) {
 	switch {
-	case lang.IsPythonStartupFile(base):
-		st.rep.Findings = append(st.rep.Findings, auditPythonStartup(rel, data)...)
+	case lang.IsPythonStartupFile(rel):
+		rep.Findings = append(rep.Findings, auditPythonStartup(rel, data)...)
 	case lang.IsNPMPackageFile(base) || lang.IsNPMLockFile(base):
-		st.rep.Findings = append(st.rep.Findings, auditNPMFile(rel, base, data)...)
+		rep.Findings = append(rep.Findings, auditNPMFile(rel, base, data, addUnread)...)
 	case isMCPOrSettingsRel(rel, base):
-		st.rep.Findings = append(st.rep.Findings, st.mcpTrack.auditFile(rel, data)...)
-	case isGitConfigRel(rel, base):
-		st.rep.Findings = append(st.rep.Findings, auditGitConfig(rel, data)...)
+		rep.Findings = append(rep.Findings, mcpTrack.auditFile(rel, data, addUnread)...)
+	case isGitConfigRel(absPath, rel, base):
+		rep.Findings = append(rep.Findings, auditGitConfig(rel, data)...)
 	case isGitHookRel(rel):
 		if len(strings.TrimSpace(string(data))) > 0 {
-			st.rep.Findings = append(st.rep.Findings, Finding{
+			rep.Findings = append(rep.Findings, Finding{
 				Kind:     "git_hook_script",
 				Severity: SeverityMedium,
 				Path:     rel,
@@ -442,20 +312,34 @@ func (st *auditState) auditFile(absPath, rel string) {
 			})
 		}
 	case isWorkflowOrActionRel(rel, base):
-		st.rep.Findings = append(st.rep.Findings, auditActions(rel, data)...)
-	}
-	if isTextAuditTarget(rel, base) {
-		st.rep.Findings = append(st.rep.Findings, auditTextBiDi(rel, data)...)
+		rep.Findings = append(rep.Findings, auditActions(rel, data)...)
+	default:
+		if isLangBoundaryPath(rel) {
+			if how, ok := lang.BoundaryEdit(rel, nil, []string{string(data)}); ok {
+				kind := "package_install_hook"
+				if strings.EqualFold(base, "binding.gyp") {
+					kind = "npm_native_binding_gyp"
+				}
+				rep.Findings = append(rep.Findings, Finding{
+					Kind:     kind,
+					Severity: SeverityHigh,
+					Path:     rel,
+					Line:     1,
+					Detail:   "file " + how,
+				})
+			}
+		}
 	}
 }
 
-func readHead(absPath string, n int64) ([]byte, bool, error) {
-	rc, err := regfile.OpenCapped(absPath, defaultMaxFileBytes)
+func readHead(absPath string, n, maxBytes int64) ([]byte, bool, error) {
+	rc, err := regfile.OpenCapped(absPath, maxBytes)
 	overCap := errors.Is(err, regfile.ErrOverCap)
 	if err != nil && !overCap {
 		return nil, false, err
 	}
 	if overCap {
+		// Re-open with a larger cap just to probe headProbeBytes for binary magic.
 		rc, err = regfile.OpenCapped(absPath, 1<<30)
 		if err != nil {
 			return nil, true, err
@@ -470,22 +354,19 @@ func readHead(absPath string, n int64) ([]byte, bool, error) {
 	return buf[:k], overCap, nil
 }
 
-func needsFullScan(rel string) bool {
-	base := filepath.Base(rel)
-	return lang.IsPythonStartupFile(base) || lang.IsNPMPackageFile(base) || lang.IsNPMLockFile(base) ||
-		isMCPOrSettingsRel(rel, base) || isGitConfigRel(rel, base) || isWorkflowOrActionRel(rel, base) || isTextAuditTarget(rel, base)
-}
-
 func checkSessionEscapes(escapes []string, rep *Report) {
 	for i, line := range escapes {
-		if lang.IsHostEscapePath(line) || strings.Contains(strings.ToLower(line), "launchagents") || strings.Contains(strings.ToLower(line), ".ssh") {
-			rep.Findings = append(rep.Findings, Finding{
-				Kind:     "session_host_escape",
-				Severity: SeverityHigh,
-				Path:     "(session)",
-				Line:     i + 1,
-				Detail:   "recorded session command/write references host path outside project root",
-			})
+		for _, pat := range [...]string{"/.ssh", "~/.ssh", "LaunchAgents", "LaunchDaemons", "/.local/bin", "~/.local/bin", "systemd/user"} {
+			if strings.Contains(line, pat) {
+				rep.Findings = append(rep.Findings, Finding{
+					Kind:     "session_host_escape",
+					Severity: SeverityHigh,
+					Path:     "(session)",
+					Line:     i + 1,
+					Detail:   "recorded session command/write references host path outside project root",
+				})
+				break
+			}
 		}
 	}
 }

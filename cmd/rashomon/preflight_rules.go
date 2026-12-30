@@ -65,7 +65,6 @@ func cappedOpeningRules(sp *spec.Compiled, in *intent.Intent) []slot.RuleRefs {
 	if len(candidates) == 0 || sp == nil {
 		return candidates
 	}
-	byID := compiledRulesByID(sp)
 	var namedPaths []string
 	if in != nil {
 		namedPaths = in.Paths
@@ -74,13 +73,15 @@ func cappedOpeningRules(sp *spec.Compiled, in *intent.Intent) []slot.RuleRefs {
 	if len(first)+candidates[0].More() <= maxPromptRules {
 		return candidates
 	}
-	ordered := orderedTrustedRules(sp, byID, namedPaths)
-	if len(ordered) == 0 {
+	ordered := orderedTrustedRules(sp, namedPaths)
+	total := len(ordered)
+	if total == 0 {
 		return candidates
 	}
 	if len(ordered) > maxPromptRules {
 		ordered = ordered[:maxPromptRules]
 	}
+	more := total - len(ordered)
 	withheld := candidates[0].Withheld()
 	withWhy := make([]slot.RuleRef, len(ordered))
 	noWhy := make([]slot.RuleRef, len(ordered))
@@ -94,13 +95,13 @@ func cappedOpeningRules(sp *spec.Compiled, in *intent.Intent) []slot.RuleRefs {
 		noWhy[i] = slot.RuleRef{ID: dr.Rule.ID, Trust: trust}
 	}
 	return []slot.RuleRefs{
-		slot.NewRuleRefs(withWhy, 0, 0, withheld),
-		slot.NewRuleRefs(noWhy, 0, 0, withheld),
-		slot.NewRuleRefs(noWhy[:1], max(0, len(noWhy)-1), 0, withheld),
+		slot.NewRuleRefs(withWhy, more, 0, withheld),
+		slot.NewRuleRefs(noWhy, more, 0, withheld),
+		slot.NewRuleRefs(noWhy[:1], max(0, total-1), 0, withheld),
 	}
 }
 
-func orderedTrustedRules(sp *spec.Compiled, byID map[string]spec.Rule, namedPaths []string) []spec.DeclaredRule {
+func orderedTrustedRules(sp *spec.Compiled, namedPaths []string) []spec.DeclaredRule {
 	var out []spec.DeclaredRule
 	for _, dr := range sp.Rules {
 		switch sp.TrustOf(dr.Source) {
@@ -120,7 +121,6 @@ func orderedTrustedRules(sp *spec.Compiled, byID map[string]spec.Rule, namedPath
 		}
 		return ri.ID < rj.ID
 	})
-	_ = byID
 	return out
 }
 

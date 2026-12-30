@@ -11,11 +11,15 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
-const deltaScanBufBytes = 64 << 10
+const (
+	deltaScanBufBytes     = 64 << 10
+	maxDeltaScanLineBytes = 4 << 20
+)
 
 var (
 	cdRecOnce  sync.Once
@@ -61,7 +65,7 @@ func lookupDeltaSites(root string, hdr graph.Header, editedRel string, deltas []
 	if len(deltas) == 0 {
 		return nil
 	}
-	whole := hdr.Refused == 0 && len(hdr.Unclaimed) == 0
+	whole := lang.WholeIndex(root, hdr)
 	if hdr.Ridx != "" {
 		ridxPath := filepath.Join(root, filepath.FromSlash(graph.RidxFile))
 		if rv, err := graph.OpenRidx(ridxPath, graph.MaxRidxFileBytes); err == nil {
@@ -213,6 +217,10 @@ func populateSitesFromJSONL(root, editedRel string, deltas []engine.ContractDelt
 	first := true
 	for {
 		line, err := readLineFull(r)
+		if errors.Is(err, errLineTooLong) {
+			first = false
+			continue
+		}
 		if len(line) > 0 {
 			if first {
 				first = false
@@ -275,6 +283,9 @@ func resolveDeclFilesJSONL(jsonlPath string, needFile map[graph.ID]bool) map[gra
 	r := bufio.NewReaderSize(f, deltaScanBufBytes)
 	for {
 		line, err := readLineFull(r)
+		if errors.Is(err, errLineTooLong) {
+			continue
+		}
 		if len(line) > 0 && bytes.Contains(line, declPat) && containsAnyBytes(line, syms) {
 			var rec [2]jsonscan.Span
 			if jsonscan.Top(line, cdRecordKeySet(), rec[:]) == nil && rec[1].Kind == jsonscan.Object {
@@ -430,15 +441,31 @@ func isContractPred(p graph.Pred) bool {
 	return false
 }
 
+var errLineTooLong = errors.New("line too long")
+
 func readLineFull(r *bufio.Reader) ([]byte, error) {
 	frag, err := r.ReadSlice('\n')
 	if err != bufio.ErrBufferFull {
 		return frag, err
 	}
 	full := append([]byte(nil), frag...)
+	overflow := len(full) > maxDeltaScanLineBytes
 	for err == bufio.ErrBufferFull {
 		frag, err = r.ReadSlice('\n')
-		full = append(full, frag...)
+		if !overflow {
+			if len(full)+len(frag) > maxDeltaScanLineBytes {
+				overflow = true
+				full = nil
+			} else {
+				full = append(full, frag...)
+			}
+		}
+	}
+	if overflow {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errLineTooLong
 	}
 	return full, err
 }

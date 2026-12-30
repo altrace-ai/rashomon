@@ -2,7 +2,6 @@ package steer
 
 import (
 	"bytes"
-	"strconv"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
@@ -92,7 +91,7 @@ func (l *evidenceLine) take(path int, v []byte, truncated bool) bool {
 	case epTimestamp:
 		l.timestamp, l.hasTime = append(l.timestamp[:0], v...), !truncated
 	case epSessionID:
-		l.sessionID, l.hasSession = append(l.sessionID[:0], v...), true
+		l.sessionID, l.hasSession = append(l.sessionID[:0], v...), !truncated && len(v) > 0
 	case epAttachment:
 		l.attType, l.hasType = l.attType[:0], false
 		l.clearContent()
@@ -137,7 +136,7 @@ func parseStampBytes(b []byte) (time.Time, bool) {
 		mi, ok5 := d(14, 2)
 		se, ok6 := d(17, 2)
 		ms, ok7 := d(20, 3)
-		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && mo >= 1 && mo <= 12 && dd >= 1 && dd <= 28 && h < 24 && mi < 60 && se < 60 {
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && mo >= 1 && mo <= 12 && dd >= 1 && dd <= daysInMonth(y, mo) && h < 24 && mi < 60 && se < 60 {
 			return time.Date(y, time.Month(mo), dd, h, mi, se, ms*int(time.Millisecond), time.UTC), true
 		}
 	}
@@ -149,9 +148,19 @@ func parseStampBytes(b []byte) (time.Time, bool) {
 	if err != nil {
 		return time.Time{}, false
 	}
-	// Reject JSON non-string values that somehow parsed.
-	if _, err := strconv.ParseFloat(string(b), 64); err == nil {
-		return time.Time{}, false
-	}
 	return t, true
+}
+
+func daysInMonth(year, month int) int {
+	switch month {
+	case 4, 6, 9, 11:
+		return 30
+	case 2:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return 29
+		}
+		return 28
+	default:
+		return 31
+	}
 }

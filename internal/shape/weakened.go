@@ -45,11 +45,8 @@ var weakHints = [...]string{"no-verify", "HUSKY=", "SKIP=", "skipTests", "test.s
 // "": a line a shell's -c runs, a flag in a combined short option (`make
 // -ki`) or set off the line, and a program the search cannot name.
 func WeakenedGate(toolName string, toolInput json.RawMessage) string {
-	ids := WeakenedGates(toolName, toolInput)
-	if len(ids) == 0 {
-		return ""
-	}
-	return ids[0]
+	added, _ := WeakenedGateChanges(toolName, toolInput)
+	return added
 }
 
 // WeakenedGates returns all gate-weakening marker ids across every stage of a
@@ -76,9 +73,12 @@ func WeakenedGates(toolName string, toolInput json.RawMessage) []string {
 		}
 		out = append(out, id)
 	}
+	stageNarrowed := map[string]bool{}
 	for s := 0; s < len(toks); {
 		e, next := stageEnd(toks, s)
-		for _, id := range weakenedStageAll(toks[s:e]) {
+		st := toks[s:e]
+		recordStageNarrowAssigns(st, stageNarrowed)
+		for _, id := range weakenedStageAll(st, stageNarrowed) {
 			add(id)
 		}
 		s = next
@@ -98,14 +98,14 @@ func weakHinted(input []byte) bool {
 // weakenedStage is WeakenedGate over one command: its program is the one a
 // time limit or a launcher runs, and its arguments end at a --.
 func weakenedStage(toks []token) string {
-	ids := weakenedStageAll(toks)
+	ids := weakenedStageAll(toks, nil)
 	if len(ids) == 0 {
 		return ""
 	}
 	return ids[0]
 }
 
-func weakenedStageAll(toks []token) []string {
+func weakenedStageAll(toks []token, stageNarrowed map[string]bool) []string {
 	for len(toks) > 0 && !toks[0].meta && toks[0].quotedAt < 0 && reservedWord(toks[0].text) {
 		toks = toks[1:]
 	}
@@ -118,14 +118,15 @@ func weakenedStageAll(toks []token) []string {
 		return nil
 	}
 	i, prog = unwrapped(toks, i, prog, len(toks))
-	args := toks[i+1:]
+	rawArgs := toks[i+1:]
+	out := weakenedEnvStages(prog, rawArgs, stageNarrowed)
+	args := rawArgs
 	for k, t := range args {
 		if !t.meta && t.text == "--" {
 			args = args[:k]
 			break
 		}
 	}
-	out := weakenedEnvStages(prog, args)
 	if envSkips(toks[:p], args, prog) || flagSkips(args, prog) {
 		out = append(out, GateSkipFlag)
 	}

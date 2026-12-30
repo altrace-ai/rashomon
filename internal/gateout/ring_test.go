@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -136,6 +137,165 @@ func TestClassifyStreamWithin_DeadlineExpiredReadsUnreadBudget(t *testing.T) {
 	if out.Kind != "unread" || out.Reason == nil || *out.Reason != ReasonBudget {
 		t.Errorf("got %+v, want unread/budget", out)
 	}
+}
+
+func TestClassifyStream_DroppedMiddleFailureNeverReportsPass(t *testing.T) {
+	noise := strings.Repeat("    verbose log line padding the middle of the multi-command wrapper\n", 10000) // ~690 KiB
+	open := "ok  \texample.com/mod/a\t0.010s\n"
+	midFail := "--- FAIL: TestHidden (0.01s)\nFAIL\texample.com/mod/b\t0.020s\nFAIL\n"
+	tail := "ok  \texample.com/mod/c\t0.030s\n"
+	full := open + noise + midFail + noise + tail
+	if len(full) <= MaxScanBytes {
+		t.Fatalf("premise: len=%d <= MaxScanBytes=%d", len(full), MaxScanBytes)
+	}
+	out, err := ClassifyStream("test", "go", strings.NewReader(full))
+	if err != nil {
+		t.Fatalf("ClassifyStream error: %v", err)
+	}
+	if out.Kind != "unread" || out.Reason == nil || *out.Reason != ReasonTooLarge {
+		t.Errorf("ClassifyStream = %+v, want unread/too_large (must never turn dropped failure into pass)", out)
+	}
+}
+
+func TestHeadTailBuffer_ExactCapCapPlusOneAndMultiWrap(t *testing.T) {
+	t.Run("exact cap is lossless", func(t *testing.T) {
+		b := NewHeadTailBuffer(32)
+		in := "0123456789abcdef0123456789abcdef"
+		if _, err := b.WriteString(in); err != nil {
+			t.Fatal(err)
+		}
+		if b.Truncated() || string(b.Bytes()) != in {
+			t.Fatalf("exact cap: Truncated=%v Bytes=%q, want false %q", b.Truncated(), string(b.Bytes()), in)
+		}
+	})
+
+	t.Run("cap plus one marks truncated and respects cap", func(t *testing.T) {
+		b := NewHeadTailBuffer(32)
+		in := "line1\nline2\n0123456789abcdef\nend\n" // 33 bytes
+		if _, err := b.WriteString(in); err != nil {
+			t.Fatal(err)
+		}
+		if !b.Truncated() {
+			t.Fatal("expected Truncated() == true at cap+1")
+		}
+		if got := b.Bytes(); len(got) > 32 {
+			t.Errorf("len(Bytes()) = %d > 32", len(got))
+		}
+	})
+
+	t.Run("exact line boundary preserves complete first tail line", func(t *testing.T) {
+		b := NewHeadTailBuffer(32) // headCap=16, tailCap=16
+		// Head: 16 bytes ending with '\n'.
+		head := "head-line-00001\n"
+		// Middle: ends with '\n' right before the final 16-byte tail.
+		mid := "dropped-middle-line-1\ndropped-middle-line-2\n"
+		tail := "FAIL\tpkg\t1.000s\n" // exactly 16 bytes
+		if len(head) != 16 || len(tail) != 16 {
+			t.Fatalf("premise: head=%d tail=%d", len(head), len(tail))
+		}
+		for _, chunk := range []string{head, mid, tail} {
+			_, _ = b.WriteString(chunk)
+		}
+		got := string(b.Bytes())
+		if !strings.Contains(got, tail) {
+			t.Errorf("complete first tail line dropped on exact line boundary: got %q, want %q", got, tail)
+		}
+	})
+
+	t.Run("multi-wrap keeps accurate beforeTail", func(t *testing.T) {
+		b := NewHeadTailBuffer(20) // headCap=10, tailCap=10
+		_, _ = b.WriteString("012345678\n")
+		for i := 0; i < 15; i++ {
+			_, _ = b.WriteString("abc\n")
+		}
+		// Write exact 10-byte tail preceded by '\n'.
+		_, _ = b.WriteString("FAIL\tpkg!\n")
+		got := string(b.Bytes())
+		if !strings.Contains(got, "FAIL\tpkg!\n") {
+			t.Errorf("multi-wrap lost complete tail line after newline: got %q", got)
+		}
+	})
+
+	t.Run("mid-line tail whose only newline is last byte is dropped", func(t *testing.T) {
+		b := NewHeadTailBuffer(20) // headCap=10, tailCap=10
+		_, _ = b.WriteString("head12345\n")
+		_, _ = b.WriteString("prefix-not-newline-before-tail")
+		// Tail holds "ok pkg 1s\n" (10 bytes), preceded by 'l' (not '\n').
+		_, _ = b.WriteString("ok pkg 1s\n")
+		got := string(b.Bytes())
+		if strings.Contains(got, "ok pkg 1s") {
+			t.Errorf("partial tail line with only trailing newline was kept: got %q", got)
+		}
+	})
+
+	t.Run("no-newline input drops mid-line tail fragment", func(t *testing.T) {
+		b := NewHeadTailBuffer(20) // headCap=10, tailCap=10
+		_, _ = b.WriteString("aaaaaaaaaa")
+		_, _ = b.WriteString("bbbbbbbbbb")
+		_, _ = b.WriteString("not a real FAIL")
+		got := string(b.Bytes())
+		if strings.Contains(got, "FAIL") {
+			t.Errorf("mid-line fragment leaked into tail without newline: got %q", got)
+		}
+		if len(got) > 20 {
+			t.Errorf("len=%d > 20", len(got))
+		}
+	})
+
+	t.Run("multibyte UTF-8 never splits mid-rune", func(t *testing.T) {
+		b := NewHeadTailBuffer(20) // headCap=10, tailCap=10; 3-byte runes cut mid-rune at 10
+		_, _ = b.WriteString(strings.Repeat("€", 30))
+		got := b.Bytes()
+		if !utf8.Valid(got) {
+			t.Errorf("Bytes() produced invalid UTF-8: %x", got)
+		}
+		if len(got) > 20 {
+			t.Errorf("len=%d > 20", len(got))
+		}
+	})
+}
+
+func TestHeadTailBuffer_ClearAndGrowthZeroOldArrays(t *testing.T) {
+	b := NewHeadTailBuffer(16384)
+	_, _ = b.WriteString(strings.Repeat("S", 4096))
+	// Keep a slice reference to the initial backing array of head before growth.
+	oldHead := b.head[:cap(b.head)]
+	// Force reallocation by writing past initial 4096 capacity.
+	_, _ = b.WriteString(strings.Repeat("T", 4096))
+	for i, v := range oldHead {
+		if v != 0 {
+			t.Fatalf("superseded backing array not zeroed at byte %d: got %#x", i, v)
+		}
+	}
+	curHead := b.head[:cap(b.head)]
+	b.Clear()
+	for i, v := range curHead {
+		if v != 0 {
+			t.Fatalf("Clear did not zero backing array at byte %d: got %#x", i, v)
+		}
+	}
+}
+
+func TestHeadTailBuffer_ConcurrentSafety(t *testing.T) {
+	b := NewHeadTailBuffer(256)
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				_, _ = b.WriteString("concurrent line output\n")
+				_ = b.Truncated()
+				_ = b.TotalBytes()
+				_ = b.Bytes()
+			}
+		}()
+	}
+	wg.Wait()
+	if b.TotalBytes() == 0 {
+		t.Error("expected non-zero TotalBytes after concurrent writes")
+	}
+	b.Clear()
 }
 
 func TestClassifyStream_TruncatedMiddleNeverEmitsSummaryPass(t *testing.T) {

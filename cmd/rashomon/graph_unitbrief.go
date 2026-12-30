@@ -19,6 +19,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
@@ -539,8 +540,8 @@ func landedUnitBrief(st *store.Store, p *hook.Post, env hook.SteerEnv, lu landed
 	if err != nil {
 		return unsaid(store.UnitBriefRefused)
 	}
-	if !unitBriefHasProdBlast(sb.Brief, lu.hdr.Refused == 0 && len(lu.hdr.Unclaimed) == 0) {
-		return nil
+	if !unitBriefHasProdBlast(sb.Brief, lang.WholeIndex(lu.root, lu.hdr)) {
+		return miss(store.UnitBriefRefused)
 	}
 	digest, err := unitBriefDigest(data)
 	if err != nil {

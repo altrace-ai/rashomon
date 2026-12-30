@@ -76,6 +76,9 @@ func evalCorpus(ctx context.Context, root, labelsPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := prog.Partial(); err != nil {
+		return "", fmt.Errorf("partial load: %w", err)
+	}
 	got, err := pgraph.Dispatch(prog)
 	if err != nil {
 		return "", err

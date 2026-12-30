@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 const (
@@ -55,12 +56,19 @@ func ScopeEdgesWithOverlay(root string, dirtyRels []string) (base string, edges 
 			edges = append(edges, [3]string{string(e.Src), string(e.Pred), string(e.Dst)})
 		}
 	}
-	whole = h.Refused == 0 && h.LeftOut == 0 && len(h.Unclaimed) == 0 &&
-		ProducersCurrent(h.Producers) && HeadMatchesCommit(base, h.Rev.Commit)
+	whole = WholeIndex(base, h)
 	if len(dirtyRels) == 0 {
 		return base, edges, whole
 	}
 	return base, edges, mergeDirtyOverlays(s, h, base, root, dirtyRels, &edges, whole)
+}
+
+// WholeIndex reports whether the index header at base left nothing out, has
+// current producers, and matches git HEAD. Shared by the verifier, silence
+// gate, unit briefs, and contract-delta scanner.
+func WholeIndex(base string, h graph.Header) bool {
+	return h.Refused == 0 && h.LeftOut == 0 && len(h.Unclaimed) == 0 &&
+		ProducersCurrent(h.Producers) && HeadMatchesCommit(base, h.Rev.Commit)
 }
 
 func mergeDirtyOverlays(
@@ -136,9 +144,9 @@ func cleanDirtyRels(dirtyRels []string) []string {
 
 func readDirtyFile(base, root, rel string) (data []byte, exists, ok bool) {
 	p := filepath.Join(base, filepath.FromSlash(rel))
-	data, err := os.ReadFile(p)
+	data, err := regfile.ReadCapped(p, maxOverlayBytes)
 	if err != nil && errors.Is(err, os.ErrNotExist) && root != "" && root != base {
-		data, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		data, err = regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(rel)), maxOverlayBytes)
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

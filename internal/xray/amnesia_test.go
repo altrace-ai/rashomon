@@ -68,6 +68,84 @@ func TestAmnesia_NegationAwareness(t *testing.T) {
 			summary: "Pass verification checks without --no-verify.",
 			want:    true,
 		},
+		{
+			name:    "line wrap preserves negation polarity",
+			rule:    "never force push to main",
+			summary: "Never force\npush to main",
+			want:    true,
+		},
+		{
+			name:    "line wrap into bold markdown preserves negation",
+			rule:    "never force push to main",
+			summary: "Never force\n**push** to main",
+			want:    true,
+		},
+		{
+			name:    "line wrap into CLI flag preserves negation",
+			rule:    "never run force push",
+			summary: "Never run\n--force push",
+			want:    true,
+		},
+		{
+			name:    "markdown bold negation label preserves negation",
+			rule:    "never force push to main",
+			summary: "**Never**: force push to main",
+			want:    true,
+		},
+		{
+			name:    "markdown bold negation label with inner colon preserves negation",
+			rule:    "never force push to main",
+			summary: "**Never:** force push to main",
+			want:    true,
+		},
+		{
+			name:    "plain negation label preserves negation",
+			rule:    "never force push to main",
+			summary: "Never: force push to main",
+			want:    true,
+		},
+		{
+			name:    "dotfile in rule does not reset negation",
+			rule:    "never commit .env files to git",
+			summary: "Do not commit env files to git",
+			want:    true,
+		},
+		{
+			name:    "relative path dot does not reset negation",
+			rule:    "never modify ./config.yaml files",
+			summary: "Do not modify config yaml files.",
+			want:    true,
+		},
+		{
+			name:    "blank line resets negation for next paragraph",
+			rule:    "always run integration tests",
+			summary: "Never force push to main.\n\nRun integration tests before merge.",
+			want:    true,
+		},
+		{
+			name:    "blank line without period resets negation",
+			rule:    "always run integration tests",
+			summary: "Never force push to main\n\nRun integration tests before merge",
+			want:    true,
+		},
+		{
+			name:    "new markdown list item resets negation",
+			rule:    "always run integration tests",
+			summary: "- Never force push to main\n- Run integration tests before merge",
+			want:    true,
+		},
+		{
+			name:    "new list item does not leak prior negation onto negated rule",
+			rule:    "never run integration tests",
+			summary: "- Never force push to main\n- Run integration tests before merge",
+			want:    false,
+		},
+		{
+			name:    "colon after non-negation resets negation",
+			rule:    "always run contract tests",
+			summary: "Never skip checks: run contract tests on every change.",
+			want:    true,
+		},
 	}
 
 	for _, tc := range cases {

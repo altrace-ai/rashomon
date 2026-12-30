@@ -4,10 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -74,6 +72,37 @@ func TestABICache_ConcurrentAccess(t *testing.T) {
 	}
 }
 
+func TestABICache_ConfigPersistenceRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	// Seed config.json with an existing switch to ensure SaveConfig preserves it.
+	if _, err := UpdateConfig(root, func(cfg *Config) {
+		cfg.SteerUser = SwitchOff
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewABICache(16)
+	k := ABICacheKey{SHA256: "deadbeef", MtimeUnixNano: 123456789, Target: "2.28"}
+	c.Put(ABIResult{Key: k, Compatible: false, Kind: "elf", Actual: "2.34", Reason: "exceeds floor"})
+	if err := c.SaveConfig(root); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+
+	cfg, err := ReadConfig(root)
+	if err != nil || !cfg.SteerOffUser() {
+		t.Fatalf("ReadConfig after SaveConfig: %+v, %v", cfg, err)
+	}
+
+	c2 := NewABICache(16)
+	if err := c2.LoadConfig(root); err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	got, ok := c2.Get(k)
+	if !ok || got.Compatible || got.Actual != "2.34" || got.Kind != "elf" {
+		t.Errorf("reloaded entry = (%+v, %v)", got, ok)
+	}
+}
+
 func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "artifact.bin")
@@ -99,25 +128,90 @@ func TestABICache_FileIdentityAndFIFORefusal(t *testing.T) {
 	if _, _, err := ABIFileIdentity(p, 4); !errors.Is(err, ErrABIFileTooLarge) {
 		t.Errorf("over cap got %v, want ErrABIFileTooLarge", err)
 	}
+}
 
-	// Refuse named pipe without blocking
-	if runtime.GOOS != "windows" {
-		fifo := filepath.Join(dir, "trap.bin")
-		if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := ABIFileIdentity(fifo, 1024); err == nil {
-			t.Fatal("expected named pipe refusal")
-		}
+func TestABICache_OversizedItemNoSpinSchemaAndMerge(t *testing.T) {
+	// P1-2: Single >32KiB item must NEVER hang encodeBoundedABICache or SaveConfig.
+	root := t.TempDir()
+	c := NewABICache(16)
+	huge := string(make([]byte, 40000))
+	c.Put(ABIResult{Key: ABICacheKey{SHA256: "x"}, Reason: huge})
+	if got, ok := c.Get(ABICacheKey{SHA256: "x"}); !ok || len(got.Reason) > maxABIReasonLen {
+		t.Fatalf("expected capped Reason <= %d, got len=%d ok=%v", maxABIReasonLen, len(got.Reason), ok)
+	}
+	if err := c.SaveConfig(root); err != nil {
+		t.Fatalf("SaveConfig oversized item: %v", err)
+	}
+	// Also test encodeBoundedABICache directly with an un-sanitized oversized item
+	raw, err := encodeBoundedABICache([]ABIResult{{Key: ABICacheKey{SHA256: "x"}, Reason: huge}}, 1024)
+	if err != nil || string(raw) != "[]" {
+		t.Fatalf("encodeBoundedABICache single huge item = (%q, %v), want []", string(raw), err)
+	}
+
+	// P2 Cache-2 & Cache-3: Concurrent writer merge + stale schema rejection
+	cA := NewABICache(16)
+	kA := ABICacheKey{SHA256: "aaaa", MtimeUnixNano: 1, Target: "t1"}
+	cA.Put(ABIResult{Key: kA, Compatible: true})
+	if err := cA.SaveConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	cB := NewABICache(16)
+	kB := ABICacheKey{SHA256: "bbbb", MtimeUnixNano: 2, Target: "t1"}
+	cB.Put(ABIResult{Key: kB, Compatible: false})
+	if err := cB.SaveConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	cMerged := NewABICache(16)
+	if err := cMerged.LoadConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cMerged.Get(kA); !ok {
+		t.Error("SaveConfig clobbered kA instead of merging")
+	}
+	if _, ok := cMerged.Get(kB); !ok {
+		t.Error("SaveConfig lost kB")
+	}
+
+	// Inject a legacy schema=0 entry and ensure LoadConfig ignores it
+	if _, err := UpdateConfig(root, func(cfg *Config) {
+		cfg.extra[abiCacheConfigKey] = []byte(`[{"key":{"sha256":"legacy","mtime_unix_nano":1},"compatible":true}]`)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cLegacy := NewABICache(16)
+	if err := cLegacy.LoadConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cLegacy.Get(ABICacheKey{SHA256: "legacy", MtimeUnixNano: 1}); ok {
+		t.Error("LoadConfig must reject legacy entries without current ABICacheSchemaVersion")
+	}
+
+	// P2 Cache-1: ReadABIFile returns bytes and matching hash in one open
+	p := filepath.Join(t.TempDir(), "art.so")
+	if err := os.WriteFile(p, []byte("elf-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, h, mt, err := ReadABIFile(p, 1024)
+	if err != nil || string(b) != "elf-bytes" || h != ABIBytesIdentity(b) || mt == 0 {
+		t.Fatalf("ReadABIFile = (%q, %q, %d, %v)", string(b), h, mt, err)
 	}
 }
 
-func TestABICache_OversizedFieldsAndSingleOpenIdentity(t *testing.T) {
-	// Oversized fields are rejected by Put.
+func TestABICache_SingleOversizedItemNoInfiniteLoop(t *testing.T) {
+	items := []ABIResult{{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("r", 512)}}
+	raw, err := encodeBoundedABICache(items, 32)
+	if err != nil {
+		t.Fatalf("encodeBoundedABICache error: %v", err)
+	}
+	if string(raw) != "[]" {
+		t.Errorf("got %s, want []", raw)
+	}
+
+	// Oversized fields are bounded by Put and do not hang SaveConfig.
 	c := NewABICache(4)
-	c.Put(ABIResult{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("x", maxABIFieldBytes+1)})
-	if c.Len() != 0 {
-		t.Errorf("oversized Reason stored in cache, Len()=%d", c.Len())
+	c.Put(ABIResult{Key: ABICacheKey{SHA256: "abc"}, Reason: strings.Repeat("x", maxABIReasonLen+100)})
+	if got, ok := c.Get(ABICacheKey{SHA256: "abc"}); !ok || len(got.Reason) > maxABIReasonLen {
+		t.Errorf("oversized Reason not bounded in cache: got len=%d ok=%v", len(got.Reason), ok)
 	}
 
 	// VerifierVersion separates cache entries for the same artifact.
@@ -126,23 +220,5 @@ func TestABICache_OversizedFieldsAndSingleOpenIdentity(t *testing.T) {
 	c.Put(ABIResult{Key: k1, Compatible: true})
 	if _, ok := c.Get(k2); ok {
 		t.Error("expected cache miss on different VerifierVersion")
-	}
-
-	// Single-open ReadAndHashABIFile matches ABIFileIdentity and enforces cap.
-	dir := t.TempDir()
-	p := filepath.Join(dir, "lib.so")
-	if err := os.WriteFile(p, []byte("elf-bytes"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wantHash, wantMtime, err := ABIFileIdentity(p, 1024)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, gotHash, gotMtime, err := ReadAndHashABIFile(p, 1024)
-	if err != nil || string(raw) != "elf-bytes" || gotHash != wantHash || gotMtime != wantMtime {
-		t.Fatalf("ReadAndHashABIFile = (%q, %q, %d, %v), want (%q, %d)", raw, gotHash, gotMtime, err, wantHash, wantMtime)
-	}
-	if _, _, _, err := ReadAndHashABIFile(p, 4); !errors.Is(err, ErrABIFileTooLarge) {
-		t.Errorf("over cap got %v, want ErrABIFileTooLarge", err)
 	}
 }

@@ -267,7 +267,59 @@ func corrections(s *session, pushback func(string) bool) []Episode {
 			out = append(out, s.correction(a, "pushback", l.step))
 		}
 	}
+	attachCorrectionResolutions(s, out)
 	return out
+}
+
+// attachCorrectionResolutions pairs each non-block exec correction with the
+// next accepted same-signature command in the session whose words differ,
+// recording the command diff on Resolution so downstream anti-unification has
+// both the corrected and accepted forms.
+func attachCorrectionResolutions(s *session, out []Episode) {
+	if len(out) == 0 {
+		return
+	}
+	byStep := make(map[int]int, len(s.acts))
+	for i := range s.acts {
+		byStep[s.acts[i].step] = i
+	}
+	corrected := make(map[int]bool, len(out))
+	for i := range out {
+		if idx, ok := byStep[out[i].From]; ok {
+			corrected[idx] = true
+		}
+	}
+	for i := range out {
+		if out[i].Key.Detail == "block" {
+			continue
+		}
+		if actIdx, ok := byStep[out[i].From]; ok {
+			out[i].Resolution = s.correctionResolution(actIdx, out[i].To, corrected)
+		}
+	}
+}
+
+func (s *session) correctionResolution(actIdx, at int, corrected map[int]bool) *Resolution {
+	a := &s.acts[actIdx]
+	if a.sig.Class != trace.ActExec || a.call.Command == "" {
+		return nil
+	}
+	for k := actIdx + 1; k < len(s.acts); k++ {
+		c := &s.acts[k]
+		if c.side || c.step <= at || c.sig != a.sig || !c.passed() || c.call.Command == "" || corrected[k] {
+			continue
+		}
+		added, removed := wordDelta(fields(a.call.Command), fields(c.call.Command))
+		if len(added) == 0 && len(removed) == 0 {
+			return nil
+		}
+		return &Resolution{
+			Added: added, Removed: removed,
+			FailedCmd: a.call.Command, PassedCmd: c.call.Command,
+			FailedCwd: a.cwd, PassedCwd: c.cwd, Root: s.root,
+		}
+	}
+	return nil
 }
 
 // speaks is whether a line of origin o may be the person's: theirs, or

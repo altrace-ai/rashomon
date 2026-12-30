@@ -593,3 +593,11 @@ func gateTri(s State) tri {
 	}
 	return triNo
 }
+
+// MatchCommand reports whether line matches m under the forbid_command matcher:
+// Violation when a command matches for certain, RuleUnknown when undecided, and
+// NoRecordedViolation when clear.
+func MatchCommand(m *spec.CommandMatch, line string) RuleVerdictValue {
+	cmds, ok := shape.Commands(line)
+	return forbidOver(m, []ruleLine{{seq: 1, cmds: cmds, whole: ok}}).verdict()
+}

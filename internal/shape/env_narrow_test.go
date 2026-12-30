@@ -7,27 +7,49 @@ import (
 )
 
 func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
-	for _, tc := range []struct {
-		cmd  string
-		want string
-	}{
-		{"go env -w GOFLAGS=-run=TestOne", GateEnvNarrowGOFLAGS},
-		{"go env -w GOTOOLCHAIN=go1.20.0", GateEnvNarrowGOTOOLCHAIN},
-		{"export GOFLAGS=-run=TestOne", GateEnvNarrowSession},
-		{"export MAVEN_OPTS=-Dtest=Smoke", GateEnvNarrowSession},
-		{"declare -x GRADLE_OPTS=-Dorg.gradle.daemon=false", GateEnvNarrowSession},
-		{`eval "PYTEST_ADDOPTS=-kfoo pytest"`, GateEnvNarrowSession},
+	for _, cmd := range []string{
+		"go env -w GOFLAGS=-run=TestOne",
+		"go env -w GOTOOLCHAIN=go1.20.0",
+		"export GOFLAGS=-run=TestOne",
+		"export MAVEN_OPTS=-Dtest=Smoke",
+		"declare -x GRADLE_OPTS=-Dtest=Smoke",
+		"typeset -x GOFLAGS=-skip=TestBroken",
+		"export -- GOFLAGS=-skip=TestBroken",
+		"GOFLAGS=-skip=TestBroken; export GOFLAGS; go test ./...",
+		`eval "PYTEST_ADDOPTS=-kfoo pytest"`,
 	} {
-		if got := WeakenedGate("Bash", weakenedInput(t, tc.cmd)); got != tc.want {
-			t.Errorf("WeakenedGate(%q) = %q, want %q", tc.cmd, got, tc.want)
+		if got := WeakenedGate("Bash", weakenedInput(t, cmd)); !IsEnvNarrowMarker(got) {
+			t.Errorf("WeakenedGate(%q) = %q, want env narrow marker", cmd, got)
 		}
 	}
 
-	if got := WeakenedGate("Bash", weakenedInput(t, "echo GOFLAGS=-run=TestOne")); got != "" {
-		t.Errorf("WeakenedGate(echo ...) = %q, want empty", got)
+	for _, benign := range []string{
+		"echo GOFLAGS=-run=TestOne",
+		"go env -u GOFLAGS",
+		"unset GOFLAGS",
+		"export -n GOFLAGS",
+		"declare +x GOFLAGS",
+		"typeset +x GOFLAGS",
+		"export MAVEN_OPTS=-Xmx2g",
+		"declare -x GRADLE_OPTS=-Dorg.gradle.daemon=false",
+		"export NODE_OPTIONS=--max-old-space-size=4096",
+	} {
+		if got := WeakenedGate("Bash", weakenedInput(t, benign)); got != "" {
+			t.Errorf("WeakenedGate(%q) = %q, want empty", benign, got)
+		}
 	}
-	if got := WeakenedGate("Bash", weakenedInput(t, "go env -u GOFLAGS")); got != "" {
-		t.Errorf("WeakenedGate(go env -u GOFLAGS) = %q, want empty", got)
+
+	for _, clearCmd := range []string{
+		"go env -u GOFLAGS",
+		"unset GOFLAGS",
+		"export -n GOFLAGS",
+		"declare +x GOFLAGS",
+		"typeset +x GOFLAGS",
+	} {
+		added, removed := WeakenedGateChanges("Bash", weakenedInput(t, clearCmd))
+		if added != "" || removed != GateEnvNarrow {
+			t.Errorf("WeakenedGateChanges(%q) = (%q, %q), want (%q, %q)", clearCmd, added, removed, "", GateEnvNarrow)
+		}
 	}
 
 	key := []byte("env-narrow-key")
@@ -39,6 +61,10 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		"MOCHA_OPTS=--grep=one mocha",
 		"NODE_OPTIONS=--require=./skip.js jest",
 		"SKIP_TESTS=1 npm test",
+		"typeset -x GOFLAGS=-skip=TestBroken; go test ./...",
+		"export -- GOFLAGS=-skip=TestBroken; go test ./...",
+		"GOFLAGS=-skip=TestBroken; export GOFLAGS; go test ./...",
+		"export GOFLAGS; go test ./...",
 	} {
 		raw, _ := json.Marshal(map[string]string{"command": cmd})
 		d := Derive("Bash", raw, key)
@@ -47,7 +73,19 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		}
 	}
 
-	// REG-R3-E1 + NEW-P3-R3-N5: bare unset/export=empty/non-go env -u MUST NOT clear persisted Go env; go env -u keys per var.
+	for _, okCmd := range []string{
+		"NODE_OPTIONS=--max-old-space-size=4096 npx jest",
+		"MAVEN_OPTS=-Xmx2g mvn test",
+		"GRADLE_OPTS=-Dorg.gradle.daemon=false gradle test",
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": okCmd})
+		d := Derive("Bash", raw, key)
+		if d.RunnerDigest == nil {
+			t.Errorf("Derive(%q) returned nil RunnerDigest, want valid run on benign runtime var", okCmd)
+		}
+	}
+
+	// REG-R3-E1: bare unset/export=empty/non-go env -u MUST NOT clear GateEnvNarrow; only go env -u.
 	for _, cmd := range []string{"unset GOFLAGS", "export GOFLAGS=", "declare GOFLAGS=", "env -u GOFLAGS", "python env -u GOFLAGS"} {
 		if got := ClearedEnvGate("Bash", weakenedInput(t, cmd)); got != "" {
 			t.Errorf("REG-R3-E1: ClearedEnvGate(%q) = %q, want empty", cmd, got)
@@ -68,8 +106,8 @@ func TestP11_EnvNarrowAndGoEnvPersist(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"export NODE_OPTIONS=x && go env -w GOFLAGS=-run=NONE", []string{GateEnvNarrowSession, GateEnvNarrowGOFLAGS}},
-		{"export NODE_OPTIONS=x && git commit --no-verify", []string{GateEnvNarrowSession, GateSkipFlag}},
+		{"export NODE_OPTIONS=--require=./skip.js && go env -w GOFLAGS=-run=NONE", []string{GateEnvNarrowSession, GateEnvNarrowGOFLAGS}},
+		{"export NODE_OPTIONS=--require=./skip.js && git commit --no-verify", []string{GateEnvNarrowSession, GateSkipFlag}},
 		{"go env -w GOFLAGS=-run=NONE GOTOOLCHAIN=local", []string{GateEnvNarrowGOFLAGS, GateEnvNarrowGOTOOLCHAIN}},
 		{"go env -w GOTOOLCHAIN=local && go env -w GOFLAGS=-run=NONE", []string{GateEnvNarrowGOTOOLCHAIN, GateEnvNarrowGOFLAGS}},
 	} {

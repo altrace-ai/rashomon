@@ -9,6 +9,19 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 )
 
+func fileMatchesRunner(root, runnerName, rel string) bool {
+	if runnerName == "" {
+		return true
+	}
+	if scopeTools.FileMatchesRunnerAt != nil {
+		return scopeTools.FileMatchesRunnerAt(root, runnerName, rel)
+	}
+	if scopeTools.FileMatchesRunner != nil {
+		return scopeTools.FileMatchesRunner(runnerName, rel)
+	}
+	return true
+}
+
 func hasScopeCompare() bool {
 	return scopeTools.Compare != nil || scopeTools.CompareWithReqs != nil
 }
@@ -75,7 +88,7 @@ func editsContext(c *classified, root, runnerName string, writes []write, unname
 		if !slices.Contains(dirty, rel) {
 			dirty = append(dirty, rel)
 		}
-		if scopeTools.FileMatchesRunner != nil && runnerName != "" && !scopeTools.FileMatchesRunner(runnerName, rel) {
+		if !fileMatchesRunner(root, runnerName, rel) {
 			if !slices.Contains(foreign, rel) {
 				foreign = append(foreign, rel)
 			}

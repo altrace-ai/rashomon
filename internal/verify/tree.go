@@ -455,7 +455,7 @@ func vouchOf(pt *Point, v *StateVerdict, r *gateRun, unnamed []int64, at int64) 
 		return vouch{}
 	}
 	return vouch{
-		same:   v.Same() && v.SkippedRun == 0 && v.SkippedNow == 0 && r.ExecSeq != nil,
+		same:   v.SameForClear() && v.SkippedRun == 0 && v.SkippedNow == 0 && r.ExecSeq != nil,
 		call:   v.CallSame,
 		inCall: unnamedInCall(unnamed, r, at),
 		after:  unnamedAfter(unnamed, r, at),

@@ -235,9 +235,6 @@ func prepareRidx(s *Store, h Header, stratumFn func(Node) Stratum) (*ridxPrepare
 	}
 	p.xorSeed, p.xorBlock, p.xorFps = buildXor8(ids)
 	p.chdSeed, p.chdBkt, p.chdDisp, p.chdSlots = buildCHD(ids)
-	if len(ids) > 0 && (p.xorBlock == 0 || p.chdBkt == 0 || len(p.chdSlots) != len(ids)) {
-		return nil, errors.New("graph: failed to build ridx lookup tables")
-	}
 	if err := p.validateCaps(); err != nil {
 		return nil, err
 	}
@@ -314,6 +311,8 @@ func collectIDsAndPreds(nodes []Node, edges []Edge) (map[string]uint32, []string
 	return idMap, ids, nodeByID
 }
 
+var errRidxTooManyPreds = errors.New("graph: too many distinct predicates for ridx")
+
 func collectPreds(edges []Edge) ([]string, map[Pred]uint8, error) {
 	seen := map[Pred]struct{}{}
 	for i := range edges {
@@ -325,7 +324,7 @@ func collectPreds(edges []Edge) ([]string, map[Pred]uint8, error) {
 	}
 	slices.Sort(preds)
 	if len(preds) > 255 {
-		return nil, nil, errors.New("graph: too many distinct predicates for ridx")
+		return nil, nil, errRidxTooManyPreds
 	}
 	pm := make(map[Pred]uint8, len(preds))
 	for i, p := range preds {
@@ -400,31 +399,37 @@ func (p *ridxPrepared) fillEdges(edges []Edge, idMap map[string]uint32, predMap 
 	}
 }
 
+type ridxSecBuilder struct {
+	kind  uint32
+	build func() []byte
+}
+
 func writePreparedRidx(w io.Writer, p *ridxPrepared) ([32]byte, error) {
-	secs := []struct {
-		kind uint32
-		data []byte
-	}{
-		{secIDs, encodeIDsSec(p.ids)},
-		{secNodes, encodeNodesSec(p.nodeMeta, p.nodeAttr)},
-		{secStratum, pad8(p.strata)},
-		{secOutCSR, encodeOutCSRSec(p)},
-		{secInCSR, encodeInCSRSec(p)},
-		{secPreds, encodePredsSec(p.preds, p.tbl.strs)},
-		{secNodeMeta, encodeNodeMetaSec(p.tbl.nodeMetas)},
-		{secEdgeMeta, encodeEdgeMetaSec(p.tbl.edgeMetas)},
-		{secAttrPairs, encodeAttrPairsSec(p.tbl.attrKeys, p.tbl.attrVals)},
-		{secEvidence, encodeEvidenceSec(p.tbl.evRefs)},
-		{secStrings, encodeStringsSec(p.tbl.strs.strs)},
-		{secXor8, encodeXor8Sec(p.xorSeed, p.xorBlock, p.xorFps)},
-		{secCHD, encodeCHDSec(p.chdSeed, p.chdBkt, p.chdDisp, p.chdSlots)},
-		{secHeader, encodeHeaderSec(p.hdrBytes)},
+	builders := []ridxSecBuilder{
+		{secIDs, func() []byte { return encodeIDsSec(p.ids) }},
+		{secNodes, func() []byte { return encodeNodesSec(p.nodeMeta, p.nodeAttr) }},
+		{secStratum, func() []byte { return pad8(p.strata) }},
+		{secOutCSR, func() []byte { return encodeOutCSRSec(p) }},
+		{secInCSR, func() []byte { return encodeInCSRSec(p) }},
+		{secPreds, func() []byte { return encodePredsSec(p.preds, p.tbl.strs) }},
+		{secNodeMeta, func() []byte { return encodeNodeMetaSec(p.tbl.nodeMetas) }},
+		{secEdgeMeta, func() []byte { return encodeEdgeMetaSec(p.tbl.edgeMetas) }},
+		{secAttrPairs, func() []byte { return encodeAttrPairsSec(p.tbl.attrKeys, p.tbl.attrVals) }},
+		{secEvidence, func() []byte { return encodeEvidenceSec(p.tbl.evRefs) }},
+		{secStrings, func() []byte { return encodeStringsSec(p.tbl.strs.strs) }},
+		{secXor8, func() []byte { return encodeXor8Sec(p.xorSeed, p.xorBlock, p.xorFps) }},
+		{secCHD, func() []byte { return encodeCHDSec(p.chdSeed, p.chdBkt, p.chdDisp, p.chdSlots) }},
+		{secHeader, func() []byte { return encodeHeaderSec(p.hdrBytes) }},
 	}
+	// Pass 1: stream-hash one section at a time so peak memory is one section, not the whole file.
+	h := sha256.New()
 	var payloadLen uint64
-	entries := make([]ridxSection, len(secs))
-	for i, s := range secs {
-		entries[i] = ridxSection{Kind: s.kind, Offset: ridxHeaderSize + payloadLen, Length: uint64(len(s.data))}
-		payloadLen += uint64(len(s.data))
+	entries := make([]ridxSection, len(builders))
+	for i, sb := range builders {
+		sec := sb.build()
+		entries[i] = ridxSection{Kind: sb.kind, Offset: ridxHeaderSize + payloadLen, Length: uint64(len(sec))}
+		payloadLen += uint64(len(sec))
+		h.Write(sec)
 	}
 	tableOff := ridxHeaderSize + payloadLen
 	tableBuf := make([]byte, align8(uint64(len(entries))*ridxSecEntrySize))
@@ -435,10 +440,6 @@ func writePreparedRidx(w io.Writer, p *ridxPrepared) ([32]byte, error) {
 		binary.LittleEndian.PutUint64(tableBuf[off+8:off+16], e.Offset)
 		binary.LittleEndian.PutUint64(tableBuf[off+16:off+24], e.Length)
 	}
-	h := sha256.New()
-	for _, s := range secs {
-		h.Write(s.data)
-	}
 	h.Write(tableBuf)
 	var digest [32]byte
 	copy(digest[:], h.Sum(nil))
@@ -448,12 +449,13 @@ func writePreparedRidx(w io.Writer, p *ridxPrepared) ([32]byte, error) {
 		Version: ridxVersion, NodeCount: uint32(len(p.ids)), EdgeCount: uint32(len(p.edgeSrc)),
 		FileSize: tableOff + uint64(len(tableBuf)), ContentDigest: digest,
 		SectionTableOff: tableOff, SectionCount: uint32(len(entries)),
+		Flags: StratumClassifierVersion & ridxFlagStratumMask,
 	})
 	if _, err := w.Write(hdrBuf); err != nil {
 		return digest, err
 	}
-	for _, s := range secs {
-		if _, err := w.Write(s.data); err != nil {
+	for _, sb := range builders {
+		if _, err := w.Write(sb.build()); err != nil {
 			return digest, err
 		}
 	}

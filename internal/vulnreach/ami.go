@@ -68,7 +68,9 @@ func LoadAMIProfile(root string, cfg *AMIConfig) (AMIProfile, error) {
 		}
 	}
 	for k, v := range cfg.KernelConfigs {
-		prof.KernelConfigs[strings.TrimSpace(k)] = v
+		if nk := normKernelKey(k); nk != "" {
+			prof.KernelConfigs[nk] = v
+		}
 	}
 	if cfg.KernelConfigPath != "" {
 		p := cfg.KernelConfigPath
@@ -94,14 +96,18 @@ func parseKernelConfig(raw []byte, dst map[string]bool) {
 			continue
 		}
 		if strings.HasPrefix(s, "# CONFIG_") && strings.HasSuffix(s, " is not set") {
-			name := strings.TrimSuffix(strings.TrimPrefix(s, "# "), " is not set")
-			dst[name] = false
+			name := normKernelKey(strings.TrimSuffix(strings.TrimPrefix(s, "# "), " is not set"))
+			if name != "" {
+				dst[name] = false
+			}
 			continue
 		}
 		if strings.HasPrefix(s, "CONFIG_") {
 			if k, v, ok := strings.Cut(s, "="); ok {
 				val := strings.TrimSpace(v)
-				dst[strings.TrimSpace(k)] = val == "y" || val == "m" || (val != "n" && val != "0" && val != "")
+				if nk := normKernelKey(k); nk != "" {
+					dst[nk] = val == "y" || val == "m" || (val != "n" && val != "0" && val != "")
+				}
 			}
 		}
 	}
@@ -213,17 +219,22 @@ func parseELF64MaxGLIBC(raw []byte, bo binary.ByteOrder) lang.RuntimeVersion {
 }
 
 func scanVerneedGLIBC(data, strtab []byte, count int, bo binary.ByteOrder) lang.RuntimeVersion {
+	if count <= 0 || count > 256 {
+		count = 256
+	}
 	var maxG lang.RuntimeVersion
+	seenOff := map[int]bool{}
+	seenAux := map[int]bool{}
 	totalAux := 0
-	const maxTotalAux = 8192
-	for i, off := 0, 0; i < count && off+16 <= len(data) && totalAux < maxTotalAux; i++ {
-		ver := bo.Uint16(data[off : off+2])
-		cnt := int(bo.Uint16(data[off+2 : off+4]))
-		if ver != 1 || cnt > 4096 {
+	for i, off := 0, 0; i < count && off >= 0 && off+16 <= len(data) && !seenOff[off]; i++ {
+		seenOff[off] = true
+		cnt := min(int(bo.Uint16(data[off+2:off+4])), 4096)
+		aux, next := int(bo.Uint32(data[off+8:off+12])), int(bo.Uint32(data[off+12:off+16]))
+		if aux < 0 || aux > len(data)-off {
 			break
 		}
-		aux, next := int(bo.Uint32(data[off+8:off+12])), int(bo.Uint32(data[off+12:off+16]))
-		for j, aOff := 0, off+aux; j < cnt && aOff >= 0 && aOff+16 <= len(data) && totalAux < maxTotalAux; j++ {
+		for j, aOff := 0, off+aux; j < cnt && totalAux < 4096 && aOff >= 0 && aOff+16 <= len(data) && !seenAux[aOff]; j++ {
+			seenAux[aOff] = true
 			totalAux++
 			nameOff := int(bo.Uint32(data[aOff+8 : aOff+12]))
 			if sym := readCStr(strtab, nameOff); strings.HasPrefix(sym, "GLIBC_") {
@@ -232,12 +243,12 @@ func scanVerneedGLIBC(data, strtab []byte, count int, bo binary.ByteOrder) lang.
 				}
 			}
 			an := int(bo.Uint32(data[aOff+12 : aOff+16]))
-			if an < 16 {
+			if an < 16 || an > len(data)-aOff {
 				break
 			}
 			aOff += an
 		}
-		if next < 16 {
+		if next < 16 || next > len(data)-off {
 			break
 		}
 		off += next
@@ -332,17 +343,67 @@ func checkWheelGLIBC(tag string, prof *AMIProfile) bool {
 
 func normAMIArch(arch string) string {
 	switch strings.ToLower(strings.TrimSpace(arch)) {
-	case "amd64", "x86_64", "x86-64":
+	case "amd64", "x86_64", "x86-64", "x64":
 		return "x86_64"
 	case "arm64", "aarch64":
 		return "aarch64"
+	case "386", "i386", "i686", "x86":
+		return "i686"
+	case "arm", "armv7", "armv7l", "armhf":
+		return "armv7l"
+	case "ppc64le", "ppc64el":
+		return "ppc64le"
 	default:
 		return strings.ToLower(strings.TrimSpace(arch))
 	}
 }
 
+func normKernelKey(k string) string {
+	k = strings.ToUpper(strings.TrimSpace(k))
+	if k == "" {
+		return ""
+	}
+	if !strings.HasPrefix(k, "CONFIG_") {
+		k = "CONFIG_" + k
+	}
+	return k
+}
+
+func normAMIOSFamily(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "linux", "ubuntu", "debian", "alpine", "rhel", "centos", "fedora", "amzn", "amazonlinux", "rocky", "rockylinux", "alma", "almalinux", "sles", "arch", "oraclelinux":
+		return "linux"
+	case "darwin", "macos", "osx":
+		return "darwin"
+	case "windows", "win32", "win64":
+		return "windows"
+	case "freebsd", "openbsd", "netbsd":
+		return strings.ToLower(strings.TrimSpace(s))
+	default:
+		return ""
+	}
+}
+
+func osMatchesAMI(advOS, profOS string) bool {
+	a := strings.ToLower(strings.TrimSpace(advOS))
+	p := strings.ToLower(strings.TrimSpace(profOS))
+	if a == "" || p == "" || a == p {
+		return true
+	}
+	fa, fp := normAMIOSFamily(a), normAMIOSFamily(p)
+	if fa == "" || fp == "" {
+		// Unrecognized OS/distro string: fail closed (do not exclude).
+		return true
+	}
+	return fa == fp
+}
+
+func hasConflictingArchWarning(prof AMIProfile) bool {
+	return slices.ContainsFunc(prof.Warnings, func(w ABIWarning) bool { return w.Kind == "elf_arch" })
+}
+
 // FilterAdvisoryByAMI determines whether adv is inapplicable on the Golden-AMI
-// profile based on architecture, OS, or disabled kernel config symbols.
+// profile based on architecture, OS, or explicitly disabled kernel config symbols.
 func FilterAdvisoryByAMI(adv Advisory, prof AMIProfile) (filtered bool, reason string) {
 	if !prof.Configured || len(adv.Affected) == 0 {
 		return false, ""
@@ -368,45 +429,31 @@ func affectedAppliesToAMI(aff Affected, prof AMIProfile) bool {
 		oses = append(oses, aff.DatabaseSpecific.OS...)
 		kernels = append(kernels, aff.DatabaseSpecific.Kernel...)
 	}
-	if len(arches) > 0 && prof.Arch != "" {
+	if len(arches) > 0 && prof.Arch != "" && !hasConflictingArchWarning(prof) {
 		if !slices.ContainsFunc(arches, func(a string) bool { return normAMIArch(a) == prof.Arch }) {
 			return false
 		}
 	}
 	if len(oses) > 0 && prof.OS != "" {
-		if !slices.ContainsFunc(oses, func(o string) bool { return osCompatible(o, prof.OS) }) {
+		if !slices.ContainsFunc(oses, func(o string) bool { return osMatchesAMI(o, prof.OS) }) {
 			return false
 		}
 	}
 	if len(kernels) > 0 && len(prof.KernelConfigs) > 0 {
-		anyEnabled := false
+		allExplicitlyDisabled := true
 		for _, k := range kernels {
-			val, known := prof.KernelConfigs[strings.TrimSpace(k)]
-			if !known || val {
-				anyEnabled = true
+			nk := normKernelKey(k)
+			enabled, known := prof.KernelConfigs[nk]
+			if !known || enabled {
+				allExplicitlyDisabled = false
 				break
 			}
 		}
-		if !anyEnabled {
+		if allExplicitlyDisabled {
 			return false
 		}
 	}
 	return true
-}
-
-func osCompatible(advOS, targetOS string) bool {
-	a := normAMIOS(advOS)
-	b := normAMIOS(targetOS)
-	return a == b
-}
-
-func normAMIOS(s string) string {
-	low := strings.ToLower(strings.TrimSpace(s))
-	switch low {
-	case "linux", "amzn2", "amzn2023", "amazonlinux", "ubuntu", "debian", "alpine", "rhel", "centos", "rocky", "almalinux":
-		return "linux"
-	}
-	return low
 }
 
 func buildAMIFilterReason(adv Advisory, prof AMIProfile) string {

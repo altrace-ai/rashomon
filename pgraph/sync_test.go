@@ -251,7 +251,7 @@ func TestPL5_OldExtractorFactsAreTombstonedOnSync(t *testing.T) {
 
 // The same migration for the second tier: the facts of cha@v0, which could not
 // see a call made inside a dependency, are tombstoned by the next SyncCHA and
-// the cha@v3 ones asserted, and no PROVEN fact is touched.
+// the cha@v4 ones asserted, and no PROVEN fact is touched.
 func TestPL5_OldDispatchFactsAreTombstonedOnSyncCHA(t *testing.T) {
 	prog := loadDepsT(t, dispatchRoot)
 	var l Log

@@ -288,7 +288,14 @@ func TestCSTH_Wave2Remediations(t *testing.T) {
 			t.Errorf("P1-58: %s not recognized as harness file", h)
 		}
 	}
-	if !lang.FileMatchesRunner("go test ./...", "pkg/helper.c") {
+	cgoRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cgoRoot, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cgoRoot, "pkg", "bridge.go"), []byte("package pkg\nimport \"C\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !lang.FileMatchesRunnerAt(cgoRoot, "go test ./...", "pkg/helper.c") {
 		t.Error("P1-59: cgo .c file rejected by go runner")
 	}
 

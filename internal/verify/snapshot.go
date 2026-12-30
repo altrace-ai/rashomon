@@ -813,6 +813,9 @@ type Snapshot struct {
 	// nil at every other point; the checkpoint copies it (header).
 	// Unexported, as written is.
 	stop *StopPins
+	// ActiveStrikes holds active Strike-3 chains in memory so Stop auto-continue
+	// can suppress only the striking check's cause (never unrelated causes).
+	ActiveStrikes []StrikeState `json:"-"`
 }
 
 // CheckpointMaxBytes bounds a checkpoint record (2.2.10); over it, lists are
