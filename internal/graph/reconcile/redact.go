@@ -164,10 +164,9 @@ func stripDSNUserinfo(raw string) string {
 
 func stripURLSecrets(s string, fromJDBC bool) string {
 	scheme, rest, _ := strings.Cut(s, "://")
-	lowScheme := strings.ToLower(scheme)
-	jdbcPropsFirst := fromJDBC && (lowScheme == "sqlserver" || lowScheme == "db2" || lowScheme == "jtds" || lowScheme == "h2" || lowScheme == "derby" || lowScheme == "as400")
+	_ = fromJDBC
 	var queryPart, colonProps, semiProps string
-	if jdbcPropsFirst {
+	if hasHostHeadWithKVPropsBeforeAt(rest) {
 		rest, queryPart = splitRealQuery(rest)
 		rest, colonProps = splitColonKVProps(rest)
 		rest, semiProps = splitSemiKVProps(rest)
@@ -194,6 +193,34 @@ func stripURLSecrets(s string, fromJDBC bool) string {
 	return scheme + "://" + rest
 }
 
+func hasHostHeadWithKVPropsBeforeAt(rest string) bool {
+	firstSep := strings.IndexAny(rest, "/?;")
+	if firstSep < 0 {
+		return false
+	}
+	head := rest[:firstSep]
+	if strings.ContainsRune(head, '@') {
+		return false
+	}
+	if colon := strings.IndexByte(head, ':'); colon >= 0 && !isDigits(head[colon+1:]) {
+		return false
+	}
+	at := strings.IndexByte(rest, '@')
+	if at <= firstSep {
+		return false
+	}
+	between := rest[firstSep:at]
+	for i := 0; i < len(between); i++ {
+		switch between[i] {
+		case '?', ';', '&', ':':
+			if hasKVAssignPrefix(between[i+1:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func stripAuthorityUserinfoFirst(rest string) string {
 	if len(rest) == 0 || rest[0] == '/' {
 		return rest
@@ -206,13 +233,27 @@ func stripAuthorityUserinfoFirst(rest string) string {
 		// Skip '@' inside a real ?query=value@domain tail after host/path.
 		slash := strings.IndexByte(rest[:at], '/')
 		qmark := strings.IndexByte(rest[:at], '?')
-		if slash >= 0 && qmark > slash && hasKVAssignPrefix(rest[qmark+1:at]) && !strings.ContainsAny(rest[at+1:], "/:") {
+		if slash >= 0 && qmark > slash && hasHostBeforeSlash(rest[:slash]) &&
+			hasKVAssignPrefix(rest[qmark+1:at]) && !strings.ContainsAny(rest[at+1:], "/:") {
 			end = at
 			continue
 		}
 		return rest[at+1:]
 	}
 	return rest
+}
+
+func hasHostBeforeSlash(preSlash string) bool {
+	if at := strings.LastIndexByte(preSlash, '@'); at >= 0 {
+		preSlash = preSlash[at+1:]
+	}
+	if preSlash == "" {
+		return false
+	}
+	if colon := strings.IndexByte(preSlash, ':'); colon >= 0 {
+		return isDigits(preSlash[colon+1:])
+	}
+	return true
 }
 
 func splitRealQuery(rest string) (head, query string) {
@@ -319,57 +360,6 @@ func isDSNAllowedParam(lk string) bool {
 		return true
 	}
 	return false
-}
-
-func stripJDBCSecrets(s string) string {
-	after := strings.TrimSpace(s[len("jdbc:"):])
-	if hasLeadingURLScheme(after) {
-		return stripURLSecrets(after, true)
-	}
-	if strings.HasPrefix(strings.ToLower(after), "sqlite:") {
-		return stripDSNUserinfo(after)
-	}
-	// Strip ;k=v and trailing :k=v properties BEFORE splitting on @ so passwords
-	// containing '@' inside properties never masquerade as authority userinfo (A5-1).
-	if semi := strings.IndexByte(s, ';'); semi >= 0 {
-		s = stripSemicolonSecrets(s)
-	}
-	s = stripTrailingJDBCColonKV(s)
-	// e.g. jdbc:oracle:thin:scott/ti:ger@db:1521/orcl -> keep jdbc:oracle:thin: + tail
-	if at := strings.LastIndexByte(s, '@'); at >= 0 {
-		head := s[:at]
-		tail := s[at:]
-		if q := strings.IndexByte(tail, '?'); q >= 0 {
-			tail = tail[:q]
-		}
-		if col := oracleDriverColonEnd(head); col >= 0 {
-			return head[:col+1] + tail
-		}
-		return tail
-	}
-	return s
-}
-
-func stripTrailingJDBCColonKV(s string) string {
-	for i := 0; i < len(s); i++ {
-		if s[i] == ':' && hasKVAssignPrefix(s[i+1:]) && !strings.ContainsRune(s[i+1:], '@') {
-			return s[:i]
-		}
-	}
-	return s
-}
-
-func oracleDriverColonEnd(head string) int {
-	colons := 0
-	for i := 0; i < len(head); i++ {
-		if head[i] == ':' {
-			colons++
-			if colons == 3 {
-				return i
-			}
-		}
-	}
-	return strings.LastIndexByte(head, ':')
 }
 
 func isKeyValueDSN(s string) bool {
