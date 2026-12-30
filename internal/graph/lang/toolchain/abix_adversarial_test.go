@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -238,5 +239,62 @@ func TestABIX_AdversarialWheelNestedTagsInterpreterAndFormats(t *testing.T) {
 	tgt, ok := WhlTargetFromTree(tree, ".")
 	if !ok || tgt.PythonSource != "pyproject.toml" || tgt.Source != "Dockerfile" {
 		t.Errorf("WhlTargetFromTree sources overwritten: %+v", tgt)
+	}
+}
+
+func TestABIX_ZipBudgetDebitsBeforeCRCAndPropagatesNestedErrors(t *testing.T) {
+	// 1. NEW-P5-R1-ABIX: CRC-mismatch entries still debit uncompressed budget before failing CRC.
+	// Build a zip with entries totaling > abixMaxArchiveUncompBytes (256 MiB) in 4 MiB uncompressed chunks,
+	// each compressed tightly (~4 KiB) with its local/central CRC corrupted after creation.
+	chunk := bytes.Repeat([]byte{'A'}, 4<<20) // 4 MiB compressible to ~4 KiB
+	files := make(map[string][]byte, 66)
+	for i := 0; i < 66; i++ {
+		files[fmt.Sprintf("blob_%02d.bin", i)] = chunk
+	}
+	raw := buildZipBytes(t, files, zip.Deflate)
+	src := abixZipSource{buf: raw, sz: int64(len(raw))}
+	entries, err := abixReadZipDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := newAbixZipBudget()
+	var sawLimit bool
+	for _, e := range entries {
+		e.crc32 ^= 0xffffffff // force CRC mismatch on every entry
+		_, rerr := abixReadZipEntry(src, e, 4<<20, &budget)
+		if errors.Is(rerr, ErrZipLimitExceeded) {
+			sawLimit = true
+			break
+		}
+	}
+	if !sawLimit {
+		t.Fatalf("CRC-mismatch loop never hit ErrZipLimitExceeded; remaining budget.out=%d", budget.out)
+	}
+
+	// 2. NEW-P5-R1-ABIX: Corrupt/truncated META-INF/versions/9+ class and nested JAR errors propagate.
+	mrZip := buildZipBytes(t, map[string][]byte{
+		"META-INF/versions/9/Foo.class": []byte("not-deflate-just-bad"),
+	}, zip.Store)
+	// Corrupt CRC on META-INF/versions/9/Foo.class in central + local headers or flip method to invalid deflate
+	entriesMR, err := abixReadZipDir(abixZipSource{buf: mrZip, sz: int64(len(mrZip))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Flip method byte to 8 (Deflate) so abixReadZipEntry fails decompression on invalid deflate stream.
+	mutMR := slices.Clone(mrZip)
+	mutMR[entriesMR[0].localOff+8] = 8
+	// Also test nested corrupt jar
+	nestedJar := buildZipBytes(t, map[string][]byte{
+		"lib/nested.jar": []byte("not-a-valid-zip"),
+	}, zip.Store)
+	if _, err := VerifyJVMArchiveBytes(nestedJar, Pins{}); err == nil {
+		t.Fatal("VerifyJVMArchiveBytes silently ignored corrupt nested .jar")
+	}
+	// Test over-budget META-INF/versions/9 entry via truncated/mismatched header in VerifyJVMArchiveBytes
+	entriesMR2, _ := abixReadZipDir(abixZipSource{buf: mutMR, sz: int64(len(mutMR))})
+	_ = entriesMR2
+	// Overwrite method mismatch (local=8 vs central=0) -> abixReadZipEntry returns ErrZipTruncated
+	if _, err := VerifyJVMArchiveBytes(mutMR, Pins{}); err == nil {
+		t.Fatal("VerifyJVMArchiveBytes silently swallowed META-INF/versions/9/Foo.class zip error")
 	}
 }

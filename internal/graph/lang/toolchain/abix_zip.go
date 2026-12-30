@@ -299,6 +299,7 @@ func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *abi
 		return nil, err
 	}
 	budget.comp -= len(comp)
+	budget.out -= int(e.uncompSize)
 	out, err := abixDecompressEntry(e, comp)
 	if err != nil {
 		return nil, err
@@ -306,7 +307,6 @@ func abixReadZipEntry(src abixZipSource, e abixZipEntry, maxOut int, budget *abi
 	if abixCRC32IEEE(out) != e.crc32 {
 		return nil, ErrZipTruncated
 	}
-	budget.out -= len(out)
 	return out, nil
 }
 

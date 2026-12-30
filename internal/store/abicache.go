@@ -3,7 +3,6 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,10 +13,8 @@ import (
 )
 
 const (
-	abiCacheConfigKey     = "abi_cache"
 	ABICacheSchemaVersion = 2
 	maxABICacheEntries    = 1024
-	maxABICachePersist    = 128
 	maxABICacheFileCap    = 64 << 20
 	maxABIKeyFieldLen     = 256
 	maxABIKindLen         = 64
@@ -170,106 +167,6 @@ func (c *ABICache) Snapshot(limit int) []ABIResult {
 		}
 	}
 	return out
-}
-
-// LoadConfig populates c from the store config.json's abi_cache entry, if present.
-func (c *ABICache) LoadConfig(root string) error {
-	cfg, err := ReadConfig(root)
-	if err != nil {
-		return err
-	}
-	raw, ok := cfg.extra[abiCacheConfigKey]
-	if !ok || len(raw) == 0 {
-		return nil
-	}
-	var items []ABIResult
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, item := range items {
-		if item.Key.SHA256 != "" && item.Schema == ABICacheSchemaVersion {
-			c.putLocked(item)
-		}
-	}
-	return nil
-}
-
-// SaveConfig persists a bounded snapshot of c through UpdateConfig, merging with
-// existing compatible entries so concurrent writers do not clobber each other.
-func (c *ABICache) SaveConfig(root string) error {
-	local := c.Snapshot(maxABICachePersist)
-	var encErr error
-	_, err := UpdateConfig(root, func(cfg *Config) {
-		if cfg.extra == nil {
-			cfg.extra = map[string]json.RawMessage{}
-		}
-		merged := mergeABICacheItems(cfg.extra[abiCacheConfigKey], local)
-		if len(merged) == 0 {
-			delete(cfg.extra, abiCacheConfigKey)
-			return
-		}
-		raw, err := encodeBoundedABICache(merged, maxConfigBytes/4)
-		if err != nil {
-			encErr = err
-			return
-		}
-		if string(raw) == "[]" {
-			delete(cfg.extra, abiCacheConfigKey)
-			return
-		}
-		cfg.extra[abiCacheConfigKey] = raw
-	})
-	if encErr != nil {
-		return encErr
-	}
-	return err
-}
-
-func mergeABICacheItems(existingRaw json.RawMessage, local []ABIResult) []ABIResult {
-	localKeys := make(map[ABICacheKey]bool, len(local))
-	for _, item := range local {
-		localKeys[item.Key] = true
-	}
-	var merged []ABIResult
-	if len(existingRaw) > 0 {
-		var disk []ABIResult
-		if json.Unmarshal(existingRaw, &disk) == nil {
-			for _, item := range disk {
-				if item.Key.SHA256 != "" && item.Schema == ABICacheSchemaVersion && !localKeys[item.Key] {
-					merged = append(merged, sanitizeABIResult(item))
-				}
-			}
-		}
-	}
-	for _, item := range local {
-		if item.Key.SHA256 != "" {
-			merged = append(merged, sanitizeABIResult(item))
-		}
-	}
-	if len(merged) > maxABICachePersist {
-		merged = merged[len(merged)-maxABICachePersist:]
-	}
-	return merged
-}
-
-func encodeBoundedABICache(items []ABIResult, budget int) (json.RawMessage, error) {
-	for len(items) > 0 {
-		b, err := json.Marshal(items)
-		if err != nil {
-			return nil, err
-		}
-		if len(b) <= budget {
-			return json.RawMessage(b), nil
-		}
-		if len(items) == 1 {
-			break
-		}
-		drop := max(1, len(items)/2)
-		items = items[drop:]
-	}
-	return json.RawMessage("[]"), nil
 }
 
 // ABIBytesIdentity returns the SHA-256 hex digest of raw so callers hash the exact bytes they verify.

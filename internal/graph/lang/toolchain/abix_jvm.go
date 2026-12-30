@@ -259,11 +259,15 @@ func verifyJVMZipInto(src abixZipSource, pins Pins, budget *abixZipBudget, rep *
 		entryName := prefix + e.name
 		if strings.HasPrefix(e.name, "META-INF/versions/") {
 			rep.SkippedMR++
-			checkJVMVersionedEntry(src, e, entryName, budget, rep)
+			if err := checkJVMVersionedEntry(src, e, entryName, budget, rep); err != nil {
+				return err
+			}
 			continue
 		}
 		if depth == 0 && strings.HasSuffix(e.name, ".jar") {
-			inspectNestedJar(src, e, pins, budget, rep)
+			if err := inspectNestedJar(src, e, pins, budget, rep); err != nil {
+				return err
+			}
 			continue
 		}
 		isSig := strings.HasSuffix(e.name, ".sig")
@@ -288,28 +292,28 @@ func verifyJVMZipInto(src abixZipSource, pins Pins, budget *abixZipBudget, rep *
 	return nil
 }
 
-func checkJVMVersionedEntry(src abixZipSource, e abixZipEntry, entryName string, budget *abixZipBudget, rep *JVMArchiveReport) {
+func checkJVMVersionedEntry(src abixZipSource, e abixZipEntry, entryName string, budget *abixZipBudget, rep *JVMArchiveReport) error {
 	if !strings.HasSuffix(e.name, ".class") || strings.HasSuffix(e.name, "/module-info.class") {
-		return
+		return nil
 	}
 	rest := strings.TrimPrefix(e.name, "META-INF/versions/")
 	seg, _, ok := strings.Cut(rest, "/")
 	if !ok {
-		return
+		return nil
 	}
 	verNum, err := strconv.Atoi(seg)
 	if err != nil || verNum < 9 {
-		return
+		return nil
 	}
 	raw, err := abixReadZipEntry(src, e, abixMaxClassBytes, budget)
 	if err != nil {
-		return
+		return err
 	}
 	info, err := ParseJVMClass(raw)
 	if err != nil {
 		rep.SkippedInvalid++
 		rep.Unverified = append(rep.Unverified, JVMUnverified{Entry: entryName, Reason: err.Error()})
-		return
+		return nil
 	}
 	maxAllowed := uint16(44 + verNum)
 	if info.Major > maxAllowed {
@@ -318,14 +322,15 @@ func checkJVMVersionedEntry(src abixZipSource, e abixZipEntry, entryName string,
 			FloorJava: V(verNum), FloorSource: "META-INF/versions/" + seg, Framework: info.Framework,
 		})
 	}
+	return nil
 }
 
-func inspectNestedJar(src abixZipSource, e abixZipEntry, pins Pins, budget *abixZipBudget, rep *JVMArchiveReport) {
+func inspectNestedJar(src abixZipSource, e abixZipEntry, pins Pins, budget *abixZipBudget, rep *JVMArchiveReport) error {
 	raw, err := abixReadZipEntry(src, e, abixMaxArchiveBytes, budget)
 	if err != nil {
-		return
+		return err
 	}
-	_ = verifyJVMZipInto(abixZipSource{buf: raw, sz: int64(len(raw))}, pins, budget, rep, 1, e.name+"!/")
+	return verifyJVMZipInto(abixZipSource{buf: raw, sz: int64(len(raw))}, pins, budget, rep, 1, e.name+"!/")
 }
 
 func recordJVMEntry(rep *JVMArchiveReport, name string, info *JVMClassInfo, isSig bool, floor Version, src string, hasFloor bool) {
