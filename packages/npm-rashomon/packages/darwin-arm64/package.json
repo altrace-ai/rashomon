@@ -1,6 +1,6 @@
 {
   "name": "@altrace/rashomon-darwin-arm64",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "Rashomon and pgraph pure-Go binaries for darwin/arm64.",
   "license": "Apache-2.0",
   "publishConfig": {
