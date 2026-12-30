@@ -206,9 +206,17 @@ func parseTenantConfigChecked(rel string, raw []byte) (TenantConfig, bool, error
 	return tc, len(tc.Entries) > 0, nil
 }
 
-func isGenericConfigDir(dir string) bool {
+func isGenericTenantStem(stem string) bool {
+	switch strings.ToLower(stem) {
+	case "config", "values", "settings", "tenant", "env", "prod", "staging", "dev":
+		return true
+	}
+	return false
+}
+
+func isTenantContainerDir(dir string) bool {
 	switch strings.ToLower(dir) {
-	case "", ".", "tenants", "configs", "config", "conf", "envs", "environments":
+	case "tenants", "configs", "envs", "environments":
 		return true
 	}
 	return false
@@ -220,12 +228,19 @@ func tenantFromPath(rel string) (tenant, stemMismatch string) {
 		base = base[:dot]
 	}
 	if strings.Contains(rel, "/") {
-		dir := path.Base(path.Dir(rel))
-		if !isGenericConfigDir(dir) {
-			if base != "config" && base != "values" && base != "settings" && !strings.EqualFold(base, dir) {
-				return dir, base
+		parent := path.Dir(rel)
+		dir := path.Base(parent)
+		if dir != "" && dir != "." {
+			if isGenericTenantStem(base) && !isTenantContainerDir(dir) {
+				return dir, ""
 			}
-			return dir, ""
+			grand := path.Base(path.Dir(parent))
+			if isTenantContainerDir(grand) && !isTenantContainerDir(dir) {
+				if !strings.EqualFold(base, dir) {
+					return dir, base
+				}
+				return dir, ""
+			}
 		}
 	}
 	return base, ""

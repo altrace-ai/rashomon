@@ -1,8 +1,8 @@
 package vulnreach
 
 import (
-	"encoding/json"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -16,14 +16,18 @@ const (
 )
 
 type lockIndex struct {
-	pkgs          map[string]map[string][]pinnedDep
-	edges         map[string]map[string][]string
-	hasEcoFile    map[string]bool
-	hasEdgedLock  map[string]bool
-	hasPyProject  bool
-	testDeclared  map[string]map[string]bool
-	incompleteEco map[string]bool
-	walkTruncated bool
+	pkgs            map[string]map[string][]pinnedDep
+	edges           map[string]map[string][]string
+	edgeSeen        map[string]map[string]map[string]bool
+	hasEcoFile      map[string]bool
+	hasEdgedLock    map[string]bool
+	manifestDirs    map[string]map[string]bool
+	closureLockDirs map[string]map[string]bool
+	edgedLockDirs   map[string]map[string]bool
+	hasPyProject    bool
+	testDeclared    map[string]map[string]bool
+	incompleteEco   map[string]bool
+	walkTruncated   bool
 }
 
 type pinnedDep struct {
@@ -35,12 +39,16 @@ type pinnedDep struct {
 
 func buildLockIndex(absRoot string) lockIndex {
 	idx := lockIndex{
-		pkgs:          map[string]map[string][]pinnedDep{},
-		edges:         map[string]map[string][]string{},
-		hasEcoFile:    map[string]bool{},
-		hasEdgedLock:  map[string]bool{},
-		testDeclared:  map[string]map[string]bool{},
-		incompleteEco: map[string]bool{},
+		pkgs:            map[string]map[string][]pinnedDep{},
+		edges:           map[string]map[string][]string{},
+		edgeSeen:        map[string]map[string]map[string]bool{},
+		hasEcoFile:      map[string]bool{},
+		hasEdgedLock:    map[string]bool{},
+		manifestDirs:    map[string]map[string]bool{},
+		closureLockDirs: map[string]map[string]bool{},
+		edgedLockDirs:   map[string]map[string]bool{},
+		testDeclared:    map[string]map[string]bool{},
+		incompleteEco:   map[string]bool{},
 	}
 	if absRoot == "" {
 		return idx
@@ -116,12 +124,61 @@ func (idx *lockIndex) addEdge(ecoName, parent, child string) {
 	if pn == "" || cn == "" || pn == cn {
 		return
 	}
+	if idx.edgeSeen[ecoName] == nil {
+		idx.edgeSeen[ecoName] = map[string]map[string]bool{}
+	}
+	if idx.edgeSeen[ecoName][pn] == nil {
+		idx.edgeSeen[ecoName][pn] = map[string]bool{}
+	}
+	if idx.edgeSeen[ecoName][pn][cn] {
+		return
+	}
+	idx.edgeSeen[ecoName][pn][cn] = true
 	if idx.edges[ecoName] == nil {
 		idx.edges[ecoName] = map[string][]string{}
 	}
-	if !containsString(idx.edges[ecoName][pn], cn) {
-		idx.edges[ecoName][pn] = append(idx.edges[ecoName][pn], cn)
+	idx.edges[ecoName][pn] = append(idx.edges[ecoName][pn], cn)
+}
+
+func (idx *lockIndex) recordDir(m map[string]map[string]bool, ecoName, rel string) {
+	if m[ecoName] == nil {
+		m[ecoName] = map[string]bool{}
 	}
+	m[ecoName][path.Dir(rel)] = true
+}
+
+func (idx *lockIndex) hasCompleteLockCoverage(ecoName string) bool {
+	return idx.allManifestDirsCoveredBy(ecoName, idx.closureLockDirs[ecoName])
+}
+
+func (idx *lockIndex) hasEdgedLockCoverage(ecoName string) bool {
+	if !idx.hasEdgedLock[ecoName] {
+		return false
+	}
+	return idx.allManifestDirsCoveredBy(ecoName, idx.edgedLockDirs[ecoName])
+}
+
+func (idx *lockIndex) allManifestDirsCoveredBy(ecoName string, locks map[string]bool) bool {
+	if len(locks) == 0 {
+		return false
+	}
+	for dir := range idx.manifestDirs[ecoName] {
+		covered := false
+		for cur := dir; ; {
+			if locks[cur] {
+				covered = true
+				break
+			}
+			if cur == "." || cur == "/" || cur == "" {
+				break
+			}
+			cur = path.Dir(cur)
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalPkgKey(ecoName, pkg string) string {
@@ -185,70 +242,74 @@ func (idx *lockIndex) isTransitivelyReachedFrom(ecoName, rootPkg, targetPkg stri
 	return false
 }
 
+func (idx *lockIndex) recordFileDirs(ecoName, rel string, closure, edged bool) {
+	idx.hasEcoFile[ecoName] = true
+	idx.recordDir(idx.manifestDirs, ecoName, rel)
+	if closure {
+		idx.recordDir(idx.closureLockDirs, ecoName, rel)
+	}
+	if edged {
+		idx.hasEdgedLock[ecoName] = true
+		idx.recordDir(idx.edgedLockDirs, ecoName, rel)
+	}
+}
+
 func (idx *lockIndex) parseFile(ecoName, kind, rel string, data []byte) {
 	switch kind {
 	case "py_toml_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseTOMLLock(ecoName, rel, data)
 	case "cargo_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseTOMLLock(ecoName, rel, data)
 	case "py_req":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseRequirements(ecoName, rel, data)
 	case "py_pipfile_lock":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, false)
 		idx.parsePipfileLock(ecoName, rel, data)
 	case "py_manifest":
-		idx.hasEcoFile[ecoName] = true
 		idx.hasPyProject = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parsePyManifest(ecoName, rel, data)
 	case "npm_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseNpmLock(ecoName, rel, data)
 	case "npm_manifest":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseNpmManifest(ecoName, rel, data)
 	case "pnpm_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parsePnpmLock(ecoName, rel, data)
 	case "yarn_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseYarnLock(ecoName, rel, data)
 	case "bun_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseBunLock(ecoName, rel, data)
 	case "go_mod":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseGoMod(ecoName, rel, data)
 	case "go_sum":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, false)
 		idx.parseGoSum(ecoName, rel, data)
 	case "cargo_manifest":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseCargoToml(ecoName, rel, data)
 	case "gemfile_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseGemfileLock(ecoName, rel, data)
 	case "ruby_manifest":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseGemfile(ecoName, rel, data)
 	case "composer_lock":
-		idx.hasEcoFile[ecoName] = true
-		idx.hasEdgedLock[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, true, true)
 		idx.parseComposerLock(ecoName, rel, data)
 	case "php_manifest":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseComposerJSON(ecoName, rel, data)
 	case "java_manifest":
-		idx.hasEcoFile[ecoName] = true
+		idx.recordFileDirs(ecoName, rel, false, false)
 		idx.parseJavaManifest(ecoName, rel, data)
 	default:
 		// Any recognized ecosystem file without a working parser must fail closed.
@@ -260,6 +321,7 @@ func (idx *lockIndex) parseTOMLLock(ecoName, rel string, data []byte) {
 	var name, ver string
 	inPkg := false
 	inDeps := false
+	inDepArray := false
 	flush := func() {
 		if name != "" {
 			idx.addPkg(ecoName, name, ver, rel, ver != "")
@@ -273,27 +335,39 @@ func (idx *lockIndex) parseTOMLLock(ecoName, rel string, data []byte) {
 		}
 		if t == "[[package]]" {
 			flush()
-			inPkg, inDeps = true, false
+			inPkg, inDeps, inDepArray = true, false, false
 			continue
 		}
-		if strings.HasPrefix(t, "[") {
+		if strings.HasPrefix(t, "[") && !inDepArray {
 			if strings.HasPrefix(t, "[[package.") || strings.HasPrefix(t, "[package.") {
-				inDeps = strings.Contains(t, "dependencies")
+				inDeps, inDepArray = strings.Contains(t, "dependencies"), false
 				continue
 			}
 			flush()
-			inPkg, inDeps = false, false
+			inPkg, inDeps, inDepArray = false, false, false
 			continue
 		}
 		if !inPkg {
 			continue
 		}
 		if inDeps {
+			if !inDepArray && !strings.HasPrefix(t, "{") {
+				if k, _, ok := strings.Cut(t, "="); ok {
+					key := trimQuotes(strings.TrimSpace(k))
+					if key != "" && key != "dependencies" && !isRuntimeOrStdlibPkg(ecoName, key) {
+						idx.addEdge(ecoName, name, key)
+						continue
+					}
+				}
+			}
 			for _, dep := range parseTOMLDepTokens(t) {
+				if i := strings.IndexAny(dep, "<>=!~;[ ("); i > 0 {
+					dep = strings.TrimSpace(dep[:i])
+				}
 				idx.addEdge(ecoName, name, dep)
 			}
-			if strings.Contains(t, "]") {
-				inDeps = false
+			if inDepArray && strings.Contains(t, "]") {
+				inDeps, inDepArray = false, false
 			}
 			continue
 		}
@@ -310,10 +384,13 @@ func (idx *lockIndex) parseTOMLLock(ecoName, rel string, data []byte) {
 			ver = trimQuotes(v)
 		case "dependencies":
 			for _, dep := range parseTOMLDepTokens(v) {
+				if i := strings.IndexAny(dep, "<>=!~;[ ("); i > 0 {
+					dep = strings.TrimSpace(dep[:i])
+				}
 				idx.addEdge(ecoName, name, dep)
 			}
 			if strings.HasPrefix(v, "[") && !strings.Contains(v, "]") {
-				inDeps = true
+				inDeps, inDepArray = true, true
 			}
 		}
 	}
@@ -351,135 +428,6 @@ func parseTOMLDepTokens(s string) []string {
 		}
 	}
 	return out
-}
-
-func (idx *lockIndex) parseRequirements(ecoName, rel string, data []byte) {
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "-") {
-			continue
-		}
-		if i := strings.Index(t, " #"); i >= 0 {
-			t = strings.TrimSpace(t[:i])
-		}
-		if pkg, ver, ok := strings.Cut(t, "=="); ok {
-			pkg, _, _ = strings.Cut(pkg, "[")
-			ver, _, _ = strings.Cut(ver, ";")
-			ver = strings.TrimSpace(ver)
-			idx.addPkg(ecoName, strings.TrimSpace(pkg), ver, rel, ver != "")
-			continue
-		}
-		if idxSep := strings.IndexAny(t, "<>!~;[ "); idxSep > 0 {
-			idx.addPkg(ecoName, strings.TrimSpace(t[:idxSep]), t[idxSep:], rel, false)
-		} else {
-			idx.addPkg(ecoName, t, "", rel, false)
-		}
-	}
-}
-
-func (idx *lockIndex) parsePipfileLock(ecoName, rel string, data []byte) {
-	var doc struct {
-		Default map[string]struct {
-			Version string `json:"version"`
-		} `json:"default"`
-		Develop map[string]struct {
-			Version string `json:"version"`
-		} `json:"develop"`
-	}
-	if json.Unmarshal(data, &doc) != nil {
-		idx.incompleteEco[ecoName] = true
-		return
-	}
-	for k, v := range doc.Default {
-		ver := strings.TrimPrefix(v.Version, "==")
-		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
-	}
-	for k, v := range doc.Develop {
-		ver := strings.TrimPrefix(v.Version, "==")
-		idx.addPkg(ecoName, k, ver, rel, strings.HasPrefix(v.Version, "=="))
-		idx.markTestDeclared(ecoName, k)
-	}
-}
-
-func (idx *lockIndex) parsePyManifest(ecoName, rel string, data []byte) {
-	section := ""
-	for line := range strings.Lines(string(data)) {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "[") {
-			section = strings.ToLower(t)
-			continue
-		}
-		isTestSec := strings.Contains(section, "optional-dependencies") || strings.Contains(section, "dependency-groups") || strings.Contains(section, ".dev") || strings.Contains(section, ".test")
-		for _, tok := range parseTOMLDepTokens(t) {
-			idx.addPkg(ecoName, tok, "", rel, false)
-			if isTestSec {
-				idx.markTestDeclared(ecoName, tok)
-			}
-		}
-	}
-}
-
-func (idx *lockIndex) parseNpmLock(ecoName, rel string, data []byte) {
-	var doc struct {
-		Packages map[string]struct {
-			Version      string            `json:"version"`
-			Dependencies map[string]string `json:"dependencies"`
-		} `json:"packages"`
-		Dependencies map[string]json.RawMessage `json:"dependencies"`
-	}
-	if json.Unmarshal(data, &doc) != nil {
-		idx.incompleteEco[ecoName] = true
-		return
-	}
-	for key, entry := range doc.Packages {
-		pkg := pkgFromNodeModulesPath(key)
-		if pkg == "" && key == "" {
-			for dep := range entry.Dependencies {
-				idx.addPkg(ecoName, dep, "", rel, false)
-			}
-			continue
-		}
-		if pkg != "" {
-			idx.addPkg(ecoName, pkg, entry.Version, rel, entry.Version != "")
-			for dep := range entry.Dependencies {
-				idx.addEdge(ecoName, pkg, dep)
-			}
-		}
-	}
-	for name, raw := range doc.Dependencies {
-		var d struct {
-			Version  string            `json:"version"`
-			Requires map[string]string `json:"requires"`
-		}
-		if json.Unmarshal(raw, &d) == nil {
-			idx.addPkg(ecoName, name, d.Version, rel, d.Version != "")
-			for dep := range d.Requires {
-				idx.addEdge(ecoName, name, dep)
-			}
-		}
-	}
-}
-
-func (idx *lockIndex) parseNpmManifest(ecoName, rel string, data []byte) {
-	var doc struct {
-		Dependencies         map[string]string `json:"dependencies"`
-		DevDependencies      map[string]string `json:"devDependencies"`
-		OptionalDependencies map[string]string `json:"optionalDependencies"`
-		PeerDependencies     map[string]string `json:"peerDependencies"`
-	}
-	if json.Unmarshal(data, &doc) != nil {
-		idx.incompleteEco[ecoName] = true
-		return
-	}
-	for _, m := range []map[string]string{doc.Dependencies, doc.OptionalDependencies, doc.PeerDependencies} {
-		for k, v := range m {
-			idx.addPkg(ecoName, k, v, rel, false)
-		}
-	}
-	for k, v := range doc.DevDependencies {
-		idx.addPkg(ecoName, k, v, rel, false)
-		idx.markTestDeclared(ecoName, k)
-	}
 }
 
 func (idx *lockIndex) markTestDeclared(ecoName, pkg string) {

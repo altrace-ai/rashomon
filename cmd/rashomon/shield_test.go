@@ -443,4 +443,33 @@ func TestShield_HostEscapeAndMemoryDiffAndSymlink(t *testing.T) {
 	if d, _ := shieldDecision(t, raw); d != "deny" {
 		t.Errorf("replace_all Edit printed %q, want deny", raw)
 	}
+
+	// REG-P3-A3-1: symlink inside project pointing to ~/.ssh/authorized_keys must NOT fall back to unresolved abs.
+	sshDir := filepath.Join(fakeHome, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(sshDir, "authorized_keys"), filepath.Join(s.project, "ssh_escape_link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	_, raw = s.fire("PreToolUse", "p3-symlink-escape", "Write", map[string]any{
+		"file_path": filepath.Join(s.project, "ssh_escape_link.txt"),
+		"content":   "ssh-ed25519 AAAA\n",
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("symlink escape ssh_escape_link.txt -> ~/.ssh/authorized_keys printed %q, want deny", raw)
+	}
+
+	// P1-12: MultiEdit per-edit replace_all=true catches 2nd hunk split token.
+	shieldPut(t, s, "multi2.pth", "safe\nXimport os\n")
+	_, raw = s.fire("PreToolUse", "p1-12-multiedit-replace-all", "MultiEdit", map[string]any{
+		"file_path": filepath.Join(s.project, "multi2.pth"),
+		"edits": []map[string]any{
+			{"old_string": "safe", "new_string": "ok"},
+			{"old_string": "X", "new_string": "", "replace_all": true},
+		},
+	}, "")
+	if d, _ := shieldDecision(t, raw); d != "deny" {
+		t.Errorf("MultiEdit per-edit replace_all printed %q, want deny", raw)
+	}
 }

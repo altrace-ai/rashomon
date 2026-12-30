@@ -307,7 +307,7 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 	if len(words) < 2 || path.Base(words[0]) != "git" {
 		return false
 	}
-	if hasShellOutputRedirect(line) {
+	if hasShellOutputRedirect(line) || hasUnsafeCommandSubstitution(line) {
 		return false
 	}
 	sub := ""
@@ -335,7 +335,8 @@ func isReadOnlyOrMessageGit(words []string, line string) bool {
 
 func hasShellOutputRedirect(line string) bool {
 	var quote byte
-	cmdSub := 0
+	var cmdSub []int // paren depth per active $(...); -1 sentinel for backtick
+	inCmdSub := func() bool { return len(cmdSub) > 0 }
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		if quote == '\'' {
@@ -344,44 +345,52 @@ func hasShellOutputRedirect(line string) bool {
 			}
 			continue
 		}
-		if quote == '"' && cmdSub == 0 {
+		if quote == '"' && !inCmdSub() {
 			if c == '\\' {
 				i++
 			} else if c == '"' {
 				quote = 0
 			} else if c == '$' && i+1 < len(line) && line[i+1] == '(' {
-				cmdSub++
+				cmdSub = append(cmdSub, 0)
 				i++
 			} else if c == '`' {
-				cmdSub++
+				cmdSub = append(cmdSub, -1)
 			}
 			continue
 		}
 		switch c {
 		case '\'':
-			if cmdSub == 0 {
+			if !inCmdSub() {
 				quote = c
 			}
 		case '"':
-			if cmdSub == 0 {
+			if !inCmdSub() {
 				quote = c
 			}
 		case '\\':
 			i++
 		case '$':
 			if i+1 < len(line) && line[i+1] == '(' {
-				cmdSub++
+				cmdSub = append(cmdSub, 0)
 				i++
 			}
+		case '(':
+			if inCmdSub() && cmdSub[len(cmdSub)-1] >= 0 {
+				cmdSub[len(cmdSub)-1]++
+			}
 		case ')':
-			if cmdSub > 0 {
-				cmdSub--
+			if inCmdSub() && cmdSub[len(cmdSub)-1] >= 0 {
+				if cmdSub[len(cmdSub)-1] > 0 {
+					cmdSub[len(cmdSub)-1]--
+				} else {
+					cmdSub = cmdSub[:len(cmdSub)-1]
+				}
 			}
 		case '`':
-			if cmdSub > 0 {
-				cmdSub--
+			if inCmdSub() && cmdSub[len(cmdSub)-1] == -1 {
+				cmdSub = cmdSub[:len(cmdSub)-1]
 			} else {
-				cmdSub++
+				cmdSub = append(cmdSub, -1)
 			}
 		case '>':
 			if !isDevNullRedirect(line, i) {
@@ -392,9 +401,16 @@ func hasShellOutputRedirect(line string) bool {
 	return false
 }
 
+func hasUnsafeCommandSubstitution(line string) bool {
+	if !strings.Contains(line, "$(") && !strings.Contains(line, "`") {
+		return false
+	}
+	return hostEscapeInLine(line) || shellStartupWrite(line) || pipedRemoteShellLine(line)
+}
+
 func isDevNullRedirect(line string, gtIdx int) bool {
 	rest := strings.TrimLeft(line[gtIdx+1:], "> \t")
-	return strings.HasPrefix(rest, "/dev/null")
+	return strings.HasPrefix(rest, "/dev/null") || strings.HasPrefix(rest, "&1") || strings.HasPrefix(rest, "&2") || strings.HasPrefix(rest, "&-")
 }
 
 func baseURLCommandRuling(line string) (Ruling, bool) {
@@ -462,20 +478,4 @@ func readShellJoinedValue(v string) string {
 		b.WriteByte(c)
 	}
 	return b.String()
-}
-
-func hostEscapeInLine(line string) bool {
-	low := strings.ToLower(strings.ReplaceAll(line, `\`, "/"))
-	for _, pat := range [...]string{
-		"/.ssh", "~/.ssh", "$home/.ssh", "${home}/.ssh",
-		"launchagents", "/.local/bin", "~/.local/bin", "$home/.local/bin", "${home}/.local/bin",
-		"~/.claude/", "/.claude/", "~/.cursor/", "/.cursor/", "~/.vscode/",
-		"~/.config/", "library/python/",
-		"~/.gitconfig", "~/.zshrc", "~/.zshenv", "~/.bashrc", "~/.bash_profile", "~/.zprofile", "~/.profile",
-	} {
-		if strings.Contains(low, pat) {
-			return true
-		}
-	}
-	return false
 }
