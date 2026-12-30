@@ -28,7 +28,7 @@ m("TCK-4 ScopeDirty skips dirty worktree Overlay merge", SD,
 GC = "internal/graph/lang/gopg/csth.go"
 m("TCK-5 GoCSTH drops ASI newline emission across multiline block comment", GC,
   "\t\t\tif hasNL {\n\t\t\t\ts.emitSemi()\n\t\t\t\tif !s.seenPkg {\n\t\t\t\t\ts.h.Put(lang.TokNewline, []byte{'\\n'})\n\t\t\t\t}\n\t\t\t}\n",
-  "",
+  "\t\t\t_ = hasNL\n",
   "TestCSTH_GoMultilineBlockCommentAfterReturnChangesTokens")
 
 m("TCK-6 GoCSTH strips //go:embed directive as ordinary comment", GC,
@@ -45,7 +45,7 @@ m("TCK-7 PythonCSTH drops TokIndent/TokDedent tracking", PC,
 TI = "internal/verify/tree_inert.go"
 m("TCK-8 AcceptInert skips out-of-band Point.Tree SHA equality check", TI,
   "\t\tif !has || inertSHA == nil || now == nil || *now != *inertSHA {\n\t\t\treturn false, 0\n\t\t}\n",
-  "",
+  "\t\t_, _, _ = has, inertSHA, now\n",
   "TestAcceptInert_OutOfBandEditAfterInertWriteStalesGate")
 
 RL = "internal/verify/rules.go"
@@ -63,11 +63,11 @@ m("TCK-10 PassedOnSource drops VerifiedGreen PartialScope guard", CP,
 CM = "internal/verify/completion.go"
 m("TCK-11 Completion allows ClassUncoveredBuildVerifiedT4 when whole is false", CM,
   "\t\tif semCount > 0 && whole && len(cov) == 0 && len(uncov) > 0 {\n",
-  "\t\tif semCount > 0 && len(cov) == 0 && len(uncov) > 0 {\n",
+  "\t\t_ = whole\n\t\tif semCount > 0 && len(cov) == 0 && len(uncov) > 0 {\n",
   "TestCompletion_IncompleteGraphNeverClaimsUncoveredT4")
 
 ST = "internal/verify/scope_ticket.go"
 m("TCK-12 ScopeTicket lets Red failure hide behind DeferTests ticket", ST,
   "\tif hasRed && !(ticket.Mode == ticketExploratorySpike && scan.Disclosed) {\n\t\treturn DeonticBlockObligation, true\n\t}\n",
-  "",
+  "\t_ = hasRed\n",
   "TestScopeTicket_ObservedRedFailureCannotHideBehindDeferral")

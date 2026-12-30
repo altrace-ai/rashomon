@@ -1,12 +1,6 @@
 package directive
 
-import (
-	"cmp"
-	"slices"
-	"strings"
-
-	"github.com/altrace-ai/rashomon/v2/internal/steer/render/slot"
-)
+import "strings"
 
 const maxPinnedLocks = 4
 
@@ -23,63 +17,28 @@ type triagedQuote struct {
 //
 // Evicted quotes are appended past limit so len(qs)-n reports earlier counts accurately.
 func triageQuotesBefore(ds []Directive, line, limit int) (qs []quote, withheld int) {
-	intent, rest := intentBefore(ds, line)
-	byPlace := make(map[place]Directive, len(rest))
-	var live []Directive
-	for _, d := range rest {
-		if d.Line > 0 && d.Line < line {
-			byPlace[place{d.Line, d.At}] = d
-			live = append(live, d)
-		}
+	raw, withheld := quotesBefore(ds, line)
+	var head []quote
+	all := raw
+	if len(raw) > 0 && raw[0].intent {
+		head = raw[:1]
+		all = raw[1:]
 	}
-	slices.SortStableFunc(live, func(a, b Directive) int { return cmp.Or(b.Line-a.Line, b.At-a.At) })
-
-	carried := map[place]bool{}
-	var all []triagedQuote
-	for _, d := range live {
-		at := place{d.Line, d.At}
-		if carried[at] {
-			continue
-		}
-		q := quote{said: d.Said}
-		was := place{d.Restates, d.RestatesAt}
-		if e, ok := byPlace[was]; ok && d.Kind == KindCorrection && was.before(at) {
-			q.restates = e.Said
-		}
-		if q.restates != "" && slot.NewSaid(q.said, q.restates).Validate() != nil {
-			q.restates = ""
-		}
-		if slot.NewSaid(q.said, "").Validate() != nil {
-			withheld++
-			continue
-		}
-		if q.restates != "" {
-			carried[was] = true
-		}
-		all = append(all, triagedQuote{
-			q:      q,
-			order:  at,
-			pinned: d.Kind == KindCorrection || isNegativeLock(d.Said),
-		})
-	}
-
-	var intentCost int
-	if intent.Said != "" && keepsLineLaw(intent.Said) {
-		intentCost = 1
-	}
-	room := max(0, limit-intentCost)
+	room := max(0, limit-len(head))
 	if len(all) <= room || room == 0 {
-		out := make([]quote, len(all))
-		for i, item := range all {
-			out[i] = item.q
-		}
-		return withIntent(out, withheld, intent)
+		return raw, withheld
 	}
 
 	chosen := make([]bool, len(all))
 	pinnedCount := 0
-	for i, item := range all {
-		if item.pinned && pinnedCount < maxPinnedLocks && pinnedCount < room {
+	for i, q := range all {
+		d := q.d
+		item := triagedQuote{
+			q:      q,
+			order:  place{d.Line, d.At},
+			pinned: d.Kind == KindCorrection || isNegativeLock(d.Said),
+		}
+		if item.pinned && item.order.line >= 0 && pinnedCount < maxPinnedLocks && pinnedCount < room {
 			chosen[i] = true
 			pinnedCount++
 		}
@@ -95,18 +54,19 @@ func triageQuotesBefore(ds []Directive, line, limit int) (qs []quote, withheld i
 		}
 	}
 
-	out := make([]quote, 0, len(all))
+	out := make([]quote, 0, len(raw))
+	out = append(out, head...)
 	for i, item := range all {
 		if chosen[i] {
-			out = append(out, item.q)
+			out = append(out, item)
 		}
 	}
 	for i, item := range all {
 		if !chosen[i] {
-			out = append(out, item.q)
+			out = append(out, item)
 		}
 	}
-	return withIntent(out, withheld, intent)
+	return out, withheld
 }
 
 func isNegativeLock(s string) bool {

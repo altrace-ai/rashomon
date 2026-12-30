@@ -327,16 +327,6 @@ func stripGoMySQLTail(rest string) string {
 	return rest
 }
 
-func stripAuthorityUserinfo(rest string) string {
-	slash := strings.IndexByte(rest, '/')
-	colon := strings.IndexByte(rest, ':')
-	if at := strings.LastIndexByte(rest, '@'); at >= 0 && len(rest) > 0 && rest[0] != '/' &&
-		(slash < 0 || at < slash || (colon >= 0 && colon < slash) || strings.ContainsRune(rest[:at], '?')) {
-		return rest[at+1:]
-	}
-	return rest
-}
-
 func stripSemicolonSecrets(rest string) string {
 	parts := splitKVTokens(rest, ';')
 	if len(parts) == 0 {

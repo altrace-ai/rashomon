@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +188,62 @@ func TestPretoolShield_OverCapCommandAndOutOfRootHostEdit(t *testing.T) {
 		if !ok || f.Rule != "shield-exec" {
 			t.Errorf("P1-1 out-of-root Write(%q) shieldFinding = (%+v, %v), want shield-exec", p, f, ok)
 		}
+	}
+}
+
+// A profile in the shape altrace-export -aws-fleet writes rules out the
+// kernel code its options leave out, read by the real indexer.
+func TestGraphDoctor_GoldenAMIProfile(t *testing.T) {
+	dir := t.TempDir()
+	putFiles(t, dir, map[string]string{
+		"Makefile":          "VERSION = 6\nPATCHLEVEL = 8\nSUBLEVEL = 0\nEXTRAVERSION =\n",
+		"fs/Makefile":       "obj-$(CONFIG_F2FS_FS) += f2fs/\nobj-$(CONFIG_NFS_FS) += nfs/\n",
+		"fs/f2fs/node.c":    "int f2fs_get_node(int a)\n{\n\treturn a;\n}\n",
+		"fs/nfs/nfs_read.c": "int nfs_read_node(int a)\n{\n\treturn a;\n}\n",
+	})
+	collisionGit(t, dir, "init", "-q")
+	collisionGit(t, dir, "add", "-A")
+	collisionGit(t, dir, "commit", "-q", "-m", "base")
+	if err := graphIndex([]string{dir}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	at := t.TempDir()
+	putFiles(t, at, map[string]string{
+		"ami-profile.json": `{"target_arch":"x86_64","target_os":"linux","target_glibc":"2.34","kernel_release":"6.8.0-1021-aws",
+			"kernel_configs":{"CONFIG_F2FS_FS":false,"CONFIG_NFS_FS":true},"ami_ids":["ami-0abc"],"instance_count":12}`,
+		"kernel.config": "# CONFIG_F2FS_FS is not set\nCONFIG_NFS_FS=m\n",
+		"osv.json": `[{"id":"CVE-F2FS","summary":"f2fs: fix it","details":"in f2fs_get_node()","affected":[{"package":{"ecosystem":"Linux","name":"Kernel"},
+			"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"6.1.0"},{"fixed":"6.8.2"}]}]}]},
+			{"id":"CVE-NFS","summary":"nfs: fix it","details":"in nfs_read_node()","affected":[{"package":{"ecosystem":"Linux","name":"Kernel"},
+			"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"6.1.0"},{"fixed":"6.8.2"}]}]}]}]`,
+	})
+	osv, profile, config := filepath.Join(at, "osv.json"), filepath.Join(at, "ami-profile.json"), filepath.Join(at, "kernel.config")
+	for _, flags := range [][]string{{"--ami-profile", profile}, {"--ami-config=" + profile}, {"--kernel-config", config}} {
+		out, errs, code := said(t, append(append([]string{"graph", "doctor", "--security", "--advisories", osv, "--json"}, flags...), dir)...)
+		if code != exitOK || errs != "" {
+			t.Fatalf("%v: exit %d: %s", flags, code, errs)
+		}
+		var rep doctorReport
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Security == nil || rep.Security.AMI == nil || len(rep.Security.Advisories) != 2 {
+			t.Fatalf("%v: security section %+v", flags, rep.Security)
+		}
+		f2fs, nfs := rep.Security.Advisories[0], rep.Security.Advisories[1]
+		if !f2fs.AMIFiltered || f2fs.Status != vulnreach.StatusNotAffected || !strings.Contains(f2fs.AMIReason, "CONFIG_F2FS_FS=n") {
+			t.Errorf("%v: f2fs %+v (index complete=%v %s)", flags, f2fs, rep.Security.IndexComplete, rep.Security.IndexReason)
+		}
+		if nfs.AMIFiltered || nfs.Status != vulnreach.StatusAffected || len(nfs.MatchedSymbols) != 1 {
+			t.Errorf("%v: nfs %+v", flags, nfs)
+		}
+		if strings.Contains(flags[0], "ami") && (rep.Security.AMI.KernelRelease != "6.8.0-1021-aws" || rep.Security.AMI.InstanceCount != 12 || len(rep.Security.AMI.AMIIDs) != 1) {
+			t.Errorf("%v: profile %+v", flags, rep.Security.AMI)
+		}
+	}
+	txt, _, _ := said(t, "graph", "doctor", "--advisories="+osv, "--ami-profile="+profile, dir)
+	has(t, txt, "golden-ami filtered: 1 (2 kernel configs)", "CVE-F2FS: not_affected (ami)")
+	if _, errs, code := said(t, "graph", "doctor", "--ami-profile"); code == exitOK || !strings.Contains(errs, "--ami-profile needs a value") {
+		t.Errorf("a flag with no value: exit %d, %q", code, errs)
 	}
 }

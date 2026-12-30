@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/harnessaudit"
@@ -21,15 +22,18 @@ type doctorSecurityReport struct {
 	IndexReason          string                     `json:"index_reason,omitempty"`
 	Advisories           []vulnreach.AdvisoryResult `json:"advisories,omitempty"`
 	OpenVEX              *vulnreach.Document        `json:"openvex,omitempty"`
+	AMI                  *vulnreach.AMIProfile      `json:"ami,omitempty"`
 }
 
 type doctorSecurityOpts struct {
-	enabled    bool
-	approveMCP bool
-	advisories []string
-	openvex    bool
-	openvexOut string
-	ami        *vulnreach.AMIConfig
+	enabled      bool
+	approveMCP   bool
+	advisories   []string
+	openvex      bool
+	openvexOut   string
+	amiProfile   string
+	kernelConfig string
+	ami          *vulnreach.AMIConfig
 }
 
 func (o *doctorSecurityOpts) ensureAMI() *vulnreach.AMIConfig {
@@ -37,6 +41,72 @@ func (o *doctorSecurityOpts) ensureAMI() *vulnreach.AMIConfig {
 		o.ami = &vulnreach.AMIConfig{}
 	}
 	return o.ami
+}
+
+// takeFile reads a flag that names a file, --flag FILE or --flag=FILE, at
+// args[i], and says how many arguments it was: 0 for any other argument.
+func (o *doctorSecurityOpts) takeFile(args []string, i int) (int, error) {
+	name, val, joined := strings.Cut(args[i], "=")
+	switch name {
+	case "--advisories", "--ami-profile", "--ami-config", "--kernel-config":
+	default:
+		return 0, nil
+	}
+	used := 1
+	if !joined && i+1 < len(args) {
+		val, used = args[i+1], 2
+	}
+	if val == "" {
+		return 0, fmt.Errorf("%s needs a value", name)
+	}
+	o.enabled = true
+	switch name {
+	case "--advisories":
+		o.advisories = append(o.advisories, val)
+	case "--kernel-config":
+		o.kernelConfig = val
+	default:
+		o.amiProfile = val
+	}
+	return used, nil
+}
+
+// amiConfig is the Golden-AMI the flags name, nil where they name none. Both
+// profile files and kernel configs are named from the working directory, and
+// explicit CLI overrides (--ami-arch, --ami-os, --ami-glibc, --ami-kernel-config,
+// --ami-artifact) overlay any profile loaded from disk.
+func (o *doctorSecurityOpts) amiConfig() (*vulnreach.AMIConfig, error) {
+	if o.amiProfile == "" && o.kernelConfig == "" && o.ami == nil {
+		return nil, nil
+	}
+	var cfg vulnreach.AMIConfig
+	var err error
+	if o.amiProfile != "" {
+		if cfg, err = vulnreach.ReadAMIConfig(o.amiProfile); err != nil {
+			return nil, err
+		}
+	}
+	if o.ami != nil {
+		if o.ami.TargetArch != "" {
+			cfg.TargetArch = o.ami.TargetArch
+		}
+		if o.ami.TargetOS != "" {
+			cfg.TargetOS = o.ami.TargetOS
+		}
+		if o.ami.TargetGLIBC != "" {
+			cfg.TargetGLIBC = o.ami.TargetGLIBC
+		}
+		if o.ami.KernelConfigPath != "" {
+			cfg.KernelConfigPath = o.ami.KernelConfigPath
+		}
+		if len(o.ami.ArtifactPaths) > 0 {
+			cfg.ArtifactPaths = append(cfg.ArtifactPaths, o.ami.ArtifactPaths...)
+		}
+	}
+	if o.kernelConfig != "" {
+		cfg.KernelConfigPath, err = filepath.Abs(o.kernelConfig)
+	}
+	return &cfg, err
 }
 
 func nextFlagVal(args []string, i *int, flag string) (string, error) {
@@ -55,6 +125,12 @@ func nextFlagVal(args []string, i *int, flag string) (string, error) {
 
 func parseDoctorFlags(args []string) (rest []string, asJSON bool, sec doctorSecurityOpts, err error) {
 	for i := 0; i < len(args); i++ {
+		if used, ferr := sec.takeFile(args, i); ferr != nil {
+			return nil, false, sec, ferr
+		} else if used > 0 {
+			i += used - 1
+			continue
+		}
 		a := args[i]
 		switch {
 		case a == "--json":
@@ -65,13 +141,6 @@ func parseDoctorFlags(args []string) (rest []string, asJSON bool, sec doctorSecu
 			sec.enabled, sec.approveMCP = true, true
 		case a == "--openvex":
 			sec.enabled, sec.openvex = true, true
-		case a == "--advisories" || strings.HasPrefix(a, "--advisories="):
-			val, verr := nextFlagVal(args, &i, "--advisories")
-			if verr != nil {
-				return nil, false, sec, verr
-			}
-			sec.enabled = true
-			sec.advisories = append(sec.advisories, val)
 		case a == "--openvex-out" || strings.HasPrefix(a, "--openvex-out="):
 			val, verr := nextFlagVal(args, &i, "--openvex-out")
 			if verr != nil {
@@ -140,11 +209,15 @@ func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout 
 	if err != nil {
 		return false, err
 	}
+	amiCfg, err := opts.amiConfig()
+	if err != nil {
+		return false, err
+	}
 	vRep, err := vulnreach.Analyze(vulnreach.Options{
 		Root:          r.Root,
 		AdvisoryFiles: opts.advisories,
 		HarnessReport: &hRep,
-		AMIConfig:     opts.ami,
+		AMIConfig:     amiCfg,
 	})
 	if err != nil {
 		return false, err
@@ -160,6 +233,9 @@ func (r *doctorReport) runSecurity(opts doctorSecurityOpts, asJSON bool, stdout 
 		IndexReason:          vRep.Index.Reason,
 		Advisories:           vRep.Results,
 		OpenVEX:              &vRep.VEX,
+	}
+	if vRep.AMI.Configured {
+		r.Security.AMI = &vRep.AMI
 	}
 	if !opts.openvex {
 		return false, nil
@@ -198,6 +274,15 @@ func printDoctorSecurity(w io.Writer, sec *doctorSecurityReport) {
 	}
 	fmt.Fprintf(w, "  stage0 startup/install hooks: %d\n", len(sec.Stage0Hits))
 	fmt.Fprintf(w, "  advisories evaluated: %d (index complete=%v)\n", len(sec.Advisories), sec.IndexComplete)
+	filtered := 0
+	for _, a := range sec.Advisories {
+		if a.AMIFiltered {
+			filtered++
+		}
+	}
+	if sec.AMI != nil {
+		fmt.Fprintf(w, "  golden-ami filtered: %d (%d kernel configs)\n", filtered, len(sec.AMI.KernelConfigs))
+	}
 	for _, a := range sec.Advisories {
 		fmt.Fprintf(w, "    %s: %s (%s)\n", shown(a.Advisory.ID), shown(string(a.Status)), shown(a.Stage))
 	}

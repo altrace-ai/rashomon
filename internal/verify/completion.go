@@ -157,7 +157,7 @@ func hasSessionUnresolvedSemantic(snap *Snapshot, writes []write, unnamed []int6
 			}
 			continue
 		}
-		if g.State == Absent && g.WritesSinceGreen == 0 && g.UnknownTarget == 0 && g.LastRun == nil {
+		if g.State == Absent && g.UnknownTarget == 0 && g.LastRun == nil {
 			continue
 		}
 		return true

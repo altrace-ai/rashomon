@@ -13,7 +13,7 @@ m("RES-36 a zero-allocation benchmark is treated as an empty row", "scripts/benc
   "if b.BytesPerOpMax < 0 || b.AllocsPerOpMax < 0 {",
   "if b.BytesPerOpMax <= 0 || b.AllocsPerOpMax < 0 {", "TestRES36r_")
 m("RES-36 a benchmark loses its budget row", "test/perf/budgets.json",
-  '    {"name": "BenchmarkDerive/edit_50k", "measured_bytes_per_op": 63464, "measured_allocs_per_op": 28, "bytes_per_op_max": 63464, "allocs_per_op_max": 28, "basis": "re-anchored 2026-12-28 from run 52318620394\'s bench-macos artifact (macos-latest image macos-26-arm64 20261215.0569.1, job 161807293706, go1.27.5): best of three, -benchtime 20x, the lowest-B/op run of the three, the same rule benchgate gates with; GOMAXPROCS 3 of 3 CPUs, measured children under []; replaces 63464 B/op and 28 allocs/op"},\n',
+  '    {"name": "BenchmarkDerive/edit_50k", "measured_bytes_per_op": 63464, "measured_allocs_per_op": 28, "bytes_per_op_max": 63464, "allocs_per_op_max": 28, "basis": "re-anchored 2026-12-30 from run 52672073958\'s bench-macos artifact (macos-latest image macos-26-arm64 20261215.0569.1, job 163005503193, go1.27.5): best of three, -benchtime 20x, the lowest-B/op run of the three, the same rule benchgate gates with; GOMAXPROCS 3 of 3 CPUs, measured children under []; replaces 63464 B/op and 28 allocs/op"},\n',
   '', "TestRES36_")
 # The reference row, on its own indented line: linux/amd64's inline row for the
 # same benchmark can carry the very same figures.

@@ -26,9 +26,13 @@ type AMIConfig struct {
 	TargetArch       string          `json:"target_arch,omitempty"`
 	TargetOS         string          `json:"target_os,omitempty"`
 	TargetGLIBC      string          `json:"target_glibc,omitempty"`
+	KernelRelease    string          `json:"kernel_release,omitempty"`
 	KernelConfigPath string          `json:"kernel_config_path,omitempty"`
 	KernelConfigs    map[string]bool `json:"kernel_configs,omitempty"`
+	KernelBuiltin    map[string]bool `json:"-"` // the true ones stated as =y, not =m
 	ArtifactPaths    []string        `json:"artifact_paths,omitempty"`
+	AMIIDs           []string        `json:"ami_ids,omitempty"`
+	InstanceCount    int             `json:"instance_count,omitempty"`
 }
 
 // ABIWarning records an .abix binary/archive/runtime compatibility mismatch
@@ -47,18 +51,23 @@ type AMIProfile struct {
 	OS            string              `json:"os,omitempty"`
 	TargetGLIBC   lang.RuntimeVersion `json:"-"`
 	GLIBCVersion  string              `json:"glibc_version,omitempty"`
+	KernelRelease string              `json:"kernel_release,omitempty"`
 	KernelConfigs map[string]bool     `json:"kernel_configs,omitempty"`
+	KernelBuiltin map[string]bool     `json:"-"`
+	AMIIDs        []string            `json:"ami_ids,omitempty"`
+	InstanceCount int                 `json:"instance_count,omitempty"`
 	Warnings      []ABIWarning        `json:"warnings,omitempty"`
 }
 
 // LoadAMIProfile loads Golden-AMI target parameters, optional kernel .config,
 // and inspects any specified ELF64 / .class / wheel artifacts for compatibility.
 func LoadAMIProfile(root string, cfg *AMIConfig) (AMIProfile, error) {
-	prof := AMIProfile{KernelConfigs: map[string]bool{}}
+	prof := AMIProfile{KernelConfigs: map[string]bool{}, KernelBuiltin: map[string]bool{}}
 	if cfg == nil {
 		return prof, nil
 	}
 	prof.Configured = true
+	prof.KernelRelease, prof.AMIIDs, prof.InstanceCount = cfg.KernelRelease, cfg.AMIIDs, cfg.InstanceCount
 	prof.Arch = normAMIArch(cfg.TargetArch)
 	prof.OS = strings.ToLower(strings.TrimSpace(cfg.TargetOS))
 	if cfg.TargetGLIBC != "" {
@@ -68,8 +77,11 @@ func LoadAMIProfile(root string, cfg *AMIConfig) (AMIProfile, error) {
 		}
 	}
 	for k, v := range cfg.KernelConfigs {
-		if nk := normKernelKey(k); nk != "" {
+		if nk := normKernelConfig(k); nk != "" {
 			prof.KernelConfigs[nk] = v
+			if v && cfg.KernelBuiltin[k] {
+				prof.KernelBuiltin[nk] = true
+			}
 		}
 	}
 	if cfg.KernelConfigPath != "" {
@@ -81,36 +93,13 @@ func LoadAMIProfile(root string, cfg *AMIConfig) (AMIProfile, error) {
 		if err != nil {
 			return prof, err
 		}
-		parseKernelConfig(raw, prof.KernelConfigs)
+		parseKernelConfig(raw, prof.KernelConfigs, prof.KernelBuiltin)
 	}
+	aliasKSMBD(prof.KernelConfigs)
 	for _, rel := range cfg.ArtifactPaths {
 		checkAMIArtifact(root, rel, &prof)
 	}
 	return prof, nil
-}
-
-func parseKernelConfig(raw []byte, dst map[string]bool) {
-	for line := range strings.Lines(string(raw)) {
-		s := strings.TrimSpace(line)
-		if s == "" {
-			continue
-		}
-		if strings.HasPrefix(s, "# CONFIG_") && strings.HasSuffix(s, " is not set") {
-			name := normKernelKey(strings.TrimSuffix(strings.TrimPrefix(s, "# "), " is not set"))
-			if name != "" {
-				dst[name] = false
-			}
-			continue
-		}
-		if strings.HasPrefix(s, "CONFIG_") {
-			if k, v, ok := strings.Cut(s, "="); ok {
-				val := strings.TrimSpace(v)
-				if nk := normKernelKey(k); nk != "" {
-					dst[nk] = val == "y" || val == "m" || (val != "n" && val != "0" && val != "")
-				}
-			}
-		}
-	}
 }
 
 func checkAMIArtifact(root, rel string, prof *AMIProfile) {
@@ -358,17 +347,6 @@ func normAMIArch(arch string) string {
 	}
 }
 
-func normKernelKey(k string) string {
-	k = strings.ToUpper(strings.TrimSpace(k))
-	if k == "" {
-		return ""
-	}
-	if !strings.HasPrefix(k, "CONFIG_") {
-		k = "CONFIG_" + k
-	}
-	return k
-}
-
 func normAMIOSFamily(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "linux", "ubuntu", "debian", "alpine", "rhel", "centos", "fedora", "amzn", "amazonlinux", "rocky", "rockylinux", "alma", "almalinux", "sles", "arch", "oraclelinux":
@@ -440,18 +418,12 @@ func affectedAppliesToAMI(aff Affected, prof AMIProfile) bool {
 		}
 	}
 	if len(kernels) > 0 && len(prof.KernelConfigs) > 0 {
-		allExplicitlyDisabled := true
-		for _, k := range kernels {
-			nk := normKernelKey(k)
-			enabled, known := prof.KernelConfigs[nk]
-			if !known || enabled {
-				allExplicitlyDisabled = false
-				break
-			}
-		}
-		if allExplicitlyDisabled {
-			return false
-		}
+		// Only an option the profile states unset is off: one it leaves out
+		// may be on.
+		return slices.ContainsFunc(kernels, func(k string) bool {
+			on, stated := prof.KernelConfigs[normKernelConfig(k)]
+			return on || !stated
+		})
 	}
 	return true
 }

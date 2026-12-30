@@ -44,7 +44,7 @@ m("NOTES3-10 Compaction triage drops Bucket-2 negative-lock pin", BT,
 IB = "internal/graph/lang/inert_bridge.go"
 m("NOTES3-04 InertBridge treats invalid lexical digest as identical", IB,
   "\tif !okA {\n\t\treturn false\n\t}\n",
-  "",
+  "\t_ = okA\n",
   "TestInert_LexErrorOrTestFileIsNeverInert")
 
 GC2 = "internal/graph/lang/gopg/csth.go"

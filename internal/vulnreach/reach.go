@@ -119,10 +119,12 @@ func Analyze(opts Options) (Report, error) {
 	lockIdx := buildLockIndex(absRoot)
 	pkgNodes := collectPkgNodes(view, rev)
 	prodPkgs := collectProdImportedPkgs(view, rev, pkgNodes)
+	own := newFirstParty(absRoot, view, rev, hdr.Repo, amiProf)
+	defer own.close()
 
 	results := make([]AdvisoryResult, 0, len(advs))
 	for _, adv := range advs {
-		results = append(results, evaluateAdvisory(absRoot, tcTree, lockIdx, view, rev, idxHealth, stage0Hits, amiProf, pkgNodes, prodPkgs, adv))
+		results = append(results, evaluateAdvisory(own, tcTree, lockIdx, idxHealth, stage0Hits, pkgNodes, prodPkgs, adv))
 	}
 	slices.SortFunc(results, func(a, b AdvisoryResult) int {
 		return strings.Compare(a.Advisory.ID, b.Advisory.ID)
@@ -335,14 +337,11 @@ func pkgEcoAndName(n graph.Node) (ecoName, pkgName string) {
 }
 
 func evaluateAdvisory(
-	absRoot string,
+	own *firstParty,
 	tcTree *toolchain.Tree,
 	lockIdx lockIndex,
-	view graph.View,
-	rev graph.Rev,
 	ih IndexHealth,
 	stage0Hits []Stage0Hit,
-	amiProf AMIProfile,
 	pkgNodes []graph.Node,
 	prodPkgs []prodPkgOrigin,
 	adv Advisory,
@@ -357,24 +356,38 @@ func evaluateAdvisory(
 		res.ActionStatement = "Remove or remediate Stage-0 hook in " + hit.Path + " and upgrade " + hit.Package + "."
 		return res
 	}
-	if filtered, reason := FilterAdvisoryByAMI(adv, amiProf); filtered {
-		res.AMIFiltered = true
-		res.AMIReason = reason
-		res.Stage = "ami"
-		if ih.Complete {
-			res.Status = StatusNotAffected
-			res.Justification = JustificationNotPresent
-			res.ImpactStatement = reason
-		} else {
-			res.Status = StatusUnderInvestigation
-			res.StatusNotes = reason + "; index incomplete (" + ih.Reason + ")"
-		}
-		return res
+	if filtered, reason := FilterAdvisoryByAMI(adv, own.prof); filtered {
+		return amiExcluded(res, ih, JustificationNotPresent, reason)
 	}
-	return evaluateGraphReach(absRoot, tcTree, lockIdx, view, rev, ih, pkgNodes, prodPkgs, adv, res)
+	return evaluateGraphReach(own, tcTree, lockIdx, ih, pkgNodes, prodPkgs, adv, res)
 }
 
-func evaluateGraphReach(
+// evaluateGraphReach is adv's verdict as an advisory about this repository,
+// about the packages it uses, or both. What neither reading covers is never
+// not_affected.
+func evaluateGraphReach(own *firstParty, tcTree *toolchain.Tree, lockIdx lockIndex, ih IndexHealth, pkgNodes []graph.Node, prodPkgs []prodPkgOrigin, adv Advisory, res AdvisoryResult) AdvisoryResult {
+	scope := own.scope(adv)
+	first := unsupportedEcosystem(res)
+	if len(scope.own) > 0 {
+		first = own.evaluate(ih, adv, scope.own, res)
+		if first.Status == StatusNotAffected && scope.unsupported {
+			first = unsupportedEcosystem(res)
+		}
+	}
+	if !scope.third || first.Status == StatusAffected {
+		return first
+	}
+	third := evaluatePackageReach(own.absRoot, tcTree, lockIdx, own.view, own.rev, ih, pkgNodes, prodPkgs, adv, res)
+	if third.Status != StatusAffected && scope.unsupported {
+		return first
+	}
+	if third.Status == StatusNotAffected && len(scope.own) > 0 {
+		return first
+	}
+	return third
+}
+
+func evaluatePackageReach(
 	absRoot string,
 	tcTree *toolchain.Tree,
 	lockIdx lockIndex,
@@ -386,20 +399,11 @@ func evaluateGraphReach(
 	adv Advisory,
 	res AdvisoryResult,
 ) AdvisoryResult {
-	if len(adv.Affected) == 0 {
-		res.Status = StatusUnderInvestigation
-		res.Stage = "unjoined_advisory"
-		res.StatusNotes = "Advisory names no affected package; cannot prove absence."
-		return res
-	}
 	walk := runStage1Walk(view, rev, pkgNodes, prodPkgs, lockIdx, adv)
 	if len(walk.matchedNodes) > 0 {
 		res.PackageID = string(walk.matchedNodes[0].ID)
 	}
-	res.ProdFiles = walk.prodFiles
-	res.NonProdFiles = walk.nonProdFiles
-	res.CallPaths = walk.callPaths
-	res.HasMayEdge = walk.hasMayEdge
+	res.ProdFiles, res.NonProdFiles, res.CallPaths, res.HasMayEdge = walk.prodFiles, walk.nonProdFiles, walk.callPaths, walk.hasMayEdge
 
 	versionSafe, fixedVer, resolvedVer, resolvedSrc := checkResolvedVersions(tcTree, lockIdx, walk, adv)
 	res.FixedVersion, res.ResolvedVersion, res.ResolvedSource = fixedVer, resolvedVer, resolvedSrc
@@ -408,58 +412,41 @@ func evaluateGraphReach(
 			"Resolved version "+resolvedVer+" ("+resolvedSrc+") is outside the vulnerable range.")
 	}
 	if len(walk.prodFiles) > 0 {
-		syms := collectAdvisorySymbols(adv)
-		if len(syms) > 0 {
+		if syms := collectAdvisorySymbols(adv); len(syms) > 0 {
 			matched := scanProdSymbols(absRoot, walk.prodFiles, syms)
 			slices.Sort(matched)
 			if len(matched) > 0 {
-				res.Status = StatusAffected
-				res.Stage = "stage2"
-				res.MatchedSymbols = matched
+				res.Status, res.Stage, res.MatchedSymbols = StatusAffected, "stage2", matched
 				res.ImpactStatement = "Vulnerable symbol(s) [" + strings.Join(matched, ", ") + "] matched in Prod file(s): " + strings.Join(walk.prodFiles, ", ") + "."
 				res.ActionStatement = buildAffectedAction(adv, fixedVer, matched)
 				return res
 			}
 		}
-		res.Status = StatusUnderInvestigation
-		res.Stage = "stage1"
-		res.StatusNotes = "Package reached from Prod file(s) [" + strings.Join(walk.prodFiles, ", ") + "] without confirmed third-party symbol call proof."
-		return res
+		return underInvestigation(res, "stage1", "Package reached from Prod file(s) ["+strings.Join(walk.prodFiles, ", ")+"] without confirmed third-party symbol call proof.")
 	}
 	if len(walk.matchedNodes) > 0 && len(walk.nonProdFiles) > 0 {
 		if nonProdCouldPullFromProd(view, rev, walk, prodPkgs, lockIdx, adv) {
-			res.Status = StatusUnderInvestigation
-			res.Stage = "stage1"
-			res.StatusNotes = "Package reached in non-Prod strata may be pulled transitively from Prod dependencies."
-			return res
+			return underInvestigation(res, "stage1", "Package reached in non-Prod strata may be pulled transitively from Prod dependencies.")
 		}
-		msg := "Package is reached only from non-Prod strata (" + strings.Join(walk.nonProdFiles, ", ") + ")."
-		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationNotInExecutePath, msg)
+		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationNotInExecutePath,
+			"Package is reached only from non-Prod strata ("+strings.Join(walk.nonProdFiles, ", ")+").")
 	}
 	if provedAbsentFromAllManifests(tcTree, lockIdx, adv) {
 		return finishSafeOrUncertain(res, ih, walk.hasMayEdge, walk.truncated, JustificationComponentNotPresent,
 			"Package is proved absent from all repository manifests and lockfiles.")
 	}
-	res.Status = StatusUnderInvestigation
-	res.Stage = "unjoined_advisory"
 	if resolvedVer != "" {
-		res.StatusNotes = "Pinned/transitive package (" + resolvedVer + " in " + resolvedSrc + ") has no proved exclusion path."
-	} else {
-		res.StatusNotes = "Advisory package did not join graph nodes and could not be proved absent from manifests/lockfiles."
+		return underInvestigation(res, "unjoined_advisory", "Pinned/transitive package ("+resolvedVer+" in "+resolvedSrc+") has no proved exclusion path.")
 	}
-	return res
+	return underInvestigation(res, "unjoined_advisory", "Advisory package did not join graph nodes and could not be proved absent from manifests/lockfiles.")
 }
 
 func finishSafeOrUncertain(res AdvisoryResult, ih IndexHealth, hasMay, truncated bool, just, msg string) AdvisoryResult {
 	if ih.Complete && !hasMay && !truncated {
-		res.Status = StatusNotAffected
-		res.Justification = just
-		res.Stage = "stage1"
+		res.Status, res.Justification, res.Stage = StatusNotAffected, just, "stage1"
 		res.ImpactStatement = msg + " Index verified complete at HEAD."
 		return res
 	}
-	res.Status = StatusUnderInvestigation
-	res.Stage = "index_incomplete"
 	reason := ih.Reason
 	if hasMay {
 		if reason != "" {
@@ -473,17 +460,7 @@ func finishSafeOrUncertain(res AdvisoryResult, ih IndexHealth, hasMay, truncated
 		}
 		reason += "graph traversal hit depth or node cap"
 	}
-	res.StatusNotes = msg + " Cannot prove not_affected: " + reason + "."
-	return res
-}
-
-func firstFixedAny(adv Advisory) string {
-	for _, aff := range adv.Affected {
-		if f := firstFixed(aff); f != "" {
-			return f
-		}
-	}
-	return ""
+	return underInvestigation(res, "index_incomplete", msg+" Cannot prove not_affected: "+reason+".")
 }
 
 func collectAdvisorySymbols(adv Advisory) []string {

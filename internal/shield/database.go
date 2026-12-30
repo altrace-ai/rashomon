@@ -165,16 +165,41 @@ func envValue(body, name string) string {
 // machine. stated is false for one that does not say: no URL at all, or one
 // the shell or another variable completes.
 func remoteURL(url string) (remote, stated bool) {
+	if strings.Contains(url, "${") {
+		return false, false
+	}
+	lower := strings.ToLower(url)
+	isSQLServer := strings.HasPrefix(lower, "jdbc:sqlserver:")
+	isOracle := strings.HasPrefix(lower, "jdbc:oracle:")
 	_, rest, ok := strings.Cut(url, "://")
-	if !ok || strings.HasPrefix(rest, "$") || strings.Contains(url, "${") {
+	if !ok {
+		if !strings.HasPrefix(lower, "jdbc:") {
+			return false, false
+		}
+		at := strings.LastIndexByte(url, '@')
+		if at < 0 {
+			return false, false
+		}
+		rest = strings.TrimPrefix(url[at+1:], "//")
+	}
+	if strings.HasPrefix(rest, "$") {
 		return false, false
 	}
 	authority := rest
-	if i := strings.IndexAny(authority, "/?#;"); i >= 0 {
-		authority = authority[:i]
-	}
-	if i := strings.LastIndexByte(authority, '@'); i >= 0 {
-		authority = authority[i+1:]
+	if isSQLServer {
+		if i := strings.IndexAny(authority, "/?#;"); i >= 0 {
+			authority = authority[:i]
+		}
+	} else {
+		if i := strings.IndexAny(authority, "/?#"); i >= 0 {
+			authority = authority[:i]
+		}
+		if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+			authority = authority[i+1:]
+		}
+		if i := strings.IndexByte(authority, ';'); i >= 0 {
+			authority = authority[:i]
+		}
 	}
 	if authority == "" {
 		// A socket, unless the query names the host after all.
@@ -186,6 +211,9 @@ func remoteURL(url string) (remote, stated bool) {
 		return !localHost(host), true
 	}
 	for host := range strings.SplitSeq(authority, ",") {
+		if isOracle && !strings.HasPrefix(host, "[") && strings.Count(host, ":") >= 2 {
+			host, _, _ = strings.Cut(host, ":")
+		}
 		if !localHost(host) {
 			return true, true
 		}

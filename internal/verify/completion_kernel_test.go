@@ -516,4 +516,16 @@ func TestPass5_VerifyKernelRemediations(t *testing.T) {
 	if len(strikes) != 1 || strikes[0].Strike != 3 {
 		t.Fatalf("S1: narrow go test ./zz pass suppressed ActiveStrike3 on go test ./...: %+v", strikes)
 	}
+
+	// Gate2-P1-2: Go comment-only edit (EditSemInert) with unrun inferred go test yields T1 RowNothingOwed and no Stop nag.
+	pT1 := "p_t1"
+	runT1 := runOf(t, edit(1, "pkg/a.go"))
+	ranIn(runT1, "/repo", "")
+	runT1.Declarations[0].PromptID = &pT1
+	runT1.Executions[0].EditSemantics = store.EditSemInert
+	svT1 := EvaluateStop(runT1, nil, nil, Point{Seq: lastSeqOf(runT1), Kind: PointStop, PromptID: &pT1}, time.Unix(1700000000, 0),
+		StopInput{PromptID: pT1, Root: "/repo", Key: dgKey, Inferred: &InferredGate{Argv: []string{"go", "test", "./..."}}})
+	if svT1.Completion.Class != ClassInertNonCodeT1 || svT1.Summary.Row != RowNothingOwed || svT1.ContinueCause(false).Kind != "" {
+		t.Fatalf("T1 inert edit in inferred Go repo: comp=%+v row=%s cont=%+v", svT1.Completion, svT1.Summary.Row, svT1.ContinueCause(false))
+	}
 }

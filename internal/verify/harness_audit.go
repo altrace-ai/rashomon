@@ -265,10 +265,6 @@ func clearPriorHarnessDocsSnap(snap *Snapshot, turnFrom int64) bool {
 	return changed
 }
 
-func extractRunCmdArgvs(run *store.Run, runs []gateRun) map[int64][]string {
-	return extractRunCmdArgvsWithKey(run, runs, nil, nil, nil, 0)
-}
-
 func extractRunCmdArgvsWithKey(run *store.Run, runs []gateRun, key []byte, writes []write, snap *Snapshot, at int64) map[int64][]string {
 	if run == nil || len(runs) == 0 {
 		return nil

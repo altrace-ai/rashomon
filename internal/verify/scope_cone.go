@@ -355,29 +355,6 @@ func (s *scoper) evalLast(r *gateRun, from int64, red bool) gateScopeEval {
 	return e
 }
 
-// untouchedSince reports that no write after from and at or before to may
-// have moved a test of the gate: none the record cannot name, and none under
-// its root of a file that counts or that any unit may read. It asks nothing of
-// the index, since with no edit there is no cone to find.
-func (s *scoper) untouchedSince(from, to int64) bool {
-	if slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to }) {
-		return false
-	}
-	for i := range s.writes {
-		w := &s.writes[i]
-		if w.Seq <= from || w.Seq > to || w.Path != nil && !covers(s.root, w) {
-			continue
-		}
-		if w.Path == nil || Relevant(w.Class) {
-			return false
-		}
-		if rel, ok := placed(s.root, w); ok && scopeTools.GlobalConfig != nil && scopeTools.GlobalConfig(path.Clean(rel)) {
-			return false
-		}
-	}
-	return true
-}
-
 // judge reads run r, over the edits after from and before it, as the command
 // whose digest is r's; known is false, and the scope partial, where none is.
 // probe also tries each unit alone, which a run that covers less than the
@@ -470,8 +447,9 @@ func relTo(p, dir string) (string, bool) {
 	return under(p, dir)
 }
 
-// coneExtras returns the units the edits after from and at or before to reach,
-// sorted; near, the edited folders; and whether those units are all of them.
+// coneExtras is the units the edits after from and at or before to reach,
+// sorted; near, the edited folders; whether those units are all of them; and
+// any global config flags or out-of-root foreign edits.
 func (s *scoper) coneExtras(from, to int64) (impacted, near []string, whole bool, extraFlags, foreign []string) {
 	clean := !slices.ContainsFunc(s.unnamed, func(seq int64) bool { return seq > from && seq <= to })
 	var files, dirty []string
