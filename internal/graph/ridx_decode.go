@@ -85,7 +85,17 @@ func (r *RidxReader) buildCaches() {
 }
 
 func (r *RidxReader) buildNodeMetaCache() {
-	if r.nmCount == 0 || r.nmCount > ridxMaxMetaCacheCount {
+	if r.nmCount == 0 {
+		return
+	}
+	if r.nmCount > ridxMaxMetaCacheCount {
+		for mIdx := uint32(0); mIdx < r.nmCount; mIdx++ {
+			off := uint64(mIdx) * ridxNodeMetaSize
+			for _, field := range [5]uint64{8, 12, 16, 20, 24} {
+				r.internStr(binary.LittleEndian.Uint32(r.nodeMetas[off+field:]))
+			}
+			r.internEv(binary.LittleEndian.Uint32(r.nodeMetas[off+28:]), binary.LittleEndian.Uint32(r.nodeMetas[off+32:]))
+		}
 		return
 	}
 	cache := make([]Node, r.nmCount)
@@ -125,6 +135,14 @@ func (r *RidxReader) buildEdgeMetaAndIDCache() {
 			}
 		}
 		r.edgeMetaCache = cache
+	} else if r.emCount > 0 {
+		for mIdx := uint32(0); mIdx < r.emCount; mIdx++ {
+			off := uint64(mIdx) * ridxEdgeMetaSize
+			for _, field := range [4]uint64{8, 12, 16, 20} {
+				r.internStr(binary.LittleEndian.Uint32(r.edgeMetas[off+field:]))
+			}
+			r.internEv(binary.LittleEndian.Uint32(r.edgeMetas[off+24:]), binary.LittleEndian.Uint32(r.edgeMetas[off+28:]))
+		}
 	}
 	if n := r.hdrBin.NodeCount; n > 0 && n <= ridxMaxIDCacheCount {
 		ids := make([]ID, n)
