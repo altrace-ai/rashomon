@@ -323,3 +323,23 @@ func TestW7A2b_L4_ALineAcrossManyRepositoriesKeepsItsTail(t *testing.T) {
 		t.Errorf("%d checks not run are named, want %d", got, maxBeside)
 	}
 }
+
+func TestT33_PassedBesideKeepsPartialScopePassWithHonestLabel(t *testing.T) {
+	homeAt(t, "/home/a")
+	g := gateAt("pytest:test", "test", verify.Green, verify.OK, 4, nil)
+	v := viewOf(verify.RowRed, verify.TurnCounts{Writes: 2, PathsWritten: 2, GateRuns: 2, LastWriteSeq: 5, FirstSeq: 1},
+		g,
+		rooted(t, gateAt("pytest:sib", "test", verify.Red, verify.FailedExit, 6, exitCode(1)), "/w/sib"),
+	)
+	v.Snap.ProjectRoot = "/w/home"
+	// Simulate PartialScope on start repository's inferred green (as T33 piped python -m pytest does).
+	f := reflect.ValueOf(&v.Snap.Gates[0]).Elem().FieldByName("scope").FieldByName("scope")
+	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetString(string(verify.ScopePartial))
+	if !v.Snap.Gates[0].PartialScope() {
+		t.Fatal("premise: failed to set PartialScope on home gate")
+	}
+	beside := turnGates(v).passedBeside(v, maxGateNames)
+	if !strings.Contains(beside, "ran with other arguments and passed after the last edit") {
+		t.Fatalf("passedBeside(%v) = %q, want honest other-arguments pass clause", verify.ScopePartial, beside)
+	}
+}

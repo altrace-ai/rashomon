@@ -98,7 +98,7 @@ func (t gateSet) greensBy(k int, w greenWords) (s string, other bool) {
 			}
 		case t.inGreenCall(g, n):
 			// Its pass is the wrapped green's call's, named in that phrase.
-		case otherArgs(g):
+		case otherArgs(g) || g.PartialScope():
 			if !contains(gr.others, n) {
 				gr.others = append(gr.others, n)
 			}
