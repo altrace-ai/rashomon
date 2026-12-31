@@ -140,6 +140,14 @@ func TestInferForTouched_EachTouchedEcosystemItsGate(t *testing.T) {
 		{"a CI command over Python's names", and(".gitlab-ci.yml", "test:\n  script:\n    - mvn test\n"), []string{py, scala}, []string{"||mvn test"}},
 		{"root pyproject pytest with pom.xml editing scala", map[string]string{"pyproject.toml": "[tool.pytest.ini_options]\n", "pom.xml": "<project/>\n", scala: ""},
 			[]string{scala}, []string{"jvm||mvn test"}},
+		{"root pyproject .venv/bin/pytest with web/package.json editing ts", map[string]string{
+			"pyproject.toml": "[tool.pytest.ini_options]\n", ".venv/bin/pytest": "#!/bin/sh\n",
+			"web/package.json": `{"scripts":{"test":"jest"}}`, "web/a.ts": "export const x = 1\n",
+		}, []string{"web/a.ts"}, []string{"js|web|npm test"}},
+		{"root python2.7 pin with web/package.json editing ts", map[string]string{
+			"pyproject.toml": "[tool.pytest.ini_options]\n", ".python-version": "2.7.18\n",
+			"web/package.json": `{"scripts":{"test":"jest"}}`, "web/a.ts": "export const x = 1\n",
+		}, []string{"web/a.ts"}, []string{"js|web|npm test"}},
 		{"root package.json with go.mod editing go", map[string]string{"package.json": `{"scripts":{"test":"jest"}}`, "go.mod": goMod, "a.go": "package a\n"},
 			[]string{"a.go"}, []string{"go||go test ./..."}},
 		{"two foreign ecosystems under root pom.xml", map[string]string{

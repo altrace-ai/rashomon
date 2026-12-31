@@ -30,17 +30,20 @@ const (
 // not know is read by the JS runners' flags (narrows).
 func runnerFileFamily(runnerName string) (fam string, specific bool) {
 	argv := strings.Fields(runnerName)
+	if len(argv) > 0 {
+		argv[0] = canonRunnerHead(argv[0])
+	}
 	for _, r := range [...][2]string{
 		{ecoGo, "go test"},
 		{ecoPython, "pytest|python -m pytest|python3 -m pytest|uv run pytest|poetry run pytest|pipenv run pytest|pdm run pytest|" +
 			"python -m unittest|python3 -m unittest|tox|nox"},
-		{ecoJVM, "mvn|./mvnw|mvnw|gradle|./gradlew|gradlew|sbt"},
+		{ecoJVM, "mvn|mvnw|gradle|gradlew|sbt"},
 		{ecoRust, "cargo test"},
 		{ecoJS, "npm test|npm run test|npm t|pnpm test|pnpm run test|yarn test|yarn run test|bun test|bun run test|" +
 			"jest|npx jest|vitest|npx vitest|mocha|npx mocha|node --test"},
 		{ecoDotnet, "dotnet test"},
 		{ecoRuby, "rspec|bundle exec rspec|rake test"},
-		{ecoPHP, "phpunit|vendor/bin/phpunit|pest|vendor/bin/pest|composer test|php artisan test"},
+		{ecoPHP, "phpunit|pest|composer test|php artisan test"},
 		{ecoCpp, "ctest"},
 		{ecoSwift, "swift test"},
 		{ecoElixir, "mix test"},
@@ -53,6 +56,33 @@ func runnerFileFamily(runnerName string) (fam string, specific bool) {
 		}
 	}
 	return "", false
+}
+
+func canonRunnerHead(word string) string {
+	base := path.Base(word)
+	if base == "." || base == "/" {
+		return word
+	}
+	switch {
+	case base == "pypy3" || hasDigitsAfter(base, "python3."):
+		return "python3"
+	case hasDigitsAfter(base, "python2."):
+		return "python"
+	}
+	return base
+}
+
+func hasDigitsAfter(s, prefix string) bool {
+	rest, ok := strings.CutPrefix(s, prefix)
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ecosystemOfExt is the ecosystem whose source or project files have the

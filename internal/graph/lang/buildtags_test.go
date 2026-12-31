@@ -28,9 +28,9 @@ func TestFileMatchesRunner_EachEcosystemOwnsItsFilesAlone(t *testing.T) {
 	}
 	runners := map[string][]string{
 		"go":     {"go test", "go test ./..."},
-		"python": {"pytest", "python -m pytest", "python3 -m pytest", "uv run pytest", "poetry run pytest", "python -m unittest", "python3 -m unittest", "tox", "nox"},
+		"python": {"pytest", ".venv/bin/pytest", "venv/bin/pytest", "python -m pytest", "python2.7 -m pytest", "python3 -m pytest", "/opt/python3.12 -m unittest", "pypy3 -m pytest", "uv run pytest", "poetry run pytest", "python -m unittest", "python3 -m unittest", "tox", "nox"},
 		"jvm":    {"mvn test", "./mvnw test", "mvnw test", "gradle test", "./gradlew test", "gradlew test", "sbt test", "mvn", "gradle", "sbt"},
-		"js":     {"npm test", "npm run test", "npm t", "pnpm test", "yarn test", "bun test", "bun run test", "jest", "npx jest", "vitest", "npx vitest run", "mocha", "node --test"},
+		"js":     {"npm test", "npm run test", "npm t", "pnpm test", "yarn test", "bun test", "bun run test", "jest", "node_modules/.bin/jest", "npx jest", "vitest", "npx vitest run", "mocha", "node --test"},
 		"rust":   {"cargo test"},
 		"dotnet": {"dotnet test"},
 		"ruby":   {"rspec", "bundle exec rspec", "rake test"},
