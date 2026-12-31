@@ -376,13 +376,14 @@ func (w *blastWalk) needs(id graph.ID) []want {
 	var extras []want
 	if of, _, _, ok := symbolParts(id); ok {
 		pred := w.usedBy(id)
-		out = append(out, need{of, pred})
 		if lang.IsCrossLanguageSchema(of) && pred == graph.References {
 			extras = append(extras, want{
 				need:        need{"", graph.References},
 				crossSchema: true,
 				protoTypes:  w.protoTypesWired(id),
 			})
+		} else {
+			out = append(out, need{of, pred})
 		}
 		if n, _ := w.g.Node(id, w.rev); n.Attrs["symkind"] == "class" || n.Attrs["symkind"] == "type" {
 			for _, p := range []graph.Pred{graph.Inherits, graph.Implements} {
@@ -496,11 +497,18 @@ func (w *blastWalk) figure(proven, inclusive int, needs []want, unproven, cut bo
 	for _, n := range needs {
 		gaps, proves := w.cover.gapsOf(n)
 		gaps = append(gaps, unclaimedGaps(w.cover.h, n.need)...)
+		if n.crossSchema {
+			for _, u := range w.cover.h.Unclaimed {
+				if u.Files > 0 {
+					gaps = append(gaps, Gap{Pred: n.pred, Why: Unclaimed, Files: u.Files, Named: []string{u.Ext}})
+				}
+			}
+		}
 		for _, g := range gaps {
 			w.note(n.pred, g)
 		}
 		blind = blind || len(gaps) > 0
-		unproven = unproven || n.lang != "" && (len(gaps) > 0 || !proves)
+		unproven = unproven || n.crossSchema || n.lang != "" && (len(gaps) > 0 || !proves)
 	}
 	return w.withPossible(figureOf(proven, inclusive, blind, unproven, cut), needs)
 }

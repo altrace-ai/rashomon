@@ -782,4 +782,73 @@ func TestImpact_AProtoTypeChecksCrossLanguageConsumerCoverage(t *testing.T) {
 			t.Errorf("FanIn = %+v, Gaps = %+v; want unknown FanIn under WireCut", got.FanIn, got.Gaps)
 		}
 	})
+
+	t.Run("unclaimed consumer extensions emit Unclaimed gap", func(t *testing.T) {
+		b, msg := makeBase(t, "read", "", "", "")
+		b.h.Unclaimed = []graph.UnclaimedLang{{Ext: ".swift", Files: 2}}
+		got, err := Impact(b.s, b.h, b.rev, string(msg), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.FanIn.InclusiveKnown || got.FanIn.ProvenKnown || len(got.Gaps) != 1 ||
+			got.Gaps[0].Why != Unclaimed || got.Gaps[0].Pred != graph.References ||
+			got.Gaps[0].Files != 2 || !slices.Equal(got.Gaps[0].Named, []string{".swift"}) {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want single .swift Unclaimed gap", got.FanIn, got.Gaps)
+		}
+	})
+
+	t.Run("both .proto and .go edited in overlay emit single deduplicated Edited gap", func(t *testing.T) {
+		// Case 1: sibling .proto + .go edited while declaring api/user.proto stays committed.
+		b, msg := makeBase(t, "read", "api/other.proto", "proto-reader", "proto")
+		ov := graph.RevOverlay("c1", 1)
+		b.s.AssertNode(graph.Node{ID: graph.FileID("api/other.proto"), Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: ov,
+			Prov: graph.Prov{Extractor: "proto-reader"}, Attrs: map[string]string{"lang": "proto"}})
+		b.s.AssertNode(graph.Node{ID: graph.FileID("svc/server.go"), Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: ov,
+			Prov: graph.Prov{Extractor: "calls"}, Attrs: map[string]string{"lang": "go"}})
+		got, err := Impact(b.s, b.h, ov, string(msg), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.FanIn.InclusiveKnown || got.FanIn.ProvenKnown || len(got.Gaps) != 1 || got.Gaps[0].Why != Edited ||
+			got.Gaps[0].Pred != graph.References || !slices.Equal(got.Gaps[0].Named, []string{"api/other.proto", "svc/server.go"}) {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want single deduplicated Edited gap for [api/other.proto svc/server.go]", got.FanIn, got.Gaps)
+		}
+
+		// Case 2: declaring api/user.proto itself + .go edited in overlay: still 1 Edited gap
+		// (deduplicated across .proto and .go) plus Unread on remaining un-rewired consumers.
+		b2, msg2 := makeBase(t, "read", "", "", "")
+		b2.s.AssertNode(graph.Node{ID: graph.FileID("api/user.proto"), Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: ov,
+			Prov: graph.Prov{Extractor: "proto-reader"}, Attrs: map[string]string{"lang": "proto", "wire_types": "read"}})
+		b2.s.AssertNode(graph.Node{ID: graph.FileID("svc/server.go"), Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: ov,
+			Prov: graph.Prov{Extractor: "calls"}, Attrs: map[string]string{"lang": "go"}})
+		got2, err := Impact(b2.s, b2.h, ov, string(msg2), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		editedCount := 0
+		for _, g := range got2.Gaps {
+			if g.Why == Edited {
+				editedCount++
+				if !slices.Equal(g.Named, []string{"api/user.proto", "svc/server.go"}) {
+					t.Errorf("Edited gap Named = %v, want [api/user.proto svc/server.go]", g.Named)
+				}
+			}
+		}
+		if got2.FanIn.InclusiveKnown || editedCount != 1 || len(got2.Gaps) != 2 {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want 1 deduplicated Edited gap + 1 Unread gap", got2.FanIn, got2.Gaps)
+		}
+	})
+
+	t.Run("unmarked wire_types reports consumer files unread even with contracts producer", func(t *testing.T) {
+		b, msg := makeBase(t, "", "", "", "")
+		b.h.Producers = map[string]string{"contracts": "wire/v3"}
+		got, err := Impact(b.s, b.h, b.rev, string(msg), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.FanIn.InclusiveKnown || len(got.Gaps) != 1 || got.Gaps[0].Why != Unread ||
+			!slices.Equal(got.Gaps[0].Named, []string{"app/client.py", "jvm/Handler.scala", "svc/server.go"}) {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want consumer files Unread when wire_types is absent", got.FanIn, got.Gaps)
+		}
+	})
 }

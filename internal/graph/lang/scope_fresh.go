@@ -78,7 +78,7 @@ func ProtoTypesRead(h graph.Header, protoFile graph.Node) bool {
 			return false
 		}
 	}
-	return protoFile.Attrs["wire_types"] == "read" || CurrentProducer("contracts", h.Producers["contracts"])
+	return protoFile.Rev.Kind != graph.RevKindOverlay && protoFile.Attrs["wire_types"] == "read"
 }
 
 // ReadsProtoTypes reports whether the wire pass reads the file at rel for
