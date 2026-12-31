@@ -20,7 +20,7 @@ import (
 
 // The bounds on what BridgeRecords reads: one file, and all of them.
 const (
-	maxBridgeFile = 1 << 20
+	maxBridgeFile = 4 << 20
 	maxBridgeRead = 256 << 20
 )
 

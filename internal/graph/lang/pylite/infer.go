@@ -296,6 +296,7 @@ func isContainer(d string, rels []string) bool {
 // __init__.py and, unless setup, a setup.py.
 func rootUnits(root, place, from string, rels []string, setup, fallback bool) []lang.Unit {
 	pkgs, pyDirs := map[string]bool{}, map[string]bool{}
+	hasRootInit := false
 	var us []lang.Unit
 	add := func(name, module, shape string, yields bool) {
 		us = append(us, lang.Unit{Path: path.Join(root, name), ModRoot: root, Modules: []string{module},
@@ -310,9 +311,18 @@ func rootUnits(root, place, from string, rels []string, setup, fallback bool) []
 			pkgs[first] = true
 		case dir:
 			pyDirs[first] = true
-		case rel != "__init__.py" && (setup || rel != "setup.py"):
+		case rel == "__init__.py":
+			hasRootInit = true
+		case setup || rel != "setup.py":
 			add(rel, strings.TrimSuffix(rel, ".py"), shapeFile, true)
 		}
+	}
+	if hasRootInit {
+		mod := "__init__"
+		if place == placeSrc {
+			mod = "src.__init__"
+		}
+		add("__init__.py", mod, shapeFile, true)
 	}
 	for d := range pkgs {
 		add(d, d, shapePackage, fallback)
