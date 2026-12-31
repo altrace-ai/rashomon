@@ -50,12 +50,12 @@ const (
 	// autoGCPercent is the collector's setting while an index is built in
 	// memory: a build makes far more garbage than it keeps, and at the
 	// default the heap may grow to twice what is live before any is collected.
-	autoGCPercent = 25
+	autoGCPercent = 20
 	// autoMemoryLimit bounds the Go runtime's heap and scavenger target while
 	// an in-memory index or large Turn-1 brief is built, so idle spans are
 	// reused in place instead of mapping fresh arenas over Condition 4's
 	// 24.0 MiB single-process RSS ceiling.
-	autoMemoryLimit = 10 << 20
+	autoMemoryLimit = 8 << 20
 )
 
 // BuildAutoInMemory builds root's code and sibling-workspace graph purely in

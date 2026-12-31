@@ -152,7 +152,11 @@ func (r *reader) basesScala(qual string, i, stop int) {
 }
 
 func (r *reader) basesKotlin(qual string, i, stop int) {
+	start := i
 	for i < stop {
+		if i > start && r.t[i].first && !r.goesOnJVM(i) {
+			return
+		}
 		if j := r.angle(i); j > i {
 			i = j
 			continue

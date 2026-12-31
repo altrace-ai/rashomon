@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -177,8 +178,10 @@ func FieldsOf(n graph.Node) Fields {
 		f.Name = Tokens(n.Attrs["title"])
 		f.Path = Tokens(rest)
 	}
-	for _, k := range []string{"sig", "value", "text", "cols", "doc"} {
-		f.Summary = append(f.Summary, Tokens(n.Attrs[k])...)
+	for _, k := range [...]string{"sig", "value", "text", "cols", "doc"} {
+		if v := n.Attrs[k]; v != "" {
+			f.Summary = append(f.Summary, Tokens(v)...)
+		}
 	}
 	return f
 }
@@ -187,17 +190,23 @@ func FieldsOf(n graph.Node) Fields {
 // distinct prompt tokens hitting each field, over 1+ln(1+|node tokens|),
 // so a long summary does not win by volume.
 func Score(prompt []string, f Fields, weight func(string) float64) (float64, []string) {
-	hits := map[string]bool{}
+	n := len(f.Name) + len(f.Summary) + len(f.Path)
+	if n == 0 || len(prompt) == 0 {
+		return 0, nil
+	}
+	var hitBuf [16]string
+	hits := hitBuf[:0]
 	count := func(field []string, w float64) float64 {
-		part := 0.0
-		seen := map[string]bool{}
-		for _, t := range field {
-			seen[t] = true
+		if len(field) == 0 {
+			return 0
 		}
+		part := 0.0
 		for _, p := range prompt {
-			if seen[p] {
+			if slices.Contains(field, p) {
 				part += w * weight(p)
-				hits[p] = true
+				if !slices.Contains(hits, p) {
+					hits = append(hits, p)
+				}
 			}
 		}
 		return part
@@ -207,14 +216,10 @@ func Score(prompt []string, f Fields, weight func(string) float64) (float64, []s
 		nameScore /= 1 + 0.5*math.Log(1+float64(extra))
 	}
 	score := nameScore + count(f.Summary, WeightSummary) + count(f.Path, WeightPath)
-	n := len(f.Name) + len(f.Summary) + len(f.Path)
-	if n == 0 || score == 0 {
+	if score == 0 {
 		return 0, nil
 	}
-	out := make([]string, 0, len(hits))
-	for h := range hits {
-		out = append(out, h)
-	}
+	out := slices.Clone(hits)
 	sort.Strings(out)
 	return score / (1 + math.Log(1+float64(n))), out
 }

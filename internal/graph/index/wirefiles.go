@@ -58,6 +58,9 @@ const maxAutoWireFile = 1 << 20
 // no one takes the tables and the methods written for all there are. A bridge
 // into another language is not looked for: that rests on every file of both.
 func wireAuto(s *graph.Store, root string, rev graph.Rev, w walked, wire []string, deadline time.Time) []graph.LeftDir {
+	if len(wire) == 0 {
+		return nil
+	}
 	cut, long := false, false
 	read := func(rel string) []byte {
 		if cut = cut || time.Now().After(deadline); cut {
