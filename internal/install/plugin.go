@@ -81,6 +81,50 @@ func PluginFires(event string) (bool, error) {
 	return declared, err
 }
 
+// InPlugin reports whether this process runs from inside the rashomon plugin's
+// directory, whatever its hooks.json declares.
+func InPlugin() (bool, error) {
+	root, err := selfPluginRoot()
+	return root != "", err
+}
+
+// PresentOrUnmarkedIn is PresentIn that also takes an entry with no --install:
+// a person who writes our hooks into a project's settings by hand has no
+// install id to put there.
+func PresentOrUnmarkedIn(entries []json.RawMessage, installID, event string) bool {
+	return slices.ContainsFunc(entries, func(e json.RawMessage) bool {
+		return oursOrUnmarked(e, installID, event) && coverageIntact(e, event) == ""
+	})
+}
+
+// OursOrUnmarkedIn reports an entry PresentOrUnmarkedIn would take were its
+// matcher whole: one of ours, edited or not.
+func OursOrUnmarkedIn(entries []json.RawMessage, installID, event string) bool {
+	return slices.ContainsFunc(entries, func(e json.RawMessage) bool { return oursOrUnmarked(e, installID, event) })
+}
+
+// oursOrUnmarked reports an entry that names installID, or one that names no
+// install and runs a program called rashomon with event's subcommand and
+// nothing after it. The name is asked for because "hook" and "post" are words
+// any tool may take.
+func oursOrUnmarked(raw json.RawMessage, installID, event string) bool {
+	if Owner(raw, event) == installID {
+		return true
+	}
+	var g matcherGroup
+	if json.Unmarshal(raw, &g) != nil {
+		return false
+	}
+	return slices.ContainsFunc(g.Hooks, func(h hookCommand) bool {
+		rest, ok := afterFirstWord(h.Command)
+		if !ok || rest != subcommand(event) {
+			return false
+		}
+		program := filepath.Base(strings.Trim(strings.TrimSuffix(h.Command, " "+rest), `'"`))
+		return program == PluginName || strings.HasPrefix(program, PluginName+"-")
+	})
+}
+
 // selfPluginRoot returns the root of the rashomon plugin running this
 // process, or "" if this process is not running from inside one.
 //
@@ -343,25 +387,19 @@ type installedPluginsFile struct {
 // Live, else the first enabled, else the first: so the plugin reads live
 // when any install of it records, enabled when any is enabled, and the same
 // installs give the same answer on every call.
+//
+// installed_plugins.json can go on naming a directory Claude Code has removed.
+// Of a key's records the first whose directory is there is read, and a key with
+// none there is passed over where another key's is: only where no recorded
+// directory is left is one that is gone the answer.
 func FindPlugin(loc settings.Locations) (*Plugin, error) {
 	enabled, err := enabledPlugins(loc)
 	if err != nil {
 		return nil, err
 	}
 
-	dir, err := settings.ConfigDir()
+	installed, err := readInstalledPlugins()
 	if err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "plugins", "installed_plugins.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var installed installedPluginsFile
-	if err := json.Unmarshal(data, &installed); err != nil {
 		return nil, err
 	}
 
@@ -372,19 +410,36 @@ func FindPlugin(loc settings.Locations) (*Plugin, error) {
 		if name != PluginName {
 			continue
 		}
+		root := ""
 		for _, rec := range records {
 			if rec.InstallPath == "" {
 				continue
 			}
-			p := &Plugin{Key: key, Root: rec.InstallPath}
-			if on, explicit := enabled[key]; explicit {
-				p.Enabled = on
-			} else if def, err := pluginDefaultEnabled(rec.InstallPath); err == nil {
-				p.Enabled = def
+			if _, err := os.Lstat(rec.InstallPath); err == nil {
+				root = rec.InstallPath
+				break
 			}
-			found = append(found, p)
-			break
+			if root == "" {
+				root = rec.InstallPath
+			}
 		}
+		if root == "" {
+			continue
+		}
+		p := &Plugin{Key: key, Root: root}
+		if on, explicit := enabled[key]; explicit {
+			p.Enabled = on
+		} else if def, err := pluginDefaultEnabled(root); err == nil {
+			p.Enabled = def
+		}
+		found = append(found, p)
+	}
+	gone := func(p *Plugin) bool {
+		_, err := os.Lstat(p.Root)
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if slices.ContainsFunc(found, func(p *Plugin) bool { return !gone(p) }) {
+		found = slices.DeleteFunc(found, gone)
 	}
 	if len(found) == 0 {
 		return nil, nil
@@ -416,6 +471,51 @@ func FindPlugin(loc settings.Locations) (*Plugin, error) {
 		return nil, err
 	}
 	return found[0], nil
+}
+
+// readInstalledPlugins reads installed_plugins.json; one that is not there
+// lists nothing.
+func readInstalledPlugins() (installed installedPluginsFile, err error) {
+	dir, err := settings.ConfigDir()
+	if err != nil {
+		return installed, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "plugins", "installed_plugins.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return installed, nil
+	}
+	if err != nil {
+		return installed, err
+	}
+	err = json.Unmarshal(data, &installed)
+	return installed, err
+}
+
+// findAllRashomonPluginRoots is FindPlugin's answer, and the directory of every
+// other rashomon install installed_plugins.json lists, sorted and each once.
+// Claude Code keeps one record per scope a plugin was installed in, and each
+// can name a cached copy of its own, so a session in another project may run a
+// copy FindPlugin does not return. The others are named, not checked.
+func findAllRashomonPluginRoots(loc settings.Locations) (primary *Plugin, others []string, err error) {
+	if primary, err = FindPlugin(loc); err != nil || primary == nil {
+		return nil, nil, err
+	}
+	installed, err := readInstalledPlugins()
+	if err != nil {
+		return nil, nil, err
+	}
+	for key, records := range installed.Plugins {
+		if name, _, _ := strings.Cut(key, "@"); name != PluginName {
+			continue
+		}
+		for _, rec := range records {
+			if rec.InstallPath != "" && filepath.Clean(rec.InstallPath) != filepath.Clean(primary.Root) {
+				others = append(others, filepath.Clean(rec.InstallPath))
+			}
+		}
+	}
+	slices.Sort(others)
+	return primary, slices.Compact(others), nil
 }
 
 // readDeclarations fills Declared and Events from the install's hooks.json.

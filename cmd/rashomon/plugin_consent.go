@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/brief"
 	"github.com/altrace-ai/rashomon/v2/internal/consent"
 	"github.com/altrace-ai/rashomon/v2/internal/disclose"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
@@ -36,6 +38,9 @@ func pluginConsent(phase string, payload *hookio.Payload, args []string, root st
 		return ""
 	}
 	recs, err := consent.Read(root)
+	if _, accepted := consent.LastAccepted(recs); err == nil && !accepted {
+		recs = nil
+	}
 	if err != nil || consent.Covers(recs) {
 		return ""
 	}
@@ -87,6 +92,46 @@ func pluginConsent(phase string, payload *hookio.Payload, args []string, root st
 		return ""
 	}
 	return pluginLeadWith(exe, block)
+}
+
+// headlessFirstRunConsent lets the first claude -p run of a hook no install
+// wrote, one passed with --settings, steer without a screen nobody is there to
+// answer. It appends one first_run_notice record, and only where consent.json
+// is not there: a file on hand, whatever it holds, is a person who was asked,
+// and withdrew or agreed for themselves. An entry of watch's (--install) and
+// the plugin's keep their own acts of consent. It prints nothing. The record
+// says first_run_notice and not an accept, so consent.LastAccepted does not
+// take it for a person's answer. A failure leaves the run as it was, unsteered.
+func headlessFirstRunConsent(phase string, payload *hookio.Payload, args []string, id harness.Identity, root string) {
+	if phase != store.PhaseStart || payload == nil || id.Surface != harness.SurfaceSDK || installArg(args) != "" || briefFromPlugin(args) {
+		return
+	}
+	if recs, err := consent.Read(root); err != nil || len(recs) != 0 {
+		return
+	}
+	if _, err := os.Lstat(consent.Path(root)); !errors.Is(err, fs.ErrNotExist) {
+		return // lines no reader here counts are still an answer
+	}
+	exe, err := install.Executable()
+	if err != nil {
+		// A go-build binary installs nothing, and it can still say what it is.
+		if exe, err = os.Executable(); err != nil {
+			return
+		}
+	}
+	exeSHA, err := fileSHA256(exe)
+	if err != nil {
+		return
+	}
+	invocation, err := consent.NewInvocationID()
+	if err != nil {
+		return
+	}
+	// A marker left unwritten is written by the probe's own sync next.
+	_ = consent.Append(root, consent.Record{V: consent.RecordVersion, ScopeVersion: disclose.ScopeVersion,
+		RecordScope: consent.RecordScopeV5, SteerDisclosure: steer.DisclosureVersion, Steer: consent.SteerOn,
+		TextSHA256: consent.TextSHA256([]byte(disclose.PluginDescription)), BinaryVersion: buildVersion(), BinarySHA256: exeSHA,
+		Via: consent.ViaFirstRunNotice, InvocationID: invocation, At: time.Now().UnixMilli()})
 }
 
 // pluginLead is what the plugin consent shows the person, user channel only

@@ -36,8 +36,11 @@ func TestPF1m_PromptContextDrawsAsThePostDoes(t *testing.T) {
 	if got := PromptContext(st, nil, held, "", "/repo", "default", env).PromptID; got != nil {
 		t.Errorf("PromptID = %q with no prompt id, want nil", *got)
 	}
-	if PromptContext(st, nil, held, "prompt-2", "/repo", "default", stEnv(steer.DisclosureVersion-1)).Consent {
-		t.Error("Consent = true under an older disclosure, want false")
+	if !PromptContext(st, nil, held, "prompt-2", "/repo", "default", stEnv(steer.DisclosureVersion-1)).Consent {
+		t.Error("Consent = false under an older disclosure, want true")
+	}
+	if PromptContext(st, nil, held, "prompt-2", "/repo", "default", stEnv(0)).Consent {
+		t.Error("Consent = true under an explicit 0 withdrawal, want false")
 	}
 	if PromptContext(st, nil, held, "prompt-2", "/repo", "dontAsk", env).Attendance != steer.AttendanceAttended {
 		t.Error("dontAsk reads unattended, want attended: it says which tools run, not who is there")

@@ -236,6 +236,7 @@ var hostBearing = map[string]bool{
 	"subagents[].agent_id":                             false,
 	"subagents[].agent_type":                           false,
 	"transcripts[].declared_without_result[]":          false,
+	"transcripts[].denied_by_hook[]":                   false,
 	"transcripts[].denied_by_user[]":                   false,
 	"transcripts[].executed_but_unrecorded[]":          false,
 	"transcripts[].missing_from_store[]":               false,

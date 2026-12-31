@@ -3,9 +3,11 @@ package install
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -518,6 +520,177 @@ func TestPluginUpgrade_RefusesWhatIsNotThePluginsOwnDirectory(t *testing.T) {
 	}
 }
 
+// upgradeList writes installed_plugins.json with one record for each root, as
+// Claude Code keeps one for each scope a plugin was installed in.
+func upgradeList(t *testing.T, loc settings.Locations, roots ...string) {
+	t.Helper()
+	var records []any
+	for i, r := range roots {
+		scope := "user"
+		if i > 0 {
+			scope = "project"
+		}
+		records = append(records, map[string]any{"scope": scope, "installPath": r})
+	}
+	doc, err := json.Marshal(map[string]any{"version": 2, "plugins": map[string]any{"rashomon@altrace": records}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(filepath.Dir(loc.User), "plugins", "installed_plugins.json"), doc)
+}
+
+// TestPluginUpgrade_BringsEveryListedCopyToThisBuild: an upgrade brings each
+// cached copy installed_plugins.json lists to the same files as the plugin
+// itself, counts them once each, and passes over a listed directory that is
+// gone or that another plugin's manifest is in; a cached copy no record lists
+// stays. Break: stop at the plugin FindPlugin returns, and a session in a
+// project that pinned another copy runs the old recorder.
+func TestPluginUpgrade_BringsEveryListedCopyToThisBuild(t *testing.T) {
+	loc, root := upgradeFixture(t)
+	cache := filepath.Dir(root)
+	second, foreign, unlisted := filepath.Join(cache, "1.8.0"), filepath.Join(cache, "1.7.0"), filepath.Join(cache, "1.6.0")
+	for _, dir := range []string{second, foreign, unlisted} {
+		manifest := upgradeManifest
+		if dir == foreign {
+			manifest = `{"name": "someone-elses"}`
+		}
+		writeTestFile(t, filepath.Join(dir, ".claude-plugin", "plugin.json"), []byte(manifest))
+		writeTestFile(t, filepath.Join(dir, pluginBinDir, "rashomon-darwin-arm64"), []byte("the old recorder"))
+	}
+	upgradeList(t, loc, root, second, second+string(filepath.Separator), foreign, filepath.Join(cache, "gone"))
+	foreignBefore, unlistedBefore := upgradeTree(t, foreign), upgradeTree(t, unlisted)
+	res, err := UpgradePlugin(PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), Version: "2.0.0", GOOS: "darwin", GOARCH: "arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Root != root || res.Others != 1 {
+		t.Errorf("the upgrade reports root %s and %d others, want %s and 1", res.Root, res.Others, root)
+	}
+	for _, dir := range []string{root, second} {
+		for rel, want := range map[string]string{
+			filepath.Join(pluginBinDir, "rashomon-darwin-arm64"): "the new recorder",
+			filepath.Join(pluginBinDir, "rashomon"):              PluginLauncher,
+			filepath.Join(pluginBinDir, PluginPgraphName):        PluginPgraphLauncher,
+			filepath.Join("hooks", "hooks.json"):                 PluginHooksJSON,
+		} {
+			if got := upgradeRead(t, dir, rel); got != want {
+				t.Errorf("%s of %s holds %d bytes that are not the %d wanted", rel, dir, len(got), len(want))
+			}
+		}
+		if got := upgradeRead(t, dir, ".claude-plugin", "plugin.json"); !strings.Contains(got, `"version": "2.0.0"`) {
+			t.Errorf("the manifest of %s is\n%s\nwant version 2.0.0", dir, got)
+		}
+	}
+	upgradeSameTree(t, "another plugin's copy", foreignBefore, upgradeTree(t, foreign))
+	upgradeSameTree(t, "a copy no record lists", unlistedBefore, upgradeTree(t, unlisted))
+}
+
+// TestPluginUpgrade_ACopyItCannotWriteIsSaid: a listed copy whose write fails
+// is an error beside the result, and the plugin itself is upgraded all the same.
+func TestPluginUpgrade_ACopyItCannotWriteIsSaid(t *testing.T) {
+	loc, root := upgradeFixture(t)
+	second := filepath.Join(filepath.Dir(root), "1.8.0")
+	writeTestFile(t, filepath.Join(second, ".claude-plugin", "plugin.json"), []byte(upgradeManifest))
+	// A directory where the recorder goes cannot be renamed over.
+	writeTestFile(t, filepath.Join(second, pluginBinDir, "rashomon-darwin-arm64", "inside"), []byte("in the way"))
+	upgradeList(t, loc, root, second)
+	res, err := UpgradePlugin(PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), GOOS: "darwin", GOARCH: "arm64"})
+	if err == nil || !strings.Contains(err.Error(), second) || res == nil || res.Others != 0 {
+		t.Fatalf("the upgrade gave %+v and %v, want a result and an error that names %s", res, err, second)
+	}
+	if got := upgradeRead(t, res.Recorder); got != "the new recorder" {
+		t.Errorf("the plugin's own recorder holds %q", got)
+	}
+}
+
+// TestPluginUpgrade_PrunesTheMarkersOfProcessesThatAreGone: an upgrade removes
+// the .in_use marker of a process that has exited, and leaves a live process's,
+// a name that is no pid, and a directory. Where .in_use is a link out of the
+// plugin nothing is removed through it. Break: remove every marker, and Claude
+// Code may clear away a copy a session still runs from.
+func TestPluginUpgrade_PrunesTheMarkersOfProcessesThatAreGone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no signal 0 to ask with")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self, "-test.run=^$")
+	if err := child.Run(); err != nil {
+		t.Fatal(err)
+	}
+	gone, live := strconv.Itoa(child.Process.Pid), strconv.Itoa(os.Getpid())
+	loc, root := upgradeFixture(t)
+	marks := filepath.Join(root, pluginInUseDir)
+	for _, name := range []string{gone, live, "notes", "0", filepath.Join("999999", "inside")} {
+		writeTestFile(t, filepath.Join(marks, name), []byte("{}"))
+	}
+	spec := PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), GOOS: "darwin", GOARCH: "arm64"}
+	if _, err := UpgradePlugin(spec); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(marks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	want := []string{"0", "999999", live, "notes"}
+	slices.Sort(want)
+	if !slices.Equal(left, want) {
+		t.Errorf("the markers left are %q, want %q: %s has exited", left, want, gone)
+	}
+
+	outside := t.TempDir()
+	writeTestFile(t, filepath.Join(outside, gone), []byte("{}"))
+	if err := os.RemoveAll(marks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, marks); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpgradePlugin(spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(outside, gone)); err != nil {
+		t.Errorf("a marker outside the plugin was removed through a link: %v", err)
+	}
+}
+
+// TestPresentOrUnmarkedIn_TakesAHandWrittenEntry: our entry written by hand,
+// with no --install, counts as ours where its program is rashomon's and its
+// matcher is whole; a narrowed one is ours and not whole; another install's,
+// another program's and another subcommand's are neither. Break: take any
+// program that ends in the subcommand, and a stranger's hook reads as ours.
+func TestPresentOrUnmarkedIn_TakesAHandWrittenEntry(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	for name, c := range map[string]struct {
+		matcher, command string
+		whole, ours      bool
+	}{
+		"by hand":              {"*", "/opt/bin/rashomon hook", true, true},
+		"by hand, quoted":      {"*", "'/opt/my bin/rashomon' hook", true, true},
+		"a platform's binary":  {"*", "/opt/rashomon-darwin-arm64 hook", true, true},
+		"this install's":       {"*", "/opt/bin/rashomon hook --install " + id, true, true},
+		"by hand, narrowed":    {"Bash", "/opt/bin/rashomon hook", false, true},
+		"another install's":    {"*", "/opt/bin/rashomon hook --install fedcba9876543210fedcba9876543210", false, false},
+		"another program's":    {"*", "/opt/bin/othertool hook", false, false},
+		"another subcommand's": {"*", "/opt/bin/rashomon post", false, false},
+	} {
+		raw, err := json.Marshal(map[string]any{"matcher": c.matcher, "hooks": []any{map[string]any{"type": "command", "command": c.command}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := []json.RawMessage{raw}
+		if whole, ours := PresentOrUnmarkedIn(entries, id, EventPreToolUse), OursOrUnmarkedIn(entries, id, EventPreToolUse); whole != c.whole || ours != c.ours {
+			t.Errorf("%s: whole %v, ours %v; want %v, %v", name, whole, ours, c.whole, c.ours)
+		}
+	}
+}
+
 // replaceWithFile puts a regular file where a directory was.
 func replaceWithFile(t *testing.T, path string) {
 	t.Helper()
@@ -572,5 +745,47 @@ func TestPluginUpgrade_SyncManifestKeepsEveryKeyAndItsPlace(t *testing.T) {
 		if got, err := syncManifest([]byte(in), "2.0.0", "d"); err == nil {
 			t.Errorf("syncManifest(%s) = %q, want a refusal", in, got)
 		}
+	}
+}
+
+// TestPluginUpgrade_BringsTheMarketplaceCopyToo: the plugin in Claude Code's copy
+// of the rashomon marketplace is brought to this build and named; one that is
+// another plugin's is left, and one that is the plugin itself is written once.
+func TestPluginUpgrade_BringsTheMarketplaceCopyToo(t *testing.T) {
+	for _, c := range []struct {
+		name, manifest string
+		listed, synced bool
+	}{
+		{"there", upgradeManifest, false, true},
+		{"another plugin's", `{"name": "someone-elses"}`, false, false},
+		{"the plugin itself", upgradeManifest, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			loc, _ := upgradeFixture(t)
+			mkt := filepath.Join(filepath.Dir(loc.User), "plugins", "marketplaces", "rashomon", "plugin")
+			writeTestFile(t, filepath.Join(mkt, ".claude-plugin", "plugin.json"), []byte(c.manifest))
+			before := upgradeTree(t, mkt)
+			if c.listed {
+				upgradeList(t, loc, mkt)
+			}
+			res, err := UpgradePlugin(PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), Version: "2.0.0", GOOS: "darwin", GOARCH: "arm64"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if c.synced {
+				want = mkt
+			}
+			if res.Marketplace != want || res.Others != 0 {
+				t.Errorf("the upgrade reports marketplace %q and %d others, want %q and 0", res.Marketplace, res.Others, want)
+			}
+			if !c.synced && !c.listed {
+				upgradeSameTree(t, "another plugin's copy", before, upgradeTree(t, mkt))
+				return
+			}
+			if got := upgradeRead(t, mkt, pluginBinDir, "rashomon-darwin-arm64"); got != "the new recorder" {
+				t.Errorf("the marketplace copy holds the recorder %q", got)
+			}
+		})
 	}
 }

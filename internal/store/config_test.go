@@ -190,35 +190,156 @@ func TestStopContinue_TheSwitchIsOnUntilAPersonSetsItOff(t *testing.T) {
 	}
 }
 
-// TestHeadless_TheSwitchIsOffUntilAPersonSetsItOn: steer_headless is off where
-// config.json has no such key and at false, on at true, and is kept by a write
-// that changes another switch. Break: read an absent key as on, or leave the
-// key out of Config's names.
-func TestHeadless_TheSwitchIsOffUntilAPersonSetsItOn(t *testing.T) {
-	root := t.TempDir()
-	if c, err := ReadConfig(root); err != nil || c.SteerHeadlessOn() {
-		t.Fatalf("no config.json: on = %v, err %v; want off", c.SteerHeadlessOn(), err)
+func writeRawConfig(t *testing.T, root, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, FileConfig), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		body string
-		want bool
-	}{
-		{`{}`, false},
-		{`{"steer_headless":false}`, false},
-		{`{"steer_headless":true}`, true},
+}
+
+// TestHeadless_TheSwitchIsOnUntilAPersonSetsItOff: steer_headless is on where
+// config.json has no such key, and continue_headless is off; each takes a
+// boolean or a word, and is kept by a write that changes another switch.
+// Break: read an absent key the other way, or leave a key out of Config's names.
+func TestHeadless_TheSwitchIsOnUntilAPersonSetsItOff(t *testing.T) {
+	root := t.TempDir()
+	if c, err := ReadConfig(root); err != nil || !c.SteerHeadlessOn() || c.ContinueHeadlessOn() {
+		t.Fatalf("no config.json: %+v, err %v; want the notes on and the continue off", c, err)
+	}
+	for body, want := range map[string][2]bool{
+		`{}`:                           {true, false},
+		`{"steer_headless":false}`:     {false, false},
+		`{"steer_headless":true}`:      {true, false},
+		`{"steer_headless":"off"}`:     {false, false},
+		`{"steer_headless":"FALSE"}`:   {false, false},
+		`{"steer_headless":"On"}`:      {true, false},
+		`{"steer_headless":""}`:        {true, false},
+		`{"steer_headless":null}`:      {true, false},
+		`{"continue_headless":true}`:   {true, true},
+		`{"continue_headless":"True"}`: {true, true},
+		`{"continue_headless":false}`:  {true, false},
+		`{"Continue_Headless":"on"}`:   {true, true},
 	} {
-		if err := os.WriteFile(filepath.Join(root, FileConfig), []byte(tc.body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeRawConfig(t, root, body)
 		if _, err := UpdateConfig(root, func(c *Config) { c.SteerUser = SwitchOff }); err != nil {
 			t.Fatal(err)
 		}
 		c, err := ReadConfig(root)
-		if err != nil || c.SteerHeadlessOn() != tc.want {
-			t.Errorf("%s: on = %v, err %v; want %v", tc.body, c.SteerHeadlessOn(), err, tc.want)
+		if got := [2]bool{c.SteerHeadlessOn(), c.ContinueHeadlessOn()}; err != nil || got != want {
+			t.Errorf("%s: headless, continue = %v, err %v; want %v", body, got, err, want)
 		}
 		if len(c.extra) != 0 {
-			t.Errorf("%s: extra keys %v; want steer_headless read as a key of its own", tc.body, c.extra)
+			t.Errorf("%s: extra keys %v; want each switch read as a key of its own", body, c.extra)
+		}
+	}
+}
+
+// TestHeadless_AWordSwitchTakesABooleanAndKeepsItsWord: an unquoted true or
+// false is on or off, and a quoted word stays the word that was written.
+func TestHeadless_AWordSwitchTakesABooleanAndKeepsItsWord(t *testing.T) {
+	root := t.TempDir()
+	for value, want := range map[string]string{
+		`true`: "on", `false`: "off", `null`: "", `""`: "",
+		`"on"`: "on", `"On"`: "On", `"true"`: "true", `"disabled"`: "disabled",
+	} {
+		writeRawConfig(t, root, `{"edit_marks":`+value+`,"shield":`+value+`,"steer_user":`+value+`,"learn_user":`+value+
+			`,"summary_projects":{"/p":`+value+`},"steer_projects":{"/p":`+value+`},"learn_projects":{"/p":`+value+`}}`)
+		c, err := ReadConfig(root)
+		if err != nil {
+			t.Fatalf("%s: %v", value, err)
+		}
+		for key, got := range map[string]string{
+			"edit_marks": c.EditMarks, "shield": c.Shield, "steer_user": c.SteerUser, "learn_user": c.LearnUser,
+			"summary_projects": c.SummaryProjects["/p"], "steer_projects": c.SteerProjects["/p"], "learn_projects": c.LearnProjects["/p"],
+		} {
+			if got != want {
+				t.Errorf("%s %s = %q, want %q", key, value, got, want)
+			}
+		}
+	}
+}
+
+// TestHeadless_AWrongValueKeepsTheOtherSwitches: a value of the wrong kind turns
+// its own switch off and is named in Warnings, the keys around it still read,
+// and a write puts back the off switch and not the bad value. A file that is no
+// JSON object is unreadable and UpdateConfig refuses it. Break: return the zero
+// Config, and a shield set on lifts; or leave the bad key at its default, and a
+// person's half-written "off" reads as on.
+func TestHeadless_AWrongValueKeepsTheOtherSwitches(t *testing.T) {
+	for _, c := range []struct {
+		bad string
+		off func(Config) bool
+	}{
+		{`"edit_marks":1`, func(c Config) bool { return !c.EditMarksOn() && c.EditMarksSwitchedOff() }},
+		{`"steer_user":[]`, Config.SteerOffUser},
+		{`"learn_user":{}`, Config.LearnOffUser},
+		{`"steer_headless":2`, func(c Config) bool { return !c.SteerHeadlessOn() }},
+		{`"steer_headless":"maybe"`, func(c Config) bool { return !c.SteerHeadlessOn() }},
+		{`"continue_headless":2`, func(c Config) bool { return !c.ContinueHeadlessOn() }},
+		{`"continue_untested":[]`, func(c Config) bool { return !c.ContinueUntestedOn() }},
+		{`"summary":{}`, func(c Config) bool { return !c.SummaryOn() }},
+		{`"steer_projects":"off"`, func(c Config) bool { return c.SteerProjects == nil && c.SteerOffUser() }},
+		{`"learn_projects":"off"`, Config.LearnOffUser},
+		{`"summary_projects":"off"`, func(c Config) bool { return c.SummaryProjects == nil && !c.SummaryOn() }},
+		{`"steer_projects":{"/p":1,"/r":"on"}`, func(c Config) bool { return c.SteerOffFor("/p") && !c.SteerOffFor("/r") }},
+		{`"mcp_baselines":{"a":1,"b":"x"}`, func(c Config) bool { return c.MCPBaselines == nil }},
+	} {
+		root := t.TempDir()
+		writeRawConfig(t, root, `{`+c.bad+`,"shield":"on","learn_projects":{"/q":false},"later":7}`)
+		got, err := ReadConfig(root)
+		if err != nil || len(got.Warnings) != 1 || !c.off(got) {
+			t.Errorf("%s: %+v, err %v; want it read, the key off and one warning", c.bad, got, err)
+		}
+		if _, later := got.extra["later"]; !got.ShieldOn() || !got.LearnOffFor("/q") || !later {
+			t.Errorf("%s: %+v; want the shield on, /q's learner off and the later key kept", c.bad, got)
+		}
+		if _, err := UpdateConfig(root, func(*Config) {}); err != nil {
+			t.Errorf("%s: UpdateConfig = %v, want it written", c.bad, err)
+		}
+		if got, err := ReadConfig(root); err != nil || len(got.Warnings) != 0 || !c.off(got) || !got.ShieldOn() || len(got.extra) != 1 {
+			t.Errorf("%s: after a write %+v, err %v; want no warning, the key off still, the shield on and the later key kept", c.bad, got, err)
+		}
+	}
+	for _, c := range []struct {
+		raw string
+		off func(Config) bool
+	}{
+		{`{"steer_projects":"off","steer_user":"on","shield":"on"}`, Config.SteerOffUser},
+		{`{"learn_projects":"off","learn_user":"on","shield":"on"}`, Config.LearnOffUser},
+		{`{"summary_projects":"off","summary":true,"shield":"on"}`, func(c Config) bool { return !c.SummaryOn() }},
+	} {
+		root := t.TempDir()
+		writeRawConfig(t, root, c.raw)
+		got, err := ReadConfig(root)
+		if err != nil || len(got.Warnings) != 1 || !c.off(got) || !got.ShieldOn() {
+			t.Errorf("%s: got %+v, err %v; want parent clamped off regardless of JSON key order and shield on", c.raw, got, err)
+		}
+	}
+	for _, broken := range []string{`{`, `[]`, `7`} {
+		root := t.TempDir()
+		writeRawConfig(t, root, broken)
+		if _, err := ReadConfig(root); !errors.Is(err, ErrConfigUnreadable) {
+			t.Errorf("%s: ReadConfig = %v, want ErrConfigUnreadable", broken, err)
+		}
+		if _, err := UpdateConfig(root, func(*Config) {}); !errors.Is(err, ErrConfigUnreadable) {
+			t.Errorf("%s: UpdateConfig = %v, want it refused", broken, err)
+		}
+		if _, err := RepairConfig(root, func(*Config) {}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadConfig(root); err != nil {
+			t.Errorf("%s: after a repair ReadConfig = %v", broken, err)
+		}
+	}
+}
+
+// TestHeadless_TheLastOfAKeyWrittenTwiceWins, whichever case each is in.
+func TestHeadless_TheLastOfAKeyWrittenTwiceWins(t *testing.T) {
+	root := t.TempDir()
+	writeRawConfig(t, root, `{"Shield":"off","shield":"on"}`)
+	for range 20 {
+		if c, err := ReadConfig(root); err != nil || !c.ShieldOn() {
+			t.Fatalf("shield = %q, err %v; want the last one, on", c.Shield, err)
 		}
 	}
 }

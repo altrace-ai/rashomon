@@ -263,6 +263,12 @@ var (
 		"type", "schema_version", "critical", "seq", "recorded_at_unix_ms", "session_id",
 		"landed_seq", "commit", "file", "rows",
 	}
+	// pretoolDeniedKeys are a pretool_denied's keys: the refused call's id, the
+	// rule that refused it and where that rule is from, never a command's text.
+	pretoolDeniedKeys = []string{
+		"type", "schema_version", "critical", "seq", "recorded_at_unix_ms", "session_id",
+		"tool_use_id", "rule_id", "regime", "source_digest",
+	}
 	// outcomeJoinKeys are an outcome_join's keys (card BG-OUTCOME phase 1):
 	// a background call's id and how it ended, never the notification's text.
 	outcomeJoinKeys = []string{

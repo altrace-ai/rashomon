@@ -46,6 +46,9 @@ type Run struct {
 	Instructions []Instructions
 	// Directives are the run's directive records, in file order.
 	Directives []DirectiveRecord
+	// PretoolDenied are the run's pretool_denied records, in file order: each
+	// call the PreToolUse hook refused, by its id (HookDeniedIDs).
+	PretoolDenied []PretoolDenied
 	// Skipped counts lines that did not parse, carried an unknown type, or
 	// carried a schema version this reader does not understand. They are
 	// counted rather than failed on so that one bad line cannot hide a run.
@@ -360,6 +363,8 @@ func readAccepted(run *Run, line []byte, kind string, version int) error {
 		return readOutcomeJoin(run, line, kind, version)
 	case TypeInstructions:
 		return readInstructions(run, line, kind, version)
+	case TypePretoolDenied:
+		return readPretoolDenied(run, line, kind, version)
 	case TypeDirective:
 		var rec DirectiveRecord
 		if err := decodeAs(line, &rec, kind, version); err != nil {
@@ -532,18 +537,23 @@ func (r *Run) Unterminated() []string {
 }
 
 // Unexecuted returns the tool_use_ids of declarations that no execution record
-// names: a call that was denied, that failed, or whose PostToolUse invocation
-// did not record one. Which of the three it was is not something this store
-// knows, and nothing here narrows it down.
+// names: a call that the person denied, that failed, or whose PostToolUse
+// invocation did not record one. Which of the three it was is not something
+// this store knows, and nothing here narrows it down. A call this program's
+// own hook refused is none of them: its pretool_denied says why it has no
+// execution, so it is left out (HookDeniedIDs).
 func (r *Run) Unexecuted() []string {
 	executed := map[string]bool{}
 	for _, x := range r.Executions {
 		executed[x.ToolUseID] = true
 	}
+	denied := r.HookDeniedIDs()
 	var ids []string
 	for _, d := range r.Declarations {
 		if !executed[d.ToolUseID] {
-			ids = append(ids, d.ToolUseID)
+			if !denied[d.ToolUseID] {
+				ids = append(ids, d.ToolUseID)
+			}
 		}
 	}
 	return ids

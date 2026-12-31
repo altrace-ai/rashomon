@@ -597,7 +597,7 @@ func (x *vrFx) runNote(session string, c vrCall) []byte {
 func vrNoteEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("CI", "")
-	t.Setenv("AI_AGENT", "claude-code_2-1-280_harness")
+	t.Setenv("AI_AGENT", "claude-code_2-1-304_harness")
 	t.Setenv(hook.EnvHoldout, "off")
 }
 

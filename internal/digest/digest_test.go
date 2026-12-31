@@ -1,6 +1,7 @@
 package digest
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -100,6 +101,77 @@ func TestBuild_SubagentCallsAreCountedInTheTurnAndSeparately(t *testing.T) {
 	}
 	if d.Executions.Recorded != 2 {
 		t.Errorf("executions.recorded = %d, want 2 (main + subagent, same turn)", d.Executions.Recorded)
+	}
+}
+
+// refuse writes the call d as the hook leaves one it refused: its declaration,
+// its terminal and its pretool_denied.
+func (s *sess) refuse(d store.Declaration) {
+	s.t.Helper()
+	s.declare(d)
+	s.end(store.FileRecords, d.ToolUseID, nil)
+	r := store.NewPretoolDenied("s1", d.ToolUseID, "keep-migrations", "spec", "sha256:1", 1000*s.seq)
+	r.SetSeq(s.next())
+	s.put(store.FileRecords, r)
+}
+
+// TestDigest_ARefusedCallIsNotWithoutExecution: a call the PreToolUse hook
+// refused has no execution because it was refused, so neither Build nor Stop,
+// read from a saved fold, from none and whole, lists it; a call beside it that
+// nothing explains is still listed. Each turn is asked for as it ends, so the
+// second Stop resumes the first's fold. Break: leave the refusals out of
+// turnRun, the folder or readWhole.
+func TestDigest_ARefusedCallIsNotWithoutExecution(t *testing.T) {
+	s := newSess(t)
+	without := func(d *Digest, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{}
+		for _, u := range d.Declarations.WithoutExecution {
+			ids = append(ids, u.ToolUseID)
+		}
+		return ids
+	}
+	check := func(label, prompt string, want ...string) {
+		t.Helper()
+		s.same(label, prompt)
+		never := func() bool { return false }
+		for how, got := range map[string][]string{
+			"Build":     without(Build(s.st, "s1", prompt, "", streamNow)),
+			"Stop":      without(Stop(s.st, "s1", prompt, "", streamNow, liveClock(t))),
+			"readWhole": without(readWhole(s.st, "s1", prompt, "", streamNow, never)),
+		} {
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, %s: without_execution %q, want %q", label, how, got, want)
+			}
+		}
+	}
+	s.call(bash("a0", "p0"), store.ExecOK) // a fold resumes at a prompt past the file's start
+	s.call(bash("a1", "p1"), store.ExecOK)
+	s.refuse(bash("a2", "p1"))
+	check("a refused call", "p1")
+
+	s.call(bash("b1", "p2"), store.ExecOK)
+	s.refuse(bash("b2", "p2"))
+	s.declare(bash("b3", "p2"))
+	if s.resumed("p2") == nil {
+		t.Error("premise: a refusal in the turn before keeps the next from resuming its fold")
+	}
+	check("the next turn, with one nothing explains", "p2", "b3")
+
+	run, err := ReadRun(s.st, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, whole := marksOf(run, nil); !whole {
+		t.Error("marksOf: refusals that follow their declarations leave the run not whole")
+	}
+	early := int64(0)
+	run.PretoolDenied[0].Seq = &early
+	if _, _, whole := marksOf(run, nil); whole {
+		t.Error("marksOf: a refusal before its call's declaration reads whole")
 	}
 }
 
@@ -247,5 +319,94 @@ func TestSessionless_IsUnknownAndCarriesOnlyTheNoSessionIDReason(t *testing.T) {
 	// does not meet null where it meets [] elsewhere.
 	if d.Declarations.WithoutExecution == nil || d.Declarations.ByTool == nil || d.Gaps == nil {
 		t.Errorf("a list or map is nil: %+v", d.Declarations)
+	}
+}
+
+// TestBuild_PostProofAbsentCoverageIsNotDroppedByFold: in a --settings run
+// whose pre-proof PhaseCall recorded EntryAbsent before PhasePost proved
+// EntryPresentInvocation, a later non-probe EntryAbsent record must survive
+// coverageKey deduplication so digest and report agree the turn is unverified.
+func TestBuild_PostProofAbsentCoverageIsNotDroppedByFold(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid = "sess-inv"
+	prompt := "prompt-1"
+	absent := store.ReasonHookEntryAbsent
+	cov := func(ms int64, phase, state, entry string, reason *string) store.Coverage {
+		return store.Coverage{
+			Type: store.TypeCoverage, SchemaVersion: store.SessionSchemaVersion,
+			RecordedAtMS: ms, SessionID: sid, InstallID: st.InstallID(),
+			Phase: phase, State: state, Reason: reason, HookEntry: entry, Probe: store.ProbeFresh,
+		}
+	}
+	if err := st.AppendDeclaration(store.Declaration{
+		Type: store.TypeDeclaration, SchemaVersion: store.SchemaVersion,
+		RecordedAtMS: 100, SessionID: sid, ToolUseID: "t1", ToolName: "Bash", PromptID: &prompt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendExecution(store.Execution{
+		Type: store.TypeExecution, SchemaVersion: store.SchemaVersion,
+		RecordedAtMS: 110, SessionID: sid, ToolUseID: "t1", ToolName: "Bash", Outcome: store.ExecOK,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []store.Coverage{
+		cov(50, store.PhaseStart, store.StateUnverified, store.EntryAbsent, &absent),
+		cov(100, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+		cov(110, store.PhasePost, store.StateVerified, store.EntryPresentInvocation, nil),
+		cov(150, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+	} {
+		if err := st.AppendCoverage(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := foldRun(st, sid, "", nil, func() bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	foldedDigest := r.digest(st, sid, "", "", time.Now())
+	wholeDigest, err := Build(st, sid, "", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Digest{"foldRun": foldedDigest, "Build": wholeDigest} {
+		if d.Coverage.State != store.StateUnverified || !hasReason(d.Coverage.Reasons, store.ReasonHookEntryAbsent) {
+			t.Errorf("%s post-proof absent coverage: digest coverage = %+v, want unverified with hook_entry_absent", name, d.Coverage)
+		}
+	}
+
+	// Turn 2 after Turn 1's proof: absent -> present_invocation -> absent inside
+	// Turn 2 must also agree between foldRun and Build.
+	p2 := "prompt-2"
+	if err := st.AppendDeclaration(store.Declaration{
+		Type: store.TypeDeclaration, SchemaVersion: store.SchemaVersion,
+		RecordedAtMS: 200, SessionID: sid, ToolUseID: "t2", ToolName: "Bash", PromptID: &p2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []store.Coverage{
+		cov(205, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+		cov(210, store.PhasePost, store.StateVerified, store.EntryPresentInvocation, nil),
+		cov(220, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+	} {
+		if err := st.AppendCoverage(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r2, err := foldRun(st, sid, "", nil, func() bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := Build(st, sid, "", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Digest{"foldRun-turn2": r2.digest(st, sid, "", "", time.Now()), "Build-turn2": w2} {
+		if d.Coverage.State != store.StateUnverified || !hasReason(d.Coverage.Reasons, store.ReasonHookEntryAbsent) {
+			t.Errorf("%s turn 2 absent coverage: digest coverage = %+v, want unverified with hook_entry_absent", name, d.Coverage)
+		}
 	}
 }

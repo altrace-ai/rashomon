@@ -83,7 +83,7 @@ const (
 // "directive-<12hex>" or a spec rule's id, never a colon).
 type Violation struct {
 	RuleID    string
-	Source    string // "shield" | "spec" | "conflict" | "guardrail" | "verify" | "learn"
+	Source    string // "shield" | "spec" | "conflict" | "guardrail" | "verify" | "learn" | "directive"
 	Severity  Severity
 	Certainty Certainty
 	// Trusted is true for a builtin, an HMAC-trusted spec or team pack, a
@@ -100,6 +100,9 @@ const (
 	SourceGuardrail = "guardrail"
 	SourceVerify    = "verify"
 	SourceLearn     = "learn"
+	// SourceDirective is the person's prompt prose, read by a heuristic.
+	// DecideIntervention holds it to an advisory whatever its caller claims.
+	SourceDirective = "directive"
 )
 
 // ValidRuleID reports whether id may name a violation: slot.RuleID's
@@ -109,7 +112,10 @@ func ValidRuleID(id string) bool { return slot.RuleID(id).Validate() == nil }
 // DecideIntervention is the policy's one table (C4 1.1): what v does at stage
 // over the channels in cap. The first row that fits decides, so a hint from an
 // untrusted source is a hint. A violation whose id is not a valid rule id is
-// suppressed, as one that fits no row and an unknown stage are.
+// suppressed, as one that fits no row and an unknown stage are. A directive's
+// is read as the first row whatever severity and certainty it states: what a
+// prompt's prose means is a guess, and a guess never refuses a call or holds a
+// Stop.
 //
 //	(Advisory or Heuristic, any trust):    PostTool nudge where context prints; else none
 //	(any, Deterministic, untrusted):       PostTool user flag where the mirror is; else none
@@ -121,6 +127,10 @@ func ValidRuleID(id string) bool { return slot.RuleID(id).Validate() == nil }
 func DecideIntervention(v Violation, stage HookStage, cap ChannelCap) InterventionAction {
 	if !ValidRuleID(v.RuleID) {
 		return ActionSuppress
+	}
+	if v.Source == SourceDirective {
+		v.Certainty = CertHeuristic
+		v.Severity = SevAdvisory
 	}
 	switch {
 	case v.Severity == SevAdvisory || v.Certainty == CertHeuristic:

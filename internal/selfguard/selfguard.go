@@ -2,17 +2,20 @@
 // agent session, so an expansion -- watch, consent -- is never accepted on
 // the agent's behalf (Technical spec 7.2.4).
 //
-// The commands that refuse an agent session: watch (including
-// watch --upgrade-plugin) and consent (an expansion, and consent <unit> off),
-// spec trust and untrust, graph
-// knowledge trust (with ids or --all) and untrust, steer on and off, learn
-// on and off, learn approve, learn withdraw, learn import, learn label,
-// learn promote, learn share, learn report --apply, summary on and off,
-// edit-marks on and off, shield on and off, bodies on and off, purge, detach,
-// pause, resume, audit --keep, learn replay --label, learn mine, learn propose, learn
-// ingest, diagnose --out-pack, and measure --prepare of a store in use (an
-// empty scratch folder is any script's). Each reads AgentSignal before it opens or
-// writes anything, and returns Refusal.
+// The commands that refuse an agent session are the ones that widen what is
+// recorded or trusted on the person's word, or take away what watches the
+// agent: watch and consent (an expansion, and consent <unit> off), spec trust
+// and untrust, graph knowledge trust (with ids or --all) and untrust, steer
+// off, steer on --repair, steer headless off (and --continue off), steer
+// continue-untested off, edit-marks off, learn on and off, learn approve,
+// learn withdraw, learn import, learn label, learn promote, learn share, learn
+// report --apply, learn replay --label, learn mine, learn propose, learn
+// ingest, shield on and off, bodies on and off, purge, detach, pause,
+// resume, and measure --prepare of a store in use (an empty scratch folder is
+// any script's). Each reads AgentSignal before it opens or writes anything,
+// and returns Refusal. Turning a note or a mark on, and upkeep (watch
+// --upgrade-plugin, summary, audit --keep, diagnose --out-pack, measure
+// --prepare --home <scratch>), an agent may do.
 //
 // It detects and announces; it does not prevent. A process running as the
 // user can still edit rashomon's files directly.
@@ -28,6 +31,7 @@ package selfguard
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -48,14 +52,14 @@ const EnvClaudeCode = "CLAUDECODE"
 // inherits that one's variables, and Claude Code's is the one measured
 // (2.1.280). The rest are each agent's own names, not measured here.
 //
-// CURSOR_TRACE_ID errs toward refusing: Cursor sets it in the terminal it
-// opens for a person too, and the refusal then says to use another one.
+// CURSOR_TRACE_ID is not one: Cursor sets it in the terminal it opens for a
+// person too, so it refused people their own commands. CURSOR_AGENT is its
+// agent's alone.
 var signals = [...]struct{ env, agent string }{
 	{EnvClaudeCode, "Claude Code"},
 	{"CODEX_SANDBOX", "Codex"},
 	{"CODEX_CI", "Codex"},
 	{"CURSOR_AGENT", "Cursor"},
-	{"CURSOR_TRACE_ID", "Cursor"},
 	{"ANTIGRAVITY_AGENT", "Antigravity"},
 	{"GEMINI_CLI", "Gemini CLI"},
 }
@@ -253,6 +257,20 @@ const place = "a terminal outside "
 // declaration is no variable and names no agent, so its last sentence says
 // what was recorded.
 func Refusal(signal, why, command, nothing string) error {
+	return refusal{refusalText(signal, why, command, nothing)}
+}
+
+// refusal marks an error as Refusal's.
+type refusal struct{ error }
+
+// Refused reports whether err is a Refusal, for a caller that has something
+// else to do where the command is the person's alone.
+func Refused(err error) bool {
+	var r refusal
+	return errors.As(err, &r)
+}
+
+func refusalText(signal, why, command, nothing string) error {
 	if signal == SignalRecentDeclaration {
 		return fmt.Errorf("%s, so only you can run it, in %s: `rashomon %s`. Nothing was %s. (A tool call naming rashomon was recorded in the last %d s.)",
 			why, place+"your agent", command, nothing, int(RecentWindow.Seconds()))

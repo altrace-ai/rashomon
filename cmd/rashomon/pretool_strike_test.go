@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -64,6 +65,15 @@ func TestStrike3_PreToolDenyAndStopHalt(t *testing.T) {
 	if !denyPre("mcp__github__create_pull_request", map[string]any{"title": "x"}) {
 		t.Error("expected MCP pull_request tool to be denied at Strike 3")
 	}
+	st, err := store.OpenExisting(s.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := st.ReadRun(s.session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusalNamed(t, run, "toolu_strike_pre_mcp__github__create_pull_request", "strike-3-halt", steer.SourceSpec, "builtin:strike3")
 	// Normal source repair edits remain allowed so a fix isn't blocked.
 	if denyPre("Edit", map[string]any{"file_path": s.at("pkg/handler.go"), "old_string": "a", "new_string": "b"}) {
 		t.Error("normal source edit was unexpectedly denied at Strike 3")

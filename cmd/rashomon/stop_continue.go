@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"os"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
@@ -41,8 +42,10 @@ type continued struct {
 //
 // It routes nothing where the answer is known to be no: at any event but
 // Stop, at a Stop whose turn a Stop hook already continued, with the summary
-// or the continue switch off, with notes off or not agreed to, and on a
-// client whose Stop channel is not open. The router would turn some of these
+// or the continue switch off, in claude -p, an Agent SDK program or a CI run
+// whose surface could not be read unless continue_headless is on (the turn it adds there is billed to a run nobody is
+// at), with notes off or not agreed to, and on a client whose Stop channel is
+// not open. The router would turn some of these
 // into a flag that quotes the continue's text beside an end line that says
 // the same, so the Stop prints the end line it prints without a continue,
 // byte for byte.
@@ -58,6 +61,8 @@ func (s stopTurn) continueOnce(r stopRouter, st *store.Store, p recapPayload, pr
 		return continued{}
 	}
 	if c, err := store.ReadConfig(st.Root()); err != nil || !c.ContinueUntestedOn() {
+		return continued{}
+	} else if (id.Surface == harness.SurfaceSDK || (id.Surface == harness.SurfaceUnknown && os.Getenv("CI") != "")) && !c.ContinueHeadlessOn() {
 		return continued{}
 	}
 	// The line's project follows the record scope, as a prompt's does.

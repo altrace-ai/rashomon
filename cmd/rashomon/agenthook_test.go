@@ -309,13 +309,14 @@ func TestHookAgent_ThePersonsSwitchesHold(t *testing.T) {
 		config, ci string
 		speaks     bool
 	}{
-		"nothing set":             {"", "", true},
-		"off for every project":   {`{"steer_user":"off"}`, "", false},
-		"off here":                {`{"steer_projects":{HERE:"off"}}`, "", false},
-		"off elsewhere":           {`{"steer_projects":{"/elsewhere":"off"}}`, "", true},
-		"a config that is broken": {`{`, "", false},
-		"nobody watches":          {"", "true", false},
-		"and that is asked for":   {`{"steer_headless":true}`, "true", true},
+		"nothing set":                  {"", "", true},
+		"off for every project":        {`{"steer_user":"off"}`, "", false},
+		"off here":                     {`{"steer_projects":{HERE:"off"}}`, "", false},
+		"off elsewhere":                {`{"steer_projects":{"/elsewhere":"off"}}`, "", true},
+		"a config that is broken":      {`{`, "", false},
+		"nobody watches":               {"", "true", true},
+		"nobody watches, switched off": {`{"steer_headless":false}`, "true", false},
+		"and that is asked for":        {`{"steer_headless":true}`, "true", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home, dir := agentHome(t)

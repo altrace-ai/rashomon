@@ -86,19 +86,22 @@ func editMarksState(stdout io.Writer) error {
 	return err
 }
 
-// editMarksSet writes the switch under the config lock. It is refused in an
-// agent session as steerSet is: the marks say that a test was removed or a skip
-// added, and the agent whose edits they mark must not be able to stop them.
+// editMarksSet writes the switch under the config lock. Off is refused in an
+// agent session as steerSet's is: the marks say that a test was removed or a
+// skip added, and the agent whose edits they mark must not be able to stop
+// them. On records more of the agent, so anyone may ask for it.
 // Off is written and not cleared, so a record made after it says switched_off
 // where a mark would have been kept.
 func editMarksSet(stdout io.Writer, to string) error {
 	const why = "the edit-marks switch sets what is recorded of your agent's edits"
 	command := "edit-marks " + to
-	if s := selfguard.AgentSignal(os.Getenv); s != "" {
+	if s := selfguard.AgentSignal(os.Getenv); to == store.SwitchOff && s != "" {
 		return selfguard.Refusal(s, why, command, "written")
 	}
-	if err := refuseRecent(why, command, "written"); err != nil {
-		return err
+	if to == store.SwitchOff {
+		if err := refuseRecent(why, command, "written"); err != nil {
+			return err
+		}
 	}
 	st, err := openStoreForRead()
 	if errors.Is(err, store.ErrNoStore) {

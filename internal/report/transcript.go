@@ -81,12 +81,12 @@ func resultText(raw json.RawMessage) string {
 func UserRejected(text string) bool { return strings.HasPrefix(text, deniedPrefix) }
 
 // ResultClass is collectIDs' reading of one tool_result block, for a reader
-// that replays a transcript (the backtest, card P6): its text, whether it is
-// the user denying the call, and whether it has the shape of a call Claude
+// that replays a transcript (the backtest, card P6): its text, whether the call
+// was refused, by the user or by rashomon's hook, and whether it has the shape of a call Claude
 // Code refused before any hook fired.
 func ResultClass(isError bool, content json.RawMessage) (text string, denied, unhooked bool) {
 	text = resultText(content)
-	return text, isDenial(isError, text), isError && strings.HasPrefix(text, toolUseErrorTag)
+	return text, isDenial(isError, text) || isHookDenial(isError, text), isError && strings.HasPrefix(text, toolUseErrorTag)
 }
 
 // isDenial reports whether a tool_result is the user refusing the call.
@@ -121,6 +121,15 @@ func isDenial(isError bool, text string) bool {
 	// is anchored on the "claude-" id prefix and the fixed clause after it.
 	return strings.HasPrefix(text, "claude-") &&
 		strings.Contains(text, ", so auto mode cannot determine the safety of ")
+}
+
+// isHookDenial reports whether a tool_result is a PreToolUse hook refusing the
+// call (rashomon's own or another hook's). The text opens with the event and
+// the tool, which varies, so it is anchored on the event and confirmed by the
+// clause after the tool.
+func isHookDenial(isError bool, text string) bool {
+	return isError && strings.HasPrefix(text, "PreToolUse:") &&
+		(strings.Contains(text, " hook error: ") || strings.Contains(text, " hook denied"))
 }
 
 // deniedPrefixes are the other openings of a call refused before it ran. The
@@ -175,6 +184,7 @@ const toolUseErrorTag = "<tool_use_error>"
 // TranscriptSet is what TranscriptIDs gathers from one session's transcript
 // files: the distinct tool_use ids, the distinct ids of the tool_result blocks
 // answering them, which of those results are the user having DENIED the call,
+// which are rashomon's own PreToolUse hook having refused it (HookDenied),
 // which have the shape of a call Claude Code refused before any hook fired
 // (unhooked; see toolUseErrorTag), how many files were read into it, and how
 // many of their lines were longer than TranscriptMaxLine: stepped over, so the
@@ -193,13 +203,13 @@ const toolUseErrorTag = "<tool_use_error>"
 // A transcript cannot show whether a hook fired, so Unhooked only marks the
 // shape; the report confirms it against the store.
 type TranscriptSet struct {
-	IDs, Results, Denied, Unhooked map[string]bool
-	Files, TooLong                 int
+	IDs, Results, Denied, HookDenied, Unhooked map[string]bool
+	Files, TooLong                             int
 }
 
 // NewTranscriptSet is an empty set for TranscriptIDs to read into.
 func NewTranscriptSet() *TranscriptSet {
-	return &TranscriptSet{IDs: map[string]bool{}, Results: map[string]bool{}, Denied: map[string]bool{}, Unhooked: map[string]bool{}}
+	return &TranscriptSet{IDs: map[string]bool{}, Results: map[string]bool{}, Denied: map[string]bool{}, HookDenied: map[string]bool{}, Unhooked: map[string]bool{}}
 }
 
 // TranscriptIDs reads one transcript file from r into set and counts it. A
@@ -216,7 +226,7 @@ func NewTranscriptSet() *TranscriptSet {
 // and counted in the set's TooLong. An error is r's, and the file is then not
 // counted.
 func TranscriptIDs(r io.Reader, set *TranscriptSet) error {
-	long, err := collectIDs(r, set.IDs, set.Results, set.Denied, set.Unhooked)
+	long, err := collectIDsWithHook(r, set.IDs, set.Results, set.Denied, set.HookDenied, set.Unhooked)
 	if err != nil {
 		return err
 	}
@@ -225,10 +235,16 @@ func TranscriptIDs(r io.Reader, set *TranscriptSet) error {
 	return nil
 }
 
-// collectIDs reads one transcript's lines from r into the four sets of a
-// TranscriptSet, and returns how many of its lines were too long to read. It
-// reads and opens nothing else.
+// collectIDs is collectIDsWithHook with every refusal in denied, whoever made it.
 func collectIDs(r io.Reader, into, results, denied, unhooked map[string]bool) (int, error) {
+	return collectIDsWithHook(r, into, results, denied, nil, unhooked)
+}
+
+// collectIDsWithHook reads one transcript's lines from r into the sets of a
+// TranscriptSet, and returns how many of its lines were too long to read. It
+// reads and opens nothing else. With no hookDenied a call rashomon's hook
+// refused is in denied.
+func collectIDsWithHook(r io.Reader, into, results, denied, hookDenied, unhooked map[string]bool) (int, error) {
 	sc := linescan.New(r, TranscriptInitialBuffer, TranscriptMaxLine)
 	for sc.Scan() {
 		var line struct {
@@ -260,6 +276,14 @@ func collectIDs(r io.Reader, into, results, denied, unhooked map[string]bool) (i
 				text := resultText(b.Content)
 				if b.IsError && strings.HasPrefix(text, toolUseErrorTag) {
 					unhooked[b.ToolUseID] = true
+				}
+				if isHookDenial(b.IsError, text) {
+					if hookDenied != nil {
+						hookDenied[b.ToolUseID] = true
+					} else {
+						denied[b.ToolUseID] = true
+					}
+					continue
 				}
 				if b.IsError && line.DenialKind != "" || isDenial(b.IsError, text) {
 					denied[b.ToolUseID] = true

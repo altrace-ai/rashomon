@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -18,11 +19,11 @@ import (
 // Claude Code's install is in place: it discloses and answers each other agent
 // this machine has whose files lack this install's entries. Unlike --agent all
 // it says nothing of an agent that is not here, one whose files do not read, or
-// one answered already, so a repeated watch prints what it always did.
+// one answered already, so a repeated watch prints what it always did. The
+// question is a person's to answer, so where askConsent refuses an agent the
+// others are left as they are and nothing is said: Claude Code's own install,
+// which watch was run for, stands.
 func autoWatchDetectedAgents(args []string, program func() (string, error), stdout io.Writer) error {
-	if selfguard.AgentSignal(os.Getenv) != "" {
-		return nil
-	}
 	yes, show, full, err := consentFlags(args)
 	if err != nil || show || full {
 		return err
@@ -31,7 +32,14 @@ func autoWatchDetectedAgents(args []string, program func() (string, error), stdo
 	if len(p.agents) == 0 {
 		return nil
 	}
-	ans, err := askConsent("watch", agentScreen(agentAll, p.agents), yes, false, p.wt, stdout, consent.QuestionInstall)
+	var screen bytes.Buffer
+	ans, err := askConsent("watch", agentScreen(agentAll, p.agents), yes, false, p.wt, &screen, consent.QuestionInstall)
+	if selfguard.Refused(err) {
+		return nil
+	}
+	if _, werr := screen.WriteTo(stdout); werr != nil {
+		return werr
+	}
 	if err != nil {
 		if err.Error() == nothingWritten {
 			return nil

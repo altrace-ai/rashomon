@@ -355,27 +355,33 @@ func TestSTR43i_ARedOfAnotherFamilyIsNotThisRun(t *testing.T) {
 	}
 }
 
-// TestST_NoConsentPrintsAFlagOnly: with no steer_disclosure marker the
-// nudge is clamped to a flag (consent_missing): stdout carries the
-// systemMessage alone, which no channel gates, and no model-visible key.
-// consent.json says this build's version throughout: the hook reads the
-// marker, never consent.json (D49, 2.2c). The threshold is the marker
-// against steer.DisclosureVersion, which CONSENT-SCOPE1 moved past
-// alpha.1's 2: an alpha.1 consent's notes are flags until its person agrees
-// on the screen that names record scope v5.
+// TestST_NoConsentPrintsAFlagOnly: with a steer_disclosure marker of 0, or none
+// beside a consent.json, the nudge is clamped to a flag (consent_missing):
+// stdout carries the systemMessage alone, which no channel gates, and no
+// model-visible key. consent.json says this build's version wherever it is
+// there: the hook reads the marker, and of consent.json only that it exists
+// (D49, 2.2c). A marker of any version is consent, an older build's included,
+// and a home with neither file has withdrawn nothing.
 func TestST_NoConsentPrintsAFlagOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name, marker string
-		flag         bool
+		fresh, flag  bool
 	}{
-		{"marker absent", "", true},
-		{"marker 1", "1\n", true},
-		{"alpha.1's marker 2", "2\n", true},
-		{"control: this build's marker", strconv.Itoa(steer.DisclosureVersion) + "\n", false},
+		{"marker 0", "0\n", false, true},
+		{"marker absent with consent.json on disk", "", false, true},
+		{"marker absent on fresh home", "", true, false},
+		{"marker 1", "1\n", false, false},
+		{"alpha.1's marker 2", "2\n", false, false},
+		{"this build's marker", strconv.Itoa(steer.DisclosureVersion) + "\n", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSteerEnv(t)
 			e.steerMarker(tc.marker)
+			if tc.fresh {
+				if err := os.Remove(filepath.Join(e.home, "consent.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			res := e.regression("toolu_r")
 			lines := e.steerLines()
 			if len(lines) != 1 {

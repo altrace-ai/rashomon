@@ -104,8 +104,9 @@ func TestEM_TheConfigRowsPredicateIsTheProducers(t *testing.T) {
 // TestEM_TheConfigRowsSwitchWordsAreTheReaders: each word the row uses for the
 // key's value is checked against the readers of config.json. Exactly on keeps
 // the marks; any other quoted word is a switch the person set; an empty one
-// and an absent key are the default and say nothing; and a value that is not
-// a quoted word (true, a number) makes the file not read, where none is kept
+// and an absent key are the default and say nothing; an unquoted true or false
+// is on or off; a value that is none of these (a number) is off, as a word that is
+// not on is; and a file that does not parse is not read, where none is kept
 // either.
 func TestEM_TheConfigRowsSwitchWordsAreTheReaders(t *testing.T) {
 	for _, c := range []struct {
@@ -118,8 +119,10 @@ func TestEM_TheConfigRowsSwitchWordsAreTheReaders(t *testing.T) {
 		{`{"edit_marks":"true"}`, false, true, false},
 		{`{"edit_marks":""}`, false, false, false},
 		{`{}`, false, false, false},
-		{`{"edit_marks":true}`, false, false, true},
-		{`{"edit_marks":1}`, false, false, true},
+		{`{"edit_marks":true}`, true, false, false},
+		{`{"edit_marks":false}`, false, true, false},
+		{`{"edit_marks":1}`, false, true, false},
+		{`{`, false, false, true},
 	} {
 		root := t.TempDir()
 		if err := os.WriteFile(filepath.Join(root, store.FileConfig), []byte(c.file), 0o600); err != nil {

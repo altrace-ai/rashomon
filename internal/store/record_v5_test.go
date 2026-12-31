@@ -146,6 +146,7 @@ var v5Lists = []struct {
 		"exit_code *int", "foreground bool", "cwd_digest string", "maybe bool")},
 	{reflect.TypeOf(ThenCheck{}), withHeader("rule_id string", "source_digest string", "landed_seq int64", "then string")},
 	{reflect.TypeOf(PlanCheck{}), withHeader("landed_seq int64", "rule_ids []string", "named int", "planned int", "matched int", "path_digests []string")},
+	{reflect.TypeOf(PretoolDenied{}), withHeader("tool_use_id string", "rule_id string", "regime string", "source_digest string")},
 }
 
 // TestDEL22b_SchemaFiveKeyListsAreFrozen pins the schema-5 field list in
@@ -210,6 +211,7 @@ func TestDEL22b_SchemaFiveKeyListsAreFrozen(t *testing.T) {
 		TypeSpecEvent: reflect.TypeOf(SpecEvent{}), TypeAfterHit: reflect.TypeOf(AfterHit{}),
 		TypeThenCheck: reflect.TypeOf(ThenCheck{}), TypePlanCheck: reflect.TypeOf(PlanCheck{}),
 		TypeUnitBriefMiss: reflect.TypeOf(UnitBriefMiss{}), TypeConflictCheck: reflect.TypeOf(ConflictCheck{}),
+		TypePretoolDenied: reflect.TypeOf(PretoolDenied{}),
 	}
 	for kind := range kindVersion {
 		switch kind {
@@ -268,12 +270,14 @@ var withheldKeys = map[reflect.Type][]string{
 // stated reason, so the rule below cannot pass by forgetting them:
 // OutcomeJoin's tool_use_id is BREADTH's join key, and a join whose key is
 // withheld joins nothing, so whether it is written at all is BREADTH's
-// call (archive 60). The v4 call record's non-nullable capped fields
+// call (archive 60). PretoolDenied's is a join key too, and its writer leaves
+// the record out where the id is over the cap. The v4 call record's non-nullable capped fields
 // (tool_use_id, transcript_path, permission_mode, tool_name, shape.program)
 // are P-11's: their null half needs the v4 structs retyped when P-11
 // embeds DeclarationV5 and ExecutionV5.
 var deferredWithheld = map[reflect.Type][]string{
-	reflect.TypeOf(OutcomeJoin{}): {"tool_use_id"},
+	reflect.TypeOf(OutcomeJoin{}):   {"tool_use_id"},
+	reflect.TypeOf(PretoolDenied{}): {"tool_use_id"},
 }
 
 // TestDEL22g_WithheldKeyBesideEveryCappedOrSwitchableField: every field

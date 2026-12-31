@@ -93,6 +93,7 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 			{"/$defs/plan_check/properties/type", "store.TypePlanCheck", []string{store.TypePlanCheck}, false},
 			{"/$defs/unitbrief_miss/properties/type", "store.TypeUnitBriefMiss", []string{store.TypeUnitBriefMiss}, false},
 			{"/$defs/conflict_check/properties/type", "store.TypeConflictCheck", []string{store.TypeConflictCheck}, false},
+			{"/$defs/pretool_denied/properties/type", "store.TypePretoolDenied", []string{store.TypePretoolDenied}, false},
 			{"/$defs/outcome_join/properties/type", "store.TypeOutcomeJoin", []string{store.TypeOutcomeJoin}, false},
 			{"/$defs/instructions/properties/type", "store.TypeInstructions", []string{store.TypeInstructions}, false},
 			{"/$defs/directive/properties/type", "store.TypeDirective", []string{store.TypeDirective}, false},
@@ -142,6 +143,8 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 				eventVersions(t, store.TypeUnitBriefMiss), false},
 			{"/$defs/conflict_check/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for conflict_check",
 				eventVersions(t, store.TypeConflictCheck), false},
+			{"/$defs/pretool_denied/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for pretool_denied",
+				eventVersions(t, store.TypePretoolDenied), false},
 			{"/$defs/outcome_join/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for outcome_join",
 				eventVersions(t, store.TypeOutcomeJoin), false},
 			{"/$defs/instructions/properties/schema_version", "store.AcceptsKind's EventSchemaVersion for instructions",
@@ -164,7 +167,7 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 			// EntryPresent has no live writer and stays for the version 2
 			// records that carry it (record.go's comment on the block).
 			{"/$defs/coverage/properties/hook_entry", "store.Entry*", []string{store.EntryPresentSettings,
-				store.EntryPresentPlugin, store.EntryPresent, store.EntryAbsent, store.EntryUnknown}, false},
+				store.EntryPresentPlugin, store.EntryPresentInvocation, store.EntryPresent, store.EntryAbsent, store.EntryUnknown}, false},
 		}},
 		{"probe", []enumRow{
 			{"/$defs/coverage/properties/probe", "store.Probe*",

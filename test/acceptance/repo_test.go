@@ -76,6 +76,7 @@ func TestStoreSchemaMatchesTheAllowlists(t *testing.T) {
 		{"plan_check", planCheckKeys},
 		{"unitbrief_miss", unitBriefMissKeys},
 		{"conflict_check", conflictCheckKeys},
+		{"pretool_denied", pretoolDeniedKeys},
 		{"outcome_join", outcomeJoinKeys},
 		{"instructions", instructionsKeys},
 		{"directive", directiveKeys},

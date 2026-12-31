@@ -97,6 +97,52 @@ func TestRefused_OnlyTheCallThatIsCertain(t *testing.T) {
 	}
 }
 
+// TestRefused_APretoolDeniedNamesItsCall: a pretool_denied settles its own call
+// by id, with an earlier declaration still open, where the rule_hit beside it
+// names neither, and out of any order. One of a call that ran, or of no call,
+// names none and leaves the answer nil. With no pretool_denied the rule_hit's place still answers. Break: read
+// the refusal by position first, or name a call in picked.
+func TestRefused_APretoolDeniedNamesItsCall(t *testing.T) {
+	denial := func(id string) store.PretoolDenied {
+		return *store.NewPretoolDenied("s1", id, "frozen", "spec", "sha256:1", 1)
+	}
+	openFirst := func() *store.Run {
+		r := unrun(unrun(runOf(t, refusedEdit(1, "a.go"), refusedEdit(2, "b.go")), 1), 2)
+		r.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, r, 2))}
+		return r
+	}
+	ran := runOf(t, refusedEdit(1, "a.go"))
+	for _, tc := range []struct {
+		name    string
+		run     *store.Run
+		denials []store.PretoolDenied
+		want    []string
+	}{
+		{"no pretool_denied, an earlier call open", openFirst(), nil, nil},
+		{"an earlier call open", openFirst(), []store.PretoolDenied{denial(callID(2))}, []string{callID(2)}},
+		{"both, the later first", openFirst(), []store.PretoolDenied{denial(callID(2)), denial(callID(1))}, []string{callID(1), callID(2)}},
+		{"a call that ran", ran, []store.PretoolDenied{denial(callID(1))}, nil},
+		{"no id", openFirst(), []store.PretoolDenied{denial("")}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run.PretoolDenied = tc.denials
+			refused := refusedCalls(tc.run, pickExecutions(tc.run))
+			if got := slices.Sorted(maps.Keys(refused)); !slices.Equal(got, tc.want) {
+				t.Errorf("refused %q, want %q", got, tc.want)
+			}
+			if len(tc.denials) > 0 && tc.want == nil && refused != nil {
+				t.Errorf("refused %v, want nil", refused)
+			}
+		})
+	}
+
+	legacy := unrun(runOf(t, refusedEdit(1, "a.go")), 1)
+	legacy.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, legacy, 1))}
+	if got := refusedCalls(legacy, pickExecutions(legacy)); len(got) != 1 || !got[callID(1)] {
+		t.Errorf("a run before the kind: refused %v, want %s by its rule_hit", got, callID(1))
+	}
+}
+
 // TestRefused_ACallThatRanBetweenHidesNoOpenOne: x is refused by a slow hook
 // whose rule_hit lands last, p runs, and the person cancels d, so the hit
 // stands right after d's terminal. It may be x's, so neither is named. Where x
@@ -121,5 +167,35 @@ func TestRefused_ACallThatRanBetweenHidesNoOpenOne(t *testing.T) {
 	r = build()
 	if got := slices.Sorted(maps.Keys(refusedCalls(r, pickExecutions(r)))); !slices.Equal(got, []string{callID(d)}) {
 		t.Errorf("refused %q with x run, want %q", got, callID(d))
+	}
+}
+
+// TestRefused_ARunAnUpgradeFellInHoldsBothKinds: a refusal written before
+// pretool_denied is read by its rule_hit's place beside later ones read by id.
+// Break: let any pretool_denied answer for the whole run.
+func TestRefused_ARunAnUpgradeFellInHoldsBothKinds(t *testing.T) {
+	r := unrun(unrun(runOf(t, refusedEdit(1, "a.go"), refusedEdit(2, "b.go")), 1), 2)
+	after2 := afterTerminal(t, r, 2)
+	pd2Seq := after2 + 1
+	pd2 := *store.NewPretoolDenied("s1", callID(2), "frozen", "spec", "sha256:0", 1)
+	pd2.Seq = &pd2Seq
+	r.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, r, 1)), refusalAt(after2)}
+	r.PretoolDenied = []store.PretoolDenied{pd2}
+	if got, want := slices.Sorted(maps.Keys(refusedCalls(r, pickExecutions(r)))), []string{callID(1), callID(2)}; !slices.Equal(got, want) {
+		t.Errorf("refused %q, want %q", got, want)
+	}
+
+	// Real pretool_shield order (NewRuleHit first, NewPretoolDenied second:
+	// hit.Seq < pd.Seq) on call 1 interleaved after unexecuted call 2 must
+	// consume call 1's rule_hit and never assign it to call 2.
+	paired := unrun(unrun(runOf(t, refusedEdit(1, "a.go"), refusedEdit(2, "b.go")), 1), 2)
+	hitSeq := afterTerminal(t, paired, 2)
+	pdSeq := hitSeq + 1
+	pd := *store.NewPretoolDenied("s1", callID(1), "frozen", "spec", "sha256:0", 1)
+	pd.Seq = &pdSeq
+	paired.SpecEvents = []store.SpecEvent{refusalAt(hitSeq)}
+	paired.PretoolDenied = []store.PretoolDenied{pd}
+	if got, want := slices.Sorted(maps.Keys(refusedCalls(paired, pickExecutions(paired)))), []string{callID(1)}; !slices.Equal(got, want) {
+		t.Errorf("paired interleaved refusal (hit.Seq < pd.Seq): refused %q, want %q alone", got, want)
 	}
 }

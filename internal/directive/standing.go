@@ -14,7 +14,11 @@ type stand struct {
 	key    string
 	terms  map[string]bool
 	prompt int
+	grp    group
 	gone   bool
+	// progs is the programs the clause names, read once a revoke that names one
+	// asks (programs): most sessions hold no such revoke.
+	progs *[]string
 }
 
 // group is the clauses the effects of 4.5 tell apart: the directives by their
@@ -81,8 +85,10 @@ func standingOf(ts []Typed) []Directive {
 
 // apply is one clause's effect on what stands (4.5).
 //   - A REVOKE removes every standing clause that shares two content terms
-//     with it, or, with fewer than two terms of its own, every one stated
-//     earlier in its typed line or in the typed line before it.
+//     with it or names a program it names, or, where it is a bare one, every
+//     one stated earlier in its typed line or in the typed line before it. A
+//     clause about another program than the revoke's stands, whatever words
+//     they share: leave to run git push is none to run docker push.
 //   - A DIRECTIVE or a RULE line replaces an earlier directive that shares
 //     one term with it when it holds a replacing word, three terms, or two
 //     terms at the opposite polarity (M3).
@@ -93,13 +99,25 @@ func standingOf(ts []Typed) []Directive {
 func (s *standing) apply(sn sense, d Directive, prompt int) {
 	switch sn.class {
 	case classRevoke:
-		if len(sn.terms) < 2 {
+		if sn.bare() {
 			s.revokeSince(prompt - 1)
 			return
 		}
+		progs := programsOf(d.Said)
+		readOnly := sn.permitting && readOnlyLeave(d.Said, nil)
 		for g := range groups {
-			s.drop(s.sharing(g, sn.terms, 2))
+			if sn.permitting && g != groupNeg {
+				continue
+			}
+			s.drop(slices.DeleteFunc(s.sharing(g, sn.terms, 2), func(i int) bool {
+				if readOnly && !readOnlyLeave(s.all[i].d.Said, nil) {
+					return true
+				}
+				own := s.all[i].programs()
+				return len(progs) > 0 && len(own) > 0 && !overlapPrograms(own, progs)
+			}))
 		}
+		s.drop(s.naming(progs, sn.permitting))
 		return
 	case classRule, classDirective, classCorrection:
 	default:
@@ -137,11 +155,33 @@ func (s *standing) apply(sn sense, d Directive, prompt int) {
 		}
 	}
 	at := len(s.all)
-	s.all = append(s.all, stand{d: d, key: key, terms: sn.terms, prompt: prompt})
+	s.all = append(s.all, stand{d: d, key: key, terms: sn.terms, prompt: prompt, grp: in})
 	s.said[key] = at
 	for t := range sn.terms {
 		s.with[in][t] = append(s.with[in][t], at)
 	}
+}
+
+// naming is the places of the clauses that stand and name one of progs.
+func (s *standing) naming(progs []string, negOnly bool) []int {
+	if len(progs) == 0 {
+		return nil
+	}
+	var out []int
+	for i := range s.all {
+		if !s.all[i].gone && (!negOnly || s.all[i].grp == groupNeg) && overlapPrograms(s.all[i].programs(), progs) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func (c *stand) programs() []string {
+	if c.progs == nil {
+		progs := programsOf(c.d.Said)
+		c.progs = &progs
+	}
+	return *c.progs
 }
 
 // revokeSince takes out every clause of the typed lines from prompt on, which

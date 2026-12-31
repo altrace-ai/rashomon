@@ -268,6 +268,11 @@ type Transcript struct {
 	ResultsInTranscript   *int     `json:"results_in_transcript"`
 	ExecutedButUnrecorded []string `json:"executed_but_unrecorded"`
 	DeniedByUser          []string `json:"denied_by_user"`
+	// DeniedByHook names the calls rashomon's own PreToolUse hook refused, by the
+	// store's record of the refusal or by the transcript's words, that no
+	// execution contradicts. It is not a failure either, and nobody at the prompt
+	// said no, so it is apart from DeniedByUser.
+	DeniedByHook          []string `json:"denied_by_hook"`
 	DeclaredWithoutResult []string `json:"declared_without_result"`
 }
 
@@ -594,6 +599,7 @@ func (sess *Session) addTranscripts(run *store.Run, executed map[string]bool, re
 	for id := range executed {
 		hooked[id] = true
 	}
+	reads = settleReadsHookDenied(reads, byPath, run.HookDeniedIDs(), executed)
 	for _, path := range TranscriptPaths(run) {
 		t := accounting(path, reads[path], byPath[path], executed, hooked)
 		if t.Status == TranscriptUnreadable {
@@ -660,7 +666,7 @@ func accounting(path string, read TranscriptReading, recorded, executed, hooked 
 		}
 		return t
 	}
-	ids, results, denied, unhooked := read.Set.IDs, read.Set.Results, read.Set.Denied, read.Set.Unhooked
+	ids, results, denied, hookDenied, unhooked := read.Set.IDs, read.Set.Results, read.Set.Denied, read.Set.HookDenied, read.Set.Unhooked
 	files, tooLong := read.Set.Files, read.Set.TooLong
 	t.Status = TranscriptRead
 	t.Readable = true
@@ -706,12 +712,18 @@ func accounting(path string, read TranscriptReading, recorded, executed, hooked 
 	for id := range denied {
 		t.DeniedByUser = append(t.DeniedByUser, id)
 	}
+	t.DeniedByHook = []string{}
+	for id := range hookDenied {
+		if !executed[id] {
+			t.DeniedByHook = append(t.DeniedByHook, id)
+		}
+	}
 	// What remains after the denials are named: failed, or the transcript has
 	// not caught up. A denied call is in neither this list nor
-	// ExecutedButUnrecorded -- it has its own, and the three are disjoint.
+	// ExecutedButUnrecorded -- it has its own, by who refused it, and all are disjoint.
 	t.DeclaredWithoutResult = []string{}
 	for id := range recorded {
-		if !results[id] && !denied[id] {
+		if !results[id] && !denied[id] && (!hookDenied[id] || executed[id]) {
 			t.DeclaredWithoutResult = append(t.DeclaredWithoutResult, id)
 		}
 	}
@@ -720,6 +732,7 @@ func accounting(path string, read TranscriptReading, recorded, executed, hooked 
 	sort.Strings(t.RefusedBeforeHooks)
 	sort.Strings(t.ExecutedButUnrecorded)
 	sort.Strings(t.DeniedByUser)
+	sort.Strings(t.DeniedByHook)
 	sort.Strings(t.DeclaredWithoutResult)
 	return t
 }
@@ -820,13 +833,34 @@ type CoverageFacts struct {
 // digest filters to the records that fall inside one turn's window before
 // calling this, because a coverage record carries no tool_use_id or prompt_id
 // of its own and a time window is the only join key available for one.
+//
+// Hooks passed with claude --settings are known only once all three have run
+// (hook.sideLoadedInvocation), so the records before the first that says so read
+// absent. That record settles them: the hooks were there. An absent entry after
+// it is a hook that stopped, and still counts.
 func RollupCoverage(covs []store.Coverage) CoverageFacts {
+	firstInvocation := slices.IndexFunc(covs, func(c store.Coverage) bool {
+		return c.State == store.StateVerified && c.HookEntry == store.EntryPresentInvocation && c.Reason == nil
+	})
+	if slices.ContainsFunc(covs[:max(firstInvocation, 0)], func(c store.Coverage) bool {
+		return c.HookEntry == store.EntryPresentSettings || c.HookEntry == store.EntryPresentPlugin
+	}) {
+		firstInvocation = -1
+	}
 	f := CoverageFacts{HookEntryAtStart: store.EntryUnknown, HookEntryAtEnd: store.EntryUnknown}
 	seen := map[string]bool{}
-	for _, c := range covs {
+	sawInstalled := false
+	for i, c := range covs {
 		if f.InstallID == "" {
 			f.InstallID = c.InstallID
 		}
+		sawInstalled = sawInstalled || c.HookEntry == store.EntryPresentSettings || c.HookEntry == store.EntryPresentPlugin
+		if sawInstalled && c.HookEntry == store.EntryPresentInvocation && !seen[store.ReasonHookEntryAbsent] {
+			seen[store.ReasonHookEntryAbsent] = true
+			f.Reasons = append(f.Reasons, store.ReasonHookEntryAbsent)
+		}
+		settled := i < firstInvocation && c.State == store.StateUnverified && c.HookEntry == store.EntryAbsent &&
+			c.Reason != nil && *c.Reason == store.ReasonHookEntryAbsent
 		// A start or end probe that found recording paused still writes a
 		// record of that phase, so the skip shows up in this session's own
 		// report. That record says the probe did NOT run, so it must not count
@@ -840,6 +874,9 @@ func RollupCoverage(covs []store.Coverage) CoverageFacts {
 		case c.Phase == store.PhaseStart:
 			f.StartRecorded = true
 			f.HookEntryAtStart = c.HookEntry
+			if settled {
+				f.HookEntryAtStart = store.EntryPresentInvocation
+			}
 		case c.Phase == store.PhaseEnd:
 			f.EndRecorded = true
 			f.HookEntryAtEnd = c.HookEntry
@@ -851,6 +888,9 @@ func RollupCoverage(covs []store.Coverage) CoverageFacts {
 		if unreadableCoverage(c) && !seen[ReasonRecordsUnreadable] {
 			seen[ReasonRecordsUnreadable] = true
 			f.Reasons = append(f.Reasons, ReasonRecordsUnreadable)
+		}
+		if settled {
+			continue
 		}
 		if c.State == store.StateUnverified && c.Reason != nil && !seen[*c.Reason] {
 			seen[*c.Reason] = true

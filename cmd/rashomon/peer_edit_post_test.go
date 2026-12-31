@@ -304,7 +304,13 @@ func TestPeerEdit_NoReadWhereNoNoteCouldGo(t *testing.T) {
 		asked       int
 		recorded    bool
 	}{
-		{"CI", store.RecordScopeV5, func(t *testing.T, _ *peerRig) { t.Setenv("CI", "1") }, 0, true},
+		{"CI with steer_headless off", store.RecordScopeV5, func(t *testing.T, r *peerRig) {
+			t.Setenv("CI", "1")
+			off := false
+			if _, err := store.UpdateConfig(r.root, func(c *store.Config) { c.SteerHeadless = &off }); err != nil {
+				t.Fatal(err)
+			}
+		}, 0, true},
 		{"notes off", store.RecordScopeV5, func(t *testing.T, r *peerRig) {
 			if _, err := store.UpdateConfig(r.root, func(c *store.Config) { c.SteerUser = store.SwitchOff }); err != nil {
 				t.Fatal(err)

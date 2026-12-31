@@ -200,14 +200,32 @@ func Current(root string) (bool, error) {
 // carries, the fact the steer-disclosure marker holds: 0 with no records,
 // and 0 with the error for a file that cannot be read. A negative highest,
 // which no build writes and a hand edit could, reads 0: no consent either
-// way, and a value the marker can hold.
+// way, and a value the marker can hold. The latest answer on file about the
+// notes themselves is above every version: where it is off, 0.
 func SteerDisclosure(root string) (int, error) {
 	recs, err := Read(root)
 	if err != nil {
 		return 0, err
 	}
+	if steerWithdrawn(recs) {
+		return 0, nil
+	}
 	best, _ := maxBy(recs, func(r Record) int { return r.SteerDisclosure })
 	return max(best, 0), nil
+}
+
+// steerWithdrawn reports that the latest record to answer for the notes, by a
+// steer unit or by its steer word, turned them off.
+func steerWithdrawn(recs []Record) bool {
+	for i := len(recs) - 1; i >= 0; i-- {
+		switch r := recs[i]; {
+		case r.Unit == "steer":
+			return !r.UnitOn
+		case r.Steer != "":
+			return r.Steer == SteerOff
+		}
+	}
+	return false
 }
 
 // RecordScope is RECORD's reader: the record_scope of the latest record. With
@@ -480,7 +498,8 @@ func appendLine(f *os.File, line []byte) error {
 // highest scope_version, and so keeps the latest
 // record overall and the highest scope_version; the record with the
 // highest steer_disclosure, which a newer via of the same scope could
-// otherwise push out and so withdraw a consent a downgrade must keep; and
+// otherwise push out and so withdraw a consent a downgrade must keep; the
+// latest record with a steer word, whose loss would undo a withdrawal; and
 // the latest record that names a record_scope, which a newer record of the
 // same via and scope that names none would otherwise push out and so move
 // RecordScope's answer. The result is written to a temporary file in the
@@ -513,7 +532,7 @@ func keepForCompaction(recs []Record) []Record {
 		unit  string
 	}
 	latest := map[key]int{}
-	maxDisclosure, scoped := -1, -1
+	maxDisclosure, scoped, steered := -1, -1, -1
 	for i, r := range recs {
 		latest[key{r.Via, r.ScopeVersion, r.Unit}] = i
 		if maxDisclosure < 0 || r.SteerDisclosure > recs[maxDisclosure].SteerDisclosure {
@@ -522,10 +541,15 @@ func keepForCompaction(recs []Record) []Record {
 		if r.RecordScope != "" {
 			scoped = i
 		}
+		if r.Steer != "" {
+			steered = i
+		}
 	}
 	var out []Record
 	for i, r := range recs {
 		if latest[key{r.Via, r.ScopeVersion, r.Unit}] == i || i == maxDisclosure || i == scoped {
+			out = append(out, r)
+		} else if i == steered {
 			out = append(out, r)
 		}
 	}

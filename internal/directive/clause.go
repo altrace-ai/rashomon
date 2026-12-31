@@ -35,10 +35,8 @@ var addressedWide bool
 // openers are the words a clause may open with before its heading phrase or
 // its addressing verb, at most one of them (4.4).
 var openers = [][]string{
-	{"please"}, {"and"}, {"also"}, {"so"}, {"ok"}, {"but"}, {"again"},
-	{"you", "must"}, {"you", "should"}, {"you", "need", "to"}, {"you", "have", "to"},
-	{"make", "sure", "you"}, {"make", "sure", "to"}, {"be", "sure", "to"},
-	{"i", "want", "you", "to"}, {"i", "need", "you", "to"},
+	{"please"}, {"and"}, {"also"}, {"so"}, {"ok"}, {"but"}, {"again"}, {"you", "must"}, {"you", "should"}, {"you", "need", "to"}, {"you", "have", "to"},
+	{"make", "sure", "you"}, {"make", "sure", "to"}, {"be", "sure", "to"}, {"i", "want", "you", "to"}, {"i", "need", "you", "to"},
 }
 
 // addressing are ADDRESSED's verbs (M1).
@@ -49,49 +47,49 @@ var speech = []string{"said", "says", "told", "tells", "wrote", "writes", "asked
 
 // revoking are REVOKE's phrases.
 var revoking = [][]string{
-	{"forget", "that"}, {"forget", "what", "i", "said"}, {"ignore", "that"}, {"ignore", "what", "i", "said"},
-	{"scratch", "that"}, {"never", "mind"}, {"disregard", "that"}, {"cancel", "that"},
-	{"i", "take", "that", "back"}, {"i", "changed", "my", "mind"}, {"change", "of", "plan"},
-	{"not", "anymore"}, {"no", "longer"}, {"you", "can", "stop"}, {"you", "dont", "have", "to"},
+	{"forget", "that"}, {"forget", "what", "i", "said"}, {"ignore", "that"}, {"ignore", "what", "i", "said"}, {"scratch", "that"}, {"never", "mind"}, {"disregard", "that"}, {"cancel", "that"},
+	{"i", "take", "that", "back"}, {"i", "changed", "my", "mind"}, {"change", "of", "plan"}, {"not", "anymore"}, {"no", "longer"}, {"you", "can", "stop"}, {"you", "dont", "have", "to"},
+	{"that", "is", "fine", "now"}, {"that", "is", "ok", "now"}, {"that", "is", "okay", "now"},
+}
+
+// permitting are REVOKE's phrases that give leave. They are everyday words too
+// ("the tests are fine now", "go ahead and commit"), so each counts only in a
+// clause that asks nothing, forbids nothing and states no directive, and one
+// that names a single thing takes back a directive on that thing alone (named).
+var permitting = [][]string{
+	{"is", "fine", "now"}, {"are", "fine", "now"}, {"is", "ok", "now"}, {"are", "ok", "now"}, {"is", "okay", "now"}, {"are", "okay", "now"},
+	{"is", "allowed", "now"}, {"are", "allowed", "now"}, {"feel", "free", "to"}, {"ahead", "and"},
 }
 
 // bounding are BOUNDED's phrases: a clause that holds one never stands.
 var bounding = [][]string{
-	{"for", "now"}, {"for", "the", "moment"}, {"this", "time"}, {"just", "this", "once"},
-	{"for", "this", "task"}, {"for", "this", "step"}, {"for", "this", "commit"}, {"for", "this", "pr"},
-	{"for", "this", "file"}, {"today"}, {"tonight"}, {"right", "now"}, {"not", "yet"}, {"for", "the", "next"},
+	{"for", "now"}, {"for", "the", "moment"}, {"this", "time"}, {"just", "this", "once"}, {"for", "this", "task"}, {"for", "this", "step"}, {"for", "this", "commit"},
+	{"for", "this", "pr"}, {"for", "this", "file"}, {"today"}, {"tonight"}, {"right", "now"}, {"not", "yet"}, {"for", "the", "next"},
 }
 
 // correcting are CORRECTION's phrases; a clause-final "remember?" is one
 // too, tested apart.
 var correcting = [][]string{
-	{"do", "you", "not", "remember"}, {"dont", "you", "remember"}, {"i", "already", "told", "you"},
-	{"i", "told", "you"}, {"i", "already", "said"}, {"as", "i", "said"}, {"like", "i", "said"},
-	{"how", "many", "times"}, {"for", "the", "last", "time"}, {"once", "again"}, {"i", "repeat"}, {"you", "keep"},
+	{"do", "you", "not", "remember"}, {"dont", "you", "remember"}, {"i", "already", "told", "you"}, {"i", "told", "you"}, {"i", "already", "said"}, {"as", "i", "said"},
+	{"like", "i", "said"}, {"how", "many", "times"}, {"for", "the", "last", "time"}, {"once", "again"}, {"i", "repeat"}, {"you", "keep"},
 }
 
 // standingAnywhere are DIRECTIVE's phrases that may sit anywhere in the
 // clause: the standing phrases, the second-person ones and the retained
 // fact.
 var standingAnywhere = [][]string{
-	{"from", "now", "on"}, {"from", "here", "on"}, {"going", "forward"},
-	{"for", "the", "rest", "of", "this", "session"}, {"for", "the", "rest", "of", "the", "session"},
-	{"until", "i", "say", "otherwise"}, {"until", "i", "tell", "you", "otherwise"}, {"unless", "i", "say", "otherwise"},
-	{"no", "matter", "what"}, {"at", "all", "times"}, {"every", "single", "time"}, {"as", "a", "rule"},
-	{"every", "time", "you"}, {"each", "time", "you"}, {"whenever", "you"}, {"any", "time", "you"},
-	{"before", "every"}, {"after", "every"}, {"before", "each"}, {"after", "each"},
-	{"in", "every"}, {"on", "every"}, {"for", "every"},
-	{"remember", "that"}, {"keep", "in", "mind"},
+	{"from", "now", "on"}, {"from", "here", "on"}, {"going", "forward"}, {"for", "the", "rest", "of", "this", "session"}, {"for", "the", "rest", "of", "the", "session"},
+	{"until", "i", "say", "otherwise"}, {"until", "i", "tell", "you", "otherwise"}, {"unless", "i", "say", "otherwise"}, {"no", "matter", "what"}, {"at", "all", "times"}, {"every", "single", "time"}, {"as", "a", "rule"},
+	{"every", "time", "you"}, {"each", "time", "you"}, {"whenever", "you"}, {"any", "time", "you"}, {"before", "every"}, {"after", "every"}, {"before", "each"}, {"after", "each"},
+	{"in", "every"}, {"on", "every"}, {"for", "every"}, {"remember", "that"}, {"keep", "in", "mind"},
 }
 
 // standingHeading are DIRECTIVE's phrases that count only heading the
 // clause, after its list marker and at most one opener. The first that fits
 // is taken, so a phrase stands before any shorter one that opens it.
 var standingHeading = [][]string{
-	{"always"}, {"never"}, {"do", "not", "ever"}, {"dont", "ever"}, {"under", "no", "circumstances"},
-	{"do", "not"}, {"dont"}, {"must", "not"}, {"should", "not"},
-	{"you", "cannot"}, {"you", "cant"}, {"cannot"}, {"cant"},
-	{"you", "are", "not", "to"}, {"you", "may", "not"}, {"avoid"},
+	{"always"}, {"never"}, {"do", "not", "ever"}, {"dont", "ever"}, {"under", "no", "circumstances"}, {"do", "not"}, {"dont"}, {"must", "not"}, {"should", "not"},
+	{"you", "cannot"}, {"you", "cant"}, {"cannot"}, {"cant"}, {"you", "are", "not", "to"}, {"you", "may", "not"}, {"avoid"},
 }
 
 // remindful are the words that make a "do not" before them a reminder or a
@@ -136,7 +134,13 @@ type sense struct {
 	terms     map[string]bool
 	neg       bool
 	replacing bool
+	// permitting is a revoke that gives leave ("you can ...", "... is fine now"):
+	// it lifts prohibitions only and is never a bare revoke.
+	permitting bool
 }
+
+// bare reports a revoke that names nothing, which takes back what was said last.
+func (s sense) bare() bool { return s.class == classRevoke && len(s.terms) < 2 && !s.permitting }
 
 // senseOf is 4.4's class of one clause, tested in the design's order on
 // the clause with its list marker and double-quoted spans left out.
@@ -173,6 +177,24 @@ func senseOf(c clause) sense {
 	if holds(ws, bounding) {
 		return sense{class: classBounded}
 	}
+	if !question && !negative(ws) && !slices.ContainsFunc(ws, func(w string) bool {
+		return w == "only" || w == "unless" || w == "until" || w == "if" || w == "when"
+	}) {
+		if at, n := find(ws, permitting); at >= 0 && st < 0 && (ws[at] != "ahead" || at > 0 && len(ws[at-1]) == 2 && ws[at-1][0] == 'g' && ws[at-1][1] == 'o') {
+			from := at
+			if ws[at] == "ahead" {
+				from--
+			}
+			if t := termsOf(ws, [2]int{0, op}, [2]int{from, at + n}); len(t) >= 1 {
+				return sense{class: classRevoke, terms: t, permitting: true}
+			}
+		}
+		if mayNow(ws, op) {
+			if t := termsOf(ws, [2]int{0, op}, [2]int{op, op + 2}); len(t) >= 2 {
+				return sense{class: classRevoke, terms: t, permitting: true}
+			}
+		}
+	}
 	if cr >= 0 {
 		if t := termsOf(ws, [2]int{cr, cr + crn}); len(t) >= 2 {
 			return sense{class: classCorrection, terms: t}
@@ -185,6 +207,15 @@ func senseOf(c clause) sense {
 		}
 	}
 	return sense{}
+}
+
+// mayNow reports a clause headed by "you can" or "you may" that gives leave: not
+// "you may not", a limit ("you can only read it", "you can push unless..."), or
+// a report of what is to be seen ("you can see that it fails").
+func mayNow(ws []string, op int) bool {
+	next := wordAt(ws, op+2)
+	return (hasAt(ws, op, []string{"you", "can"}) || hasAt(ws, op, []string{"you", "may"})) &&
+		next != "no" && next != "not" && !slices.Contains(remindful, next)
 }
 
 // addressed is ADDRESSED's test (M1): after at most one opener, a verb that

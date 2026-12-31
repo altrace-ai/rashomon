@@ -11,7 +11,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/disclose"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
-	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/settings"
 )
 
@@ -29,15 +28,12 @@ const upgradeAlone = "watch " + flagUpgradePlugin + " takes no other arguments"
 // for this platform, bin/rashomon-<os>-<arch> under the plugin's directory,
 // a pgraph binary beside this one (siblingPgraph) that of its pgraph, and the plugin's two launchers (bin/rashomon and bin/pgraph), its hooks.json
 // and its manifest's version and description are brought to this build's
-// (install.UpgradePlugin, which holds every write inside that directory). It
-// is a person's command: an agent session is refused before anything is read,
-// as watch refuses one, since the file replaced is the program every hook of
-// the plugin runs, and with no agent's variable set it is refused still while
-// the store holds a recent call that names rashomon (refuseRecent), so an
-// agent that cleared its variables replaces nothing either. It writes no
-// settings.json and no consent record: the entries are the plugin's own, and
-// what a newer build does beyond the screen agreed to is the plugin route's
-// to say at its next session start.
+// (install.UpgradePlugin, which holds every write inside that directory), as is
+// every other cached copy of the plugin Claude Code lists. An agent may run it
+// for the person: it turns nothing on or off, and a stale copy is what they
+// would ask it to fix. It writes no settings.json and no consent record: the
+// entries are the plugin's own, and what a newer build does beyond the screen
+// agreed to is the plugin route's to say at its next session start.
 func cmdUpgradePlugin(rest []string, stdout io.Writer) error {
 	return upgradePlugin(rest, install.Executable, stdout)
 }
@@ -47,14 +43,6 @@ func cmdUpgradePlugin(rest []string, stdout io.Writer) error {
 func upgradePlugin(rest []string, exe func() (string, error), stdout io.Writer) error {
 	if len(rest) > 0 {
 		return errors.New(upgradeAlone)
-	}
-	const why = "upgrading the installed plugin replaces its recorder binary"
-	const command = "watch " + flagUpgradePlugin
-	if signal := selfguard.AgentSignal(os.Getenv); signal != "" {
-		return selfguard.Refusal(signal, why, command, "written")
-	}
-	if err := refuseRecent(why, command, "written"); err != nil {
-		return err
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -75,14 +63,20 @@ func upgradePlugin(rest []string, exe func() (string, error), stdout io.Writer) 
 		Version:          buildVersion(),
 		Description:      disclose.PluginDescription,
 	})
-	if err != nil {
+	if res == nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "rashomon: upgraded plugin %s (%s) and synced launcher %s\n", res.Key, res.Recorder, res.Launcher)
 	if res.Pgraph != "" {
 		fmt.Fprintf(stdout, "rashomon: upgraded its pgraph (%s)\n", res.Pgraph)
 	}
-	return nil
+	if res.Others > 0 {
+		fmt.Fprintf(stdout, "rashomon: upgraded %d other cached %s of the plugin\n", res.Others, plural(res.Others, "copy", "copies"))
+	}
+	if res.Marketplace != "" {
+		fmt.Fprintf(stdout, "rashomon: synced local marketplace plugin (%s)\n", res.Marketplace)
+	}
+	return err // one of the other copies was not written
 }
 
 // siblingPgraph is the pgraph binary in program's own directory, where

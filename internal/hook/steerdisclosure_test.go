@@ -63,6 +63,22 @@ func TestSC4_SessionStartSyncsTheSteerMarker(t *testing.T) {
 			t.Errorf("marker = %q, want \"2\\n\"", got)
 		}
 	})
+	t.Run("an explicit off over a marker", func(t *testing.T) {
+		root := t.TempDir()
+		if err := store.WriteSteerDisclosureMarker(root, 2); err != nil {
+			t.Fatal(err)
+		}
+		withSteerDisclosure(t, func(string) (int, error) { return 0, nil })
+		if !syncSteerDisclosure(root) {
+			t.Error("sync reported false")
+		}
+		if got, _ := readSteerMarker(t, root); got != "0\n" {
+			t.Errorf("marker = %q, want \"0\\n\": an off on file", got)
+		}
+		if consented(store.SteerDisclosureMarker, root) {
+			t.Error("a marker of 0 reads as consent")
+		}
+	})
 	t.Run("an equal marker is left alone", func(t *testing.T) {
 		root := t.TempDir()
 		if err := store.WriteSteerDisclosureMarker(root, 2); err != nil {

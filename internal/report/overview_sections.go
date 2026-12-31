@@ -349,9 +349,10 @@ func (v *ovView) evidence(rep *Report, s *Session) {
 func ovIntegrity(s *Session) []string {
 	c, d := s.Coverage, s.Declarations
 	parts := []string{ovHooks(c.HookEntryAtStart, c.HookEntryAtEnd), ovTranscriptsRead(s.Transcripts)}
-	denied := 0
+	denied, hookDenied := 0, 0
 	for _, t := range s.Transcripts {
 		denied += len(t.DeniedByUser)
+		hookDenied += len(t.DeniedByHook)
 	}
 	var faults []string
 	if n := len(d.Dropped); n > 0 {
@@ -359,6 +360,9 @@ func ovIntegrity(s *Session) []string {
 	}
 	if denied > 0 {
 		faults = append(faults, fmt.Sprintf("%d denied by the user", denied))
+	}
+	if hookDenied > 0 {
+		faults = append(faults, fmt.Sprintf("%d denied by a hook", hookDenied))
 	}
 	if n := len(d.Unterminated); n > 0 {
 		faults = append(faults, fmt.Sprintf("%d unterminated (%s)", n, ovIDs(d.Unterminated)))
@@ -383,7 +387,7 @@ func ovHooks(start, end string) string {
 }
 
 func ovHookPresent(e string) bool {
-	return e == store.EntryPresentSettings || e == store.EntryPresentPlugin || e == store.EntryPresent
+	return e == store.EntryPresentSettings || e == store.EntryPresentPlugin || e == store.EntryPresentInvocation || e == store.EntryPresent
 }
 
 func ovEntry(e string) string {

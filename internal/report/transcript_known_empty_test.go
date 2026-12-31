@@ -39,6 +39,9 @@ func TestAccounting_AReadableTranscriptRendersEveryEmptyListAsNone(t *testing.T)
 		"denied before running":   tr.DeniedByUser,
 		"declared without result": tr.DeclaredWithoutResult,
 	}
+	if tr.DeniedByHook == nil || len(tr.DeniedByHook) != 0 {
+		t.Errorf("denied by hook = %#v, want an empty list: the transcript was read and found nothing", tr.DeniedByHook)
+	}
 	var b bytes.Buffer
 	if err := Text(&b, &Report{Sessions: []Session{sess}}); err != nil {
 		t.Fatal(err)

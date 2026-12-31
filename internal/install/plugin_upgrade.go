@@ -10,6 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
+	"syscall"
 
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 	"github.com/altrace-ai/rashomon/v2/internal/settings"
@@ -82,6 +85,13 @@ type PluginUpgradeResult struct {
 	Recorder string
 	// Pgraph is the replaced pgraph binary's path, "" when none was given.
 	Pgraph string
+	// Others is how many other cached copies of the plugin were brought to this
+	// build with it.
+	Others int
+	// Marketplace is the plugin in Claude Code's own copy of the rashomon
+	// marketplace where it was brought to this build too, "" where there is none:
+	// the next install or update from that marketplace copies it.
+	Marketplace string
 }
 
 // UpgradePlugin replaces the installed rashomon plugin's recorder for one
@@ -99,6 +109,13 @@ type PluginUpgradeResult struct {
 // last: a write that fails part way leaves no entry naming a launcher that is
 // not there, and a manifest that still names the version whose files are
 // whole.
+//
+// The plugin is the one FindPlugin returns. Every other copy
+// installed_plugins.json lists is then brought to this build the same way; a
+// listed directory that is gone, or that the refusals above would refuse, is
+// passed over, since Claude Code runs nothing from it. So is the plugin in Claude
+// Code's copy of the rashomon marketplace, where there is one. An error writing
+// one of those comes back beside the result, for the plugin itself was upgraded.
 func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 	goos, goarch, err := upgradePlatform(spec.GOOS, spec.GOARCH)
 	if err != nil {
@@ -107,7 +124,7 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 	if spec.Executable == "" {
 		return nil, errors.New("plugin upgrade: no recorder to install was named")
 	}
-	p, err := FindPlugin(spec.Locations)
+	p, others, err := findAllRashomonPluginRoots(spec.Locations)
 	if err != nil {
 		return nil, err
 	}
@@ -129,32 +146,80 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 			return nil, err
 		}
 	}
-	manifest, err := syncedManifest(root, spec.Version, spec.Description)
-	if err != nil {
-		return nil, err
-	}
-	for _, dir := range missing {
-		if err := root.Mkdir(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("plugin upgrade: %s: %w", filepath.Join(p.Root, dir), err)
-		}
-	}
 	res := &PluginUpgradeResult{
 		Key:      p.Key,
 		Root:     p.Root,
 		Launcher: filepath.Join(p.Root, pluginBinDir, PluginName),
 		Recorder: filepath.Join(p.Root, pluginBinDir, PluginName+"-"+goos+"-"+goarch),
 	}
-	type file struct {
-		dir, name string
-		perm      fs.FileMode
-		data      []byte
-	}
-	files := []file{{pluginBinDir, filepath.Base(res.Recorder), 0o755, recorder}}
+	bins := []pluginFile{{pluginBinDir, filepath.Base(res.Recorder), 0o755, recorder}}
 	if spec.PgraphExecutable != "" {
 		res.Pgraph = filepath.Join(p.Root, pluginBinDir, PluginPgraphName+"-"+goos+"-"+goarch)
-		files = append(files, file{pluginBinDir, filepath.Base(res.Pgraph), 0o755, pgraph})
+		bins = append(bins, pluginFile{pluginBinDir, filepath.Base(res.Pgraph), 0o755, pgraph})
 	}
-	files = append(files,
+	if err := upgradeRoot(root, missing, bins, spec); err != nil {
+		return nil, err
+	}
+	var failed error
+	for _, path := range others {
+		other, missing, err := openPluginRoot(path)
+		if err != nil {
+			continue
+		}
+		if err := upgradeRoot(other, missing, bins, spec); err != nil {
+			failed = errors.Join(failed, err)
+		} else {
+			res.Others++
+		}
+		other.Close() //nolint:errcheck // a directory handle: nothing buffered to lose
+	}
+	mkt := marketplacePlugin()
+	if mkt == "" || mkt == filepath.Clean(p.Root) || slices.Contains(others, mkt) {
+		return res, failed
+	}
+	if copied, missing, err := openPluginRoot(mkt); err == nil {
+		defer copied.Close() //nolint:errcheck // a directory handle: nothing buffered to lose
+		if err := upgradeRoot(copied, missing, bins, spec); err != nil {
+			failed = errors.Join(failed, err)
+		} else {
+			res.Marketplace = mkt
+		}
+	}
+	return res, failed
+}
+
+// marketplacePlugin is where Claude Code keeps the plugin of its copy of the
+// rashomon marketplace, "" where its configuration directory is not known.
+func marketplacePlugin() string {
+	dir, err := settings.ConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "plugins", "marketplaces", PluginName, "plugin")
+}
+
+// pluginFile is one file an upgrade writes, in one of the plugin's directories.
+type pluginFile struct {
+	dir, name string
+	perm      fs.FileMode
+	data      []byte
+}
+
+// upgradeRoot brings the copy of the plugin at root to this build: bins first,
+// then what UpgradePlugin says of the order. missing are the directories
+// openPluginRoot found it without.
+func upgradeRoot(root *os.Root, missing []string, bins []pluginFile, spec PluginUpgradeSpec) error {
+	manifest, err := syncedManifest(root, spec.Version, spec.Description)
+	if err != nil {
+		return err
+	}
+	for _, dir := range missing {
+		if err := root.Mkdir(dir, 0o755); err != nil {
+			return fmt.Errorf("plugin upgrade: %s: %w", filepath.Join(root.Name(), dir), err)
+		}
+	}
+	type file = pluginFile
+	files := append(slices.Clone(bins),
 		file{pluginBinDir, PluginName, 0o755, []byte(PluginLauncher)},
 		file{pluginBinDir, PluginPgraphName, 0o755, []byte(PluginPgraphLauncher)},
 		file{pluginHooksDir, pluginHooksFile, 0o644, []byte(PluginHooksJSON)},
@@ -162,10 +227,54 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 	)
 	for _, f := range files {
 		if err := replaceUnder(root, f.dir, f.name, f.perm, f.data); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return res, nil
+	pruneInUse(root)
+	return nil
+}
+
+// pluginInUseDir is where Claude Code marks a cached copy as in use: one file
+// for each process running from it, named by its pid.
+const pluginInUseDir = ".in_use"
+
+// pruneInUse removes the markers under root of processes that are gone, which a
+// session that crashed leaves for good. It is best effort: a marker it cannot
+// judge, or cannot remove, stays. A pid that belongs to another user's process
+// is a live one.
+func pruneInUse(root *os.Root) {
+	if runtime.GOOS == "windows" {
+		return // no signal 0 to ask with
+	}
+	dir, err := root.OpenRoot(pluginInUseDir)
+	if err != nil {
+		return
+	}
+	defer dir.Close() //nolint:errcheck // a directory handle: nothing buffered to lose
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		pid, err := strconv.ParseInt(e.Name(), 10, 32)
+		if err != nil || pid <= 0 || !e.Type().IsRegular() || !processGone(int(pid)) {
+			continue
+		}
+		_ = dir.Remove(e.Name())
+	}
+}
+
+// processGone reports that no process has pid, as signal 0 answers it: ESRCH,
+// which os gives as ErrProcessDone. It is asked through os because
+// syscall.Kill is not there to compile on Windows.
+func processGone(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	defer p.Release() //nolint:errcheck // a handle on a process this one did not start
+	err = p.Signal(syscall.Signal(0))
+	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH)
 }
 
 // readProgram is the bytes of the binary at path, which an upgrade installs

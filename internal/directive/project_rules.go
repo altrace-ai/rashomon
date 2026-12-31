@@ -23,7 +23,7 @@ import (
 // ProjectRules, from the directives a session's fold says stand to the rules
 // they are enforced as. No item holds a word of the person's: a clause is its
 // keyed digest and its length, a path is one the project has, and a program
-// is one of a closed list.
+// is one of a closed list, with a subcommand of a closed table or none.
 
 // factPrefix opens a directive's fact id, and factDomain its digest's input.
 const (
@@ -159,7 +159,7 @@ func (p *prompter) state(said string, sn sense) bool {
 		return false
 	}
 	it := p.item(said, kind, polarity)
-	it.ReplacesFactIDs = p.replaces(it, sn)
+	it.ReplacesFactIDs = p.replaces(said, it, sn)
 	p.items = slices.DeleteFunc(p.items, func(was store.DirectiveItem) bool { return was.FactID == it.FactID })
 	p.items = append(p.items, it)
 	return kind != kindRevoke
@@ -200,8 +200,9 @@ func (p *prompter) factID(saidDigest, kind string) string {
 // that shares when it holds a replacing word. A bare revoke ("forget that",
 // fewer than two terms) takes back what this prompt stated before it and what
 // the last prompt that stated any did, as standing.revokeSince does.
-func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
-	bare := sn.class == classRevoke && len(sn.terms) < 2
+func (p *prompter) replaces(said string, it store.DirectiveItem, sn sense) []string {
+	bare := sn.bare()
+	pathOK := !sn.permitting || !readOnlyLeave(said, it.ScopePaths)
 	last := int64(0)
 	for _, d := range p.standing {
 		if d.Status == session.ReqOpen && d.Kind != KindIntent {
@@ -210,7 +211,10 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 	}
 	out := []string{}
 	add := func(d session.DirectiveRef, recent bool) {
-		shares := d.SaidDigest == it.SaidDigest || overlap(d.ScopePathDigests, it.ScopePathDigests) || overlap(d.Programs, it.Programs)
+		if sn.permitting && d.Polarity != polarityNeg {
+			return
+		}
+		shares := d.SaidDigest == it.SaidDigest || pathOK && overlap(d.ScopePathDigests, it.ScopePathDigests) || overlapPrograms(d.Programs, it.Programs)
 		opposite := d.Polarity == polarityPos && it.Polarity == polarityNeg || d.Polarity == polarityNeg && it.Polarity == polarityPos
 		takes := shares && (opposite || sn.replacing || sn.class == classRevoke) || bare && recent
 		if takes && d.FactID != it.FactID && !slices.Contains(out, d.FactID) {
@@ -234,6 +238,53 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 // overlap reports whether a and b hold a string in common.
 func overlap(a, b []string) bool {
 	return slices.ContainsFunc(a, func(s string) bool { return slices.Contains(b, s) })
+}
+
+const (
+	readVerbs  = "read reading inspect inspecting view viewing check checking examine examining look looking open opening browse browsing scan scanning search searching grep grepping reference referencing"
+	writeVerbs = "edit editing modify modifying write writing touch touching change changing update updating delete deleting remove removing create creating patch patching rewrite rewriting refactor refactoring fix fixing rename renaming move moving replace replacing add adding"
+	detWords   = "the a an this that each every"
+)
+
+// readOnlyLeave reports whether said names a read-only inspection ("you can
+// read pkg/a.go") with no non-negated write verb and no mutating command, so
+// leave to read a path does not lift a ban on editing it.
+func readOnlyLeave(said string, paths []string) bool {
+	if len(forbiddenProgramsOf(said)) > 0 {
+		return false
+	}
+	hasRead, prev := false, ""
+	for _, t := range tokensOf(unquoted(said)) {
+		if t.code || strings.ContainsAny(t.text, "/.\\") || slices.Contains(paths, path.Clean(t.text)) {
+			prev = ""
+			continue
+		}
+		ws := wordsOf(t.text)
+		if slices.ContainsFunc(ws, func(w string) bool { return w == "without" || w == "not" || w == "never" }) {
+			break
+		}
+		for _, w := range ws {
+			if hasWord(writeVerbs, w) {
+				return false
+			}
+			if hasWord(readVerbs, w) && !hasWord(detWords, prev) {
+				hasRead = true
+			}
+			prev = w
+		}
+	}
+	return hasRead
+}
+
+// overlapPrograms reports whether a and b name a program in common, one of
+// them perhaps by a subcommand alone: leave to use git takes back a ban on git
+// commit, and leave to push an image one on docker.
+func overlapPrograms(a, b []string) bool {
+	return slices.ContainsFunc(a, func(x string) bool {
+		return slices.ContainsFunc(b, func(y string) bool {
+			return x == y || strings.HasPrefix(x, y+" ") || strings.HasPrefix(y, x+" ")
+		})
+	})
 }
 
 // token is one word of a clause as a path or a program may be written, its
@@ -336,16 +387,125 @@ func scopePaths(root, said string) []string {
 }
 
 // programsOf is the programs of the closed list that a clause names, sorted,
-// each once.
-func programsOf(said string) []string {
+// each once, one with its subcommand where a word of the closed table follows
+// it ("git push").
+func programsOf(said string) []string { return programsIn(tokensOf(said), false) }
+
+// programsIn is the programs ts names. A word after a program is kept only
+// where subcommands or services lists it for that program, so no word of the
+// person's is. With forbids the programs are what a "do not" bans, and a read is
+// never one: a subcommand that only reads names nothing, and neither does a
+// program of many subcommands named alone, whose reads every session needs. A
+// two-letter runner is an English word until a subcommand of its own follows.
+func programsIn(ts []token, forbids bool) []string {
 	out := []string{}
-	for _, t := range tokensOf(said) {
-		if closedProgram(t.text) || packageProgram(t.text) {
-			out = append(out, t.text)
+	for i := 0; i < len(ts); i++ {
+		prog := ts[i].text
+		runner := twoLetterRunner(prog)
+		if !runner && !closedProgram(prog) && !packageProgram(prog) {
+			continue
+		}
+		acts, looks := subcommands(prog)
+		at, service := subcommandAt(ts, i+1), ""
+		for steps := 0; steps < 2 && at < len(ts) && hasWord(services(prog), ts[at].text); steps++ {
+			service += ts[at].text + " "
+			at = subcommandAt(ts, at+1)
+		}
+		sub, reads := "", false
+		if at < len(ts) {
+			if reads = hasWord(looks, ts[at].text); reads || hasWord(acts, ts[at].text) {
+				sub = service + ts[at].text
+			}
+		}
+		switch {
+		case runner && sub == "":
+		case forbids && (reads || sub == "" && multiSubcommandProgram(prog)):
+		case sub == "":
+			out = append(out, prog)
+		default:
+			out = append(out, prog+" "+sub)
+		}
+		if sub != "" {
+			i = at // the subcommand is no program of its own ("git rm")
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// subcommandAt is the place in ts of the first word from i on that is no flag,
+// len(ts) for none. A flag of valueFlags takes the word after it.
+func subcommandAt(ts []token, i int) int {
+	for i < len(ts) && strings.HasPrefix(ts[i].text, "-") {
+		if hasWord(valueFlags, ts[i].text) {
+			i++
+		}
+		i++
+	}
+	return min(i, len(ts))
+}
+
+// valueFlags are the flags that stand before a subcommand and take the word
+// after them: a directory, a setting, or which cluster or account is meant.
+const valueFlags = "-C -c --context --profile --region --namespace -n --project"
+
+// hasWord reports whether w is one of the words of list, which spaces part.
+func hasWord(list, w string) bool { return slices.Contains(strings.Fields(list), w) }
+
+// subcommands is the closed table of a program's subcommands: those that
+// change something, and those that only read. Both are "" for a program whose
+// first word is no subcommand, or is one this table does not know.
+func subcommands(prog string) (acts, reads string) {
+	switch prog {
+	case "git":
+		return "commit push reset rebase merge checkout switch restore clean stash tag cherry-pick am revert pull fetch clone rm mv add init " +
+				"submodule worktree bisect notes config gc prune",
+			"status diff log show rev-parse branch blame grep ls-files cat-file describe shortlog reflog"
+	case "docker":
+		return "push pull rm rmi stop kill prune system compose run exec build tag login logout volume network restart start",
+			"ps images inspect logs info version stats"
+	case "kubectl":
+		return "delete apply create patch replace scale rollout drain cordon uncordon taint exec edit label annotate expose run set",
+			"get describe logs top explain diff version cluster-info config"
+	case "terraform":
+		return "destroy apply import taint untaint state force-unlock init workspace",
+			"plan show output validate fmt version providers graph"
+	case "aws", "gcloud":
+		return "delete rm rb remove terminate destroy deploy create update put sync cp mv", "describe list get ls"
+	case "launchctl", "systemctl":
+		return "start stop restart reload enable disable load unload bootstrap bootout kill mask unmask",
+			"status list is-active is-enabled show cat"
+	}
+	switch {
+	case packageProgram(prog):
+		return "install add remove uninstall update upgrade publish unpublish init link pack audit ci clean build rebuild set config login logout adduser",
+			"list ls outdated info view show search why version help test check whoami cache"
+	case twoLetterRunner(prog):
+		return "install get generate mod work clean run build", "test vet list env version doc"
+	}
+	return "", ""
+}
+
+// services is the closed list of the services a cloud program's subcommand may
+// stand behind ("aws s3 rm"), "" for every other program.
+func services(prog string) string {
+	switch prog {
+	case "aws":
+		return "s3 s3api ec2 iam rds lambda dynamodb cloudformation cloudfront ecs ecr eks sns sqs ssm secretsmanager route53 logs kms sts"
+	case "gcloud":
+		return "compute sql storage run functions container iam projects app pubsub secrets dns artifacts instances clusters services topics subscriptions jobs disks firewalls networks buckets"
+	}
+	return ""
+}
+
+// multiSubcommandProgram reports a program whose subcommands are of the closed
+// table, some of which only read.
+func multiSubcommandProgram(prog string) bool {
+	switch prog {
+	case "git", "docker", "kubectl", "terraform", "aws", "gcloud", "launchctl", "systemctl":
+		return true
+	}
+	return packageProgram(prog) || twoLetterRunner(prog)
 }
 
 // forbiddenProgramsOf is programsOf for a negative directive, excluding
@@ -354,24 +514,25 @@ func programsOf(said string) []string {
 // named program is what the person demands rather than forbids.
 func forbiddenProgramsOf(said string) []string {
 	ws := wordsOf(unquoted(said))
-	for _, w := range ws {
+	for i, w := range ws {
+		if i > 0 {
+			if acts, _ := subcommands(ws[i-1]); hasWord(acts, w) {
+				continue // "docker stop" is what is banned, not an omission
+			}
+		}
 		switch w {
 		case "skip", "skipping", "omit", "omitting", "bypass", "bypassing", "stop", "stopping", "finish", "finishing":
 			return []string{}
 		}
 	}
-	out := []string{}
-	for _, t := range tokensOf(said) {
+	ts := tokensOf(said)
+	if i := slices.IndexFunc(ts, func(t token) bool {
 		low := strings.ToLower(t.text)
-		if !t.code && (low == "without" || low == "until" || low == "unless") {
-			break
-		}
-		if closedProgram(t.text) || packageProgram(t.text) {
-			out = append(out, t.text)
-		}
+		return !t.code && (low == "without" || low == "until" || low == "unless")
+	}); i >= 0 {
+		ts = ts[:i]
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return programsIn(ts, true)
 }
 
 // closedProgram reports a program a directive may be enforced on, in the case
@@ -399,6 +560,14 @@ func packageProgram(w string) bool {
 		return false
 	}
 	return shape.Derive("Bash", []byte(`{"command":"`+w+`"}`), nil).VerbClass == shape.VerbPackage
+}
+
+// twoLetterRunner reports a language's own tool whose name is two letters, asked
+// of shape's table as packageProgram asks it (LANG-0): the word whose "test" is
+// a test run.
+func twoLetterRunner(w string) bool {
+	return len(w) == 2 && strings.Trim(w, "abcdefghijklmnopqrstuvwxyz") == "" &&
+		shape.Derive("Bash", []byte(`{"command":"`+w+` test"}`), nil).VerbClass == shape.VerbTest
 }
 
 // The text of a projected rule: closed words, never the person's.
@@ -439,7 +608,7 @@ func ProjectRules(ds []session.DirectiveRef) []spec.DeclaredRule {
 			id := directiveRuleID(key)
 			out = append(out, spec.DeclaredRule{ID: id, Source: spec.SourceImplied, Rule: spec.Rule{
 				ID: id, Kind: string(spec.ForbidCommand), HardControl: ruleControl, Why: ruleCommandWhy,
-				Command: &spec.CommandMatch{Argv: []string{p}},
+				Command: &spec.CommandMatch{Argv: strings.Fields(p)},
 			}})
 		}
 	}

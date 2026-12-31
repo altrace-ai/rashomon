@@ -89,10 +89,6 @@ func measurePrepare(args []string, stdout io.Writer) error {
 	return err
 }
 
-// labNeedsPerson reports a root only the person may mark as a lab: the store
-// this process's hooks would use, there yet or not, and any path at which
-// something other than an empty folder stands. A folder that cannot be listed
-// is one of those.
 func labNeedsPerson(root string) bool {
 	if def, err := store.DefaultRoot(); err != nil || sameRoot(def, root) {
 		return true
@@ -101,15 +97,10 @@ func labNeedsPerson(root string) bool {
 	return len(held) > 0 || err != nil && !errors.Is(err, os.ErrNotExist)
 }
 
-// sameRoot reports two paths of one folder, whether or not it is there: the
-// part of each that is there has its links resolved, and case is folded, as
-// some file systems fold it.
 func sameRoot(a, b string) bool {
 	return strings.EqualFold(resolvedSoFar(a), resolvedSoFar(b))
 }
 
-// resolvedSoFar is path, absolute, with the links of its deepest parent that
-// resolves followed and the rest as spelled.
 func resolvedSoFar(path string) string {
 	path, err := filepath.Abs(path)
 	if err != nil {

@@ -181,3 +181,44 @@ func TestSC3b_AFailedSteerMarkerWriteLeavesNone(t *testing.T) {
 		}
 	})
 }
+
+// TestSC2c_AnExplicitOffIsZero: the latest record that answers for the notes
+// decides whether they are on: off is 0 and writes "0", whatever version an
+// earlier record disclosed; a later on gives the highest version back; and a
+// record that says nothing of the notes changes neither. A compaction keeps the
+// answer. Break: read the highest version alone, or let a newer record of the
+// same kind push the off out of the file.
+func TestSC2c_AnExplicitOffIsZero(t *testing.T) {
+	answer := func(steer string, disclosure int) Record {
+		r := record(ViaConsentTTY, disclose.ScopeVersion, disclosure, "")
+		r.Steer = steer
+		return r
+	}
+	for _, c := range []struct {
+		name string
+		recs []Record
+		want int
+	}{
+		{"on, then off", []Record{answer(SteerOn, 3), answer(SteerOff, 3)}, 0},
+		{"off, then on", []Record{answer(SteerOff, 3), answer(SteerOn, 2)}, 3},
+		{"off, then a record that does not say", []Record{answer(SteerOff, 3), answer("", 3)}, 0},
+		{"on, then a record that does not say", []Record{answer(SteerOn, 3), answer("", 0)}, 3},
+	} {
+		root := t.TempDir()
+		for _, r := range c.recs {
+			mustAppend(t, root, r)
+		}
+		if n, err := SteerDisclosure(root); n != c.want || err != nil {
+			t.Errorf("%s: SteerDisclosure = (%d, %v), want %d", c.name, n, err, c.want)
+		}
+		if got, ok := steerMarker(t, root); !ok || got != c.want {
+			t.Errorf("%s: the marker reads %d (present %v), want %d", c.name, got, ok, c.want)
+		}
+		if err := compact(root); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := SteerDisclosure(root); n != c.want || err != nil {
+			t.Errorf("%s: after a compaction SteerDisclosure = (%d, %v), want %d", c.name, n, err, c.want)
+		}
+	}
+}

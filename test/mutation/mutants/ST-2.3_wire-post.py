@@ -26,7 +26,7 @@ m("ST-2.3 the trigger ignores the runner", H,
 
 # The step (R4): the consent threshold, attendance, the flush before the print.
 m("ST-2.3 consent needs more than the disclosure version", H,
-  "\treturn err == nil && n >= steer.DisclosureVersion\n", "\treturn err == nil && n > steer.DisclosureVersion\n",
+  "\treturn err == nil && n > 0\n", "\treturn err == nil && n >= steer.DisclosureVersion\n",
   "TestST_SteerEnvBecomesTheContext")
 m("ST-2.3 CI is attended", "internal/hook/promptcontext.go",
   "\t\tunattended = unattended || env.CI\n", "",

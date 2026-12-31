@@ -24,10 +24,12 @@ func hdlSession(t *testing.T, name, entrypoint string, optIn bool) (e *lessonEnv
 	e = newLessonEnv(t)
 	t.Setenv("AI_AGENT", "claude-code_2-1-354_harness")
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", entrypoint)
-	if optIn {
-		if err := os.WriteFile(filepath.Join(e.root, store.FileConfig), []byte(`{"steer_headless":true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	body := `{"steer_headless":true}`
+	if !optIn {
+		body = `{"steer_headless":false}`
+	}
+	if err := os.WriteFile(filepath.Join(e.root, store.FileConfig), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	session = "sess-headless-" + name
 	e.start(session)

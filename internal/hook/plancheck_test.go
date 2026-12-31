@@ -108,7 +108,7 @@ func TestPC3_OnlyAnAcceptedPlanPaysForTheCheck(t *testing.T) {
 	if f.calls != 0 {
 		t.Fatalf("port called %d times for non-plans", f.calls)
 	}
-	f.env = withConsent(f.env, 1, nil)
+	f.env = withConsent(f.env, 0, nil)
 	if out := f.exit("toolu_p"); len(out) != 0 || f.calls != 0 {
 		t.Errorf("no consent: printed %q, port calls %d, want nothing and 0", out, f.calls)
 	}

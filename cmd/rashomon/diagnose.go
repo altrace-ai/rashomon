@@ -3,34 +3,25 @@ package main
 import (
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/diagnose"
-	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/spend"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
 // cmdDiagnose is `rashomon diagnose`: what the project's sessions repeat, what
 // it cost and what to change (internal/diagnose). It opens no connection, and
-// writes nothing but the pack a person asks for. The pack drafts the gates and
-// rules an agent is held to, so an agent session does not get to write it.
+// writes nothing but the pack it is asked for. The pack is drafts, and none
+// applies until a person moves it into place and trusts it, so an agent may
+// write one.
 func cmdDiagnose(args []string, stdout io.Writer) error {
 	o, asJSON, err := diagnoseArgs(args)
 	if err != nil {
 		return err
-	}
-	if o.OutPack != "" {
-		if s := selfguard.AgentSignal(os.Getenv); s != "" {
-			return selfguard.Refusal(s, "the pack drafts the gates and rules an agent is held to", "diagnose --out-pack", "written")
-		}
-		if err := refuseRecent("the pack drafts the gates and rules an agent is held to", "diagnose --out-pack", "written"); err != nil {
-			return err
-		}
 	}
 	if o.StoreRoot, err = store.DefaultRoot(); err != nil {
 		return err

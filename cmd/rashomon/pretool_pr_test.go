@@ -5,14 +5,17 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -343,6 +346,131 @@ func TestPreTool_ATrustedProtectPathRefusesASubagent(t *testing.T) {
 	})
 	if !strings.Contains(postOut, "keep-migrations") || !strings.Contains(postOut, "additionalContext") {
 		t.Errorf("indirect Bash mutation on protected path printed %q, want mid-turn platform-rule naming keep-migrations", postOut)
+	}
+}
+
+// refusalNamed fails unless run's last refusal is of useID: one pretool_denied
+// with the call's id, the rule, its regime and its source, and a rule_hit of
+// the same rule and source at no landed seq.
+func refusalNamed(t *testing.T, run *store.Run, useID, rule, regime, digest string) {
+	t.Helper()
+	if len(run.PretoolDenied) == 0 || len(run.SpecEvents) == 0 {
+		t.Fatalf("%s: %d pretool_denied and %d spec_event rows, want both", rule, len(run.PretoolDenied), len(run.SpecEvents))
+	}
+	d, h := run.PretoolDenied[len(run.PretoolDenied)-1], run.SpecEvents[len(run.SpecEvents)-1]
+	if d.ToolUseID != useID || d.RuleID != rule || d.Regime != regime || d.SourceDigest == "" || digest != "" && d.SourceDigest != digest || !d.Critical {
+		t.Errorf("%s left the pretool_denied %+v, want one of %s by %s from %q", rule, d, useID, regime, digest)
+	}
+	if h.Reason != store.SpecEventRuleHit || h.Event != "PreToolUse" || h.RuleID != rule || h.SourceDigest != d.SourceDigest || h.LandedSeq != 0 {
+		t.Errorf("%s left the rule_hit %+v beside %+v", rule, h, d)
+	}
+	if !run.HookDeniedIDs()[useID] || slices.Contains(run.Unexecuted(), useID) {
+		t.Errorf("%s: the refused call reads as one nothing explains", rule)
+	}
+}
+
+// TestPreTool_ARefusalNamesItsCall: a trusted protect_path, the implied
+// task-file rule and the shield, each proof, still refuse a call before it
+// runs, and each leaves the call's own id beside its rule_hit. A call whose id
+// is over the cap is refused with the rule_hit alone. Break: leave a caller's
+// Certainty out, or the implied rule out of specDeny.
+func TestPreTool_ARefusalNamesItsCall(t *testing.T) {
+	const migration = "db/migrations/001_init.sql"
+	s := prSession(t, store.RecordScopeV5)
+	putFiles(t, s.project, map[string]string{
+		migration:     "CREATE TABLE a (id INT);\n",
+		spec.TaskFile: `{"id": "t-1", "goal": "Ship the nightly export", "decision": "Whether to cut the release", "expected_evidence": ["cross_check"]}`,
+	})
+	cfBindSpecText(t, s.root, s.project, `{"rashomon_spec": 1, "rules": [{"id": "keep-migrations", "kind": "protect_path", "paths": ["`+migration+
+		`"], "why": "a shipped migration has run", "hard_control": "h"}]}`)
+	if _, err := store.UpdateConfig(s.root, func(c *store.Config) { c.Shield = store.SwitchOn }); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(rel string) map[string]any {
+		return map[string]any{"file_path": filepath.Join(s.project, filepath.FromSlash(rel)), "old_string": "a", "new_string": "b"}
+	}
+	for _, c := range []struct {
+		useID, tool          string
+		input                map[string]any
+		rule, regime, digest string
+	}{
+		{"toolu_spec", "Edit", edit(migration), "keep-migrations", steer.SourceSpec, ""},
+		{"toolu_task", "Edit", edit(spec.TaskFile), "task-file", steer.SourceSpec, "builtin:task-file"},
+		{"toolu_shield", "Bash", map[string]any{"command": "terraform destroy"}, "shield-stack", steer.SourceShield, shieldSourceDigest},
+	} {
+		if d, _ := shieldDecision(t, s.firesAs("", c.useID, c.tool, c.input)); d != "deny" {
+			t.Fatalf("%s was answered %q, want a deny", c.rule, d)
+		}
+		refusalNamed(t, s.run(), c.useID, c.rule, c.regime, c.digest)
+	}
+	before := s.run()
+	if d, _ := shieldDecision(t, s.firesAs("", strings.Repeat("x", store.MaxIDBytes+1), "Edit", edit(migration))); d != "deny" {
+		t.Errorf("a call with an oversize id was answered %q, want a deny", d)
+	}
+	after := s.run()
+	if len(after.PretoolDenied) != len(before.PretoolDenied) || len(after.SpecEvents) != len(before.SpecEvents)+1 {
+		t.Errorf("an oversize id left %d new pretool_denied and %d new rule_hits, want 0 and 1",
+			len(after.PretoolDenied)-len(before.PretoolDenied), len(after.SpecEvents)-len(before.SpecEvents))
+	}
+}
+
+// TestPreTool_APromptsProseRefusesNothing: with standing "never" directives on
+// record over git commit and over a file, no git call and no edit of the file
+// is refused before it runs, and none leaves a refusal. The premise checks the
+// directives stand, so the silence is the hook's. Break: project a session's
+// directives into specDeny.
+func TestPreTool_APromptsProseRefusesNothing(t *testing.T) {
+	s := prSession(t, store.RecordScopeV5)
+	s.prompt("Never run git commit. Never edit handlers.py.")
+	var programs, paths []string
+	for _, d := range s.run().Directives {
+		for _, it := range d.Items {
+			programs, paths = append(programs, it.Programs...), append(paths, it.ScopePaths...)
+		}
+	}
+	if !slices.Contains(programs, "git commit") || !slices.Contains(paths, "handlers.py") {
+		t.Fatalf("premise: the directives on record name programs %q and paths %q", programs, paths)
+	}
+	for i, line := range []string{"git status", "git diff", "git commit -m x", "rm handlers.py"} {
+		if raw := s.firesAs("", "toolu_"+string(rune('a'+i)), "Bash", map[string]any{"command": line}); strings.Contains(raw, `"deny"`) {
+			t.Errorf("%q was refused: %q", line, raw)
+		}
+	}
+	edit := map[string]any{"file_path": filepath.Join(s.project, "handlers.py"), "old_string": "x", "new_string": "y"}
+	if raw := s.firesAs("", "toolu_edit", "Edit", edit); strings.Contains(raw, `"deny"`) {
+		t.Errorf("the edit was refused: %q", raw)
+	}
+	if run := s.run(); len(run.PretoolDenied) != 0 || len(run.SpecEvents) != 0 {
+		t.Errorf("left refusals %+v and hits %+v, want none", run.PretoolDenied, run.SpecEvents)
+	}
+}
+
+// TestPreTool_DeniedTakesTheCallersCertainty: denied refuses for a violation
+// whose caller says it is proven, and for one that says nothing, or that is a
+// guess, it answers nil and writes nothing. Break: set the certainty in denied.
+func TestPreTool_DeniedTakesTheCallersCertainty(t *testing.T) {
+	s := prSession(t, store.RecordScopeV5)
+	st, err := store.OpenExisting(s.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := &pretoolAt{toolUseID: "toolu_x", now: time.UnixMilli(1000)}
+	at.SessionID = benchSessionID
+	client := steer.Client{Version: "2.1.354", Source: steer.VersionSourceEnv, MirrorInBand: true}
+	for _, c := range []struct {
+		certainty steer.Certainty
+		refuses   bool
+	}{{0, false}, {steer.CertHeuristic, false}, {steer.CertDeterministic, true}} {
+		v := steer.Violation{RuleID: "r1", Source: steer.SourceSpec, Severity: steer.SevHardControl, Certainty: c.certainty, Trusted: true}
+		b := at.denied(st, client, v, "r1", "sha256:1", "said", ".")
+		run, err := st.ReadRun(benchSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (b != nil) != c.refuses || (len(run.PretoolDenied) != 0) != c.refuses || (len(run.SpecEvents) != 0) != c.refuses {
+			t.Errorf("certainty %d: printed %q with %d pretool_denied and %d rule_hits, want a refusal %t",
+				c.certainty, b, len(run.PretoolDenied), len(run.SpecEvents), c.refuses)
+		}
 	}
 }
 

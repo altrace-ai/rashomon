@@ -3,6 +3,8 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -784,12 +786,20 @@ func (p *Post) heldOut(env SteerEnv) bool {
 	return err == nil && got == arm.Holdout
 }
 
-// consented reads the marker; no reader, a read error or a value below
-// steer.DisclosureVersion is no consent, which Route clamps to a flag.
+// consented reads the marker. A marker that names any disclosure version is
+// consent, and one that says 0 is a withdrawal. With no marker and no
+// consent.json nobody has been asked and nobody has said no, and the notes, which
+// only read, are on. No marker beside a consent.json is a store whose answer is
+// not known (a write a crash cut short, a file that does not read), so it is no
+// consent, as no reader and any other error are.
 func consented(read func(root string) (int, error), root string) bool {
 	if read == nil {
 		return false
 	}
 	n, err := read(root)
-	return err == nil && n >= steer.DisclosureVersion
+	if errors.Is(err, fs.ErrNotExist) {
+		_, cerr := os.Lstat(filepath.Join(root, store.FileConsent))
+		return errors.Is(cerr, fs.ErrNotExist)
+	}
+	return err == nil && n > 0
 }

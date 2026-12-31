@@ -395,10 +395,11 @@ func build(run *store.Run, gaps []store.Gap, promptID, lastAssistantMessage stri
 	}
 
 	turnExecs := filterExecutions(run.Executions, turnToolUseIDs(w))
-	// One small Run -- this turn's own declarations and executions, nothing
-	// else -- built once and shared by CountDeclarations and
+	// One small Run -- this turn's own declarations and executions, and the
+	// run's hook refusals, which name their calls by id and so say nothing of
+	// another turn's -- built once and shared by CountDeclarations and
 	// BuildSilentFailures below, the same currency both already take.
-	turnRun := &store.Run{Declarations: w.declarations, Executions: turnExecs}
+	turnRun := &store.Run{Declarations: w.declarations, Executions: turnExecs, PretoolDenied: run.PretoolDenied}
 	// The digest counts declarations; it has no use for the executed set.
 	byTool, byLabel, withoutExec, _ := report.CountDeclarations(turnRun)
 	d.Declarations = Declarations{
