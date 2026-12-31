@@ -132,7 +132,8 @@ func peerEditHeard(p *hook.Post, env hook.SteerEnv, payload *hookio.Payload, cal
 	if attended && payload != nil && !p.Unheard(env) {
 		version, source := steer.ClientVersion(env.AIAgent)
 		can = steer.CapsFor(string(steer.EventPostToolUse), steer.Client{Version: version, Source: source,
-			MirrorInBand: env.MirrorInBand, Subagent: call.AgentID != ""})
+			MirrorInBand: env.MirrorInBand, Subagent: call.AgentID != "",
+			ClaudeHarness: env.HarnessID == string(harness.ClaudeCode) || env.HarnessID == string(harness.ClaudeCodePresumed)})
 	}
 	v := steer.Violation{RuleID: "peer-edit", Source: steer.SourceRecord, Severity: steer.SevAdvisory,
 		Certainty: steer.CertHeuristic, Trusted: true, AgentID: call.AgentID, FactID: factID}

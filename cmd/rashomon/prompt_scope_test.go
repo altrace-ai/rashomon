@@ -20,8 +20,9 @@ import (
 // and the steer line's record form (preflightNote's digest).
 
 // scopePrompt yields a brief over the graph specimen from services/auth
-// (TestGraphEvidence_OnlyAtRecordScopeV5) and names no path.
-const scopePrompt = "purging the sessions"
+// (TestGraphEvidence_OnlyAtRecordScopeV5). It names a file there: a request
+// that names none has no brief (briefsPrompt).
+const scopePrompt = "purging the sessions in auth/sessions.py"
 
 // scopeRun is what one prompt left: each read of the record scope, as the
 // value it returned; whether the evidence file was written; the strings in

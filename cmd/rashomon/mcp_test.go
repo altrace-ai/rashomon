@@ -411,6 +411,117 @@ func TestMCP_ImpactNeverSaysNoneOfCallsItDidNotRead(t *testing.T) {
 	}
 }
 
+// TestMCP_ImpactOfLinesIsOfTheSymbolsThere: with start_line and end_line the
+// answer is of the symbols the file declares on them, from the binary index (the
+// records do not load), with the files that depend on them in two lines,
+// production and tests apart. Lines that declare nothing say so, lines out of
+// order are an error, and lines with a symbol as target are said not to be used.
+// Break: answer for the whole file, count a test as production, or load the
+// records.
+func TestMCP_ImpactOfLinesIsOfTheSymbolsThere(t *testing.T) {
+	s := bdSession(t, store.RecordScopeV5)
+	gs, gh, err := graph.LoadFile(s.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := graph.RevCommit(gh.Rev.Commit)
+	gs.AssertEdge(graph.Edge{
+		Src:  graph.SymID("py", "frames", "class", "frames._arrow.ArrowFrame"),
+		Pred: graph.Pred("inherits"),
+		Dst:  graph.SymID("py", "frames", "class", "frames.conversion.Frame"),
+		Rev:  rev,
+	})
+	if err := graph.SaveFile(s.project, gs, gh); err != nil {
+		t.Fatal(err)
+	}
+	s.breakIndexBody()
+	ask := func(args map[string]any) (string, bool) { return mcpText(t, s.project, "rashomon_impact", args) }
+
+	got, isErr := ask(map[string]any{"target": bdFile, "start_line": 5, "end_line": 7})
+	if isErr {
+		t.Fatalf("an error: %s", got)
+	}
+	has(t, got,
+		bdFile+", lines 5 to 7 (declares frames.conversion.select_columns)",
+		"called by 2:\n", "frames/_arrow.py:4", "tests/test_conversion.py:4",
+		"production dependents (1 file): frames/_arrow.py\n",
+		"associated test files (1 file): tests/test_conversion.py\n")
+	if strings.Contains(got, "cast_columns") || strings.Contains(got, "imported by") {
+		t.Errorf("lines 5 to 7 are answered with more than their symbol:\n%s", got)
+	}
+
+	got, _ = ask(map[string]any{"target": bdFile, "start_line": 14, "end_line": 15})
+	has(t, got, "declares frames.conversion.cast_columns)", "production dependents (1 file): frames/_arrow.py\n", "associated test files: none in the index\n")
+
+	got, _ = ask(map[string]any{"target": bdFile, "start_line": 18})
+	has(t, got, "from line 18 (declares ", "inherited or implemented by 1:\n", "ArrowFrame")
+
+	got, _ = ask(map[string]any{"target": bdFile})
+	has(t, got, "from outside the file:\n", "package or module imported by 2:\n", "production dependents (1 file): ", "associated test files (1 file): ")
+
+	got, _ = ask(map[string]any{"target": bdFile, "start_line": 400})
+	has(t, got, "no symbol in the index is declared there")
+
+	got, _ = ask(map[string]any{"target": "select_columns", "start_line": 5})
+	has(t, got, "called by 2:\n", "so they were not used")
+
+	for _, args := range []map[string]any{{"start_line": 7, "end_line": 5}, {"start_line": -1}, {"end_line": -1}} {
+		args["target"] = bdFile
+		if got, isErr := ask(args); !isErr || !strings.Contains(got, "start_line") {
+			t.Errorf("%v: %v %q, want an error", args, isErr, got)
+		}
+	}
+
+	// Shifted Go file: start_line/end_line uses live Go AST spans, and symbol
+	// lookup uses ForEachIDWithPrefix over .ridx with the JSONL body broken.
+	goDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const goSvc = "package svc\n\nfunc First() int {\n\treturn 1\n}\n\nfunc Second() int {\n\treturn 2\n}\n"
+	putFiles(t, goDir, map[string]string{
+		"go.mod":     "module example.test/g\n\ngo 1.24\n",
+		"svc/svc.go": goSvc,
+		"api/api.go": "package api\n\nimport \"example.test/g/svc\"\n\nfunc Use() int { return svc.First() + svc.Second() }\n",
+	})
+	if err := graphIndex([]string{"--source", goDir}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	goSession := &planSession{t: t, project: goDir}
+	goSession.breakIndexBody()
+	putFiles(t, goDir, map[string]string{"svc/svc.go": "// a\n// b\n// c\n// d\n// e\n// f\n" + goSvc})
+	got, isErr = mcpText(t, goDir, "rashomon_impact", map[string]any{"target": "svc/svc.go", "start_line": 13, "end_line": 15})
+	if isErr || !strings.Contains(got, "Second") || strings.Contains(got, "First") {
+		t.Errorf("shifted Go rashomon_impact(13..15) = (%v) %q, want Second alone", isErr, got)
+	}
+	got, isErr = mcpText(t, goDir, "rashomon_impact", map[string]any{"target": "Second"})
+	if isErr || !strings.Contains(got, "api/api.go") {
+		t.Errorf("ridx symbol lookup Second = (%v) %q, want api/api.go", isErr, got)
+	}
+}
+
+// TestMCP_BriefGuessesNothingOfAPromptThatNamesNoFile: a prompt in prose and one
+// that names a symbol alone read no index, here one that does not load, and say
+// nothing is held; the same words with a file say the index is broken. Break:
+// match the prompt's words to code.
+func TestMCP_BriefGuessesNothingOfAPromptThatNamesNoFile(t *testing.T) {
+	root := mcpFx(t)
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(graph.GraphFile)), []byte("not an index\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for prompt, read := range map[string]bool{
+		"make the graph faster":                      false,
+		"change how FooBar works":                    false,
+		"change nowhere/x.go":                        false,
+		"make the graph in internal/graph/g.go fast": true,
+	} {
+		got, isErr := mcpText(t, root, "rashomon_brief", map[string]any{"prompt": prompt})
+		if isErr || strings.Contains(got, "does not read") != read || strings.HasSuffix(got, "\n\nthe repository index holds nothing for that task") == read {
+			t.Errorf("%q: %v\n%s", prompt, isErr, got)
+		}
+	}
+}
+
 // TestMCP_ImpactSaysWhenTheIndexIsBehind: the answer names the index's commit
 // and, where the repository's HEAD is another, says so; where the target's
 // file no longer has the digest the index read, it says that too. Break: drop
@@ -528,7 +639,7 @@ func TestMCP_ARowNobodyTrustedIsCounted(t *testing.T) {
 	if isErr || !strings.Contains(got, "not read: 2 rows of the .rashomon folder") || strings.Contains(got, knowClause) {
 		t.Errorf("conflicts: %v\n%s", isErr, got)
 	}
-	got, isErr = mcpText(t, dir, "rashomon_brief", map[string]any{"prompt": "change how services/auth/sessions.py sets the session lifetime"})
+	got, isErr = mcpText(t, dir, "rashomon_brief", map[string]any{"prompt": "change how services/auth/auth/sessions.py sets the session lifetime"})
 	if isErr || !strings.Contains(got, "2 rows of the repository's .rashomon folder are left out") || strings.Contains(got, knowClause) {
 		t.Errorf("brief: %v\n%s", isErr, got)
 	}
@@ -555,7 +666,7 @@ func TestMCP_BriefIsTheVerbsAndWritesNothing(t *testing.T) {
 	if isErr || plain != strings.TrimSuffix(verb.String(), "\n") {
 		t.Errorf("brief: %v\n%s\nwant\n%s", isErr, plain, verb.String())
 	}
-	with, _ := mcpText(t, root, "rashomon_brief", map[string]any{"prompt": "change how services/auth/sessions.py sets the session lifetime"})
+	with, _ := mcpText(t, root, "rashomon_brief", map[string]any{"prompt": "change how services/auth/auth/sessions.py sets the session lifetime"})
 	if !strings.HasPrefix(with, plain) || !strings.Contains(with[len(plain):], "jobs/purge_sessions.py") {
 		t.Errorf("with a prompt:\n%s", with)
 	}

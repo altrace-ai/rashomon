@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
@@ -17,11 +20,12 @@ import (
 )
 
 // The caps of one impact answer: how many symbols of a name are answered,
-// how many rows a list prints, and how much of a file is read to compare its
-// digest with the index's.
+// how many rows a list prints and how many files a summary names, and how much
+// of a file is read to compare its digest with the index's.
 const (
 	impactSymbols = 4
 	impactRows    = 25
+	impactFiles   = 8
 	impactFileMax = 8 << 20
 )
 
@@ -34,11 +38,37 @@ type impactView struct {
 	rel  func(string) string // a root-relative path as the caller opens it
 }
 
-// impact is who depends on a file, a package or a symbol.
+// impactLines are the lines of a file asked about, both 0 for all of it.
+type impactLines struct{ from, to int }
+
+// loadImpactView is the index impact reads for abs: the project's binary index
+// opened for the few lookups an answer takes (openRidxOf), and else whatever
+// loadGraph opens. One found above the project served is refused as index
+// refuses it.
+func (m *mcpServer) loadImpactView(abs string) (graph.View, graph.Header, string, error) {
+	root := graph.FindIndex(abs)
+	if root == "" {
+		return m.loadGraph(abs)
+	}
+	if !m.pushed && !m.serves(baseline.Resolve(root)) {
+		return nil, graph.Header{}, "", errors.New(mcpIndexAbove)
+	}
+	if hdr, err := graph.ReadIndexHeader(filepath.Join(root, filepath.FromSlash(graph.GraphFile))); err == nil {
+		if rv, ok := openRidxOf(root, hdr); ok {
+			return rv, hdr, root, nil
+		}
+	}
+	return m.loadGraph(abs)
+}
+
+// impact is who depends on a file, a package or a symbol, or on the symbols
+// that lines of a file declare.
 func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 	var in struct {
-		Dir    string `json:"dir"`
-		Target string `json:"target"`
+		Dir       string `json:"dir"`
+		Target    string `json:"target"`
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
 	}
 	if err := mcpArgs(raw, &in); err != nil {
 		return mcpAnswer{}, err
@@ -52,7 +82,13 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 	if target == "" {
 		return a, errors.New("target names nothing: give a path or a symbol's name")
 	}
-	s, h, root, err := m.loadGraph(abs)
+	switch {
+	case in.StartLine < 0 || in.EndLine < 0:
+		return a, errors.New("start_line and end_line count from 1")
+	case in.StartLine > 0 && in.EndLine > 0 && in.EndLine < in.StartLine:
+		return a, fmt.Errorf("end_line %d is before start_line %d", in.EndLine, in.StartLine)
+	}
+	s, h, root, err := m.loadImpactView(abs)
 	if err != nil {
 		return a, err
 	}
@@ -60,13 +96,25 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 		defer graph.CloseView(s) //nolint:errcheck // read only
 	}
 	v := impactView{s: s, hdr: h, rev: graph.RevCommit(h.Rev.Commit), root: root, rel: relTo(abs, root)}
+	var at impactLines
+	if in.StartLine > 0 || in.EndLine > 0 {
+		at = impactLines{max(1, in.StartLine), in.EndLine}
+		if at.to == 0 {
+			at.to = math.MaxInt
+		}
+	}
 	var b strings.Builder
-	files, ok := v.path(&b, abs, target)
+	files, ok := v.path(&b, abs, target, at)
 	if !ok {
-		files, ok = v.symbols(&b, target)
+		if files, ok = v.symbols(&b, target); ok && at.from > 0 {
+			b.WriteString("start_line and end_line pick lines of a file, and the target is a symbol, so they were not used\n")
+		}
 	}
 	if !ok {
 		files, ok = v.contractOrTable(&b, target)
+	}
+	if err := graph.ViewErr(s); err != nil {
+		return a, errBadSavedIndex{err} // what was read before it broke is not an answer
 	}
 	if !ok {
 		return a, fmt.Errorf("%q is no file, package or symbol in the index (at commit %s); it may be new since, or not indexed",
@@ -81,10 +129,10 @@ func (m *mcpServer) impact(raw json.RawMessage) (mcpAnswer, error) {
 // file:PATH or unit:LANG:PATH as `rashomon graph impact` prints one, else as a
 // path tried from dir and then from the index's root, an absolute one as it is
 // spelled and then with its links resolved. It gives the files it read about.
-func (v impactView) path(b *strings.Builder, dir, target string) ([]string, bool) {
+func (v impactView) path(b *strings.Builder, dir, target string, at impactLines) ([]string, bool) {
 	if rel, ok := strings.CutPrefix(target, "file:"); ok {
 		if _, ok := v.s.Node(graph.FileID(rel), v.rev); ok {
-			return v.file(b, rel), true
+			return v.file(b, rel, at), true
 		}
 	}
 	if n, ok := v.s.Node(graph.ID(target), v.rev); ok && n.Kind == "unit" {
@@ -104,23 +152,104 @@ func (v impactView) path(b *strings.Builder, dir, target string) ([]string, bool
 		}
 		rel = filepath.ToSlash(rel)
 		if _, ok := v.s.Node(graph.FileID(rel), v.rev); ok {
-			return v.file(b, rel), true
+			return v.file(b, rel, at), true
 		}
-		for _, n := range v.s.Nodes(v.rev) {
-			if n.Kind == "unit" && unitPath(n.ID) == rel {
-				return v.unit(b, n.ID), true
-			}
+		if uid, ok := v.findUnitByPath(rel); ok {
+			return v.unit(b, uid), true
 		}
 	}
 	return nil, false
 }
 
-// file is path's answer for the indexed file at rel.
-func (v impactView) file(b *strings.Builder, rel string) []string {
+func (v impactView) findUnitByPath(rel string) (graph.ID, bool) {
+	if rr, ok := v.s.(*graph.RidxReader); ok {
+		want := []byte(rel)
+		var found graph.ID
+		rr.ForEachIDWithPrefix(v.rev, "unit:", func(raw []byte) bool {
+			// raw has prefix "unit:<lang>:<path>"
+			rest := raw[len("unit:"):]
+			if sep := bytes.IndexByte(rest, ':'); sep >= 0 && bytes.Equal(rest[sep+1:], want) {
+				found = graph.ID(raw)
+				return false
+			}
+			return true
+		})
+		return found, found != ""
+	}
+	for _, n := range v.s.Nodes(v.rev) {
+		if n.Kind == "unit" && unitPath(n.ID) == rel {
+			return n.ID, true
+		}
+	}
+	return "", false
+}
+
+// file is path's answer for the indexed file at rel, or for the symbols the
+// lines asked about declare. An importer of the file is not one of a symbol in
+// it, so the lines' answer lists none.
+func (v impactView) file(b *strings.Builder, rel string, at impactLines) []string {
+	if at.from > 0 {
+		lines := fmt.Sprintf("from line %d", at.from)
+		if at.to < math.MaxInt {
+			lines = fmt.Sprintf("lines %d to %d", at.from, at.to)
+		}
+		syms := v.declaredOn(rel, at)
+		if len(syms) == 0 {
+			fmt.Fprintf(b, "%s, %s: no symbol in the index is declared there\n", shown(v.rel(rel)), lines)
+			return []string{rel}
+		}
+		names := make([]string, 0, impactRows)
+		for _, id := range syms[:min(len(syms), impactRows)] {
+			_, q := symName(id)
+			names = append(names, shown(q))
+		}
+		if more := len(syms) - len(names); more > 0 {
+			names = append(names, fmt.Sprintf("and %d more", more))
+		}
+		fmt.Fprintf(b, "%s, %s (declares %s), from outside the file:\n", shown(v.rel(rel)), lines, strings.Join(names, ", "))
+		v.dependents(b, syms, nil, func(id graph.ID) bool { return v.fileOf(id) != rel })
+		return []string{rel}
+	}
 	unit := unitOf(v.s, v.rev, graph.FileID(rel))
 	fmt.Fprintf(b, "%s (file of package %s), from outside the file:\n", shown(v.rel(rel)), shown(unitPath(unit)))
 	v.uses(b, []string{rel}, []graph.ID{unit})
 	return []string{rel}
+}
+
+// declaredOn is the symbols of the index that rel declares on the lines asked
+// about: as the file reads now, since those are the lines the caller sees, and
+// as the index read it where the file does not parse or is not there.
+func (v impactView) declaredOn(rel string, at impactLines) []graph.ID {
+	var spans []blastSym
+	if fs.ValidPath(rel) && filepath.IsLocal(filepath.FromSlash(rel)) {
+		if cur, err := regfile.ReadCapped(filepath.Join(v.root, filepath.FromSlash(rel)), impactFileMax); err == nil {
+			if r, claimed, err := index.Wire().Claim(v.root, rel); claimed && err == nil {
+				spans = symbolSpans(v.s, v.rev, r, rel, cur)
+			}
+		}
+	}
+	if len(spans) == 0 {
+		for _, e := range v.s.Out(graph.FileID(rel), v.rev, graph.Declares) {
+			n, ok := v.s.Node(e.Dst, v.rev)
+			if kind, _ := symName(e.Dst); !ok || kind == "" || kind == "mod" {
+				continue
+			}
+			s := blastSym{id: e.Dst}
+			s.start, _ = strconv.Atoi(n.Attrs["line"])
+			s.end, _ = strconv.Atoi(n.Attrs["end"])
+			if s.start > 0 {
+				spans = append(spans, s)
+			}
+		}
+		closeSpans(spans, math.MaxInt)
+	}
+	var out []graph.ID
+	for _, s := range spans {
+		if s.overlaps(at.from, at.to) && v.s.HasNode(s.id) {
+			out = append(out, s.id)
+		}
+	}
+	return out
 }
 
 // unit is path's answer for the package id, and its files.
@@ -175,24 +304,115 @@ func (v impactView) uses(b *strings.Builder, files []string, units []graph.ID) {
 		}
 	}
 	outside := func(id graph.ID) bool { _, in := slices.BinarySearch(files, v.fileOf(id)); return !in }
+	v.dependents(b, syms, imported, outside)
+}
+
+// dependents lists the callers of syms, who inherits from or implements one,
+// and the importers of imported where the answer has any to list, and then sums
+// up the files those and the references to syms are in: the ones outside tests,
+// and the tests.
+func (v impactView) dependents(b *strings.Builder, syms, imported []graph.ID, outside func(graph.ID) bool) {
 	v.callers(b, syms, outside)
-	importers := v.sources(imported, graph.Imports, outside)
-	v.list(b, "package or module imported by", "", importers)
+	v.inheritors(b, syms, outside)
+	var all []graph.ID
+	if len(imported) > 0 {
+		importers := v.sources(imported, graph.Imports, outside)
+		v.list(b, "package or module imported by", "", importers)
+		all = importers
+	}
+	v.summary(b, syms, all, outside)
+}
+
+// inheritors lists who inherits from or implements any of syms, where any does.
+func (v impactView) inheritors(b *strings.Builder, syms []graph.ID, keep func(graph.ID) bool) {
+	subs := append(v.sources(syms, graph.Pred("inherits"), keep), v.sources(syms, graph.Pred("implements"), keep)...)
+	if slices.Sort(subs); len(subs) > 0 {
+		v.list(b, "inherited or implemented by", "", slices.Compact(subs))
+	}
+}
+
+// summary is two lines on the files that depend on any of syms, or hold one of
+// also: the ones outside tests, and the tests. With none it says nothing: the
+// lists before it said so.
+func (v impactView) summary(b *strings.Builder, syms, also []graph.ID, outside func(graph.ID) bool) {
+	all := slices.Clone(also)
+	for _, pred := range []graph.Pred{graph.Calls, graph.MayCall, graph.Pred("inherits"), graph.Pred("implements"), graph.References} {
+		all = append(all, v.sources(syms, pred, outside)...)
+	}
+	var prod, tests []string
+	for _, id := range all {
+		switch f := v.fileOf(id); {
+		case f == "":
+		case isTestRelPath(f):
+			tests = append(tests, f)
+		default:
+			prod = append(prod, f)
+		}
+	}
+	if len(prod)+len(tests) == 0 {
+		return
+	}
+	line := func(head string, files []string) {
+		slices.Sort(files)
+		files = slices.Compact(files)
+		if len(files) == 0 {
+			fmt.Fprintf(b, "%s: none in the index\n", head)
+			return
+		}
+		named := make([]string, 0, impactFiles)
+		for _, f := range files[:min(len(files), impactFiles)] {
+			named = append(named, shown(v.rel(f)))
+		}
+		if more := len(files) - len(named); more > 0 {
+			named = append(named, fmt.Sprintf("and %d more", more))
+		}
+		fmt.Fprintf(b, "%s (%s): %s\n", head, counted(len(files), "file"), strings.Join(named, ", "))
+	}
+	line("production dependents", prod)
+	line("associated test files", tests)
 }
 
 // symbols answers a symbol's node id or its name: the ones whose id or whole
-// qualified name it is, else the ones whose last part it is.
+// qualified name it is, else the ones whose last part it is. On a binary
+// index it scans sorted raw "sym:" IDs without materializing Node/Attrs maps.
 func (v impactView) symbols(b *strings.Builder, name string) ([]string, bool) {
 	var whole, part []graph.ID
-	for _, n := range v.s.Nodes(v.rev) {
-		if n.Kind != "sym" {
-			continue
+	if rr, ok := v.s.(*graph.RidxReader); ok {
+		nameB := []byte(name)
+		dotB := []byte("." + name)
+		colonsB := []byte("::" + name)
+		var usrCands []graph.ID
+		rr.ForEachIDWithPrefix(v.rev, "sym:", func(raw []byte) bool {
+			qual := rawSymQualified(raw)
+			if len(qual) == 0 {
+				return true
+			}
+			switch {
+			case bytes.Equal(raw, nameB) || bytes.Equal(qual, nameB):
+				whole = append(whole, graph.ID(raw))
+			case bytes.HasSuffix(qual, dotB) || bytes.HasSuffix(qual, colonsB):
+				part = append(part, graph.ID(raw))
+			case bytes.IndexByte(qual, '@') >= 0 && bytes.Contains(qual, nameB):
+				usrCands = append(usrCands, graph.ID(raw))
+			}
+			return true
+		})
+		for _, id := range usrCands {
+			if n, exists := rr.Node(id, v.rev); exists && n.Attrs["name"] == name {
+				part = append(part, id)
+			}
 		}
-		switch _, q := symName(n.ID); {
-		case string(n.ID) == name || q == name:
-			whole = append(whole, n.ID)
-		case n.Attrs["name"] == name || strings.HasSuffix(q, "."+name):
-			part = append(part, n.ID)
+	} else {
+		for _, n := range v.s.Nodes(v.rev) {
+			if n.Kind != "sym" {
+				continue
+			}
+			switch _, q := symName(n.ID); {
+			case string(n.ID) == name || q == name:
+				whole = append(whole, n.ID)
+			case n.Attrs["name"] == name || strings.HasSuffix(q, "."+name):
+				part = append(part, n.ID)
+			}
 		}
 	}
 	found := whole
@@ -205,7 +425,10 @@ func (v impactView) symbols(b *strings.Builder, name string) ([]string, bool) {
 		kind, q := symName(id)
 		fmt.Fprintf(b, "%s (%s), %s\n", shown(q), shown(kind), v.place(id))
 		v.callers(b, []graph.ID{id}, func(graph.ID) bool { return true })
-		files = append(files, v.fileOf(id))
+		v.inheritors(b, []graph.ID{id}, func(graph.ID) bool { return true })
+		own := v.fileOf(id)
+		v.summary(b, []graph.ID{id}, nil, func(from graph.ID) bool { return v.fileOf(from) != own })
+		files = append(files, own)
 	}
 	if more := len(found) - impactSymbols; more > 0 {
 		fmt.Fprintf(b, "%d more of that name are not shown; a qualified name such as Type.Method picks one\n", more)
@@ -298,9 +521,10 @@ func (v impactView) place(id graph.ID) string {
 // basis says what the answer rests on: the index's commit, HEAD where that
 // is another commit, each of files whose bytes are not the ones the index
 // read, HEAD or a file that could not be read to tell, and that a call the
-// index could not resolve is in no list. The index is a file a repository can commit, so a path in it that is not one inside
-// the root is not read: whether such a file is there, and holds what the index
-// says, is nothing of the repository's.
+// index could not resolve is in no list. The index is a file a repository can
+// commit, so a path in it that is not one inside the root is not read: whether
+// such a file is there, and holds what the index says, is nothing of the
+// repository's.
 func (v impactView) basis(b *strings.Builder, commit string, files []string) {
 	fmt.Fprintf(b, "index at commit %s", shown(commit))
 	if head, err := headCommit(v.root); err == nil && head != noCommit && head != commit {

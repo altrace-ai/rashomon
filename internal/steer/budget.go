@@ -63,10 +63,14 @@ type findingKey struct{ pattern, kind, key string }
 type counts struct {
 	notes, flags int
 	keys         map[findingKey]bool
-	// window holds the prompt's notes with the largest after_seq, largest
-	// first, kept of them; the briefing is not among them (tech 4.2.5).
-	window [maxNotes]recent
-	kept   int
+	// window holds the prompt's non-blast-radius notes with the largest
+	// after_seq, largest first, kept of them; the briefing is not among them
+	// (tech 4.2.5). blasts holds the four largest after_seq values of
+	// blast-radius notes, which share at most one slot of the general window.
+	window    [maxNotes]recent
+	kept      int
+	blasts    [maxBlastNotes]int64
+	blastKept int
 }
 
 // recent is one delivered note as the window reads it.
@@ -82,6 +86,10 @@ type recent struct {
 // the largest-first order, so up to three of them are exactly the first
 // ones kept, and past three the window is full either way.
 func (c *counts) keep(seq int64, pat string) {
+	if pat == string(pattern.BlastRadius) {
+		c.keepBlast(seq)
+		return
+	}
 	i := c.kept
 	if i == len(c.window) {
 		if seq <= c.window[i-1].seq {
@@ -97,19 +105,46 @@ func (c *counts) keep(seq int64, pat string) {
 	c.window[i] = recent{seq, pat}
 }
 
+func (c *counts) keepBlast(seq int64) {
+	i := c.blastKept
+	if i == len(c.blasts) {
+		if seq <= c.blasts[i-1] {
+			return
+		}
+		i--
+	} else {
+		c.blastKept++
+	}
+	for ; i > 0 && c.blasts[i-1] < seq; i-- {
+		c.blasts[i] = c.blasts[i-1]
+	}
+	c.blasts[i] = seq
+}
+
+func (c *counts) blastSpent(s int64) (n int) {
+	for _, a := range c.blasts[:c.blastKept] {
+		if a > s-windowSeqs {
+			n++
+		}
+	}
+	return n
+}
+
 // spent is the window a note at after_seq s would join: n, the prompt's
-// delivered notes with after_seq above s - windowSeqs, with no upper bound,
-// and repeat, whether one of them is of pattern pat (NOTE-BUDGET).
-// No upper bound, because a note written earlier can carry a later seq: take
-// any window of windowSeqs seqs and the note written last in it, at s; every
-// other note of that window is above s - windowSeqs, so the router counted
-// them all before it let that one through.
+// delivered general slots with after_seq above s - windowSeqs, with no upper
+// bound, and repeat, whether one of them is of pattern pat (NOTE-BUDGET).
+// Blast-radius notes share at most one general slot so two slots remain for
+// other patterns.
 func (c *counts) spent(s int64, pat string) (n int, repeat bool) {
 	for _, r := range c.window[:c.kept] {
 		if r.seq > s-windowSeqs {
 			n++
 			repeat = repeat || r.pattern == pat
 		}
+	}
+	if b := c.blastSpent(s); b > 0 {
+		n++
+		repeat = repeat || pat == string(pattern.BlastRadius)
 	}
 	return n, repeat
 }

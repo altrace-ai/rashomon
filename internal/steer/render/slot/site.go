@@ -11,7 +11,7 @@ import (
 
 const (
 	maxSiteLine    = 1_000_000
-	maxListedSites = 3
+	maxListedSites = 4
 )
 
 // ErrNoSitesLeft is returned when every site in a SiteList failed screening.

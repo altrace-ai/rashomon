@@ -1,17 +1,22 @@
 package main
 
 import (
+	"bytes"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/learn"
 	"github.com/altrace-ai/rashomon/v2/internal/recap"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -98,13 +103,13 @@ type promptProject struct {
 // GATE-INFER1, W5), which ranks above both (claim-vs-record). The zero
 // Output when there is no run to log it under (no session_id, H-107), no cwd
 // to resolve against, or nothing new to say. The repository graph's brief
-// (graphBrief, GRAPH-SLOT1) is read first, so a request whose words select
-// code has a note whatever else it names; it routes as a task-preflight
-// finding of its own (graphFinding). A request that names no path and no
-// identifier, with no lesson to give, nothing owed and no graph under its
-// cwd, stops after that one index lookup (none for a fire that holds only
-// host frames), before any other read and before the steer environment is
-// built, unless it is the typed first request of its session, before any
+// (graphBrief, GRAPH-SLOT1) is read first, for a request that names a file or
+// directory of the project and for no other (briefsPrompt); it routes as a
+// task-preflight finding of its own (graphFinding). A request that names no
+// path and no identifier, with no lesson to give and nothing owed, stops
+// after that one index lookup (none for a fire that holds only host frames)
+// and, where there is an index, a stat of it, before any other read and
+// before the steer environment is built, unless it is the typed first request of its session, before any
 // recorded call, and the project has a check or a rule for every request to
 // give (standsFirst): that request goes on and is told those and no path. With
 // nothing of that to give it stops as before.
@@ -126,18 +131,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 	}
 	specOf := onceSpec(st, run, p.CWD)
 	scoped := promptScope{st: st}
-	// A typed request keeps the index head, the conflict base and the unit
-	// briefs of a checkout with no saved index whatever it names
-	// (syncColdTurn1), so the post of the turn's first edit reads them; one
-	// that names code keeps them where its brief is read, below. It is asked
-	// whatever the session has recorded: a session whose first fire held only
-	// host frames and then ran a tool keeps them at its first typed request,
-	// and one whose checkout moved to another commit keeps them again; a
-	// session that holds them at the checkout's commit builds nothing. A
-	// request with no store or no session reads nothing here.
-	if storeRoot != "" && p.SessionID != "" && !p.framed && !named {
-		syncColdTurn1(st, run, p, specOf, scoped.get)
-	}
+	dropStaleSessionArtifacts(storeRoot, p)
 	// A fire that holds only host frames (p.framed) reads no graph: it loads
 	// no index and writes no evidence file, unit brief or conflict base over
 	// what the turn's typed fire wrote. Build's notice refuses the same
@@ -158,9 +152,16 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 			}
 			return hook.KnowBindingsAt(hook.TrustRoot(run, st.Root(), run.LastSeq()))
 		}
-		gb, graphed = graphBriefWith(storeRoot, p.CWD, p.SessionID, p.PromptID, p.Prompt, p.PromptCut, specOf, scoped.get, trust)
-		p.indexOverCap = gb.OverCap
-		p.knowHeld, p.knowChanged, p.knowRepo, p.knowWrote = gb.Held, gb.Changed, gb.KnowRepo, gb.Unbound
+		// named is false of a framed fire whatever it holds, and this block's
+		// own condition is what keeps one out.
+		idxRoot := graph.FindIndex(p.CWD)
+		switch {
+		case briefsPrompt(p, proj, idxRoot, named || p.framed, specOf):
+			gb, graphed = graphBriefWith(storeRoot, p.CWD, p.SessionID, p.PromptID, p.Prompt, p.PromptCut, specOf, scoped.get, trust)
+			p.indexOverCap = p.indexOverCap || gb.OverCap
+			p.knowHeld, p.knowChanged, p.knowRepo, p.knowWrote = gb.Held, gb.Changed, gb.KnowRepo, gb.Unbound
+			syncColdNamedMiss(st, run, p, idxRoot, graphed, specOf, scoped.get)
+		}
 	}
 	standing := false
 	if !named && !proj.lessons.Any() && !done && p.owed.Seq <= 0 && !briefed && !graphed {
@@ -235,6 +236,139 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 		return steer.Output{}, steer.Client{}
 	}
 	return routePreflightFindings(st, run, p, proj, sp, scope, env, done, found)
+}
+
+// briefsPrompt reports whether the repository graph's brief is read for this
+// typed prompt: only where the prompt names a file or directory the project
+// holds. A request in prose, or one that names only a symbol, is told nothing
+// its words were matched to: the note after its first read or edit names the
+// dependents of the code it touched. An index over its size cap is not read,
+// and is marked for the turn's notice whatever the prompt says; nor is one
+// whose records are in the binary index alone. It costs a stat and, for a
+// prompt that names something, the index's first line and the lookups of the
+// paths named.
+func briefsPrompt(p *pendingPayload, proj promptProject, idxRoot string, named bool, specOf func() *spec.Compiled) bool {
+	idxPath := ""
+	if idxRoot != "" {
+		idxPath = filepath.Join(idxRoot, filepath.FromSlash(graph.GraphFile))
+		if fi, err := os.Stat(idxPath); err == nil && fi.Mode().IsRegular() && fi.Size() > graph.MaxGraphFileBytes {
+			p.indexOverCap = true
+			return false
+		}
+	}
+	if !named {
+		return false
+	}
+	if idxPath != "" {
+		if hdr, err := graph.ReadIndexHeader(idxPath); err == nil && hdr.Schema == graph.SchemaRidx {
+			return false
+		}
+	}
+	root := promptRoot(specOf(), p.CWD, proj.key)
+	if namesRepoPath(p.Prompt, p.PromptCut, root, p.CWD) {
+		return true
+	}
+	if idxRoot != "" && idxRoot != root && namesRepoPath(p.Prompt, p.PromptCut, idxRoot, p.CWD) {
+		return true
+	}
+	return idxPath != "" && indexHoldsNamedBasename(idxRoot, idxPath, p.Prompt)
+}
+
+func syncColdNamedMiss(st *store.Store, run *store.Run, p *pendingPayload, idxRoot string, graphed bool, specOf func() *spec.Compiled, scopeOf func() string) {
+	if !graphed && st != nil && st.Root() != "" && p.SessionID != "" && idxRoot == "" {
+		syncColdTurn1(st, run, p, specOf, scopeOf)
+	}
+}
+
+func dropStaleSessionArtifacts(storeRoot string, p *pendingPayload) {
+	if p.framed || storeRoot == "" || p.SessionID == "" {
+		return
+	}
+	if idxRoot := graph.FindIndex(p.CWD); idxRoot != "" {
+		dropStaleConflictBase(storeRoot, p.SessionID, idxRoot)
+	} else if root, ok := gitRootOf(p.CWD); ok {
+		dropStaleColdSessionHead(storeRoot, p.SessionID, root)
+	}
+}
+
+func dropStaleConflictBase(storeRoot, sessionID, idxRoot string) {
+	at := conflictBasePath(storeRoot, sessionID, idxRoot)
+	cb, ok := readConflictBase(at)
+	if !ok {
+		return
+	}
+	hdr, err := graph.ReadIndexHeader(filepath.Join(idxRoot, filepath.FromSlash(graph.GraphFile)))
+	if err == nil && hdr.Rev.Commit != "" && cb.Commit != hdr.Rev.Commit {
+		_ = os.Remove(at)
+	}
+}
+
+func dropStaleColdSessionHead(storeRoot, sessionID, root string) {
+	dir := graph.UnitBriefDir(storeRoot, sessionID)
+	headPath := filepath.Join(dir, graph.IndexHeadFileName(root))
+	raw, err := regfile.ReadCapped(headPath, 64<<10)
+	if err != nil {
+		return
+	}
+	h, _, ok := index.ScanIndexHead(raw)
+	if !ok || h.Rev.Commit == "" {
+		return
+	}
+	if commit, err := headCommit(root); err == nil && commit != "" && commit != h.Rev.Commit {
+		_ = os.Remove(headPath)
+		_ = os.Remove(conflictBasePath(storeRoot, sessionID, root))
+	}
+}
+
+// indexHoldsNamedBasename reports whether a small Schema-1 index names an
+// exact bare filename from prompt whose file still exists on disk under idxRoot
+// (e.g. "sessions.py" when invoked from the repo root while the file sits at
+// "services/auth/auth/sessions.py").
+func indexHoldsNamedBasename(idxRoot, idxPath string, prompt []byte) bool {
+	var bare []string
+	for _, tok := range intent.NamedPaths(prompt) {
+		if tok != "" && !strings.Contains(tok, "/") {
+			bare = append(bare, tok)
+		}
+	}
+	if len(bare) == 0 {
+		return false
+	}
+	raw, err := regfile.ReadCapped(idxPath, blastRecordsMax)
+	if err != nil {
+		return false
+	}
+	const tag = `"file:`
+	for rest := raw; len(rest) > 0; {
+		i := bytes.Index(rest, []byte(tag))
+		if i < 0 {
+			break
+		}
+		rest = rest[i+len(tag):]
+		end := bytes.IndexByte(rest, '"')
+		if end < 0 {
+			break
+		}
+		rel := string(rest[:end])
+		rest = rest[end+1:]
+		for _, name := range bare {
+			if rel == name || strings.HasSuffix(rel, "/"+name) {
+				if filepath.IsLocal(filepath.FromSlash(rel)) {
+					if _, err := os.Lstat(filepath.Join(idxRoot, filepath.FromSlash(rel))); err == nil {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// namesRepoPath reports whether a request names a file or directory that root
+// holds, as named from cwd or from root (intent.Resolve's Paths, each looked
+// up). Both are compared with their links resolved.
+func namesRepoPath(prompt []byte, cut bool, root, cwd string) bool {
+	return len(intent.Resolve(prompt, cut, intent.Project{Root: resolvedDir(root), Cwd: resolvedDir(cwd)}).Paths) > 0
 }
 
 func readOnlyPromptHasRules(run *store.Run, st *store.Store, p *pendingPayload, specOf func() *spec.Compiled) bool {

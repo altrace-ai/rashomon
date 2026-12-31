@@ -60,11 +60,12 @@ func lookupDeltaSites(root string, hdr graph.Header, editedRel string, deltas []
 	}
 	whole := lang.WholeIndex(root, hdr)
 	if hdr.Ridx != "" {
-		ridxPath := filepath.Join(root, filepath.FromSlash(graph.RidxFile))
-		if rv, err := graph.OpenRidx(ridxPath, graph.MaxRidxFileBytes); err == nil {
-			defer rv.Close() //nolint:errcheck // read only
-			if rv.HeaderDigest() == hdr.Ridx && rv.Header().Rev.Commit == hdr.Rev.Commit {
-				return populateSitesFromView(root, rv, graph.RevCommit(hdr.Rev.Commit), editedRel, deltas, editedFiles, whole)
+		if rv, ok := openRidxOf(root, hdr); ok {
+			out := populateSitesFromView(root, rv, graph.RevCommit(hdr.Rev.Commit), editedRel, deltas, editedFiles, whole)
+			viewErr := rv.Err()
+			_ = rv.Close()
+			if viewErr == nil {
+				return out
 			}
 		}
 	}
@@ -72,6 +73,24 @@ func lookupDeltaSites(root string, hdr graph.Header, editedRel string, deltas []
 		return nil
 	}
 	return populateSitesFromJSONL(root, editedRel, deltas, editedFiles, whole)
+}
+
+// openRidxOf opens the binary index under root for a few point reads
+// (graph.OpenRidxLazy), false where hdr, the index's header, names none or the
+// file there is not the one it names.
+func openRidxOf(root string, hdr graph.Header) (*graph.RidxReader, bool) {
+	if hdr.Ridx == "" {
+		return nil, false
+	}
+	rv, err := graph.OpenRidxLazy(filepath.Join(root, filepath.FromSlash(graph.RidxFile)), graph.MaxRidxFileBytes)
+	if err != nil {
+		return nil, false
+	}
+	if rv.HeaderDigest() != hdr.Ridx || rv.Header().Rev.Commit != hdr.Rev.Commit {
+		_ = rv.Close()
+		return nil, false
+	}
+	return rv, true
 }
 
 func populateSitesFromView(root string, v graph.View, rev graph.Rev, editedRel string, deltas []engine.ContractDelta, editedFiles map[string]bool, whole bool) []engine.ContractDelta {
@@ -106,7 +125,8 @@ func populateSitesFromView(root string, v graph.View, rev graph.Rev, editedRel s
 }
 
 func viewCallerSites(v graph.View, rev graph.Rev, d engine.ContractDelta, editedRel string, editedFiles map[string]bool) []engine.CallerSite {
-	in := v.In(d.SubjectID, rev, graph.Calls, graph.MayCall, graph.Consumes, graph.Subscribes, graph.Reads, graph.References)
+	in := v.In(d.SubjectID, rev, graph.Calls, graph.MayCall, graph.Consumes, graph.Subscribes, graph.Reads, graph.References,
+		graph.Pred("inherits"), graph.Pred("implements"))
 	var sites []engine.CallerSite
 	seen := map[string]bool{}
 	for _, e := range in {
@@ -428,7 +448,8 @@ func skipDeltaCallerFile(file, editedRel string) bool {
 
 func isContractPred(p graph.Pred) bool {
 	switch p {
-	case graph.Calls, graph.MayCall, graph.Consumes, graph.Subscribes, graph.Reads, graph.References:
+	case graph.Calls, graph.MayCall, graph.Consumes, graph.Subscribes, graph.Reads, graph.References,
+		graph.Pred("inherits"), graph.Pred("implements"):
 		return true
 	}
 	return false

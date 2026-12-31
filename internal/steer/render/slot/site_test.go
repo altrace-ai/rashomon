@@ -39,6 +39,15 @@ func TestSlotSite_RefusesSecretShapedPathAndTraversal(t *testing.T) {
 	if _, err := Bind(NewSiteList([]Site{NewSite("tokens/q8Zr4LmP0xT7vK2nW9yB3cHd.json", 1)}, 0)); !errors.Is(err, ErrNoSitesLeft) {
 		t.Errorf("all-secret SiteList gave %v, want ErrNoSitesLeft", err)
 	}
+	five, err := Bind(NewSiteList([]Site{
+		NewSite("a.go", 1), NewSite("b.go", 2), NewSite("c.go", 3), NewSite("d.go", 4), NewSite("e.go", 5),
+	}, 0))
+	if err != nil {
+		t.Fatalf("five-site SiteList.Bind: %v", err)
+	}
+	if got, want := five.Text(), "'a.go:1', 'b.go:2', 'c.go:3', 'd.go:4' and 1 more"; got != want {
+		t.Errorf("five-site SiteList = %q, want %q", got, want)
+	}
 }
 
 func TestSlotSigDelta_RefusesAngleBracketsForValidate(t *testing.T) {

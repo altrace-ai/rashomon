@@ -47,6 +47,20 @@ func maskedNote(t *testing.T, key string, afterSeq int64) Finding {
 	return f
 }
 
+// interferenceNote is an agent-interference finding under key, the one
+// pattern with a reserve.
+func interferenceNote(t *testing.T, key string, afterSeq int64) Finding {
+	t.Helper()
+	m, err := render.New(pattern.AgentInterference, render.InterferenceUnnamedBinding{Minutes: 3,
+		Where: slot.NewEnum(slot.EnumCheckout, "another worktree")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := pattern.Priority(pattern.AgentInterference)
+	return Finding{Pattern: pattern.AgentInterference, Key: key, Priority: p, MaxLevel: LevelNudge, StopForm: StopFormNone,
+		Message: m, AfterSeq: afterSeq}
+}
+
 // mustPrint routes f alone and fails unless its text reached the agent.
 func mustPrint(t *testing.T, ctx *Context, f Finding) {
 	t.Helper()
@@ -102,10 +116,12 @@ func TestNoteBudget_ALaterSeqWrittenFirstCounts(t *testing.T) {
 // two notes in the window, one of them stale-evidence, a second
 // stale-evidence note prints nothing and its line says budget_repeat, while a
 // note of a third pattern still prints; with one note in the window the
-// repeat prints. Blast-radius, which reserves one, reserves two on a repeat:
-// its second note is held with only its first in the window, where the
-// shipped rule gave it. Break: drop the repeat reserve, and the second
-// stale-evidence note and the second blast-radius note print.
+// repeat prints. Blast-radius, which reserves nothing of its own, is held to
+// the same: two of its notes print and the third is a repeat.
+// Agent-interference, which reserves one, reserves two on a repeat: its second
+// note is held with only its first in the window. Break: drop the repeat
+// reserve, and the second stale-evidence note, the third blast-radius note and
+// the second agent-interference note print.
 func TestNoteBudget_RepeatReserve(t *testing.T) {
 	t.Run("held at two in the window", func(t *testing.T) {
 		ctx := routerContext(t)
@@ -119,10 +135,21 @@ func TestNoteBudget_RepeatReserve(t *testing.T) {
 		mustPrint(t, ctx, staleNote(t, "go test", 10))
 		mustPrint(t, ctx, staleNote(t, "go build", 11))
 	})
-	t.Run("blast-radius reserves two on a repeat", func(t *testing.T) {
+	t.Run("blast-radius notes share one slot and have a cap of their own", func(t *testing.T) {
 		ctx := routerContext(t)
 		mustPrint(t, ctx, blastNote(t, "example.com/m/a@0123456789ab", 10))
-		mustHold(t, ctx, blastNote(t, "example.com/m/b@0123456789ab", 11), SuppressedByBudgetRepeat)
+		mustPrint(t, ctx, blastNote(t, "example.com/m/b@0123456789ab", 11))
+		mustPrint(t, ctx, staleNote(t, "go test", 12))
+		mustPrint(t, ctx, blastNote(t, "example.com/m/c@0123456789ab", 13))
+		mustPrint(t, ctx, blastNote(t, "example.com/m/d@0123456789ab", 14))
+		mustHold(t, ctx, blastNote(t, "example.com/m/e@0123456789ab", 15), SuppressedByBudgetRepeat)
+		mustPrint(t, ctx, regressionNote(t, "go vet", 16, "r1", LevelNudge))
+		mustHold(t, ctx, blastNote(t, "example.com/m/e@0123456789ab", 17), SuppressedByBudgetWindow)
+	})
+	t.Run("agent-interference reserves two on a repeat", func(t *testing.T) {
+		ctx := routerContext(t)
+		mustPrint(t, ctx, interferenceNote(t, "a", 10))
+		mustHold(t, ctx, interferenceNote(t, "b", 11), SuppressedByBudgetRepeat)
 		mustPrint(t, ctx, staleNote(t, "go test", 12))
 	})
 	t.Run("the window's reason when both bite", func(t *testing.T) {
@@ -135,8 +162,9 @@ func TestNoteBudget_RepeatReserve(t *testing.T) {
 }
 
 // TestNoteBudget_CountClauses walks the rule's count clauses with 0, 1 and 2
-// notes in the window, for a plain pattern and for
-// blast-radius (reserve 1), new to the window and repeated in it: n + reserve
+// notes in the window, for a plain pattern, for blast-radius (reserve 0, as a
+// plain one) and for agent-interference (reserve 1), new to the window and
+// repeated in it: n + reserve
 // >= 3 is budget_window, else a repeat with n + reserve + 1 >= 3 is
 // budget_repeat, else the note prints. The reason texts are read against the
 // held rows (docs-out/evidence-m3/pr4/nb-strings-r1.txt).
@@ -147,6 +175,8 @@ func TestNoteBudget_CountClauses(t *testing.T) {
 	blast := func(t *testing.T, seq int64) Finding { return blastNote(t, "example.com/m/a@0123456789ab", seq) }
 	plainNote := func(t *testing.T) Finding { return staleNote(t, "go test", 20) }
 	blastUnder := func(t *testing.T) Finding { return blastNote(t, "example.com/m/b@0123456789ab", 20) }
+	interference := func(t *testing.T, seq int64) Finding { return interferenceNote(t, "a", seq) }
+	interferenceUnder := func(t *testing.T) Finding { return interferenceNote(t, "b", 20) }
 	type before func(*testing.T, int64) Finding
 	for _, tc := range []struct {
 		name  string
@@ -159,11 +189,16 @@ func TestNoteBudget_CountClauses(t *testing.T) {
 		{"1 plain new", []before{regression}, plainNote, ""},
 		{"1 plain repeat", []before{stale}, plainNote, ""},
 		{"1 blast-radius new", []before{regression}, blastUnder, ""},
-		{"1 blast-radius repeat", []before{blast}, blastUnder, SuppressedByBudgetRepeat},
+		{"1 blast-radius repeat", []before{blast}, blastUnder, ""},
 		{"2 plain new", []before{regression, masked}, plainNote, ""},
 		{"2 plain repeat", []before{regression, stale}, plainNote, SuppressedByBudgetRepeat},
-		{"2 blast-radius new", []before{regression, masked}, blastUnder, SuppressedByBudgetWindow},
-		{"2 blast-radius repeat", []before{regression, blast}, blastUnder, SuppressedByBudgetWindow},
+		{"2 blast-radius new", []before{regression, masked}, blastUnder, ""},
+		{"2 blast-radius repeat", []before{regression, blast}, blastUnder, ""},
+		{"0 agent-interference", nil, interferenceUnder, ""},
+		{"1 agent-interference new", []before{regression}, interferenceUnder, ""},
+		{"1 agent-interference repeat", []before{interference}, interferenceUnder, SuppressedByBudgetRepeat},
+		{"2 agent-interference new", []before{regression, masked}, interferenceUnder, SuppressedByBudgetWindow},
+		{"2 agent-interference repeat", []before{regression, interference}, interferenceUnder, SuppressedByBudgetWindow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := routerContext(t)

@@ -37,6 +37,12 @@ type Client struct {
 	// gives the two halves differently by source. Empty on any other event,
 	// whose rows have no source.
 	StartSource string
+	// ClaudeHarness is true when the call's harness was detected as Claude
+	// Code by something other than AI_AGENT. A version that could not be read
+	// then does not shut a row that has a floor: AI_AGENT's form is
+	// undocumented, and a change to it would silence every note. A version
+	// that was read is held to the floors as before. Route sets it.
+	ClaudeHarness bool
 }
 
 // The two values of Client.Source.
@@ -213,18 +219,26 @@ const (
 // table, or channelOpen: the row is exempt, or c has its mirror verified and
 // runs a version at or above the event's floor, and subagentContextFloor on a
 // subagent's call, that no exclusion names. A malformed version is never
-// compared.
+// compared: it shuts the row, except on Claude Code by its harness
+// (Client.ClaudeHarness), where a row with a floor stays open unless a
+// transcript showed its notes lost.
 func shutBy(keys eventKeys, event string, c Client, table map[channelKey]channelBasis) shutReason {
 	b := table[keyOf(event, c)]
+	failOpen := c.ClaudeHarness && !digitRuns(c.Version, '.')
 	switch {
 	case keys.exempt:
 		return channelOpen
 	case !c.MirrorInBand:
 		return shutNoMirror
-	case c.Subagent && (!digitRuns(c.Version, '.') || compareVersions(c.Version, subagentContextFloor) < 0):
+	case c.Subagent && !failOpen && (!digitRuns(c.Version, '.') || compareVersions(c.Version, subagentContextFloor) < 0):
 		return shutSubagent
 	case b.floor == "":
 		return shutEventClosed
+	case failOpen:
+		if c.EvidenceAbsent {
+			return shutEvidence
+		}
+		return channelOpen
 	case !digitRuns(c.Version, '.'):
 		return shutUnknownVersion
 	case compareVersions(c.Version, b.floor) < 0:
@@ -306,8 +320,9 @@ const (
 // bytes, and returns the dotted version with VersionSourceEnv. Anything
 // else, an empty value, the "_agent" or a slash form, another agent's value,
 // one component, a letter, returns "", VersionSourceUnknown, which is
-// shadow. The format is the client's and undocumented; a change reads as
-// unknown, and the canary sees it.
+// shadow unless the harness itself was detected as Claude Code
+// (Client.ClaudeHarness). The format is the client's and undocumented; a
+// change reads as unknown, and the canary sees it.
 func ClientVersion(aiAgent string) (version, source string) {
 	if len(aiAgent) > maxAIAgent {
 		return "", VersionSourceUnknown

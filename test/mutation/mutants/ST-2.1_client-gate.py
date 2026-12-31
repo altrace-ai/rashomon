@@ -8,6 +8,7 @@
 # from the harness form of AI_AGENT. The kill row is the named test's.
 C = "internal/steer/client.go"
 F = "internal/steer/finding.go"
+R = "internal/steer/route.go"
 
 # The gate in the marshal, the table, and the rows it reads.
 m("ST-2.1 PostToolUse prints additionalContext ungated", F,
@@ -73,8 +74,24 @@ m("ST-2.1 a refused row kept as written", C,
 m("ST-2.1 MirrorInBand ignored", C,
   '\tcase !c.MirrorInBand:\n\t\treturn shutNoMirror\n', '', "TestST4_")
 m("ST-2.1 Subagent ignored", C,
-  "\tcase c.Subagent && (!digitRuns(c.Version, '.') || compareVersions(c.Version, subagentContextFloor) < 0):\n"
+  "\tcase c.Subagent && !failOpen && (!digitRuns(c.Version, '.') || compareVersions(c.Version, subagentContextFloor) < 0):\n"
   '\t\treturn shutSubagent\n', '', "TestST4_")
+# Client.ClaudeHarness: an unread version on a detected Claude Code opens a row
+# that has a floor, and nothing else.
+m("ST-2.1 an unread version on Claude Code stays shut", C,
+  "\tfailOpen := c.ClaudeHarness && !digitRuns(c.Version, '.')\n", '\tfailOpen := false\n', "TestVG1r_")
+m("ST-2.1 an unread version opens on any harness", C,
+  "\tfailOpen := c.ClaudeHarness && !digitRuns(c.Version, '.')\n", "\tfailOpen := !digitRuns(c.Version, '.')\n", "TestVG1r_")
+m("ST-2.1 a read version on Claude Code skips the floors", C,
+  "\tfailOpen := c.ClaudeHarness && !digitRuns(c.Version, '.')\n", '\tfailOpen := c.ClaudeHarness\n', "TestVG1r_")
+m("ST-2.1 an unread version on a subagent's call stays shut", C,
+  '\tcase c.Subagent && !failOpen && (', '\tcase c.Subagent && (', "TestVG1r_")
+m("ST-2.1 the fail-open ignores the channel evidence", C,
+  '\t\tif c.EvidenceAbsent {\n', '\t\tif false {\n', "TestVG1r_")
+m("ST-2.1 the detected harness never reaches the client", R,
+  '\tc.ClaudeHarness = c.ClaudeHarness || claudeHarness(ctx.HarnessID)\n', '', "TestVG1s_")
+m("ST-2.1 the marshalling caller is not told of the harness", R,
+  '\tctx.Client.ClaudeHarness = c.ClaudeHarness\n', '', "TestVG1s_")
 m("ST-2.1 a subagent's call opened at PostToolUse's floor, below its own probe", C,
   'const subagentContextFloor = "2.1.354"\n', 'const subagentContextFloor = "2.1.280"\n', "TestST4_")
 m("ST-2.1 Marshal calls MarshalFor with a verified Client", F,

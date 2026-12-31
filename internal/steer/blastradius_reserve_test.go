@@ -38,32 +38,35 @@ func staleNote(t *testing.T, gate string, afterSeq int64) Finding {
 		Message: m, AfterSeq: afterSeq}
 }
 
-// TestAI1_BlastRadiusLeavesTheLastNoteToACorrection: the window's cap is
-// three notes, spent in delivery order across calls, so a priority alone
-// cannot keep a context note from spending the slot a later correction needs
-// (A8). With one note given (the prompt's preflight, here any note), a
-// blast-radius note delivers; a second, for another package, is
-// budget_window, since it would leave no slot; and a stale-evidence note
-// later in the window still delivers, the third. Break: drop the reserve
-// from charge's budget_window case, and the second blast-radius note
-// delivers and the stale-evidence note is refused.
+// TestAI1_BlastRadiusLeavesTheLastNoteToACorrection: up to four distinct
+// blast-radius notes share at most one slot of the three-slot general window,
+// a fifth is budget_repeat, and two general slots remain open for corrections
+// (such as stale-evidence and regression-location).
 func TestAI1_BlastRadiusLeavesTheLastNoteToACorrection(t *testing.T) {
 	ctx := routerContext(t)
-	if out := Route(ctx, []Finding{regressionNote(t, "go test", 5, "first", LevelNudge)}); out.AdditionalContext == "" {
-		t.Fatal("premise: the prompt's first note did not print")
+	for i, key := range []string{
+		"example.com/m/a@0123456789ab",
+		"example.com/m/b@0123456789ab",
+		"example.com/m/c@0123456789ab",
+		"example.com/m/d@0123456789ab",
+	} {
+		note := blastNote(t, key, int64(5+i))
+		if out := Route(ctx, []Finding{note}); out.AdditionalContext != note.Message.Text() {
+			t.Fatalf("blast-radius note %d printed %+v, want its text", i+1, out)
+		}
+		wantLine(t, lastLines(t, ctx, 1)[0], LineStateDelivered, "", DeliveryDelivered)
 	}
-	first := blastNote(t, "example.com/m/a@0123456789ab", 6)
-	if out := Route(ctx, []Finding{first}); out.AdditionalContext != first.Message.Text() {
-		t.Fatalf("the first blast-radius note printed %+v, want its text", out)
+	if out := Route(ctx, []Finding{blastNote(t, "example.com/m/e@0123456789ab", 9)}); out != (Output{}) {
+		t.Errorf("a fifth blast-radius note in the window printed %+v", out)
 	}
-	wantLine(t, lastLines(t, ctx, 1)[0], LineStateDelivered, "", DeliveryDelivered)
-	if out := Route(ctx, []Finding{blastNote(t, "example.com/m/b@0123456789ab", 7)}); out != (Output{}) {
-		t.Errorf("a second blast-radius note, at two notes given, printed %+v", out)
-	}
-	wantLine(t, lastLines(t, ctx, 1)[0], LineStateSuppressed, SuppressedByBudgetWindow, DeliverySuppressedBudget)
-	stale := staleNote(t, "go test", 8)
+	wantLine(t, lastLines(t, ctx, 1)[0], LineStateSuppressed, SuppressedByBudgetRepeat, DeliverySuppressedBudget)
+	stale := staleNote(t, "go test", 10)
 	if out := Route(ctx, []Finding{stale}); out.AdditionalContext != stale.Message.Text() {
-		t.Errorf("the stale-evidence note after them printed %+v, want its text", out)
+		t.Errorf("the first correction after four blast notes printed %+v, want its text", out)
+	}
+	reg := regressionNote(t, "go vet", 11, "r1", LevelNudge)
+	if out := Route(ctx, []Finding{reg}); out.AdditionalContext != reg.Message.Text() {
+		t.Errorf("the second correction after four blast notes printed %+v, want its text", out)
 	}
 }
 
@@ -89,6 +92,41 @@ func TestAI1_WithNoBlastRadiusTheCapIsAsBefore(t *testing.T) {
 		t.Errorf("the fourth note printed %+v", out)
 	}
 	wantLine(t, lastLines(t, ctx, 1)[0], LineStateSuppressed, SuppressedByBudgetWindow, DeliverySuppressedBudget)
+}
+
+// TestAI1_BlastDeltaRowsRender: each blast-delta binding fills its own row
+// under blast-radius, and Route prints it as it stands.
+func TestAI1_BlastDeltaRowsRender(t *testing.T) {
+	sites := slot.NewSiteList([]slot.Site{slot.NewSite("internal/hook/post.go", 88)}, 2)
+	tests := slot.NewPathSet([]slot.Path{"internal/verify/steer_test.go"}, 0, 0)
+	const symbol, file = slot.Ident("verify.Steer"), slot.Path("internal/verify/steer.go")
+	for _, tc := range []struct {
+		id      string
+		binding any
+		want    string
+	}{
+		{"blast-delta/v1", render.BlastDeltaBinding{Symbol: symbol, File: file, Sites: sites, Tests: tests},
+			"rashomon record: symbol " + symbol.Text() + " in " + file.Text() + " has cross-file dependents at " + sites.Text() +
+				"; associated test files: " + tests.Text() + "."},
+		{"blast-delta-prod/v1", render.BlastDeltaProdOnlyBinding{Symbol: symbol, File: file, Sites: sites},
+			"rashomon record: symbol " + symbol.Text() + " in " + file.Text() + " has cross-file dependents at " + sites.Text() + "."},
+		{"blast-delta-tests/v1", render.BlastDeltaTestsOnlyBinding{Symbol: symbol, File: file, Tests: tests},
+			"rashomon record: symbol " + symbol.Text() + " in " + file.Text() + " is covered by associated test files: " + tests.Text() + "."},
+		{"blast-delta-record/v1", render.BlastDeltaRecordBinding{Prod: 3, Tests: 1},
+			"rashomon record: the repository graph names 3 cross-file dependent sites and 1 associated test files for the touched symbol."},
+	} {
+		m, err := render.New(pattern.BlastRadius, tc.binding)
+		if err != nil {
+			t.Errorf("%s: %v", tc.id, err)
+			continue
+		}
+		if m.Template() != tc.id || m.Text() != tc.want {
+			t.Errorf("%s rendered as %s:\n got %q\nwant %q", tc.id, m.Template(), m.Text(), tc.want)
+		}
+		f := blastNote(t, tc.id, 5)
+		f.Message = m
+		mustPrint(t, routerContext(t), f)
+	}
 }
 
 // TestAI1_InOneCallTheCorrectionWins: a write that raises stale-evidence and
