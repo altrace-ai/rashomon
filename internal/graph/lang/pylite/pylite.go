@@ -526,10 +526,11 @@ func (Resolver) OverlayCarried() graph.Carried {
 // writes are an import's or a model class's and are not stated, and neither are the
 // contracts, whose clients and routers it knows by name alone: with some
 // unread, a count of a route's callers is no count. An edited file's
-// calls are read again and its tables are not.
+// calls are read again and its tables are not. A class's bases are read too
+// (inheritEdges), and not again in an edited file.
 func (Resolver) Uses() []lang.Uses {
 	return []lang.Uses{{Extractor: provExtractor, Lang: Lang, Suffixes: []string{".py"},
-		Carried: graph.Carried{graph.Calls, graph.Reads, graph.Writes, graph.Migrates}, Edited: graph.Carried{graph.Calls}}}
+		Carried: graph.Carried{graph.Calls, graph.Reads, graph.Writes, graph.Migrates, graph.Inherits}, Edited: graph.Carried{graph.Calls}}}
 }
 
 // module is rel's dotted module name within its unit.
@@ -697,6 +698,7 @@ func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, r
 		}
 	}
 	if committed {
+		recs = append(recs, inheritEdges(s, t, rev, callConf, algo)...)
 		recs = append(recs, tableRecords(s.tables, f.defs, byKey, file, rev, callConf, algo)...)
 	} else {
 		recs = append(recs, ormLinks(s.tables, file, rev, callConf, algo)...)

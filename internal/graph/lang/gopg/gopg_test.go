@@ -115,7 +115,10 @@ func TestGopg_RecordsForFixture(t *testing.T) {
 	for _, e := range edges {
 		preds[e.Pred]++
 	}
-	want := map[graph.Pred]int{graph.Contains: 2, graph.Declares: len(s.Places) + 2, graph.Calls: 2, graph.MayCall: 1, graph.ResolvesTo: 2, graph.References: 1, graph.Imports: 1}
+	want := map[graph.Pred]int{graph.Contains: 2, graph.Declares: len(s.Places) + 2, graph.Calls: 2, graph.MayCall: 1, graph.ResolvesTo: 2, graph.References: 1, graph.Inherits: 1, graph.Imports: 1}
+	if e, ok := edges[key("sym:go:app:type:Holder", graph.Inherits, "sym:go:shape:type:Shape")]; !ok || e.Tier != graph.Proven || e.Conf != 1.0 {
+		t.Errorf("Holder inherits Shape = %+v, %v; want one proven edge at conf 1.0", e, ok)
+	}
 	if e, ok := edges[key("file:app/app.go", graph.Imports, "unit:go:shape")]; !ok || e.Tier != graph.Algorithmic || e.Conf != 1.0 {
 		t.Errorf("app imports shape = %+v, %v; want one algorithmic edge at conf 1.0", e, ok)
 	}
@@ -165,6 +168,47 @@ func TestGopg_RecordsForFixture(t *testing.T) {
 		if strings.Contains(s, "strconv") {
 			t.Errorf("a record names the standard library: %q", s)
 		}
+	}
+}
+
+// TestGopg_InheritsWhatAFieldWithNoNameEmbeds: of the facts that say one type
+// embeds another, those the source spells as a field with no name, or as a
+// type an interface lists, are inherits edges, through a pointer, type
+// arguments and an import under another name; a fact the source does not
+// spell so is none, and neither is any of a file changed since the sync.
+// Break: read the file as it is now, or go by the name with no package.
+func TestGopg_InheritsWhatAFieldWithNoNameEmbeds(t *testing.T) {
+	const src = "package a\n\nimport other \"m/b\"\n\ntype Base struct{}\n\ntype Box[T any] struct{}\n\ntype S struct {\n\t*Base\n\tBox[int]\n\tother.Base2\n\tnamed Named\n}\n\ntype Named struct{}\n\ntype R interface{ M() }\n\ntype RW interface{ R }\n"
+	root := plant(t, map[string]string{"a/a.go": src})
+	id := func(name string) string { return "type:m/a." + name }
+	s := platform.Snapshot{
+		Files:   map[string][]string{"m/a": {"a/a.go"}, "m/b": {"b/b.go"}},
+		Digests: map[string]string{"a/a.go": graph.ContentDigest([]byte(src))},
+	}
+	for _, n := range []string{"Base", "Box", "Named", "R", "RW", "S"} {
+		s.Places = append(s.Places, platform.Place{ID: id(n), Pkg: "m/a", File: "a/a.go", Line: 1})
+	}
+	for _, f := range [][2]string{{id("S"), id("Base")}, {id("S"), id("Box")}, {id("S"), "type:m/b.Base2"}, {id("S"), id("Named")}, {id("RW"), id("R")}, {id("S"), "type:m/b.Base"}} {
+		s.Facts = append(s.Facts, platform.Fact{Subject: f[0], Predicate: platform.PredEmbeds, Object: f[1], Tier: platform.TierProven})
+	}
+	_, edges := split(newMapper(s, nil, graph.RevCommit("c1")).embedded(root))
+	want := []string{
+		key("sym:go:a:type:S", graph.Inherits, "sym:go:a:type:Base"),
+		key("sym:go:a:type:S", graph.Inherits, "sym:go:a:type:Box"),
+		key("sym:go:a:type:S", graph.Inherits, "sym:go:b:type:Base2"),
+		key("sym:go:a:type:RW", graph.Inherits, "sym:go:a:type:R"),
+	}
+	for _, k := range want {
+		if e, ok := edges[k]; !ok || e.Tier != graph.Proven || e.Conf != 1.0 {
+			t.Errorf("%q = %+v, %v; want a proven edge", strings.ReplaceAll(k, "\x00", " "), e, ok)
+		}
+	}
+	if len(edges) != len(want) {
+		t.Errorf("%d edges %v; want %d", len(edges), edges, len(want))
+	}
+	s.Digests["a/a.go"] = graph.ContentDigest([]byte("package a\n"))
+	if recs := newMapper(s, nil, graph.RevCommit("c1")).embedded(root); len(recs) != 0 {
+		t.Errorf("a file changed since the sync gives %d edges; want none", len(recs))
 	}
 }
 

@@ -36,6 +36,10 @@ type spec struct {
 	// is of; both nil for a language whose calls are not read.
 	calls  func(*reader)
 	callee func(*symIndex, *module, *around, *Call) (sym, bool)
+
+	// refs writes what the declarations of the files read name of one another,
+	// for a language that has no calls to be joined by.
+	refs func(*writer, []scanned)
 }
 
 // fieldIn is what opens a field in a string opened by c, "" for nothing.
@@ -102,6 +106,10 @@ var specs = [...]spec{
 		line: []string{"//"}, block: true, nested: true, quotes: `"'`, triple: true, field: "${", fielded: `"`, dollar: true,
 		open: openJVM, read: readKotlin, targets: targetsKotlin, also: contractsJVM,
 		calls: callsKotlin, callee: calleeKotlin},
+	{lang: "proto", name: "Protocol Buffers", manifests: []string{"buf.yaml", "buf.work.yaml", "buf.gen.yaml"},
+		suffixes: []string{".proto"},
+		line:     []string{"//"}, block: true, quotes: `"'`,
+		read: readProto, targets: targetsProto, refs: refsProto},
 }
 
 // specOf is the language l's spec, nil for one this package does not read.

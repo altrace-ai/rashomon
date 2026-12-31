@@ -80,6 +80,29 @@ func TestExtract_ProvesWhatTheIndexConfirms(t *testing.T) {
 	}
 }
 
+// TestExtract_ProvesAnImplementedType: the class the index says implements an
+// interface does, proven, and the structural reader's own word for the pair is
+// not kept beside it; a method that implements another is no subtype of it.
+// Where the class's file changed since, the edge stands and is not proven.
+func TestExtract_ProvesAnImplementedType(t *testing.T) {
+	const pair = "api:class:src/store.Store implements api:type:src/store.Sink"
+	root, files := fixture(t, fixtureDocs(), nil)
+	recs, _ := extract(t, root, files)
+	if got := edges(recs, graph.Inherits, graph.Implements); got != pair+" proven" {
+		t.Errorf("supertypes:\n%s\nwant:\n%s proven", got, pair)
+	}
+	root, files = fixture(t, fixtureDocs(), map[string]string{"packages/api/src/store.ts": "// note\n" + storeTS})
+	recs, _ = extract(t, root, files)
+	if got := edges(recs, graph.Inherits, graph.Implements); !strings.Contains(got, pair) || strings.Contains(got, "proven") {
+		t.Errorf("supertypes of an edited file:\n%s\nwant %s, not proven", got, pair)
+	}
+	for _, u := range (Resolver{}).Uses() {
+		if u.Lang == "ts" && !(u.Carried.Has(graph.Inherits) && u.Carried.Has(graph.Implements)) {
+			t.Errorf("%s states it reads no supertypes of ts: %v", u.Extractor, u.Carried)
+		}
+	}
+}
+
 // TestExtract_ReadsEachFormOfAPlace: a range as numbers or as a message,
 // counted in bytes, in UTF-16 or in characters, is one place.
 func TestExtract_ReadsEachFormOfAPlace(t *testing.T) {

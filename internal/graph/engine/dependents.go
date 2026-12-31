@@ -10,8 +10,8 @@ import (
 
 // FileDependency is one file (UsedBy) that uses, at depth 1, what another
 // file (Declares) declares or provides: it imports its file, module or
-// package unit, calls or refers to a symbol it declares, or consumes a
-// contract or reads a table it provides. Paths are repository-relative.
+// package unit, calls, refers to or is a subtype of a symbol it declares, or
+// consumes a contract or reads a table it provides. Paths are repository-relative.
 type FileDependency struct {
 	Declares, UsedBy string
 }
@@ -123,7 +123,7 @@ func fileUsersAcross(gDecl Reader, revDecl graph.Rev, declared []string, gUse Re
 			case k.unit:
 				note(of, gUse.In(k.id, revUse, graph.Imports), k.id)
 			default:
-				note(of, gUse.In(k.id, revUse, graph.Calls, graph.MayCall, graph.References, graph.Imports), "")
+				note(of, gUse.In(k.id, revUse, graph.Calls, graph.MayCall, graph.References, graph.Inherits, graph.Implements, graph.Imports), "")
 			}
 		}
 	}

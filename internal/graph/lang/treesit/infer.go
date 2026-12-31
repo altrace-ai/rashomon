@@ -156,8 +156,9 @@ func isKnownRootManifest(name string) bool {
 // suppressesBare reports whether a root manifest named name prevents bare
 // unit discovery for language of. Compiled, systems and JVM languages are
 // suppressed only by their own ecosystem's root manifests (which mark "."
-// directly), while TypeScript/JavaScript, PHP and Ruby are suppressed only by
-// their own root manifests or by a Go module/workspace root (go.mod, go.work).
+// directly), while TypeScript/JavaScript, PHP, Ruby and Protocol Buffers are
+// suppressed only by their own root manifests or by a Go module/workspace root
+// (go.mod, go.work).
 func suppressesBare(of, name string) bool {
 	switch of {
 	case "cpp":
@@ -175,6 +176,11 @@ func suppressesBare(of, name string) bool {
 			return true
 		}
 		return isExtraManifest(of, name) || slices.Contains(manifestsOf(of), name)
+	case "proto": // most builds keep these files under a manifest of another language
+		if name == "go.mod" || name == "go.work" {
+			return true
+		}
+		return slices.Contains(manifestsOf(of), name)
 	}
 	return true
 }

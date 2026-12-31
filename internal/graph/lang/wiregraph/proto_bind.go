@@ -1,6 +1,10 @@
 package wiregraph
 
-import "strings"
+import (
+	"bytes"
+	"path"
+	"strings"
+)
 
 // binder reads one file for the places that serve or call a known method.
 type binder struct {
@@ -8,6 +12,7 @@ type binder struct {
 	x         *rpcIndex
 	rel, lang string
 	out       []GRPCBinding
+	async     *string // the service whose AsyncService the file imports, nil until asked for (asyncImport)
 }
 
 func (x *rpcIndex) bindings(rel string, src []byte) []GRPCBinding {
@@ -257,6 +262,11 @@ func (b *binder) jvm(i int) {
 			b.service(Consumes, s, i, t[i].s)
 		}
 	}
+	if t.is(i, "AsyncService") && !t.is(i-1, ".") && b.extended(i) {
+		if s := b.asyncImport(); s != "" {
+			b.service(Exposes, s, i, t[i].s)
+		}
+	}
 	s := b.svc(i, "", "Grpc")
 	if s == "" || !t.is(i+1, ".") || !t.isWord(i+2) {
 		return
@@ -280,6 +290,32 @@ func (b *binder) jvm(i int) {
 			b.service(Consumes, s, i, symbol)
 		}
 	}
+}
+
+// asyncImport is the known service whose AsyncService an import of the file
+// names whole, "" for none: every service has a type of that name, so the name
+// alone, or a star, says nothing of which.
+func (b *binder) asyncImport() string {
+	if b.async != nil {
+		return *b.async
+	}
+	found := ""
+	for i := range b.t {
+		if !b.t.is(i, "import") || !b.t[i].first {
+			continue
+		}
+		k := i + 1
+		if b.t.is(k, "static") {
+			k++
+		}
+		if _, end := dotted(b.t, k); end-k >= 3 && b.t.is(end-1, "AsyncService") && !b.t.is(end, ".") {
+			if s := b.svc(end-3, "", "Grpc"); s != "" {
+				found = s
+			}
+		}
+	}
+	b.async = &found
+	return found
 }
 
 // extended reports whether the type at i is one a class is made from.
@@ -382,5 +418,283 @@ func (b *binder) rust(i int) {
 	}
 	if s := b.svc(i, "", "Client"); s != "" {
 		b.service(Consumes, s, i, symbol)
+	}
+}
+
+// References is the predicate of a source file that names a type a .proto file
+// declares.
+const References Pred = "references"
+
+// ProtoSymbol is the id of what the .proto file at rel declares, in a unit this
+// package does not know: a caller that does puts its own in place of the scope.
+func ProtoSymbol(rel, kind, qual string) ID {
+	return ID("sym:proto:" + UnknownScope + ":" + kind + ":" + strings.TrimSuffix(rel, ".proto") + "." + qual)
+}
+
+// typeUse is one place a source file names a declared type or service.
+type typeUse struct {
+	id           ID
+	symbol, lang string
+	line         int
+}
+
+// typeIndex is what the declared types and services are named in the code each
+// language's generator writes: by the whole name in Java, by the package an
+// import states in Go, and by the module in Python, under its last name.
+type typeIndex struct {
+	java     map[string]ID
+	javaPkgs map[string]bool // what a file that names one spells: a package, or in Scala the one around it and a brace
+	golang   map[string]*goPackage
+	python   map[string][]pyModule
+}
+
+type goPackage struct {
+	name  string
+	names map[string]ID
+}
+
+type pyModule struct {
+	dir   []string // of the .proto file, part by part
+	names map[string]ID
+}
+
+func (x *typeIndex) empty() bool { return len(x.python) == 0 }
+
+func newTypeIndex(asts []ProtoAST) *typeIndex {
+	x := &typeIndex{java: map[string]ID{}, javaPkgs: map[string]bool{}, golang: map[string]*goPackage{}, python: map[string][]pyModule{}}
+	for i := range asts {
+		if a := &asts[i]; len(a.Decls) > 0 {
+			x.add(a)
+		}
+	}
+	return x
+}
+
+func (x *typeIndex) add(a *ProtoAST) {
+	py := pyModule{dir: strings.Split(path.Dir(a.Path), "/"), names: map[string]ID{}}
+	base := strings.ReplaceAll(strings.TrimSuffix(path.Base(a.Path), ".proto"), "-", "_")
+	java := a.JavaPackage + "."
+	if !a.JavaMultipleFiles {
+		java += a.JavaOuter() + "."
+	}
+	var gen *goPackage
+	if a.GoImport != "" {
+		if gen = x.golang[a.GoImport]; gen == nil {
+			gen = &goPackage{name: a.GoName, names: map[string]ID{}}
+			x.golang[a.GoImport] = gen
+		}
+	}
+	for _, d := range a.Decls {
+		id := ProtoSymbol(a.Path, d.Kind, d.Qual)
+		var inJava, inGo []string
+		switch d.Kind {
+		case "type":
+			py.names[d.Qual] = id
+			inJava, inGo = []string{java + d.Qual}, []string{goIdent(d.Qual)}
+		case "class":
+			for _, n := range []string{d.Name + "Stub", d.Name + "Servicer", "add_" + d.Name + "Servicer_to_server"} {
+				py.names[n] = id
+			}
+			inJava = []string{a.JavaPackage + "." + d.Name + "Grpc", a.JavaPackage + "." + d.Name + "GrpcKt"}
+			s := goIdent(d.Name)
+			inGo = []string{s + "Client", s + "Server", "New" + s + "Client", "Register" + s + "Server", "Unimplemented" + s + "Server", s + "_ServiceDesc"}
+		}
+		if a.JavaPackage != "" { // a type of no package is named by its bare name, which any type may have
+			x.javaPkgs[a.JavaPackage] = true
+			if k := strings.LastIndexByte(a.JavaPackage, '.'); k > 0 {
+				x.javaPkgs[a.JavaPackage[:k]+".{"] = true
+			}
+			for _, n := range inJava {
+				x.java[n] = id
+			}
+		}
+		if gen != nil {
+			for _, n := range inGo {
+				gen.names[n] = id
+			}
+		}
+	}
+	x.python[base] = append(x.python[base], py)
+}
+
+// goIdent is a declaration's name as Go's generator spells it: each part in
+// camel case, an underscore between a type and the one it lies in.
+func goIdent(qual string) string {
+	var b strings.Builder
+	lower := func(i int) bool { return i < len(qual) && qual[i] >= 'a' && qual[i] <= 'z' }
+	start := true // the next letter is a capital
+	for i := range len(qual) {
+		c := qual[i]
+		switch {
+		case c == '.':
+			b.WriteByte('_')
+			start = true
+		case c == '_' && (i == 0 || qual[i-1] == '.'):
+			b.WriteByte('X')
+			start = true
+		case c == '_' && lower(i+1):
+			start = true
+		default:
+			if start && lower(i) {
+				c -= 'a' - 'A'
+			}
+			b.WriteByte(c)
+			start = c >= '0' && c <= '9'
+		}
+	}
+	return b.String()
+}
+
+// generated reports whether a generator wrote the file: what it names of the
+// file it is made from is no use of it.
+func generated(rel string, src []byte) bool {
+	for _, suffix := range []string{"_pb2.py", "_pb2_grpc.py", ".pb.go"} {
+		if strings.HasSuffix(rel, suffix) {
+			return true
+		}
+	}
+	head := src[:min(len(src), 4<<10)]
+	return bytes.Contains(head, []byte("Generated by the protocol buffer compiler")) || bytes.Contains(head, []byte("by gRPC proto compiler"))
+}
+
+// uses is each declared type the file names through an import it states or by
+// its whole name. A star is no such import, nor is being of the same package:
+// names like Plan and Relation are in every project.
+func (x *typeIndex) uses(rel string, src []byte) []typeUse {
+	lang, d := wireLang(rel)
+	var some bool
+	switch d {
+	case python:
+		some = bytes.Contains(src, []byte("_pb2"))
+	case jvm:
+		some = mentions(src, x.javaPkgs)
+	case golang:
+		some = mentions(src, x.golang)
+	}
+	if !some || generated(rel, src) {
+		return nil
+	}
+	u := &user{t: lex(string(src), d, 1), x: x, rel: rel, lang: lang}
+	switch d {
+	case python:
+		u.python()
+	case jvm:
+		u.jvm()
+	case golang:
+		u.golang()
+	}
+	return u.out
+}
+
+// mentions reports whether src spells one of names, or true where they are too
+// many to look for one by one.
+func mentions[V any](src []byte, names map[string]V) bool {
+	if len(names) > 64 {
+		return true
+	}
+	for n := range names {
+		if bytes.Contains(src, []byte(n)) {
+			return true
+		}
+	}
+	return false
+}
+
+// user reads one file for the types it names.
+type user struct {
+	t         text
+	x         *typeIndex
+	rel, lang string
+	out       []typeUse
+}
+
+// maxNameParts is how many of a dotted name's last parts are taken from it to
+// find the type it starts with.
+const maxNameParts = 32
+
+// use keeps the use of the declaration name is, or is a member of: its longest
+// start that names holds.
+func (u *user) use(names map[string]ID, name string, i int) {
+	for n := 0; name != "" && n < maxNameParts; n++ {
+		if id, ok := names[name]; ok {
+			u.out = append(u.out, typeUse{id, name, u.lang, u.t[i].line})
+			return
+		}
+		name = name[:max(strings.LastIndexByte(name, '.'), 0)]
+	}
+}
+
+// jvm reads a file of Java, Scala or Kotlin. A name an import binds stands for
+// the whole name it was given, a package's too, as in Scala's proto.Plan.
+func (u *user) jvm() {
+	t, local := u.t, map[string]string{}
+	whole := func(name string) string {
+		head := name
+		if k := strings.IndexByte(name, '.'); k >= 0 {
+			head = name[:k]
+		}
+		if to, ok := local[head]; ok {
+			return to + name[len(head):]
+		}
+		return name
+	}
+	bind := func(as, name string, i int) {
+		if len(name) <= maxProtoName {
+			local[as] = name
+			u.use(u.x.java, name, i)
+		}
+	}
+	roots := map[string]bool{}
+	for p := range u.x.javaPkgs {
+		head, _, _ := strings.Cut(p, ".")
+		roots[head] = true
+	}
+	for i := 0; i < len(t); i++ {
+		if !t.isWord(i) || t.is(i-1, ".") {
+			continue
+		}
+		if t.is(i, "import") && t[i].first {
+			k := i + 1
+			if t.is(k, "static") {
+				k++
+			}
+			name, end := dotted(t, k)
+			switch {
+			case name == "" || strings.HasSuffix(name, "._"): // nothing, or Scala's star
+			case t.is(end, ".") && t.is(end+1, "{"):
+				of, last := whole(name), t.end(end+1)
+				for j := end + 2; j < last; j++ {
+					if !t.isWord(j) || t.is(j, "_") || !t.is(j-1, "{") && !t.is(j-1, ",") {
+						continue
+					}
+					as := t[j].s
+					switch {
+					case t.is(j+1, "=") && t.is(j+2, ">"):
+						as = t.at(j + 3)
+					case t.is(j+1, "as"):
+						as = t.at(j + 2)
+					}
+					bind(as, of+"."+t[j].s, j)
+				}
+				end = last
+			case t.is(end, "."): // Java's star, and Kotlin's
+			default:
+				as := t[end-1].s
+				if t.is(end, "as") && t.isWord(end+1) {
+					as = t[end+1].s
+					end += 2
+				}
+				bind(as, whole(name), i)
+			}
+			i = max(i, end-1)
+			continue
+		}
+		if _, ok := local[t[i].s]; !ok && !roots[t[i].s] {
+			continue
+		}
+		if name, end := dotted(t, i); end > i+1 {
+			u.use(u.x.java, whole(name), i)
+			i = end - 1
+		}
 	}
 }

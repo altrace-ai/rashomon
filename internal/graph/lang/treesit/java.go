@@ -81,7 +81,7 @@ func (r *reader) typeJava(x extent, end int, scope, kw string) int {
 		kind = "class"
 	}
 	x.last = r.t[open].pair
-	r.add(kind, scope, name, x, params{}, true)
+	r.supers(r.add(kind, scope, name, x, params{}, true), x.name+1, open)
 	if !r.nest(open) {
 		return x.last + 1
 	}

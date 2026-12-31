@@ -47,9 +47,18 @@ func wireFiles(s *graph.Store, root string, rev graph.Rev, w walked) ([]graph.Le
 			assertAbsent(s, *r.Node)
 		}
 	}
+	for _, r := range contracts {
+		if r.Node != nil {
+			declaredAs(s, *r.Node)
+		}
+	}
+	placed := placedEnds(s, contracts, rev)
 	for _, r := range slices.Concat(contracts, bridges) {
 		if r.Edge == nil {
 			continue
+		}
+		if id, ok := placed[r.Edge.Dst]; ok {
+			r.Edge.Dst = id
 		}
 		_, from := s.Node(r.Edge.Src, rev)
 		_, to := s.Node(r.Edge.Dst, rev)
@@ -61,6 +70,50 @@ func wireFiles(s *graph.Store, root string, rev graph.Rev, w walked) ([]graph.Le
 		return []graph.LeftDir{{Path: ".", Why: graph.WireCut}}, nil
 	}
 	return nil, nil
+}
+
+// placedEnds is the symbols of s by the id an edge of recs has for each where it
+// names a symbol but no unit: a pass that reads files and no configuration puts
+// the unknown scope for the unit, and the file's path from the root for its
+// path from the unit's. An end no unit holds has no entry, and its edge is not
+// written.
+func placedEnds(s *graph.Store, recs []graph.Record, rev graph.Rev) map[graph.ID]graph.ID {
+	langs := map[string]bool{}
+	for _, r := range recs {
+		if r.Edge != nil {
+			if p := strings.SplitN(string(r.Edge.Dst), ":", 5); len(p) == 5 && p[0] == "sym" && p[2] == graph.UnknownScope {
+				langs[p[1]] = true
+			}
+		}
+	}
+	if len(langs) == 0 {
+		return nil
+	}
+	out := map[graph.ID]graph.ID{}
+	for _, n := range s.Nodes(rev) {
+		if p := strings.SplitN(string(n.ID), ":", 5); len(p) == 5 && p[0] == "sym" && langs[p[1]] {
+			out[graph.SymID(p[1], graph.UnknownScope, p[3], path.Join(p[2], p[4]))] = n.ID
+		}
+	}
+	return out
+}
+
+// declaredAs writes that a remote method's symbol, where a reader wrote one of
+// the interface file that is the evidence of its contract n, is that contract:
+// who asks what depends on the method is led to those that serve and call it.
+// The file itself exposes nothing.
+func declaredAs(s *graph.Store, n graph.Node) {
+	if _, ok := s.Node(n.ID, n.Rev); !ok || n.Attrs["service"] == "" || n.Attrs["method"] == "" {
+		return
+	}
+	for _, file := range n.Prov.Evidence {
+		for _, d := range s.Out(graph.ID(file), n.Rev, graph.Declares) {
+			if strings.HasSuffix(string(d.Dst), "."+n.Attrs["service"]+"."+n.Attrs["method"]) {
+				s.AssertEdge(graph.Edge{Src: d.Dst, Pred: graph.ResolvesTo, Dst: n.ID, Attrs: map[string]string{"line": n.Attrs["line"]},
+					Tier: n.Tier, Conf: n.Conf, Rev: n.Rev, Prov: n.Prov})
+			}
+		}
+	}
 }
 
 func assertAbsent(s *graph.Store, n graph.Node) {

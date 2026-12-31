@@ -52,7 +52,7 @@ func wireRefused(t *testing.T) string {
 // py, then each language only the structural reader covers, the order the
 // disclosed line names them in. Python is read once, by pylite.
 func TestWire_RegistersGoThenPython(t *testing.T) {
-	if got, want := Wire().Langs(), []string{gopg.Lang, pylite.Lang, "ts", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin"}; !slices.Equal(got, want) {
+	if got, want := Wire().Langs(), []string{gopg.Lang, pylite.Lang, "ts", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin", "proto"}; !slices.Equal(got, want) {
 		t.Errorf("Wire().Langs() = %v, want %v", got, want)
 	}
 }

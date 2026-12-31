@@ -471,6 +471,171 @@ func TestImpact_AMigrationProvidesItsTable(t *testing.T) {
 	}
 }
 
+// subtypeUses is impactUses with a reader that reads supertypes too, and reads
+// none again in an edited file.
+func subtypeUses() []lang.Uses {
+	return append(impactUses(), lang.Uses{Extractor: "supers", Proves: true,
+		Carried: graph.Carried{graph.Calls, graph.References, graph.Inherits, graph.Implements}, Edited: graph.Carried{graph.Calls, graph.References}})
+}
+
+func (b *impactGraph) subtypeImpact(name string) Blast {
+	b.t.Helper()
+	got, err := Impact(b.s, b.h, b.rev, name, ImpactOptions{Bound: Bound{Depth: ReachDepth, Nodes: ReachNodes}, Uses: subtypeUses()})
+	if err != nil {
+		b.t.Fatalf("Impact(%q): %v", name, err)
+	}
+	return got
+}
+
+// TestImpact_ASubtypeDependsOnItsSupertype: whatever predicate says it is one,
+// and by that predicate where another says no more than that it names it. A zero
+// of subtypes is known only where the files were read for them. Breaks: leave
+// inherits out of dependents, or out of needs.
+func TestImpact_ASubtypeDependsOnItsSupertype(t *testing.T) {
+	b := newImpactGraph(t)
+	b.file("app/core/base.x", "supers")
+	base, lone := b.sym("app/core/base.x", "x", "class", "Base"), b.sym("app/core/base.x", "x", "class", "Lone")
+	b.file("app/core/subs.x", "supers")
+	want := map[graph.ID]graph.Pred{}
+	for name, preds := range map[string][]graph.Pred{
+		"A": {graph.References, graph.Inherits}, "B": {graph.ResolvesTo, graph.Implements}, "C": {graph.Implements}, "D": {graph.References},
+	} {
+		sub := b.sym("app/core/subs.x", "x", "class", name)
+		for _, p := range preds {
+			b.edge(sub, p, base, graph.Proven)
+		}
+		want[sub] = preds[len(preds)-1]
+	}
+	got := b.subtypeImpact("Base")
+	wantFigure(t, "FanIn", got.FanIn, exact(4, 4))
+	for _, d := range got.Direct {
+		if d.Pred != want[d.ID] || !d.Proven {
+			t.Errorf("%s depends by %s, proven %v; want %s, proven", d.ID, d.Pred, d.Proven, want[d.ID])
+		}
+	}
+	wantFigure(t, "FanIn of a class with no subtype", b.subtypeImpact(string(lone)).FanIn, exact(0, 0))
+	b.edit("app/core/subs.x", "supers", graph.Carried{graph.Declares, graph.References})
+	edited := b.subtypeImpact(string(lone))
+	wantFigure(t, "FanIn of it once a file was edited", edited.FanIn, figure.Figure{})
+	if len(edited.Gaps) != 2 || edited.Gaps[0].Why != Edited || edited.Gaps[1].Why != Edited {
+		t.Errorf("Gaps = %+v, want the edited file for each kind of subtype", edited.Gaps)
+	}
+}
+
+// TestConsumerLines_ASubtypeIsOneUse: a type that a reader says both names its
+// supertype and inherits it uses it once, and one that only inherits it is a
+// consumer too. Break: count each edge.
+func TestConsumerLines_ASubtypeIsOneUse(t *testing.T) {
+	b := newImpactGraph(t)
+	b.file("app/core/base.x", "types")
+	base := b.sym("app/core/base.x", "x", "class", "Base")
+	both, one := graph.SymID("x", "web", "class", "Both"), graph.SymID("x", "web", "class", "One")
+	for path, id := range map[string]graph.ID{"web/both.x": both, "web/one.x": one} {
+		b.file(path, "types")
+		b.node(id, "sym")
+		b.edge(graph.FileID(path), graph.Declares, id, graph.Algorithmic)
+		b.edge(id, graph.Inherits, base, graph.Proven)
+	}
+	b.edge(both, graph.References, base, graph.Proven)
+	unit := b.node("unit:x:app/core", "unit")
+	b.edge(unit, graph.Contains, "file:app/core/base.x", graph.Proven)
+	lines := consumerLines(b.s, b.rev, unit, []graph.ID{base})
+	if len(lines) != 2 || lines[0].Key != "file:web/both.x" || lines[1].Key != "file:web/one.x" || lines[0].Score != 1 || lines[1].Score != 1 {
+		t.Errorf("consumers = %+v, want both files, one use each", lines)
+	}
+}
+
+// TestImpact_AnOverrideDependsOnWhatItOverrides: a method of a subtype depends
+// on the one of its name of the supertype, by way of that type, through a
+// subtype that has none and not past one that has it; no reader need say which
+// type a method is of. Breaks: do not go on through a subtype with no such
+// method, or take a method of another name.
+func TestImpact_AnOverrideDependsOnWhatItOverrides(t *testing.T) {
+	b := newImpactGraph(t)
+	b.file("app/core/f.x", "supers")
+	add := func(kind, name string) graph.ID { return b.sym("app/core/f.x", "x", kind, name) }
+	base, near, plain, far, below := add("type", "Base"), add("class", "Near"), add("class", "Plain"), add("class", "Far"), add("class", "Below")
+	run := add("method", "Base.run")
+	nearRun, farRun, belowRun := add("method", "Near.run"), add("method", "Far.run"), add("method", "Below.run")
+	add("method", "Near.runs")
+	add("method", "Plain.stop")
+	b.edge(near, graph.Implements, base, graph.Proven)
+	b.edge(plain, graph.Inherits, base, graph.Proven)
+	b.edge(far, graph.ResolvesTo, plain, graph.Proven)
+	b.edge(below, graph.Inherits, near, graph.Proven)
+	b.edge(base, graph.Inherits, below, graph.Proven) // a cycle ends
+	got := b.subtypeImpact("Base.run")
+	if ids := directIDs(got); !slices.Equal(ids, []graph.ID{farRun, nearRun}) {
+		t.Fatalf("Direct = %v, want Far.run and Near.run", ids)
+	}
+	for _, d := range got.Direct {
+		if d.Via != base || d.Proven || d.File != "file:app/core/f.x" {
+			t.Errorf("an override = %+v, want it by way of the type and not proven", d)
+		}
+	}
+	wantFigure(t, "FanIn", got.FanIn, exact(0, 2))
+	wantFigure(t, "Reach", got.Reach, exact(0, 3))
+	if ids := directIDs(b.subtypeImpact(string(nearRun))); !slices.Equal(ids, []graph.ID{belowRun}) {
+		t.Errorf("the overrides of an override = %v", ids)
+	}
+	if ids := directIDs(b.subtypeImpact(string(belowRun))); !slices.Equal(ids, []graph.ID{run}) {
+		t.Errorf("round the cycle: %v", ids)
+	}
+}
+
+// TestImpact_ARemoteMethodIsReadByItsOwnPass: who depends on the declaration of
+// a remote method is who serves and who calls its contract, and a reader that
+// reads no contracts leaves no gap in that where the pass that wrote the
+// contract read its files. A contract of another kind, one another reader wrote,
+// a pass cut short and a language that pass does not know are gaps as before.
+// Break: ask the file's own reader alone.
+func TestImpact_ARemoteMethodIsReadByItsOwnPass(t *testing.T) {
+	for _, c := range []struct {
+		name, id, extractor, file string
+		cut                       bool
+		known                     bool
+	}{
+		{"a remote method", "contract:rpc:?:acme.Billing/Charge", "wiregraph-proto", "app/core/z.py", false, true},
+		{"a language the pass does not know", "contract:rpc:?:acme.Billing/Charge", "wiregraph-proto", "app/core/z.rb", false, false},
+		{"another reader's", "contract:rpc:?:acme.Billing/Charge", "types", "app/core/z.py", false, false},
+		{"a pass cut short", "contract:rpc:?:acme.Billing/Charge", "wiregraph-proto", "app/core/z.py", true, false},
+		{"a route", "contract:http:comp:core:GET:/items", "wiregraph-proto", "app/core/z.py", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newImpactGraph(t)
+			b.file(c.file, "calls")
+			id := graph.ID(c.id)
+			b.s.AssertNode(graph.Node{ID: id, Kind: "contract", Tier: graph.Algorithmic, Conf: 0.9, Rev: b.rev, Prov: graph.Prov{Extractor: c.extractor}})
+			if c.cut {
+				b.h.LeftOut, b.h.LeftOutDirs = 1, []graph.LeftDir{{Path: ".", Why: graph.WireCut}}
+			}
+			none := b.impact(c.id)
+			if none.FanIn.InclusiveKnown != c.known || (len(none.Gaps) == 0) != c.known {
+				t.Errorf("FanIn with no user = %+v, Gaps %+v; want it known: %v", none.FanIn, none.Gaps, c.known)
+			}
+		})
+	}
+
+	b := newImpactGraph(t)
+	rpc := graph.ID("contract:rpc:?:acme.Billing/Charge")
+	b.s.AssertNode(graph.Node{ID: rpc, Kind: "contract", Tier: graph.Algorithmic, Conf: 0.9, Rev: b.rev, Prov: graph.Prov{Extractor: "wiregraph-proto"}})
+	b.file("app/core/bill.proto", "types")
+	method := b.sym("app/core/bill.proto", "y", "method", "Billing.Charge")
+	b.file("app/core/client.py", "calls")
+	b.file("app/core/server.go", "calls")
+	b.edge(method, graph.ResolvesTo, rpc, graph.Algorithmic)
+	b.edge("file:app/core/client.py", graph.Consumes, rpc, graph.Algorithmic)
+	b.edge("file:app/core/server.go", graph.Exposes, rpc, graph.Algorithmic)
+	got := b.impact("Billing.Charge")
+	if ids := directIDs(got); !slices.Equal(ids, []graph.ID{"file:app/core/client.py", "file:app/core/server.go"}) || got.Direct[0].Via != rpc {
+		t.Errorf("Direct = %+v, want the client and the server by way of the contract", got.Direct)
+	}
+	wantFigure(t, "FanIn", got.FanIn, exact(0, 2))
+	if len(got.Gaps) != 0 {
+		t.Errorf("Gaps = %+v, want none", got.Gaps)
+	}
+}
+
 // TestImpact_TheWalkIsBounded: a walk that stops with a caller left to
 // visit says so, and one that ends on its bound with none left does not.
 func TestImpact_TheWalkIsBounded(t *testing.T) {

@@ -15,7 +15,7 @@ func synthesizeQuestions(rep Report) []string {
 	if len(rep.GodNodes) > 0 {
 		top := rep.GodNodes[0]
 		qs = append(qs, fmt.Sprintf(
-			"Hub blast radius: `%s` (%s, tier: %s) is depended on by %d caller(s) across %d community cluster(s) — should its contract be pinned by a spec rule before refactoring?",
+			"Hub blast radius: `%s` (%s, tier: %s) is depended on by %d caller(s) or subtype(s) across %d community cluster(s) — should its contract be pinned by a spec rule before refactoring?",
 			top.Name, top.Community, top.Tier, top.FanIn, max(top.CallerCommunities, 1),
 		))
 	}
@@ -50,7 +50,14 @@ func synthesizeQuestions(rep Report) []string {
 			rep.LeftOutDirs, rep.RefusedFiles,
 		))
 	}
-	if len(qs) == 0 {
+	switch {
+	case len(qs) > 0:
+	case rep.HiddenTestCycles > 0:
+		qs = append(qs, fmt.Sprintf(
+			"Production communities are acyclic, but %d cycle(s) run through test or example code (`--include-tests` lists them) — should those helpers move beside the code they exercise?",
+			rep.HiddenTestCycles,
+		))
+	default:
 		qs = append(qs, "Architecture baseline is acyclic and fully covered — which high-fan-in module should carry the first architectural decision record (`rashomon graph knowledge import`)?")
 	}
 	return qs
@@ -102,7 +109,11 @@ func FormatMarkdown(rep Report) string {
 	}
 	fmt.Fprintf(&b, "- **Graph Scale:** `%d` units · `%d` files · `%d` symbols · `%d` edges · `%d` communities (`%d` cross-community edges)\n",
 		rep.TotalUnits, rep.TotalFiles, rep.TotalSymbols, rep.TotalEdges, rep.TotalCommunities, rep.CrossEdges)
-	fmt.Fprintf(&b, "- **Completeness:** `%d` refused file(s), `%d` omitted directory(s), `%d` community dependency cycle(s)\n\n",
+	if rep.ScopeMode == scopeProduction && rep.ExcludedTestFiles+rep.ExcludedDocFiles > 0 {
+		fmt.Fprintf(&b, "- **Ranking Scope:** production code (`%d` test and `%d` doc/example file(s) excluded from hubs & cycles; pass `--include-tests` to include all)\n",
+			rep.ExcludedTestFiles, rep.ExcludedDocFiles)
+	}
+	fmt.Fprintf(&b, "- **Completeness:**`%d` refused file(s), `%d` omitted directory(s), `%d` community dependency cycle(s)\n\n",
 		rep.RefusedFiles, rep.LeftOutDirs, len(rep.Cycles))
 
 	writeMermaidSection(&b, rep)
@@ -163,19 +174,45 @@ func writeCommunitiesSection(b *strings.Builder, rep Report) {
 	b.WriteString("\n")
 }
 
+// distinctHubs is hubs with each class's methods after its first left out, and
+// how many that was: ten methods of one class are one hub to a reader. When
+// every hub is a method of one class, all of them stay.
+func distinctHubs(hubs []GodNode) (kept []GodNode, left int) {
+	owners := map[string]bool{}
+	for _, g := range hubs {
+		if g.Kind == "method" {
+			// The id up to the method's own name is its owner's, unit and all.
+			owner := g.ID[:max(0, strings.LastIndexByte(g.ID, '.'))]
+			if owner != "" && owners[owner] {
+				continue
+			}
+			owners[owner] = true
+		}
+		kept = append(kept, g)
+	}
+	if len(kept) == 1 {
+		return hubs, 0
+	}
+	return kept, len(hubs) - len(kept)
+}
+
 func writeGodNodesSection(b *strings.Builder, rep Report) {
 	b.WriteString("## 2. God Nodes & High-Blast-Radius Hubs\n\n")
 	if len(rep.GodNodes) == 0 {
 		b.WriteString("_No high-fan-in symbol hubs detected yet._\n\n")
 	} else {
-		b.WriteString("| Symbol | Kind | Community | Lang | Tier | Fan-In | Cross-Cluster Callers | Fan-Out |\n")
-		b.WriteString("| --- | --- | --- | --- | --- | ---: | ---: | ---: |\n")
-		for _, g := range rep.GodNodes {
-			fmt.Fprintf(b, "| `%s` | %s | `%s` | %s | %s | %d | %d | %d |\n",
+		hubs, left := distinctHubs(rep.GodNodes)
+		b.WriteString("| Symbol | Kind | Community | Lang | Tier | Fan-In | Subtypes | Cross-Cluster Callers | Fan-Out |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |\n")
+		for _, g := range hubs {
+			fmt.Fprintf(b, "| `%s` | %s | `%s` | %s | %s | %d | %d | %d | %d |\n",
 				g.Name, g.Kind, cmpOr(g.Community, "."), cmpOr(g.Lang, "-"), cmpOr(g.Tier, "algorithmic"),
-				g.FanIn, g.CallerCommunities, g.FanOut)
+				g.FanIn, g.InheritFanIn, g.CallerCommunities, g.FanOut)
 		}
 		b.WriteString("\n")
+		if left > 0 {
+			fmt.Fprintf(b, "_%d more method(s) of the classes above rank as hubs too; `--json` lists them._\n\n", left)
+		}
 	}
 	if len(rep.DataHubs) > 0 {
 		b.WriteString("### Shared Data & API Contract Hubs\n\n")
@@ -203,14 +240,18 @@ func writeBridgesAndCyclesSection(b *strings.Builder, rep Report) {
 		b.WriteString("_No cross-community bridges recorded._\n\n")
 	}
 
-	if len(rep.Cycles) == 0 {
-		b.WriteString("- **Circular Dependencies (Tarjan SCC):** `0` community cycles detected (clean DAG).\n\n")
-	} else {
+	switch {
+	case len(rep.Cycles) > 0:
 		b.WriteString("### Circular Dependencies (Tarjan SCC)\n\n")
 		for _, cy := range rep.Cycles {
 			fmt.Fprintf(b, "- `%s` <-> `%s`\n", strings.Join(cy.Members, "` <-> `"), cy.Members[0])
 		}
 		b.WriteString("\n")
+	case rep.HiddenTestCycles > 0:
+		fmt.Fprintf(b, "- **Circular Dependencies (Tarjan SCC):** `0` production community cycles detected (`%d` test/example cycle(s) excluded).\n\n",
+			rep.HiddenTestCycles)
+	default:
+		b.WriteString("- **Circular Dependencies (Tarjan SCC):** `0` community cycles detected (clean DAG).\n\n")
 	}
 }
 

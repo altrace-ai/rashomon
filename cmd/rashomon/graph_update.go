@@ -78,14 +78,16 @@ const graphUpdateUsage = `  rashomon graph update [--source] [--report FILE] [--
                                community and hub telemetry, and optionally write
                                a Markdown architecture report (--report FILE) or
                                interactive HTML explorer (--view FILE)
-  rashomon graph report [--out FILE] [--json] [DIR]
+  rashomon graph report [--out FILE] [--json] [--include-tests] [DIR]
                                analyze the repository's graph (including live
                                uncommitted working-tree edits over a saved index,
                                or zero-setup in-memory discovery) for community
                                clusters, God-node hubs, shared SQL/API dataflows,
                                cross-cutting bridges, Tarjan dependency cycles,
                                and onboarding questions; prints Markdown or JSON,
-                               or writes FILE when --out is given
+                               or writes FILE when --out is given; hubs, cycles
+                               and entry points are production code's, and with
+                               --include-tests test and doc/example code's too
 
 `
 
@@ -219,13 +221,15 @@ func finishGraphUpdateOutputs(root string, r index.Result, opts graphIndexRunOpt
 
 func graphArchReport(args []string, stdout io.Writer) error {
 	var outFile string
-	var asJSON bool
+	var asJSON, includeTests bool
 	var dirs []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--json":
 			asJSON = true
+		case arg == "--include-tests":
+			includeTests = true
 		case arg == "--out":
 			v, next, err := takeFlagValue(args, i, "--out")
 			if err != nil {
@@ -266,6 +270,7 @@ func graphArchReport(args []string, stdout io.Writer) error {
 		DirtyAdded:    g.dirty.Added,
 		DirtyDeleted:  g.dirty.Deleted,
 		LangName:      reg.Name,
+		IncludeTests:  includeTests,
 	})
 	var payload []byte
 	if asJSON {

@@ -629,6 +629,9 @@ func (s *source) symbol(w *srcRecords, f *srcFile, d *srcDecl, behind map[graph.
 	if d.made != nil {
 		for _, to := range (texpr{e: d.made.Type, in: f, params: d.made.TypeParams}).embeds() {
 			w.edge(id, graph.References, to.id(), 1.0)
+			if to.id() != id {
+				w.edge(id, graph.Inherits, to.id(), 1.0)
+			}
 		}
 	}
 	if d.kind == "func" || d.kind == "method" {

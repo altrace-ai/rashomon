@@ -2,11 +2,320 @@ package archreport
 
 import (
 	"encoding/json"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
+
+// curated is a graph written a symbol and an edge at a time.
+type curated struct {
+	s   *graph.Store
+	rev graph.Rev
+}
+
+func newCurated() *curated { return &curated{graph.NewStore(), graph.RevCommit("c1")} }
+
+// sym is a Scala symbol of the unit named for its file's directory, declared
+// by that file.
+func (c *curated) sym(file, kind, qual string) graph.ID {
+	unit := path.Dir(file)
+	id := graph.SymID("scala", unit, kind, qual)
+	c.s.AssertNode(graph.Node{ID: graph.FileID(file), Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: c.rev,
+		Attrs: map[string]string{"lang": "scala"}})
+	c.s.AssertNode(graph.Node{ID: id, Kind: "sym", Tier: graph.Algorithmic, Conf: 1, Rev: c.rev, Attrs: map[string]string{"symkind": kind}})
+	c.edge(graph.FileID(file), graph.Declares, id)
+	return id
+}
+
+func (c *curated) edge(src graph.ID, p graph.Pred, dst graph.ID) {
+	c.tiered(src, p, dst, graph.Algorithmic)
+}
+
+func (c *curated) tiered(src graph.ID, p graph.Pred, dst graph.ID, tier graph.Tier) {
+	c.s.AssertEdge(graph.Edge{Src: src, Pred: p, Dst: dst, Tier: tier, Conf: 1, Rev: c.rev})
+}
+
+func (c *curated) build(includeTests bool) Report {
+	return Build(c.s, graph.Header{Repo: "example.com/x"}, c.rev, Options{IncludeTests: includeTests, MaxGodNodes: 100, MaxBridges: 100})
+}
+
+func god(rep Report, name string) (at int, g GodNode) {
+	at = slices.IndexFunc(rep.GodNodes, func(g GodNode) bool { return g.Name == name })
+	if at >= 0 {
+		g = rep.GodNodes[at]
+	}
+	return at, g
+}
+
+func hasHub(rep Report, name string) bool {
+	return slices.ContainsFunc(rep.DataHubs, func(h DataHub) bool { return h.Name == name })
+}
+
+// A helper only suites call is no production hub; the flag brings its callers
+// back. The totals do not move. Break: count test callers in production scope.
+func TestCuration_TestCallersAreNoHubEvidence(t *testing.T) {
+	c := newCurated()
+	temp := c.sym("core/src/main/util/Utils.scala", "method", "util.Utils.createTempDir")
+	conf := c.sym("core/src/main/conf/SparkConf.scala", "method", "conf.SparkConf.get")
+	for _, n := range []string{"A", "B", "C", "D"} {
+		c.edge(c.sym("core/src/test/"+n+"/"+n+"Suite.scala", "method", n+"Suite.run"), graph.Calls, temp)
+	}
+	c.edge(c.sym("core/src/main/app/App.scala", "method", "app.App.start"), graph.Calls, conf)
+	c.sym("examples/Pi.scala", "class", "Pi")
+
+	prod, all := c.build(false), c.build(true)
+	if at, _ := god(prod, "Utils.createTempDir"); at >= 0 {
+		t.Errorf("createTempDir is a production hub: %+v", prod.GodNodes)
+	}
+	if at, _ := god(prod, "SparkConf.get"); at != 0 {
+		t.Errorf("SparkConf.get at %d, want first: %+v", at, prod.GodNodes)
+	}
+	if at, g := god(all, "Utils.createTempDir"); at != 0 || g.FanIn != 4 {
+		t.Errorf("with tests, createTempDir at %d with %+v, want first with 4", at, g)
+	}
+	if prod.ScopeMode != "production" || prod.ExcludedTestFiles != 4 || prod.ExcludedDocFiles != 1 {
+		t.Errorf("scope = %s, %d test, %d doc", prod.ScopeMode, prod.ExcludedTestFiles, prod.ExcludedDocFiles)
+	}
+	if all.ScopeMode != "all" || all.ExcludedTestFiles != 0 || all.ExcludedDocFiles != 0 {
+		t.Errorf("scope = %s, %d test, %d doc", all.ScopeMode, all.ExcludedTestFiles, all.ExcludedDocFiles)
+	}
+	if prod.TotalFiles != all.TotalFiles || prod.TotalSymbols != all.TotalSymbols || prod.TotalEdges != all.TotalEdges {
+		t.Errorf("totals moved with the scope: %+v, %+v", prod, all)
+	}
+	const line = "production code (`4` test and `1` doc/example file(s) excluded from hubs & cycles; pass `--include-tests` to include all)"
+	if md := FormatMarkdown(prod); !strings.Contains(md, line) {
+		t.Errorf("no scope line:\n%s", md)
+	}
+	if md := FormatMarkdown(all); strings.Contains(md, "Ranking Scope") {
+		t.Errorf("a scope line with every file in scope:\n%s", md)
+	}
+}
+
+// A suite in a production directory is a test by what it extends, at any
+// depth, and so are its methods, which no inheritance edge names.
+func TestCuration_ATestSuperMakesItsSubtypesAndTheirMethodsTests(t *testing.T) {
+	c := newCurated()
+	target := c.sym("a/main/T.scala", "func", "T.helper")
+	base := c.sym("b/main/Base.scala", "class", "Base")
+	leaf := c.sym("b/main/Leaf.scala", "class", "Leaf")
+	c.edge(base, graph.Inherits, graph.SymID("scala", "ext", "class", "x.SparkFunSuite"))
+	c.edge(leaf, graph.Inherits, base)
+	c.edge(c.sym("b/main/Leaf.scala", "method", "Leaf.check"), graph.Calls, target)
+	if rep := c.build(false); len(rep.GodNodes) != 0 {
+		t.Errorf("GodNodes = %+v, want none", rep.GodNodes)
+	}
+	if at, _ := god(c.build(true), "helper"); at < 0 {
+		t.Error("with tests, helper is no hub")
+	}
+}
+
+// Three types' apply are three symbols, named for their owners and ranked
+// under a plain method with the same callers; unapply is not ranked.
+func TestCuration_BoilerplateIsDemotedAndNamedForItsOwner(t *testing.T) {
+	c := newCurated()
+	caller := c.sym("app/App.scala", "func", "App.start")
+	plain := c.sym("lib/Zed.scala", "method", "lib.Zed.resolve")
+	c.edge(caller, graph.Calls, plain)
+	for _, owner := range []string{"Row", "StructType", "Column"} {
+		c.edge(caller, graph.Calls, c.sym("lib/"+owner+".scala", "method", "lib."+owner+".apply"))
+	}
+	c.edge(caller, graph.Calls, c.sym("lib/Row.scala", "method", "lib.Row.unapply"))
+
+	rep := c.build(false)
+	first, _ := god(rep, "Zed.resolve")
+	if first != 0 {
+		t.Errorf("Zed.resolve at %d, want first: %+v", first, rep.GodNodes)
+	}
+	for _, name := range []string{"Row.apply", "StructType.apply", "Column.apply"} {
+		if at, g := god(rep, name); at <= first || g.FanIn != 1 {
+			t.Errorf("%s at %d with %+v, want below the plain method with 1 caller", name, at, g)
+		}
+	}
+	if at, _ := god(rep, "Row.unapply"); at >= 0 {
+		t.Error("unapply is a hub")
+	}
+	for _, com := range rep.Communities {
+		if slices.Contains(com.KeySymbols, "apply") || slices.Contains(com.KeySymbols, "Row.unapply") {
+			t.Errorf("%s key symbols = %v", com.ID, com.KeySymbols)
+		}
+		// The caller joins the community it calls, and has the highest degree.
+		if want := []string{"start", "Zed.resolve", "Column.apply", "Row.apply"}; com.ID == "lib" && !slices.Equal(com.KeySymbols, want) {
+			t.Errorf("lib key symbols = %v, want %v", com.KeySymbols, want)
+		}
+	}
+	if !slices.ContainsFunc(rep.Communities, func(c Community) bool { return c.ID == "lib" }) {
+		t.Errorf("no community lib: %+v", rep.Communities)
+	}
+}
+
+// A domain abstraction many types extend outranks a utility with as many
+// callers, and a subtype that also names its base twice is one dependent of
+// each sort. A guessed edge counts for nothing.
+func TestCuration_SubtypesPromoteDomainAbstractions(t *testing.T) {
+	c := newCurated()
+	plan := c.sym("sql/plan/SparkPlan.scala", "class", "plan.SparkPlan")
+	util := c.sym("sql/util/Text.scala", "func", "util.Text.trim")
+	for _, n := range []string{"A", "B", "C"} {
+		sub := c.sym("sql/exec/"+n+".scala", "class", "exec."+n)
+		c.edge(sub, graph.Inherits, plan)
+		c.edge(sub, graph.Implements, plan)
+		c.edge(sub, graph.References, plan)
+		c.edge(sub, graph.Calls, util)
+	}
+	c.tiered(c.sym("sql/exec/G.scala", "class", "exec.G"), graph.MayCall, util, graph.Inferred)
+
+	rep := c.build(false)
+	if at, g := god(rep, "SparkPlan"); at != 0 || g.InheritFanIn != 3 || g.FanIn != 6 {
+		t.Errorf("SparkPlan at %d with %+v, want first, 3 subtypes in a fan-in of 6", at, g)
+	}
+	if at, g := god(rep, "trim"); at <= 0 || g.FanIn != 3 || g.InheritFanIn != 0 {
+		t.Errorf("trim at %d with %+v, want below, fan-in 3", at, g)
+	}
+}
+
+// The score is integer: exact at a power of two, a straight line between, and
+// never falling. A community counts for more than many callers of one.
+func TestCuration_ScoreIsFixedPoint(t *testing.T) {
+	for x, want := range map[int64]int64{1: 0, 2: 10000, 3: 15000, 4: 20000, 6: 25000, 1024: 100000} {
+		if got := ilog2BP(x); got != want {
+			t.Errorf("ilog2BP(%d) = %d, want %d", x, got, want)
+		}
+	}
+	for x := int64(1); x < 5000; x++ {
+		if ilog2BP(x+1) < ilog2BP(x) {
+			t.Fatalf("ilog2BP falls at %d", x)
+		}
+	}
+	spread := &hubStat{users: 2, comms: map[string]bool{"a": true, "b": true}}
+	noisy := &hubStat{users: 20}
+	if spread.scoreBP(oneBP) <= noisy.scoreBP(oneBP) {
+		t.Errorf("two communities score %d, twenty callers of one %d", spread.scoreBP(oneBP), noisy.scoreBP(oneBP))
+	}
+	if got := spread.scoreBP(typeWeightBP); got != spread.scoreBP(oneBP)*5/4 {
+		t.Errorf("a type's score = %d of %d, want five quarters", got, spread.scoreBP(oneBP))
+	}
+}
+
+func TestCuration_ScratchTablesAreNoDataHubs(t *testing.T) {
+	c := newCurated()
+	reader := c.sym("app/Q.scala", "func", "Q.read")
+	drop := []string{"t", "v", "t1", "tbl2", "df10", "test", "db.tmp", "foo"}
+	keep := []string{"s3", "kv", "hr", "orders_ledger", "source", "sink", "temp", "public.t1x"}
+	for _, n := range slices.Concat(drop, keep) {
+		c.edge(reader, graph.Reads, graph.TableID(n))
+	}
+	c.edge(c.sym("db/M.scala", "func", "M.up"), graph.Migrates, graph.TableID("t9"))
+	c.edge(c.sym("app/src/test/S.scala", "func", "S.read"), graph.Reads, graph.TableID("fixture_rows"))
+	topic := graph.ContractID("event", "?", "orders.created")
+	c.edge(reader, graph.Publishes, topic)
+	c.edge(c.sym("mail/L.scala", "func", "L.on"), graph.Subscribes, topic)
+
+	rep := c.build(false)
+	for _, n := range drop {
+		if hasHub(rep, n) {
+			t.Errorf("scratch table %s is a hub", n)
+		}
+	}
+	for _, n := range append(keep, "t9") {
+		if !hasHub(rep, n) {
+			t.Errorf("table %s is no hub: %+v", n, rep.DataHubs)
+		}
+	}
+	if hasHub(rep, "fixture_rows") || !hasHub(c.build(true), "fixture_rows") {
+		t.Error("a table a test alone reads is a hub in production scope, or none with tests")
+	}
+	if h := rep.DataHubs[0]; h.Name != "orders.created" || h.Producers != 1 || h.Consumers != 1 {
+		t.Errorf("top hub = %+v, want the event with one end on each side", h)
+	}
+	if h := rep.DataHubs[1]; h.Name != "t9" {
+		t.Errorf("second hub = %+v, want the migrated table before the unmigrated", h)
+	}
+	if !slices.ContainsFunc(rep.Bridges, func(b Bridge) bool { return b.Via == "orders.created" && b.Kind == "event-contract" }) {
+		t.Errorf("no event bridge: %+v", rep.Bridges)
+	}
+}
+
+// A cycle only a test closes is not production's, and the report says it was
+// left out in place of calling the repository acyclic.
+func TestCuration_ACycleThroughATestIsHiddenAndSaid(t *testing.T) {
+	c := newCurated()
+	a := c.sym("alpha/x/A.scala", "func", "A.a")
+	a2 := c.sym("alpha/x/A.scala", "func", "A.a2")
+	b := c.sym("beta/x/B.scala", "func", "B.b")
+	b2 := c.sym("beta/x/B.scala", "func", "B.b2")
+	bt := c.sym("beta/x/B_test.scala", "func", "B.check")
+	c.edge(b, graph.Calls, b2)
+	c.edge(a2, graph.Calls, a)
+	c.edge(a, graph.Calls, b)
+	c.edge(bt, graph.Calls, a2)
+
+	prod, all := c.build(false), c.build(true)
+	if len(prod.Cycles) != 0 || prod.HiddenTestCycles != 1 {
+		t.Errorf("production: %+v, %d hidden; want none, 1", prod.Cycles, prod.HiddenTestCycles)
+	}
+	if len(all.Cycles) != 1 || all.HiddenTestCycles != 0 {
+		t.Errorf("all: %+v, %d hidden; want 1, none", all.Cycles, all.HiddenTestCycles)
+	}
+	md := FormatMarkdown(prod)
+	if !strings.Contains(md, "`0` production community cycles detected (`1` test/example cycle(s) excluded).") || strings.Contains(md, "clean DAG") {
+		t.Errorf("the hidden cycle is not said:\n%s", md)
+	}
+	if qs := synthesizeQuestions(Report{HiddenTestCycles: 1}); len(qs) != 1 || strings.Contains(qs[0], "baseline is acyclic") {
+		t.Errorf("questions = %q", qs)
+	}
+}
+
+func TestCuration_EntryPointsAreProductions(t *testing.T) {
+	c := newCurated()
+	main := c.sym("app/Main.scala", "method", "app.Main.main")
+	c.sym("app/src/test/T.scala", "func", "T.run_all")
+	apply := c.sym("app/F.scala", "method", "app.F.apply")
+	for _, n := range []string{"x", "y", "z"} {
+		dst := c.sym("lib/L.scala", "func", "L."+n)
+		c.edge(main, graph.Calls, dst)
+		c.edge(apply, graph.Calls, dst)
+	}
+	if got := c.build(false).EntryPoints; len(got) != 1 || got[0].Name != "Main.main" {
+		t.Errorf("EntryPoints = %+v, want Main.main alone", got)
+	}
+	if got := c.build(true).EntryPoints; len(got) != 3 {
+		t.Errorf("with tests, EntryPoints = %+v, want 3", got)
+	}
+}
+
+// The table shows a class's methods once, and says how many it left out; hubs
+// of one class alone are all shown.
+func TestCuration_MarkdownShowsOneMethodPerClass(t *testing.T) {
+	hub := func(id, name, kind string) GodNode { return GodNode{ID: id, Name: name, Kind: kind} }
+	get, set := hub("sym:x:u:method:a.Conf.get", "Conf.get", "method"), hub("sym:x:u:method:a.Conf.set", "Conf.set", "method")
+	md := FormatMarkdown(Report{GodNodes: []GodNode{get, set, hub("sym:x:u:func:a.verify", "verify", "func")}})
+	if !strings.Contains(md, "`Conf.get`") || strings.Contains(md, "`Conf.set`") || !strings.Contains(md, "`verify`") ||
+		!strings.Contains(md, "1 more method(s)") {
+		t.Errorf("want Conf.get, verify and one left out:\n%s", md)
+	}
+	if md := FormatMarkdown(Report{GodNodes: []GodNode{get, set}}); !strings.Contains(md, "`Conf.set`") {
+		t.Errorf("hubs of one class alone are cut:\n%s", md)
+	}
+}
+
+func TestCuration_TheReportIsTheSameEachRun(t *testing.T) {
+	counts := func() map[bridgeKey]int {
+		out := map[bridgeKey]int{}
+		for _, kind := range []string{"calls", "references", "imports", "inherits", "may_call"} {
+			out[bridgeKey{"a", "b", "direct", kind}] = 1
+		}
+		return out
+	}
+	want := rankBridges(nil, counts(), 3)
+	for range 50 {
+		if got := rankBridges(nil, counts(), 3); !slices.Equal(got, want) {
+			t.Fatalf("bridges = %+v, then %+v", want, got)
+		}
+	}
+}
 
 func TestPolyglot_ArchReportCommunitiesGodNodesBridgesAndTarjanCycles(t *testing.T) {
 	rev := graph.RevCommit("c1")

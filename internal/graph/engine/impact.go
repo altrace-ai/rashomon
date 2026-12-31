@@ -69,8 +69,9 @@ type Blast struct {
 }
 
 // Dependent is one direct dependent: the edge that makes it one, the
-// contract or table it goes through, "" for none, the file it is in, "" for
-// one of another repository, and whether the edge is proven, and whether it
+// contract or table it goes through, or for a method that overrides the target
+// the type the target is of, "" for none, the file it is in, "" for one of
+// another repository, and whether the edge is proven, and whether it
 // was read before that file was last edited.
 type Dependent struct {
 	ID     graph.ID
@@ -151,9 +152,26 @@ func userPred(id graph.ID) graph.Pred {
 	return ""
 }
 
+// subtypes is whether p joins a type to one it is a kind of.
+func subtypes(p graph.Pred) bool { return p == graph.Inherits || p == graph.Implements }
+
+// before is whether d is kept of two edges that make one node a dependent: the
+// current before the stale, then the proven before the rest, then the one that
+// says it is a subtype before one that says no more than that it names it.
+func (d Dependent) before(was Dependent) bool {
+	switch {
+	case d.Stale != was.Stale:
+		return was.Stale
+	case d.Proven != was.Proven:
+		return d.Proven
+	}
+	return subtypes(d.Pred) && (was.Pred == graph.References || was.Pred == graph.ResolvesTo)
+}
+
 // dependents is what depends on id directly, by id: who calls or refers to
-// it, and who uses a contract or a table it provides. What depends on a
-// contract or a table is every end of it, its provider's too.
+// it, is a subtype of it or overrides it, and who uses a contract or a table it
+// provides. What depends on a contract or a table is every end of it, its
+// provider's too.
 func (w *blastWalk) dependents(id graph.ID) []Dependent {
 	if out, ok := w.deps[id]; ok {
 		return out
@@ -164,20 +182,24 @@ func (w *blastWalk) dependents(id graph.ID) []Dependent {
 			if e.Src == id || e.Tier == graph.Inferred {
 				continue
 			}
+			if e.Pred == graph.ResolvesTo && contractKind(e.Src) != "" {
+				continue // the same contract, seen from the side that calls it
+			}
 			_, _, foreign := graph.SplitGlobal(e.Src)
 			d := Dependent{ID: e.Src, Pred: e.Pred, Via: via, File: declaring(w.g, w.rev, e.Src), Stale: stale || w.stale(e),
 				Proven: e.Tier == graph.Proven && e.Pred != graph.MayCall && via == "" && !foreign}
-			if was, ok := found[e.Src]; !ok || was.Stale && !d.Stale || was.Stale == d.Stale && !was.Proven && d.Proven {
+			if was, ok := found[e.Src]; !ok || d.before(was) {
 				found[e.Src] = d
 			}
 		}
 	}
-	add("", false, w.g.In(id, w.rev, graph.Calls, graph.MayCall, graph.References))
+	add("", false, w.g.In(id, w.rev, graph.Calls, graph.MayCall, graph.References, graph.Inherits, graph.Implements))
+	w.overrides(id, add)
 	if userPred(id) != "" {
 		add("", false, w.g.In(id, w.rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates))
 	}
 	for _, e := range w.provides(id) {
-		add(e.Dst, w.stale(e), w.g.In(e.Dst, w.rev, userPred(e.Dst)))
+		add(e.Dst, w.stale(e), w.g.In(e.Dst, w.rev, usersOf(e)...))
 	}
 	out := make([]Dependent, 0, len(found))
 	for _, id := range slices.Sorted(maps.Keys(found)) {
@@ -185,6 +207,46 @@ func (w *blastWalk) dependents(id graph.ID) []Dependent {
 	}
 	w.deps[id] = out
 	return out
+}
+
+// overrides adds each method that overrides id, where id is a method of a type:
+// the one of its name of each subtype of the type, by way of the type. Below a
+// subtype that has one it does not look, since what overrides that one depends
+// on it. A reader need write no edge from a type to its methods, so each is
+// found by the id the type's own gives it (graph.SymID).
+func (w *blastWalk) overrides(id graph.ID, add func(via graph.ID, stale bool, edges []graph.Edge)) {
+	of := strings.SplitN(string(id), ":", 5)
+	if len(of) < 5 || of[0] != "sym" || of[3] != "method" {
+		return
+	}
+	dot := strings.LastIndexByte(of[4], '.')
+	if dot < 0 {
+		return
+	}
+	type step struct {
+		id    graph.ID
+		stale bool
+	}
+	for _, kind := range []string{"class", "type"} {
+		base := graph.SymID(of[1], of[2], kind, of[4][:dot])
+		seen := map[graph.ID]bool{base: true}
+		for next := []step{{id: base}}; len(next) > 0; next = next[1:] {
+			for _, e := range w.g.In(next[0].id, w.rev, graph.Inherits, graph.Implements, graph.ResolvesTo) {
+				sub := strings.SplitN(string(e.Src), ":", 5)
+				if seen[e.Src] || e.Tier == graph.Inferred || len(sub) < 5 || sub[0] != "sym" {
+					continue
+				}
+				seen[e.Src] = true
+				stale := next[0].stale || w.stale(e)
+				own := graph.SymID(sub[1], sub[2], "method", sub[4]+of[4][dot:])
+				if _, ok := w.g.Node(own, w.rev); ok {
+					add(base, stale, []graph.Edge{{Src: own, Pred: e.Pred, Dst: id, Tier: graph.Algorithmic, Rev: e.Rev}})
+				} else {
+					next = append(next, step{e.Src, stale})
+				}
+			}
+		}
+	}
 }
 
 // isModule is whether id is a module's, by the id alone (graph.SymID): a file
@@ -238,11 +300,23 @@ func (w *blastWalk) importers(id graph.ID) []Dependent {
 	return out
 }
 
-// provides is id's edge to each contract and table it provides.
+// provides is id's edge to each contract and table it provides, and to the
+// contract of the remote method it is the declaration of.
 func (w *blastWalk) provides(id graph.ID) []graph.Edge {
-	return slices.DeleteFunc(w.g.Out(id, w.rev, graph.Exposes, graph.Publishes, graph.Writes, graph.Migrates), func(e graph.Edge) bool {
-		return e.Tier == graph.Inferred || userPred(e.Dst) == ""
+	return slices.DeleteFunc(w.g.Out(id, w.rev, graph.Exposes, graph.Publishes, graph.Writes, graph.Migrates, graph.ResolvesTo), func(e graph.Edge) bool {
+		return e.Tier == graph.Inferred || userPred(e.Dst) == "" ||
+			e.Pred == graph.ResolvesTo && (contractKind(e.Dst) != "rpc" || contractKind(id) != "")
 	})
+}
+
+// usersOf is the predicates of who depends on the source of e, an edge of
+// provides, by its other end: who uses what it provides, and of a remote method
+// it declares who serves it too, since both are written to the declaration.
+func usersOf(e graph.Edge) []graph.Pred {
+	if e.Pred == graph.ResolvesTo {
+		return []graph.Pred{userPred(e.Dst), graph.Exposes}
+	}
+	return []graph.Pred{userPred(e.Dst)}
 }
 
 // stale reports whether e was read before the file it is from was last
@@ -275,21 +349,50 @@ type need struct {
 	pred graph.Pred
 }
 
+// want is a need, and whether each contract it is of is a remote method's whose
+// users a pass of its own read the files for, whatever the reader of each file
+// states (lang.RemoteCallsRead).
+type want struct {
+	need
+	wired bool
+}
+
 // needs is what a count of id's dependents rests on: the calls of its
-// language where it is called, its references where it is not, and the
-// users of what it provides in every language.
-func (w *blastWalk) needs(id graph.ID) []need {
+// language where it is called, its references where it is not, its subtypes
+// where it is a type of a language whose reader reads them, and the users of
+// what it provides in every language.
+func (w *blastWalk) needs(id graph.ID) []want {
 	if p := userPred(id); p != "" {
-		return []need{{"", p}}
+		return []want{{need{"", p}, w.wired(id)}}
 	}
 	var out []need
 	if of, _, _, ok := symbolParts(id); ok {
 		out = append(out, need{of, w.usedBy(id)})
+		if n, _ := w.g.Node(id, w.rev); n.Attrs["symkind"] == "class" || n.Attrs["symkind"] == "type" {
+			for _, p := range []graph.Pred{graph.Inherits, graph.Implements} {
+				if w.cover.supers[need{of, p}] {
+					out = append(out, need{of, p})
+				}
+			}
+		}
 	}
+	unwired := map[graph.Pred]bool{}
 	for _, e := range w.provides(id) {
 		out = append(out, need{"", userPred(e.Dst)})
+		if !w.wired(e.Dst) {
+			unwired[userPred(e.Dst)] = true
+		}
 	}
-	return out
+	all := make([]want, len(out))
+	for i, n := range out {
+		all[i] = want{n, n.lang == "" && !unwired[n.pred]}
+	}
+	return all
+}
+
+func (w *blastWalk) wired(contract graph.ID) bool {
+	n, ok := w.g.Node(contract, w.rev)
+	return ok && lang.RemoteCallsRead(w.cover.h, n)
 }
 
 // usedBy is the predicate that every use of a symbol of its kind has.
@@ -305,7 +408,7 @@ func (w *blastWalk) usedBy(id graph.ID) graph.Pred {
 // once, by proven edges alone or by any, with what a count of them rests
 // on, and whether the walk stopped with one left to visit: past bound, or
 // at another repository's.
-func (w *blastWalk) reach(start graph.ID, bound Bound, proven bool) (found []graph.ID, needs []need, cut bool) {
+func (w *blastWalk) reach(start graph.ID, bound Bound, proven bool) (found []graph.ID, needs []want, cut bool) {
 	seen := map[graph.ID]bool{start: true}
 	frontier := []graph.ID{start}
 	for depth := 0; len(frontier) > 0; depth++ {
@@ -345,9 +448,10 @@ func (w *blastWalk) fanOut(id graph.ID) figure.Figure {
 	for _, sure := range calls {
 		proven += count(sure)
 	}
+	made := []want{{need: need{symbolLang(id), graph.Calls}}}
 	f, ok := w.cover.files[declaring(w.g, w.rev, id)]
 	if !ok {
-		return w.figure(proven, len(calls), []need{{symbolLang(id), graph.Calls}}, false, false)
+		return w.figure(proven, len(calls), made, false, false)
 	}
 	causes := f.boundaries(graph.Calls)
 	if why := f.missing(graph.Calls); why != "" {
@@ -357,16 +461,16 @@ func (w *blastWalk) fanOut(id graph.ID) figure.Figure {
 		w.note(graph.Calls, Gap{Why: why, Files: 1, Named: []string{f.path}})
 	}
 	blind := len(causes) > 0
-	return w.withPossible(figureOf(proven, len(calls), blind, blind || !f.proves, false), []need{{symbolLang(id), graph.Calls}})
+	return w.withPossible(figureOf(proven, len(calls), blind, blind || !f.proves, false), made)
 }
 
 // figure is the figure of two counts that rest on needs. unproven is set
 // where no reader proves an edge of the kind counted.
-func (w *blastWalk) figure(proven, inclusive int, needs []need, unproven, cut bool) figure.Figure {
+func (w *blastWalk) figure(proven, inclusive int, needs []want, unproven, cut bool) figure.Figure {
 	blind := false
 	for _, n := range needs {
-		gaps, proves := w.cover.gaps(n)
-		gaps = append(gaps, unclaimedGaps(w.cover.h, n)...)
+		gaps, proves := w.cover.gapsOf(n)
+		gaps = append(gaps, unclaimedGaps(w.cover.h, n.need)...)
 		for _, g := range gaps {
 			w.note(n.pred, g)
 		}
@@ -380,7 +484,7 @@ func (w *blastWalk) figure(proven, inclusive int, needs []need, unproven, cut bo
 // unknown where the possible calls of a language it counts the calls of were
 // not read whole. A figure that is already the least it can be is left as
 // one: what it counts was read and still stands.
-func (w *blastWalk) withPossible(f figure.Figure, needs []need) figure.Figure {
+func (w *blastWalk) withPossible(f figure.Figure, needs []want) figure.Figure {
 	if f.Truncated || !f.InclusiveKnown {
 		return f
 	}

@@ -17,6 +17,12 @@ func TestScopeFresh_P14And40Hex(t *testing.T) {
 		t.Fatal(`CurrentProducer("contracts", "wire/v1") = true, want false`)
 	}
 
+	for prod, want := range map[string]bool{"scip/2+treesit/6": true, "treesit/6": true, "treesit/5": false, "wire/v2": false} {
+		if got := CurrentProducer("proto", prod); got != want {
+			t.Errorf(`CurrentProducer("proto", %q) = %v, want %v`, prod, got, want)
+		}
+	}
+
 	root := t.TempDir()
 	gitDir := filepath.Join(root, ".git")
 	if err := os.MkdirAll(gitDir, 0o700); err != nil {

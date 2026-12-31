@@ -268,15 +268,15 @@ func TestInfer_NearestManifest(t *testing.T) {
 	}
 }
 
-// TestLanguages: the nine languages read here, each claiming its
+// TestLanguages: the languages read here, each claiming its
 // own suffixes and no other's, under a name a person reads.
 func TestLanguages(t *testing.T) {
-	want := []string{"ts", "py", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin"}
+	want := []string{"ts", "py", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin", "proto"}
 	if !slices.Equal(Langs(), want) {
 		t.Fatalf("langs %v, want %v", Langs(), want)
 	}
 	for rel, l := range map[string]string{"a.ts": "ts", "a.tsx": "ts", "a.mjs": "ts", "a.py": "py", "a.rs": "rust", "A.java": "java", "a.php": "php", "a.rb": "ruby", "a.hpp": "cpp", "a.c": "cpp",
-		"A.scala": "scala", "A.kt": "kotlin", "a.kts": "kotlin", "app/build.gradle.kts": "", "a.go": "", "a.min.js": "", "a.md": ""} {
+		"a.proto": "proto", "A.scala": "scala", "A.kt": "kotlin", "a.kts": "kotlin", "app/build.gradle.kts": "", "a.go": "", "a.min.js": "", "a.md": ""} {
 		for _, k := range Langs() {
 			r := Resolver{Of: k}
 			if r.Claims("", rel) != (k == l) {

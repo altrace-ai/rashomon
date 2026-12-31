@@ -192,7 +192,14 @@ func consumerLines(g Reader, rev graph.Rev, unit graph.ID, targets []graph.ID) [
 	count := map[graph.ID]int{}
 	members := map[graph.ID][]graph.ID{}
 	for _, t := range targets {
-		for _, e := range g.In(t, rev, graph.Calls, graph.MayCall, graph.Imports, graph.References) {
+		named := map[graph.ID]bool{} // a subtype names its supertype, and a reader may write both: one use
+		for _, e := range g.In(t, rev, graph.Calls, graph.MayCall, graph.Imports, graph.References, graph.Inherits, graph.Implements) {
+			if e.Pred == graph.References || subtypes(e.Pred) {
+				if named[e.Src] {
+					continue
+				}
+				named[e.Src] = true
+			}
 			file := declaring(g, rev, e.Src)
 			if file == "" || inUnitFile(g, rev, file, unit) || inUnitFile(g, rev, e.Src, unit) {
 				continue

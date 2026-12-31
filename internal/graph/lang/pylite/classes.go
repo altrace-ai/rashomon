@@ -38,6 +38,41 @@ func emitClasses(classes []classDef, unit, mod string, file graph.ID, rev graph.
 	return recs
 }
 
+// inheritEdges is an inherits edge from each class file s declares to each of
+// its bases that table t holds, with the line the class is declared on and the
+// base's place in the list. A base is resolved as the method order resolves it
+// (table.base), so the two never differ. One class's base is one edge, whichever
+// branch of an if names it, and a class is no base of itself. Extract alone
+// writes them: an edit's table holds the edited file and no other, so it could
+// not write again an edge to a base another file declares, and the predicate is
+// not one Overlay carries.
+func inheritEdges(s scanned, t *table, rev graph.Rev, conf float64, algo graph.Prov) []graph.Record {
+	var recs []graph.Record
+	seen := map[[2]graph.ID]bool{}
+	for _, cd := range s.f.classes {
+		c := t.classes[classKey(s.u.Path, s.mod+"."+cd.path)]
+		if c == nil {
+			continue
+		}
+		src := classSymID(c)
+		for ord, b := range cd.bases {
+			k, ok := t.base(c, b)
+			if !ok {
+				continue
+			}
+			ends := [2]graph.ID{src, classSymID(t.classes[k])}
+			if ends[0] == ends[1] || seen[ends] {
+				continue
+			}
+			seen[ends] = true
+			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: ends[0], Pred: graph.Inherits, Dst: ends[1],
+				Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo,
+				Attrs: map[string]string{"line": strconv.Itoa(cd.line), "ord": strconv.Itoa(ord)}}})
+		}
+	}
+	return recs
+}
+
 // resolveClassOrMethodCall is what call c reaches when its name is a class of
 // the table, or a class of it and one name more: the class itself, for a
 // constructor call Foo(), Outer.Inner() or mod.Foo(), and for Foo.m() or

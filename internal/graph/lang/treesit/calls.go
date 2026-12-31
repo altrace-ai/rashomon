@@ -233,7 +233,7 @@ type symIndex struct {
 	modules map[string]*module
 	byPkg   map[string][]*module
 	tops    map[string]map[string][]*module
-	types   map[string]sym // the types a reference may be of, nil where none is written (typesJavaOf)
+	types   map[string]sym // the types a reference or a header may name, nil where neither is read (typesJavaOf, typesOf)
 }
 
 // index is the symIndex of files.
@@ -276,6 +276,7 @@ func (r Resolver) index(sp *spec, files []scanned) *symIndex {
 	x.submodsRust()
 	x.barrelsTS(files)
 	x.typesJavaOf(files)
+	x.typesOf(files)
 	return x
 }
 
@@ -351,6 +352,7 @@ func (w *writer) calls(s scanned, x *symIndex) {
 	at := newAround(s.f.spans)
 	seen := map[[2]graph.ID]bool{}
 	var missed []typeRef
+	refers := x.sp.lang == "java" // to the types of its own package by name alone
 	for _, c := range s.f.calls {
 		at.to(c.At)
 		src := graph.FileID(s.rel)
@@ -361,7 +363,7 @@ func (w *writer) calls(s scanned, x *symIndex) {
 		if !ok {
 			to, ok = w.peerCallee(x, x.modules[s.at.stem], at, &c)
 		}
-		if t, named := missedJava(c); named && !ok && x.types != nil {
+		if t, named := missedJava(c); named && !ok && refers {
 			missed = append(missed, t)
 		}
 		if !ok || to.id == src || seen[[2]graph.ID{src, to.id}] {
@@ -374,7 +376,7 @@ func (w *writer) calls(s scanned, x *symIndex) {
 		}
 		w.edge(src, graph.Calls, to.id, confCall, attrs)
 	}
-	if x.types != nil {
+	if refers {
 		w.refs(s, x, missed)
 	}
 }

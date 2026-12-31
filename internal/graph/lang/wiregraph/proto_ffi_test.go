@@ -282,6 +282,177 @@ func TestScanProtoGRPC_ReadsATree(t *testing.T) {
 	}
 }
 
+const planProto = `edition = "2023";
+package acme.v1;
+import "acme/v1/base.proto";
+import public "acme/v1/pub.proto";
+import weak "w.proto";
+import option "o.proto";
+option java_package = "com.acme.proto";
+option java_multiple_files = true;
+option go_package = "acme.dev/gen/v1;acmev1";
+
+message Plan {
+  string message = 1;
+  message.Kind service = 2;
+  repeated .acme.v1.Base rpc = 3 [(note) = { x: "message Fake {}" }];
+  map<string, Node.Leaf> option = 4;
+  oneof enum { Node oneof = 5; int32 n = 6; }
+  message Node { message Leaf {} optional Leaf leaf = 1; }
+  enum Mode { MODE_UNSET = 0; }
+  extend Other { optional Mode mode = 100; }
+  reserved 7, 8;
+  extensions 100 to 199;
+  optional group Legacy = 9 { optional Plan up = 1; }
+}
+extend google.protobuf.FieldOptions { Plan note = 50000; }
+service Runner {
+  option deprecated = true;
+  rpc Run(stream Plan) returns (stream.Resp);
+  rpc Get(.acme.v1.Plan) returns (stream .acme.v1.Base) {}
+}
+`
+
+// TestParseProtoFile_AWordIsAKeywordWhereAStatementStarts: fields named as the
+// language's own words declare nothing; a oneof and an extend put no name
+// before what they hold; a map names its value; and an end of a method is
+// streamed or is of a package named stream.
+func TestParseProtoFile_AWordIsAKeywordWhereAStatementStarts(t *testing.T) {
+	a := ParseProtoFile("acme/v1/plan.proto", []byte(planProto))
+	var decls, refs, imports []string
+	for _, d := range a.Decls {
+		decls = append(decls, d.Kind+" "+d.Qual)
+		if line := strings.Split(planProto, "\n")[d.Line-1]; !strings.Contains(line[d.Col:], d.Name) || d.EndLine < d.Line {
+			t.Errorf("%s is at %d:%d to %d", d.Qual, d.Line, d.Col, d.EndLine)
+		}
+	}
+	for _, r := range a.Refs {
+		refs = append(refs, r.From+"|"+r.Scope+" > "+r.Name)
+	}
+	for _, im := range a.Imports {
+		imports = append(imports, strings.TrimSpace(im.Kind+" "+im.Path))
+	}
+	same(t, "declarations", decls, []string{"type Plan", "type Plan.Node", "type Plan.Node.Leaf", "type Plan.Mode", "type Plan.Legacy",
+		"class Runner", "method Runner.Run", "method Runner.Get"})
+	same(t, "references", refs, []string{
+		"Plan|Plan > message.Kind", "Plan|Plan > .acme.v1.Base", "Plan|Plan > Node.Leaf", "Plan|Plan > Node", "Plan.Node|Plan.Node > Leaf",
+		"Plan|Plan > Other", "Plan|Plan > Mode", "Plan.Legacy|Plan.Legacy > Plan", "| > google.protobuf.FieldOptions", "| > Plan",
+		"Runner.Run| > Plan", "Runner.Run| > stream.Resp", "Runner.Get| > .acme.v1.Plan", "Runner.Get| > .acme.v1.Base"})
+	same(t, "imports", imports, []string{"acme/v1/base.proto", "public acme/v1/pub.proto", "weak w.proto", "option o.proto"})
+	if a.Syntax != "2023" || a.Package != "acme.v1" || a.JavaPackage != "com.acme.proto" || !a.JavaMultipleFiles || a.GoImport != "acme.dev/gen/v1" || a.GoName != "acmev1" {
+		t.Errorf("the file's options: %+v", a)
+	}
+	if len(a.RPCs) != 2 || !a.RPCs[0].ClientStream || a.RPCs[0].ServerStream || a.RPCs[0].RespType != "stream.Resp" || !a.RPCs[1].ServerStream || a.RPCs[1].ClientStream {
+		t.Errorf("methods %+v", a.RPCs)
+	}
+	marked := ParseProtoFile("a.proto", []byte("\ufeffpackage p; message M {}"))
+	if marked.Package != "p" || len(marked.Decls) != 1 || marked.Decls[0].Col != 3+len("package p; ") {
+		t.Errorf("after a byte order mark: %+v", marked)
+	}
+	for i := range len(planProto) { // cut anywhere, it is read to there
+		ParseProtoFile("a.proto", []byte(planProto[:i]))
+		ParseProtoFile("a.proto", []byte(planProto[i:]))
+	}
+	deep := ParseProtoFile("a.proto", []byte(strings.Repeat("message M {", 100000)))
+	if len(deep.Decls) > maxProtoDepth+1 {
+		t.Errorf("%d declarations of a file nested past the bound", len(deep.Decls))
+	}
+}
+
+// TestProto_NamesInJavaAndGo: the class around a file's types, and a type's
+// name in Go.
+func TestProto_NamesInJavaAndGo(t *testing.T) {
+	for rel, c := range map[string][2]string{
+		"a/spark_connect.proto": {"", "SparkConnect"},
+		"plan2x-y.proto":        {"", "Plan2XY"},
+		"plan.proto":            {"message A { message Plan {} }", "PlanOuterClass"},
+		"said.proto":            {`option java_outer_classname = "Told";`, "Told"},
+		"next.proto":            {`edition = "2024";`, "NextProto"},
+	} {
+		if a := ParseProtoFile(rel, []byte(c[0])); a.JavaOuter() != c[1] {
+			t.Errorf("%s: %s, want %s", rel, a.JavaOuter(), c[1])
+		}
+	}
+	for name, want := range map[string]string{"Plan.Node": "Plan_Node", "my_msg": "MyMsg", "_x": "XX", "a.b_c": "A_BC", "A_B": "A_B", "v1beta": "V1Beta"} {
+		if got := goIdent(name); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
+// TestProto_ATypeIsNamedByAnImport: a source file is joined to a declared type
+// by an import that states it, or by its whole name; and not by a star, by its
+// package, by a library's module of the file's name, or where a generator
+// wrote it.
+func TestProto_ATypeIsNamedByAnImport(t *testing.T) {
+	const nested = `package acme.v1; option java_package = "com.acme.one"; message Item { message Part {} } service Shop { rpc Buy(Item) returns (Item); }`
+	const plan, part, item, mode, runner, shop = "type:acme/v1/plan.Plan", "type:acme/v1/one.Item.Part", "type:acme/v1/one.Item", "type:acme/v1/plan.Plan.Mode",
+		"class:acme/v1/plan.Runner", "class:acme/v1/one.Shop"
+	for _, c := range []struct {
+		rel, src string
+		want     []string
+	}{
+		{"A.java", "import com.acme.proto.Plan;\nclass A { Plan p; Plan.Mode m; }\n", []string{plan + " 1", mode + " 2"}},
+		{"B.java", "class B { com.acme.proto.Plan.Builder p; }\n", []string{plan + " 1"}},
+		{"C.java", "import com.acme.proto.*;\nclass C { Plan p; }\n", nil},
+		{"D.java", "package com.acme.proto;\nclass D { Plan p; }\n", nil},
+		{"E.java", "import com.acme.one.One.Item;\nimport com.acme.one.ShopGrpc;\nclass E { Item.Part p; }\n", []string{item + " 1", shop + " 2", part + " 3"}},
+		{"F.java", "import com.acme.one.Item;\nclass F { Item p; }\n", nil},
+		{"A.scala", "import com.acme.{proto, other}\nimport proto.Runner\nclass A { val p: proto.Plan = x }\n", []string{plan + " 3"}},
+		{"B.scala", "import com.acme.proto.{Plan => P, RunnerGrpc}\nclass B { val m = P.Mode.X }\n", []string{plan + " 1", runner + " 1", mode + " 2"}},
+		{"C.scala", "import com.acme.proto._\nclass C { val p: Plan = x }\n", nil},
+		{"A.kt", "import com.acme.proto.Plan as P\nval p: P.Mode = x\n", []string{plan + " 1", mode + " 2"}},
+		{"gen/Plan.java", "// Generated by the protocol buffer compiler.  DO NOT EDIT!\nclass X { com.acme.proto.Plan p; }\n", nil},
+		{"a.py", "from acme.v1 import plan_pb2 as pb\nx = pb.Plan.Node()\ny = pb.Gone()\n", []string{"type:acme/v1/plan.Plan.Node 2"}},
+		{"b.py", "from acme.v1.plan_pb2 import (\n    Plan as P,\n    Other,\n)\nx = P.Mode.X\n", []string{plan + " 2", mode + " 5"}},
+		{"c.py", "import acme.v1.plan_pb2, acme.v1.plan_pb2_grpc as g\nx = acme.v1.plan_pb2.Plan()\ng.RunnerStub(ch)\n", []string{plan + " 2", runner + " 3"}},
+		{"acme/v1/d.py", "from . import plan_pb2\nfrom .plan_pb2 import Plan\nplan_pb2.Plan.Node()\n", []string{plan + " 2", "type:acme/v1/plan.Plan.Node 3"}},
+		{"e.py", "from other.gen import plan_pb2\nplan_pb2.Plan()\n", []string{plan + " 2"}},
+		{"f.py", "from google.protobuf import plan_pb2\nplan_pb2.Plan()\n", nil},
+		{"g.py", "x = plan_pb2.Plan()\nPlan()\n", nil},
+		{"plan_pb2.py", "import acme.v1.plan_pb2 as p\np.Plan()\n", nil},
+		{"a.go", "package a\nimport (\n\t\"fmt\"\n\tpb \"acme.dev/gen/v1\"\n)\nvar p pb.Plan_Node\nvar c = pb.NewRunnerClient(x)\nvar q acmev1.Plan\n", []string{"type:acme/v1/plan.Plan.Node 6", runner + " 7"}},
+		{"b.go", "package b\nimport \"acme.dev/gen/v1\"\nvar p *acmev1.Plan\n", []string{plan + " 3"}},
+		{"c.go", "package c\nimport \"acme.dev/gen/v2\"\nvar p *acmev1.Plan\n", nil},
+	} {
+		recs := GRPCRecords(bytesOf(map[string]string{"acme/v1/plan.proto": planProto, "acme/v1/one.proto": nested, c.rel: c.src}), testRev)
+		var want, got []string
+		for _, w := range c.want {
+			f := strings.Fields(w)
+			want = append(want, "file:"+c.rel+" references sym:proto:?:"+f[0]+" line="+f[1])
+		}
+		for _, e := range edgesOf(t, recs, "line") {
+			if strings.Contains(e, " references ") {
+				got = append(got, e)
+			}
+		}
+		same(t, c.rel, got, want)
+	}
+	if string(References) != string(graph.References) {
+		t.Error("the predicate is not the graph's")
+	}
+}
+
+// TestGRPC_AnAsyncServiceIsTheOneImported: AsyncService is what every service
+// calls the interface it is served by, so the bare name is the one an import
+// names whole, and otherwise no one's.
+func TestGRPC_AnAsyncServiceIsTheOneImported(t *testing.T) {
+	const all = "ExecutePlan AnalyzePlan AddArtifacts"
+	for src, methods := range map[string]string{
+		"import a.b.SparkConnectServiceGrpc.AsyncService;\nclass S implements AsyncService {}\n":         all,
+		"import static a.b.SparkConnectServiceGrpc.AsyncService;\nclass S implements X, AsyncService {}": all,
+		"import a.b.SparkConnectServiceGrpc.*;\nclass S implements AsyncService {}\n":                    "",
+		"import a.b.SparkConnectServiceGrpc;\nclass S implements AsyncService {}\n":                      "",
+		"import a.b.SparkConnectServiceGrpc.AsyncService;\nclass S { AsyncService s; }\n":                "",
+	} {
+		var want []string
+		for _, m := range strings.Fields(methods) {
+			want = append(want, "file:S.java exposes contract:rpc:?:spark.connect.SparkConnectService/"+m)
+		}
+		same(t, src, edgesOf(t, GRPCRecords(bytesOf(map[string]string{"base.proto": connectProto, "S.java": src}), testRev)), want)
+	}
+}
+
 const sparkPy = `from py4j.java_gateway import java_import
 # _jvm.org.apache.spark.Fake
 """jvm.org.apache.spark.sql.SparkSession in a docstring"""

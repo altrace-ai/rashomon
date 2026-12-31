@@ -81,7 +81,7 @@ func (w *writer) jvmPeers(kept []scanned, own *symIndex, rt *os.Root) {
 	}
 	p := &peersJVM{r: w.r, rt: rt, own: own, lists: map[string]*listing{}, near: map[string][]string{}, want: map[string]bool{}, unread: map[string]string{},
 		x: &symIndex{r: w.r, sp: w.sp, syms: map[string]sym{}, modules: map[string]*module{},
-			byPkg: map[string][]*module{}, tops: map[string]map[string][]*module{}}}
+			byPkg: map[string][]*module{}, tops: map[string]map[string][]*module{}, types: map[string]sym{}}}
 	if len(p.units()) > 0 {
 		p.find(kept)
 	} else if w.r.Of == "java" {
@@ -134,7 +134,8 @@ func (p *peersJVM) find(kept []scanned) {
 	}
 }
 
-// readUsed reads the packages the imports and the calls of s name, at root.
+// readUsed reads the packages the imports, the calls and the headers of s
+// name, at root.
 func (p *peersJVM) readUsed(root string, s scanned) {
 	for _, b := range s.f.binds {
 		p.readPackages(root, b.spec, maxSegments)
@@ -145,6 +146,11 @@ func (p *peersJVM) readUsed(root string, s scanned) {
 	for _, c := range s.f.calls {
 		if strings.Contains(c.Recv, ".") {
 			p.readPackages(root, c.Recv, maxSegments)
+		}
+	}
+	for _, sr := range s.f.supers {
+		if strings.Contains(sr.Raw, ".") {
+			p.readPackages(root, sr.Raw, maxSegments)
 		}
 	}
 }
@@ -370,6 +376,7 @@ func (p *peersJVM) read(sp *spec, unit, rel string) {
 	for _, d := range f.Decls {
 		id := of.symbol(sp, at, d)
 		p.declare(m, d.Qual, d.Kind, id)
+		p.x.keepType(rel, d.Qual, d.Kind, id)
 		if d.Qual == d.Name && (d.Kind == "class" || d.Kind == "type") {
 			m.types = append(m.types, d.Name)
 		}
