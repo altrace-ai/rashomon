@@ -1,6 +1,7 @@
 package treesit
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
@@ -9,11 +10,33 @@ import (
 const (
 	kindFlag = "flag"
 	kindJob  = "job"
+	kindRPC  = "rpc"
 )
 
+// The kinds a file's contracts have until the files are read together, since
+// one file does not say which table each is of (joinTables): a name of this
+// file set to a table (Name the name, Base the table); a use of a table by a
+// name the file takes from another, or by a member Base of one; a query of a
+// table by the name its schema gives it; and a query of a model, Base set
+// where its receiver says whose client it is. None is written to the graph.
+const (
+	kindTableBind  = "table-bind"
+	kindTableRef   = "table-ref"
+	kindTableQuery = "table-query"
+	kindModel      = "model"
+)
+
+// tableNames is what a file says of the tables its calls name: the names it
+// sets to tables, those it sets to schemas, and whose clients it mentions.
+type tableNames struct {
+	tables, schemas  map[string]string
+	prisma, supabase bool
+}
+
 // enterpriseContracts extracts JAX-RS routes, Spring @Scheduled jobs,
-// Prisma/Drizzle/JPA ORM table bindings, Kafka/Queue/Cron contracts,
-// feature-flag reads, and SQL DDL migrations.
+// Prisma/Drizzle/JPA ORM table bindings, Supabase queries and remote
+// procedures, Kafka/Queue/Cron contracts, feature-flag reads, and SQL DDL
+// migrations.
 func (r *reader) enterpriseContracts() {
 	jaxrsPre := r.jaxrsPrefixes()
 	drizzle := r.drizzleBindings()
@@ -154,35 +177,106 @@ func (r *reader) topLevelAnnotationAttr(open int, key string) string {
 	return ""
 }
 
-func (r *reader) drizzleBindings() map[string]string {
-	out := map[string]string{}
+func (r *reader) drizzleBindings() tableNames {
+	out := tableNames{tables: map[string]string{}, schemas: map[string]string{}}
+	if r.sp.lang == "ts" {
+		out.prisma = strings.Contains(r.src, "prisma") || strings.Contains(r.src, "Prisma")
+		out.supabase = strings.Contains(r.src, "supabase") || strings.Contains(r.src, "Supabase")
+	}
 	for i := range r.t {
-		if !r.in(i, "pgTable", "mysqlTable", "sqliteTable") || !r.is(i+1, "(") || !r.isStr(i+2) {
+		if r.in(i, "pgSchema", "mysqlSchema") && r.is(i+1, "(") && r.isStr(i+2) {
+			if name := r.boundName(i - 1); name != "" {
+				out.schemas[name] = r.t[i+2].text
+			}
 			continue
 		}
-		tbl := r.t[i+2].text
-		if !isSimpleTable(tbl) {
+		tbl, from := r.drizzleTable(i, out)
+		if tbl == "" {
 			continue
 		}
-		if i >= 2 && r.is(i-1, "=") && r.isWord(i-2) {
-			out[r.text(i-2)] = tbl
+		name := r.boundName(from - 1)
+		if name == "" {
+			continue
+		}
+		out.tables[name] = tbl
+		if r.sp.lang == "ts" {
+			r.contract(Contract{Kind: kindTableBind, Name: name, Base: tbl}, i)
 		}
 	}
 	return out
 }
 
-func (r *reader) enterpriseCall(i int, drizzle map[string]string) {
-	if !r.is(i+1, "(") {
+// drizzleTable is the table the call at i declares, under its schema where it
+// is one's, and the token its expression starts at; "" for any other call.
+func (r *reader) drizzleTable(i int, names tableNames) (tbl string, from int) {
+	if !r.is(i+1, "(") || !r.isStr(i+2) {
+		return "", 0
+	}
+	tbl, from = r.t[i+2].text, i
+	switch {
+	case r.in(i, "pgTable", "mysqlTable", "sqliteTable"):
+	case !r.is(i, "table") || !r.is(i-1, "."):
+		return "", 0
+	case r.is(i-2, ")"):
+		open := r.t[i-2].pair
+		if !r.in(open-1, "pgSchema", "mysqlSchema") || !r.isStr(open+1) {
+			return "", 0
+		}
+		tbl, from = r.t[open+1].text+"."+tbl, open-1
+	default:
+		schema := names.schemas[r.text(i-2)]
+		if schema == "" {
+			return "", 0
+		}
+		tbl, from = schema+"."+tbl, i-2
+	}
+	if !isSimpleTable(tbl) {
+		return "", 0
+	}
+	return tbl, from
+}
+
+// maxTypeTokens is how many tokens before an equals sign a declaration's name
+// is looked for, past the type it states.
+const maxTypeTokens = 64
+
+// boundName is the name the equals sign at eq sets, past the type a
+// declaration states of it, "" where eq is none or sets no name.
+func (r *reader) boundName(eq int) string {
+	if !r.is(eq, "=") {
+		return ""
+	}
+	for k := eq - 1; k >= max(0, eq-maxTypeTokens) && !r.in(k, "=", ";"); k-- {
+		if r.in(k, "const", "let", "var") {
+			if r.isWord(k+1) && r.is(k+2, ":") {
+				return r.text(k + 1)
+			}
+			break
+		}
+	}
+	if r.isWord(eq - 1) {
+		return r.text(eq - 1)
+	}
+	return ""
+}
+
+func (r *reader) enterpriseCall(i int, names tableNames) {
+	name, open := r.text(i), i+1
+	if r.sp.lang == "ts" && r.is(open, "<") && (name == "from" || name == "rpc" || prismaOpPred(name) != "") {
+		open = r.angle(open)
+	}
+	if !r.is(open, "(") {
 		return
 	}
-	name := r.text(i)
-	args := r.parts(i+1, false)
+	args := r.parts(open, false)
 	switch name {
-	case "pgTable", "mysqlTable", "sqliteTable":
-		if len(args) > 0 && r.isStr(args[0][0]) && isSimpleTable(r.t[args[0][0]].text) {
-			r.contract(Contract{Kind: kindTable, Name: r.t[args[0][0]].text, Pred: graph.References}, i)
+	case "pgTable", "mysqlTable", "sqliteTable", "table":
+		if tbl, _ := r.drizzleTable(i, names); tbl != "" {
+			r.contract(Contract{Kind: kindTable, Name: tbl, Pred: graph.References}, i)
 		}
-		return
+		if name != "table" {
+			return
+		}
 	case "Queue":
 		if r.is(i-1, "new") && len(args) > 0 && r.isStr(args[0][0]) && isTopic(r.t[args[0][0]].text) {
 			r.contract(Contract{Kind: kindEvent, Name: r.t[args[0][0]].text, Pred: graph.Publishes}, i)
@@ -197,19 +291,13 @@ func (r *reader) enterpriseCall(i int, drizzle map[string]string) {
 		}
 		return
 	}
-	if len(args) > 0 && len(drizzle) > 0 && r.isWord(args[0][0]) && args[0][1] == args[0][0]+1 {
-		if tbl, ok := drizzle[r.text(args[0][0])]; ok {
-			switch name {
-			case "from":
-				r.contract(Contract{Kind: kindTable, Name: tbl, Pred: graph.Reads}, i)
-				return
-			case "insert", "update", "delete":
-				r.contract(Contract{Kind: kindTable, Name: tbl, Pred: graph.Writes}, i)
-				return
-			}
-		}
+	if len(args) > 0 && r.drizzleUse(i, name, args[0], names) {
+		return
 	}
-	if r.prismaCall(i, name) {
+	if r.sp.lang == "ts" && r.supabaseCall(i, open, name, args, names) {
+		return
+	}
+	if r.prismaCall(i, name, names) {
 		return
 	}
 	if isFlagMethod(name) && len(args) > 0 && r.isStr(args[0][0]) {
@@ -221,7 +309,102 @@ func (r *reader) enterpriseCall(i int, drizzle map[string]string) {
 	r.queueOrCronCall(i, name, args)
 }
 
-func (r *reader) prismaCall(i int, op string) bool {
+// drizzleUse reads a query builder's call at i whose first argument is a name
+// set to a table, and reports whether it is one of this file's. A name of
+// another file, or a member of one (schema.orders), is kept for joinTables,
+// which finds the table or drops it: a map's delete takes a name too.
+func (r *reader) drizzleUse(i int, name string, arg [2]int, names tableNames) bool {
+	pred := graph.Reads
+	switch name {
+	case "from", "leftJoin", "rightJoin", "innerJoin", "fullJoin":
+	case "insert", "update", "delete":
+		pred = graph.Writes
+	default:
+		return false
+	}
+	local, member := r.text(arg[0]), ""
+	switch {
+	case !r.isWord(arg[0]):
+		return false
+	case arg[1] == arg[0]+3 && r.is(arg[0]+1, ".") && r.isWord(arg[0]+2):
+		member = r.text(arg[0] + 2)
+	case arg[1] != arg[0]+1:
+		return false
+	}
+	if tbl := names.tables[local]; tbl != "" && member == "" {
+		r.contract(Contract{Kind: kindTable, Name: tbl, Pred: pred}, i)
+		return true
+	}
+	if r.sp.lang == "ts" && r.in(i-1, ".", "?.") {
+		r.contract(Contract{Kind: kindTableRef, Name: local, Base: member, Pred: pred}, i)
+	}
+	return false
+}
+
+// maxChain is how many calls of a chain are read for what it does.
+const maxChain = 64
+
+// supabaseCall reads a call at i of a client of a database's own API, its
+// arguments open at open: from('orders') and what is chained to it, and
+// rpc('fn'). from is many another library's name too, so it is one here only
+// where the chain selects or writes, and never a bucket's of the storage.
+func (r *reader) supabaseCall(i, open int, name string, args [][2]int, names tableNames) bool {
+	if name != "from" && name != "rpc" || !r.in(i-1, ".", "?.") || len(args) == 0 || !r.isStr(args[0][0]) || args[0][1] != args[0][0]+1 {
+		return false
+	}
+	text := r.t[args[0][0]].text
+	if !isSimpleTable(text) {
+		return false
+	}
+	recv, schema := strings.ToLower(r.text(i-2)), ""
+	if r.is(i-2, ")") {
+		if at := r.t[i-2].pair; r.is(at-1, "schema") && r.isStr(at+1) && r.t[at].pair == at+2 {
+			schema = r.t[at+1].text + "."
+		}
+	}
+	if !isSimpleTable(schema + text) {
+		return false
+	}
+	if name == "rpc" {
+		if schema == "" && !names.supabase && !slices.Contains([]string{"db", "sb"}, recv) {
+			return false
+		}
+		r.contract(Contract{Kind: kindRPC, Name: schema + text, Pred: graph.Consumes}, i)
+		return true
+	}
+	if len(args) != 1 || strings.Contains(recv, "storage") || strings.HasSuffix(recv, "array") || slices.Contains([]string{"buffer", "object", "set", "map"}, recv) {
+		return false
+	}
+	pred := graph.Pred("")
+	for k, n := r.past(open), 0; n < maxChain && r.in(k, ".", "?.") && r.isWord(k+1); n++ {
+		op := r.text(k + 1)
+		k += 2
+		if r.is(k, "<") {
+			k = r.angle(k)
+		}
+		if !r.is(k, "(") {
+			break
+		}
+		k = r.past(k)
+		switch op {
+		case "insert", "update", "upsert", "delete":
+			pred = graph.Writes // and a select after it gives back what was written
+		case "select":
+			if pred == "" {
+				pred = graph.Reads
+			}
+		}
+	}
+	if pred == "" {
+		return false
+	}
+	r.contract(Contract{Kind: kindTable, Name: schema + text, Pred: pred}, i)
+	return true
+}
+
+// prismaCall reads a call at i of a model's method, client.model.op(...). In
+// TypeScript which table the model is of its schema says (joinTables).
+func (r *reader) prismaCall(i int, op string, names tableNames) bool {
 	pred := prismaOpPred(op)
 	if pred == "" {
 		return false
@@ -229,15 +412,45 @@ func (r *reader) prismaCall(i int, op string) bool {
 	if !r.in(i-1, ".", "?.") || !r.isWord(i-2) || !r.in(i-3, ".", "?.") || !r.isWord(i-4) {
 		return false
 	}
-	if !strings.Contains(strings.ToLower(r.text(i-4)), "prisma") {
-		return false
-	}
-	model := r.text(i - 2)
+	model, recv := r.text(i-2), strings.ToLower(r.text(i-4))
 	if !isSimpleTable(model) {
 		return false
 	}
-	r.contract(Contract{Kind: kindTable, Name: model, Pred: pred}, i)
+	named := strings.Contains(recv, "prisma")
+	if r.sp.lang != "ts" {
+		if named {
+			r.contract(Contract{Kind: kindTable, Name: model, Pred: pred}, i)
+		}
+		return named
+	}
+	if recv == "query" && r.in(i-5, ".", "?.") { // Drizzle's db.query.orders.findMany()
+		if tbl := names.tables[model]; tbl != "" {
+			r.contract(Contract{Kind: kindTable, Name: tbl, Pred: graph.Reads}, i)
+		} else {
+			r.contract(Contract{Kind: kindTableQuery, Name: model, Pred: graph.Reads}, i)
+		}
+		return true
+	}
+	if !named && !prismaOnlyOp(op) && !slices.Contains([]string{"db", "tx", "trx"}, recv) && !(recv == "client" && names.prisma) {
+		return false // create, update and the like are methods of many a client
+	}
+	c := Contract{Kind: kindModel, Name: model, Pred: pred}
+	if named {
+		c.Base = "prisma"
+	}
+	r.contract(c, i)
 	return true
+}
+
+// prismaOnlyOp reports whether a method of that name is Prisma's whatever it is
+// called on.
+func prismaOnlyOp(op string) bool {
+	switch op {
+	case "findMany", "findFirst", "findUnique", "findFirstOrThrow", "findUniqueOrThrow", "createMany", "createManyAndReturn",
+		"updateMany", "deleteMany", "upsert":
+		return true
+	}
+	return false
 }
 
 func prismaOpPred(op string) graph.Pred {

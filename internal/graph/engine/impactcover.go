@@ -279,13 +279,15 @@ func (e *NameRefused) Error() string {
 // by its qualified name in its file's unit (T.M, a table's or a contract's
 // whole name), or by that after its unit's path or the last elements of it
 // (core.T.M). A part of a qualified name, a contract no scope serves and
-// the name of a file name nothing: each is refused with what it may mean.
+// the name of a file name nothing: each is refused with what it may mean. A
+// remote method is named though no scope serves it, where nothing else has the
+// name: the file that declares one never says who does (graph.UnknownScope).
 func resolveName(g graph.View, rev graph.Rev, name string) (graph.ID, error) {
 	id := graph.ID(name)
 	if _, ok := g.Node(id, rev); ok && (userPred(id) != "" || symbolLang(id) != "") {
 		return id, nil
 	}
-	var hits, near []graph.ID
+	var hits, near, unserved []graph.ID
 	for _, e := range g.Out(id, rev, graph.Declares) {
 		near = append(near, e.Dst)
 	}
@@ -296,9 +298,14 @@ func resolveName(g graph.View, rev graph.Rev, name string) (graph.ID, error) {
 		case qual == "" || name == "":
 		case prefixed && !strings.HasPrefix(string(n.ID), "contract:"+string(contractKind(n.ID))+":"+graph.UnknownScope+":"):
 			hits = append(hits, n.ID)
+		case prefixed && contractKind(n.ID) == rpcKind:
+			unserved = append(unserved, n.ID)
 		case qual[strings.LastIndexByte(qual, '.')+1:] == last:
 			near = append(near, n.ID)
 		}
+	}
+	if len(hits) == 0 {
+		hits = unserved
 	}
 	if len(hits) == 1 {
 		return hits[0], nil
@@ -312,8 +319,13 @@ func resolveName(g graph.View, rev graph.Rev, name string) (graph.ID, error) {
 	return "", &NameRefused{Name: name, Near: kept, More: len(near) - len(kept)}
 }
 
+// rpcKind is the kind of a remote method's contract.
+const rpcKind = "rpc"
+
 // nodeName is the qualified name of a symbol, a table or a contract, ""
-// for any other node, and whether name is it, or it after its unit's path.
+// for any other node, and whether name is it, or it after its unit's path. A
+// table is named with its default schema or without it (graph.TableID), and a
+// remote method, Service/Method, with its package or without it.
 func nodeName(id graph.ID, name string) (qual string, is bool) {
 	if _, unit, q, ok := symbolParts(id); ok {
 		if name == q {
@@ -323,12 +335,13 @@ func nodeName(id graph.ID, name string) (qual string, is bool) {
 		return q, after && (in == unit || strings.HasSuffix(unit, "/"+in))
 	}
 	if t, ok := strings.CutPrefix(string(id), "tbl:"); ok {
-		return t, t == name
+		return t, t == name || graph.TableID(name) == id
 	}
 	if kind := contractKind(id); kind != "" {
 		q := strings.TrimPrefix(string(id), "contract:"+kind+":")
 		if rest, ok := strings.CutPrefix(q, graph.UnknownScope+":"); ok {
-			return rest, rest == name
+			return rest, rest == name || kind == rpcKind && (graph.RPCID(name) == id ||
+				strings.Contains(name, "/") && strings.HasSuffix(rest, "."+name))
 		}
 		if parts := strings.SplitN(q, ":", 3); len(parts) == 3 {
 			return parts[2], parts[2] == name

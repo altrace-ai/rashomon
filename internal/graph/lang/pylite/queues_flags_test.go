@@ -74,7 +74,7 @@ def upgrade():
 		"sym:py:svc:func:svc.tasks.nightly_reconcile publishes contract:event:?:charge_task",
 		"sym:py:svc:func:svc.tasks.upgrade migrates tbl:invoices",
 		"sym:py:svc:func:svc.tasks.upgrade migrates tbl:accounts",
-		"sym:py:svc:func:svc.tasks.upgrade migrates tbl:public.ledger",
+		"sym:py:svc:func:svc.tasks.upgrade migrates tbl:ledger", // public.ledger: the default schema is left out (graph.TableID)
 		"sym:py:svc:func:svc.tasks.upgrade migrates tbl:audit_events",
 	}
 	for _, w := range want {
