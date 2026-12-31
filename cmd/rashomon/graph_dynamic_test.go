@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,55 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 )
+
+// TestGraphReport_IncludeTests: a helper only tests call is a hub with
+// --include-tests alone, and the report without it says what it left out.
+// Break: drop the flag from Options.
+func TestGraphReport_IncludeTests(t *testing.T) {
+	dir := setupTree(t, map[string]string{
+		index.ConfigFile:     `{"units": [{"path": "svc", "mod_root": ".", "modules": ["svc"], "lang": "py"}], "knowledge": []}`,
+		"svc/__init__.py":    "",
+		"svc/helpers.py":     "def make_fixture_dir():\n    return 1\n\n\ndef load_rows():\n    return 2\n",
+		"svc/app.py":         "from svc.helpers import load_rows\n\n\ndef serve():\n    return load_rows()\n",
+		"svc/test_first.py":  "from svc.helpers import make_fixture_dir\n\n\ndef test_a():\n    return make_fixture_dir()\n",
+		"svc/test_second.py": "from svc.helpers import make_fixture_dir\n\n\ndef test_b():\n    return make_fixture_dir()\n",
+	})
+	hubs := func(args ...string) (string, map[string]int) {
+		t.Helper()
+		var out strings.Builder
+		if err := cmdGraph(append(append([]string{"report", "--json"}, args...), dir), &out); err != nil {
+			t.Fatalf("graph report %v: %v", args, err)
+		}
+		var rep struct {
+			ScopeMode string `json:"scope_mode"`
+			GodNodes  []struct {
+				Name  string `json:"name"`
+				FanIn int    `json:"fan_in"`
+			} `json:"god_nodes"`
+		}
+		if err := json.Unmarshal([]byte(out.String()), &rep); err != nil {
+			t.Fatal(err)
+		}
+		fanIn := map[string]int{}
+		for _, g := range rep.GodNodes {
+			fanIn[g.Name] = g.FanIn
+		}
+		return rep.ScopeMode, fanIn
+	}
+	if scope, got := hubs(); scope != "production" || got["load_rows"] == 0 || got["make_fixture_dir"] != 0 {
+		t.Errorf("report: scope %q, hubs %v; want load_rows without make_fixture_dir", scope, got)
+	}
+	if scope, got := hubs("--include-tests"); scope != "all" || got["load_rows"] == 0 || got["make_fixture_dir"] < 2 {
+		t.Errorf("report --include-tests: scope %q, hubs %v; want both", scope, got)
+	}
+	var md strings.Builder
+	if err := cmdGraph([]string{"report", dir}, &md); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md.String(), "production code (`2` test and `0` doc/example file(s) excluded") {
+		t.Errorf("no scope line:\n%s", md.String())
+	}
+}
 
 func TestPolyglot_GraphUpdateIncrementalLiveOverlayAndArchitectureReportEndToEnd(t *testing.T) {
 	staleCfg := `{

@@ -53,12 +53,16 @@ type coverage struct {
 	// that declares nothing, and a refused one, which has no node, are told
 	// by their ending alone.
 	ends map[string]map[string]bool
+	// supers is each language and predicate of a subtype (subtypes) that the
+	// reader of a file of the language states it reads.
+	supers map[need]bool
 }
 
 // coveredFile is one file and what its extractor reads of it. boundary is its
 // node's attribute of that name, "" for none.
 type coveredFile struct {
 	path     string
+	lang     string
 	carried  graph.Carried
 	whole    graph.Carried
 	proves   bool
@@ -98,13 +102,34 @@ func (f coveredFile) missing(pred graph.Pred) Cause {
 	return Unread
 }
 
+func (f coveredFile) missingWant(n want) Cause {
+	if n.crossSchema {
+		switch {
+		case f.refused:
+			return Refused
+		case lang.IsCrossLanguageSchema(f.lang):
+			return f.missing(n.pred)
+		case f.edited:
+			return Edited
+		case n.protoTypes && lang.ReadsProtoTypes(f.path):
+			return ""
+		default:
+			return Unread
+		}
+	}
+	if why := f.missing(n.pred); why != "" && !(why == Unread && n.wired && lang.ReadsRemoteCalls(f.path)) {
+		return why
+	}
+	return ""
+}
+
 // coverOf is the coverage of g at rev under header h, by what uses states
 // of each file's extractor. A file whose node names no language, as an older
 // reader wrote it, is of that of the first symbol it declares.
 func coverOf(g graph.View, h graph.Header, rev graph.Rev, uses []lang.Uses) coverage {
 	type useKey struct{ extractor, lang string }
 	stated := map[useKey]lang.Uses{}
-	c := coverage{h: h, files: map[graph.ID]coveredFile{}, ends: map[string]map[string]bool{}}
+	c := coverage{h: h, files: map[graph.ID]coveredFile{}, ends: map[string]map[string]bool{}, supers: map[need]bool{}}
 	for _, u := range uses {
 		stated[useKey{u.Extractor, u.Lang}] = u
 		for _, s := range u.Suffixes {
@@ -128,11 +153,16 @@ func coverOf(g graph.View, h graph.Header, rev graph.Rev, uses []lang.Uses) cove
 		if !ok {
 			u = stated[useKey{n.Prov.Extractor, ""}]
 		}
-		f := coveredFile{path: p, carried: u.Carried, whole: u.Whole, proves: u.Proves, refused: refused[p], boundary: n.Attrs["boundary"]}
+		f := coveredFile{path: p, lang: fileLang, carried: u.Carried, whole: u.Whole, proves: u.Proves, refused: refused[p], boundary: n.Attrs["boundary"]}
 		if n.Rev.Kind == graph.RevKindOverlay {
 			f.carried, f.edited, f.refused = u.Edited, true, false
 		}
 		c.files[n.ID] = f
+		for _, p := range []graph.Pred{graph.Inherits, graph.Implements} {
+			if u.Carried.Has(p) {
+				c.supers[need{fileLang, p}] = true
+			}
+		}
 		c.of(fileLang, p)
 		for _, e := range declared {
 			c.of(symbolLang(e.Dst), p)
@@ -157,7 +187,12 @@ func (c coverage) of(name, p string) {
 // language with no file read, and none refused, is a gap of no file. A pass
 // over the files that join two languages, cut short (graph.WireCut), is a gap
 // in who uses a table or a contract, and in no language's own calls.
-func (c coverage) gaps(n need) ([]Gap, bool) {
+func (c coverage) gaps(n need) ([]Gap, bool) { return c.gapsOf(want{need: n}) }
+
+// gapsOf is gaps of a use of one remote method too, where the pass over the
+// files that join two languages read a file its own reader reads no such use
+// of (want.wired).
+func (c coverage) gapsOf(n want) ([]Gap, bool) {
 	missing := map[Cause][]string{}
 	unnamed := map[Cause]int{Refused: c.h.Refused - len(c.h.RefusedFiles)}
 	for _, r := range c.h.RefusedFiles {
@@ -173,7 +208,7 @@ func (c coverage) gaps(n need) ([]Gap, bool) {
 		}
 		read++
 		proves = proves && f.proves
-		if why := f.missing(n.pred); why != "" {
+		if why := f.missingWant(n); why != "" {
 			missing[why] = append(missing[why], f.path)
 		}
 		for _, why := range f.boundaries(n.pred) {
@@ -185,7 +220,7 @@ func (c coverage) gaps(n need) ([]Gap, bool) {
 		for _, d := range c.h.LeftOutDirs {
 			if strings.HasPrefix(d.Path, "../") {
 				missing[Apart] = append(missing[Apart], d.Path)
-			} else if d.Why == graph.WireCut && jointPred(n.pred) {
+			} else if d.Why == graph.WireCut && (jointPred(n.pred) || n.crossSchema) {
 				missing[Unread] = append(missing[Unread], d.Path)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,7 +116,10 @@ func TestGopg_RecordsForFixture(t *testing.T) {
 	for _, e := range edges {
 		preds[e.Pred]++
 	}
-	want := map[graph.Pred]int{graph.Contains: 2, graph.Declares: len(s.Places) + 2, graph.Calls: 2, graph.MayCall: 1, graph.ResolvesTo: 2, graph.References: 1, graph.Imports: 1}
+	want := map[graph.Pred]int{graph.Contains: 2, graph.Declares: len(s.Places) + 2, graph.Calls: 2, graph.MayCall: 1, graph.ResolvesTo: 2, graph.References: 1, graph.Inherits: 1, graph.Imports: 1}
+	if e, ok := edges[key("sym:go:app:type:Holder", graph.Inherits, "sym:go:shape:type:Shape")]; !ok || e.Tier != graph.Proven || e.Conf != 1.0 {
+		t.Errorf("Holder inherits Shape = %+v, %v; want one proven edge at conf 1.0", e, ok)
+	}
 	if e, ok := edges[key("file:app/app.go", graph.Imports, "unit:go:shape")]; !ok || e.Tier != graph.Algorithmic || e.Conf != 1.0 {
 		t.Errorf("app imports shape = %+v, %v; want one algorithmic edge at conf 1.0", e, ok)
 	}
@@ -165,6 +169,93 @@ func TestGopg_RecordsForFixture(t *testing.T) {
 		if strings.Contains(s, "strconv") {
 			t.Errorf("a record names the standard library: %q", s)
 		}
+	}
+}
+
+// TestGopg_InheritsWhatAFieldWithNoNameEmbeds: of the facts that say one type
+// embeds another, those the source spells as a field with no name, or as a
+// type an interface lists, are inherits edges, through a pointer, type
+// arguments and an import under another name; a fact the source does not
+// spell so is none, and neither is any of a file changed since the sync.
+// Break: read the file as it is now, or go by the name with no package.
+func TestGopg_InheritsWhatAFieldWithNoNameEmbeds(t *testing.T) {
+	const src = "package a\n\nimport other \"m/b\"\n\ntype Base struct{}\n\ntype Box[T any] struct{}\n\ntype S struct {\n\t*Base\n\tBox[int]\n\tother.Base2\n\tnamed Named\n}\n\ntype Named struct{}\n\ntype R interface{ M() }\n\ntype RW interface{ R }\n"
+	root := plant(t, map[string]string{"a/a.go": src})
+	id := func(name string) string { return "type:m/a." + name }
+	s := platform.Snapshot{
+		Files:   map[string][]string{"m/a": {"a/a.go"}, "m/b": {"b/b.go"}},
+		Digests: map[string]string{"a/a.go": graph.ContentDigest([]byte(src))},
+	}
+	for _, n := range []string{"Base", "Box", "Named", "R", "RW", "S"} {
+		s.Places = append(s.Places, platform.Place{ID: id(n), Pkg: "m/a", File: "a/a.go", Line: 1})
+	}
+	for _, f := range [][2]string{{id("S"), id("Base")}, {id("S"), id("Box")}, {id("S"), "type:m/b.Base2"}, {id("S"), id("Named")}, {id("RW"), id("R")}, {id("S"), "type:m/b.Base"}} {
+		s.Facts = append(s.Facts, platform.Fact{Subject: f[0], Predicate: platform.PredEmbeds, Object: f[1], Tier: platform.TierProven})
+	}
+	_, edges := split(newMapper(s, nil, graph.RevCommit("c1")).embedded(root))
+	want := []string{
+		key("sym:go:a:type:S", graph.Inherits, "sym:go:a:type:Base"),
+		key("sym:go:a:type:S", graph.Inherits, "sym:go:a:type:Box"),
+		key("sym:go:a:type:S", graph.Inherits, "sym:go:b:type:Base2"),
+		key("sym:go:a:type:RW", graph.Inherits, "sym:go:a:type:R"),
+	}
+	for _, k := range want {
+		if e, ok := edges[k]; !ok || e.Tier != graph.Proven || e.Conf != 1.0 {
+			t.Errorf("%q = %+v, %v; want a proven edge", strings.ReplaceAll(k, "\x00", " "), e, ok)
+		}
+	}
+	if len(edges) != len(want) {
+		t.Errorf("%d edges %v; want %d", len(edges), edges, len(want))
+	}
+	s.Digests["a/a.go"] = graph.ContentDigest([]byte("package a\n"))
+	if recs := newMapper(s, nil, graph.RevCommit("c1")).embedded(root); len(recs) != 0 {
+		t.Errorf("a file changed since the sync gives %d edges; want none", len(recs))
+	}
+}
+
+// TestGopg_AnImportBindsTheNameItsPackageStates: an import under no name of its
+// own is known by the package clause, not by its path, whose last part is a
+// version or a directory of another name; an import under a dot puts the
+// package's types among the file's own; and a type of the same name in a
+// package the file names otherwise, or does not import, is no base, nor is one
+// of a package no file of which is as the sync read it. Breaks: take the last
+// part of the path, or take any package where the path is not known.
+func TestGopg_AnImportBindsTheNameItsPackageStates(t *testing.T) {
+	files := map[string]string{
+		"a/a.go": "package a\n\nimport (\n\t\"m/x/v2\"\n\t\"m/go-foo\"\n\t\"m/yaml.v3\"\n\t\"m/stale\"\n\t. \"m/dot\"\n\t. \"m/dot2\"\n\t_ \"m/blank\"\n)\n\n" +
+			"type S struct {\n\tx.Base\n\t*foo.Client\n\tyaml.Node\n\tstale.Gone\n\tDotted\n\tDotted2\n\tLocal\n}\n\ntype Local struct{}\n",
+		"x/v2/x_test.go":  "package x_test\n",
+		"x/v2/x.go":       "package x\n\ntype Base struct{}\n",
+		"go-foo/foo.go":   "package foo\n\ntype Client struct{}\n",
+		"yaml.v3/yaml.go": "package yaml\n\ntype Node struct{}\n",
+		"stale/stale.go":  "package stale\n\ntype Gone struct{}\n",
+		"dot/dot.go":      "package dot\n\ntype Dotted struct{}\n",
+		"dot2/dot2.go":    "package dot2\n\ntype Dotted2 struct{}\n",
+		"blank/blank.go":  "package blank\n\ntype Local struct{}\n",
+		"far/far.go":      "package far\n\ntype Base struct{}\n",
+	}
+	root := plant(t, files)
+	s := platform.Snapshot{Files: map[string][]string{}, Digests: map[string]string{},
+		Places: []platform.Place{{ID: "type:m/a.S", Pkg: "m/a", File: "a/a.go", Line: 1}}}
+	for rel, src := range files {
+		s.Files["m/"+filepath.ToSlash(filepath.Dir(rel))] = append(s.Files["m/"+filepath.ToSlash(filepath.Dir(rel))], rel)
+		s.Digests[rel] = graph.ContentDigest([]byte(src))
+	}
+	s.Digests["stale/stale.go"] = graph.ContentDigest([]byte("package other\n"))
+	for _, to := range []string{"m/x/v2.Base", "m/go-foo.Client", "m/yaml.v3.Node", "m/dot.Dotted", "m/dot2.Dotted2", "m/a.Local",
+		"m/stale.Gone", "m/far.Base", "m/blank.Local"} {
+		s.Facts = append(s.Facts, platform.Fact{Subject: "type:m/a.S", Predicate: platform.PredEmbeds, Object: "type:" + to, Tier: platform.TierProven})
+	}
+	_, edges := split(newMapper(s, nil, graph.RevCommit("c1")).embedded(root))
+	var got []string
+	for _, e := range edges {
+		got = append(got, string(e.Dst))
+	}
+	slices.Sort(got)
+	want := []string{"sym:go:a:type:Local", "sym:go:dot2:type:Dotted2", "sym:go:dot:type:Dotted", "sym:go:go-foo:type:Client",
+		"sym:go:x/v2:type:Base", "sym:go:yaml.v3:type:Node"}
+	if !slices.Equal(got, want) {
+		t.Errorf("S inherits %v\nwant       %v", got, want)
 	}
 }
 

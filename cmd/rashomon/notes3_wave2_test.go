@@ -253,7 +253,7 @@ func TestContractDelta_ClickIntraUnitSiblingTypesPySurfaced_And_V4(t *testing.T)
 				Schema:    graph.Schema,
 				Repo:      repo,
 				Rev:       graph.HeaderRev{Commit: rev.Commit},
-				Producers: map[string]string{"py": "pylite/17"},
+				Producers: map[string]string{"py": "pylite/18"},
 			}
 			if useRidx {
 				if err := graph.SaveFile(project, gs, hdr); err != nil {

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/wiregraph"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
@@ -34,16 +36,54 @@ const (
 func CurrentProducer(langKey, prod string) bool {
 	switch langKey {
 	case "go":
-		return prod == "pgraph/v1" || prod == "gosource/v2"
+		return prod == "pgraph/v2" || prod == "gosource/v3"
 	case "py":
-		return prod == "pylite/17"
-	case "ts", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin":
-		return prod == "scip/2+treesit/6" || prod == "treesit/6"
+		return prod == "pylite/18"
+	case "ts", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin", "proto":
+		return prod == "scip/3+treesit/7" || prod == "treesit/7"
 	case "contracts":
-		return prod == "wire/v2"
+		return prod == "wire/v3"
 	}
 	return false
 }
+
+// RemoteCallsRead reports whether an index read the files of a repository for
+// who serves and who calls the remote method whose contract is n, so that a
+// file of a language that pass knows (ReadsRemoteCalls) with no edge to n has
+// no use of it. The pass says so by having written n, or by its name among the
+// header's producers; one a bound cut short read some of the files alone.
+func RemoteCallsRead(h graph.Header, n graph.Node) bool {
+	for _, d := range h.LeftOutDirs {
+		if d.Why == graph.WireCut {
+			return false
+		}
+	}
+	return strings.HasPrefix(string(n.ID), "contract:rpc:") &&
+		(n.Prov.Extractor == "wiregraph-proto" || CurrentProducer("contracts", h.Producers["contracts"]))
+}
+
+// ReadsRemoteCalls reports whether that pass reads the file at rel, by its
+// language.
+func ReadsRemoteCalls(rel string) bool { return wiregraph.ReadsRPC(rel) }
+
+// IsCrossLanguageSchema reports whether langKey is a schema language whose
+// declared types are referenced across languages via the wire pass.
+func IsCrossLanguageSchema(langKey string) bool { return langKey == "proto" }
+
+// ProtoTypesRead reports whether the wire pass read the repository's files
+// for references to the types declared in protoFile without being cut short.
+func ProtoTypesRead(h graph.Header, protoFile graph.Node) bool {
+	for _, d := range h.LeftOutDirs {
+		if d.Why == graph.WireCut {
+			return false
+		}
+	}
+	return protoFile.Rev.Kind != graph.RevKindOverlay && protoFile.Attrs["wire_types"] == "read"
+}
+
+// ReadsProtoTypes reports whether the wire pass reads the file at rel for
+// references to types a .proto file declares.
+func ReadsProtoTypes(rel string) bool { return wiregraph.ReadsProtoTypes(rel) }
 
 // ProducersCurrent reports a header that names at least one producer, and
 // none but current ones.

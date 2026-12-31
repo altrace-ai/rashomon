@@ -357,7 +357,11 @@ func (r *reader) typeJVM(from, k, end int, scope string) int {
 	if was, ok := r.at[kind+" "+scope+text]; ok && r.is(k, "class") {
 		r.f.Decls[was].body = false // the object's, which gives way
 	}
-	r.add(kind, scope, text, x, params{}, true)
+	head := next // the header's end: the type's own, or what opens its body
+	if lo < next {
+		head = lo - 1
+	}
+	r.supers(r.add(kind, scope, text, x, params{}, true), name+1, head)
 	if lo >= hi || !r.nest(k) {
 		return next
 	}

@@ -46,7 +46,7 @@ const (
 func Predicates() []Pred {
 	return []Pred{
 		Contains, Declares, Imports, Calls, MayCall, References, Reads, Writes, Exposes, Consumes,
-		ResolvesTo, MayResolveTo, CoChangedWith, DuplicatesValue, Crosses, AppliesTo,
+		ResolvesTo, MayResolveTo, CoChangedWith, DuplicatesValue, Crosses, AppliesTo, Inherits, Implements,
 		Publishes, Subscribes, Schedules, Migrates, SameAs, Supersedes, Contradicts, Advances, Step,
 		Asks, Acts, ReadsFile, Edits, Runs, Claims, EvidencedBy, Delivered, FollowedBy,
 	}

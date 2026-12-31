@@ -113,13 +113,13 @@ func TestCurrentProducer_IsWhatEachReaderStates(t *testing.T) {
 		if p, ok := r.(lang.InProcess); ok && !lang.CurrentProducer(l, p.SourceProducer()) {
 			t.Errorf("%s: this build writes %q from the source, which reads as another build's", l, p.SourceProducer())
 		}
-		for _, old := range []string{"", "pgraph/v0", "gosource/v1", "pylite/16", "scip/1+treesit/5", "scip/1+treesit/6", "treesit/5"} {
+		for _, old := range []string{"", "pgraph/v1", "gosource/v2", "pylite/17", "scip/2+treesit/6", "scip/2+treesit/7", "treesit/6"} {
 			if lang.CurrentProducer(l, old) {
 				t.Errorf("%s: %q reads as this build's", l, old)
 			}
 		}
 	}
-	if lang.CurrentProducer("cobol", "pylite/17") {
+	if lang.CurrentProducer("cobol", "pylite/18") {
 		t.Error("a language no reader is registered for has a current producer")
 	}
 	if len(langs) == 0 || lang.ProducersCurrent(nil) {

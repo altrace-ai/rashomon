@@ -9,14 +9,15 @@
 # score, so two roles share one only at zero, and Select's order settles the
 # lines there.
 P = "internal/graph/engine/pathrole.go"
+ROLES = "internal/graph/lang/roles.go"  # the table pathRole reads
 PATHS = "TestBRRANK1_PathRole"
-m("BR-RANK1 a test directory holds documentation", P,
-  "\t\t\treturn roleTest\n\t\tcase \"doc\",", "\t\t\tclass = roleDoc\n\t\tcase \"doc\",", PATHS)
-m("BR-RANK1 a mark before the extension is not read", P,
-  "\t\tif strings.Contains(p, mark) {\n", "\t\tif false && strings.Contains(p, mark) {\n", PATHS)
-m("BR-RANK1 a directory that ends in _doc is production", P,
+m("BR-RANK1 a test directory holds documentation", ROLES,
+  "\"benchmarks\":\n\t\treturn RoleTest\n", "\"benchmarks\":\n\t\treturn RoleDoc\n", PATHS)
+m("BR-RANK1 a mark before the extension is not read", ROLES,
+  "\t\tif strings.Contains(rel, mark) {\n", "\t\tif false && strings.Contains(rel, mark) {\n", PATHS)
+m("BR-RANK1 a directory that ends in _doc is production", ROLES,
   "if strings.HasSuffix(dir, \"_doc\") ||", "if false && strings.HasSuffix(dir, \"_doc\") ||", PATHS)
-m("BR-RANK1 a test file's prefix is not read", P,
+m("BR-RANK1 a test file's prefix is not read", ROLES,
   "if strings.HasPrefix(rest, \"test_\") ||", "if false && strings.HasPrefix(rest, \"test_\") ||", PATHS)
 IDS = "TestBRRANK1_FileRoleReadsEachID"
 m("BR-RANK1 another repository's test is production", P, "\t\tid = local\n", "\t\t_ = local\n", IDS)

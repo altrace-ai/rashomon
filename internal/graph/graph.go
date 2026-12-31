@@ -42,6 +42,12 @@ const (
 	DuplicatesValue Pred = "duplicates_value"
 	Crosses         Pred = "crosses"
 	AppliesTo       Pred = "applies_to"
+	// Inherits is a type and one its declaration extends, whichever of the two
+	// is a class or an interface where both are the same; Implements is a class
+	// and an interface it says it provides. Both are of declarations: a method
+	// a type overrides carries neither.
+	Inherits   Pred = "inherits"
+	Implements Pred = "implements"
 )
 
 // Tier is how a record was produced.

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // pathClass is what a path's place in the tree says its code is for. The
@@ -12,9 +13,9 @@ import (
 type pathClass int
 
 const (
-	roleProd pathClass = iota
-	roleDoc
-	roleTest
+	roleProd = pathClass(lang.RoleProd)
+	roleDoc  = pathClass(lang.RoleDoc)
+	roleTest = pathClass(lang.RoleTest)
 )
 
 // The share of its score a node of each class keeps. A test and an example
@@ -56,41 +57,9 @@ func weighRole(s float64, c pathClass) float64 {
 	return s * roleWeight(c)
 }
 
-// pathRole is the class of a slash-separated path by the common marks: a
-// directory named for tests or for documentation, a test, spec or benchmark
-// suffix before the file's extension, or a test file's prefix. Case is
-// folded, a directory is matched whole, and a test under a documentation
-// directory is a test.
-func pathRole(p string) pathClass {
-	p = strings.ToLower(p)
-	for _, mark := range [...]string{"_test.", ".test.", "_spec.", ".spec.", "_bench.", ".bench."} {
-		if strings.Contains(p, mark) {
-			return roleTest
-		}
-	}
-	class, rest := roleProd, p
-	for {
-		dir, after, ok := strings.Cut(rest, "/")
-		if !ok {
-			break
-		}
-		rest = after
-		switch dir {
-		case "test", "tests", "__tests__", "testdata", "e2e", "bench", "benchmarks":
-			return roleTest
-		case "doc", "docs", "examples":
-			class = roleDoc
-		default:
-			if strings.HasSuffix(dir, "_doc") || strings.HasSuffix(dir, "_docs") {
-				class = roleDoc
-			}
-		}
-	}
-	if strings.HasPrefix(rest, "test_") || strings.HasPrefix(rest, "conftest.") {
-		return roleTest
-	}
-	return class
-}
+// pathRole is the class of a slash-separated path, by the one table every
+// ranking reads (lang.ClassifyPath).
+func pathRole(p string) pathClass { return pathClass(lang.ClassifyPath(p)) }
 
 // fileRole is the class an id alone gives: a file's by its path, a unit's by
 // its directory, a symbol's by its unit and qualified name, in whichever

@@ -25,11 +25,11 @@ import (
 // spelled out, so a change to the words fails here and not only in an
 // acceptance run.
 func kindLineOf(key string) string {
-	return "rashomon: no reader here for " + key + " files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)."
+	return "rashomon: no reader here for " + key + " files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, Protocol Buffers)."
 }
 
 // kindOtherLine is the line naming no kind, spelled out as kindLineOf is.
-const kindOtherLine = "rashomon: no reader here for some other kinds of file, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)."
+const kindOtherLine = "rashomon: no reader here for some other kinds of file, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, Protocol Buffers)."
 
 // kindPost is kindEdit's steer bytes.
 func (f *ovFix) kindPost(session, id, rel string) []byte {
@@ -127,7 +127,7 @@ func TestLANGREG1_AnUnclaimedKindIsSaidOncePerKindUpToSixteen(t *testing.T) {
 			t.Fatalf("kind %s said %q; want %q", key, got, kindLineOf(key))
 		}
 	}
-	if got := kindLineOf(".k0"); got != "rashomon: no reader here for .k0 files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)." {
+	if got := kindLineOf(".k0"); got != "rashomon: no reader here for .k0 files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, Protocol Buffers)." {
 		t.Fatalf("premise: the .k0 line reads %q", got)
 	}
 	if got := kindSaid(t, f.kindPost(ovSess, "toolu_k16", "web/a.k16")); got != kindOtherLine {
@@ -278,7 +278,7 @@ func TestLANGREG1_AKindLineThatDoesNotPrintIsGivenBack(t *testing.T) {
 func TestLANGREG1_TheKindLineNamesTheRegistrysReaders(t *testing.T) {
 	reg := index.Wire()
 	reg.Register(kindFake{l: "zz"})
-	if got, want := noReaderLine(".x files", reg), "(readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, zz)."; !strings.HasSuffix(got, want) {
+	if got, want := noReaderLine(".x files", reg), "(readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, Protocol Buffers, zz)."; !strings.HasSuffix(got, want) {
 		t.Errorf("the line reads %q; want it to end %q", got, want)
 	}
 }

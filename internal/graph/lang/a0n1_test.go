@@ -10,11 +10,17 @@ import (
 )
 
 func TestScopeFresh_P14And40Hex(t *testing.T) {
-	if !CurrentProducer("contracts", "wire/v2") {
-		t.Fatal(`CurrentProducer("contracts", "wire/v2") = false, want true`)
+	if !CurrentProducer("contracts", "wire/v3") {
+		t.Fatal(`CurrentProducer("contracts", "wire/v3") = false, want true`)
 	}
-	if CurrentProducer("contracts", "wire/v1") {
-		t.Fatal(`CurrentProducer("contracts", "wire/v1") = true, want false`)
+	if CurrentProducer("contracts", "wire/v2") {
+		t.Fatal(`CurrentProducer("contracts", "wire/v2") = true, want false`)
+	}
+
+	for prod, want := range map[string]bool{"scip/3+treesit/7": true, "treesit/7": true, "treesit/6": false, "wire/v3": false} {
+		if got := CurrentProducer("proto", prod); got != want {
+			t.Errorf(`CurrentProducer("proto", %q) = %v, want %v`, prod, got, want)
+		}
 	}
 
 	root := t.TempDir()

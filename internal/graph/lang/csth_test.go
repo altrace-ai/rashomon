@@ -176,7 +176,7 @@ func TestScope_DirtyWorktreeNewImportInvalidatesNarrowCone(t *testing.T) {
 	s := graph.NewStore()
 	s.AssertNode(graph.Node{ID: graph.UnitID("go", "pkgB"), Kind: "unit", Tier: graph.Algorithmic, Conf: 1, Status: graph.Asserted, Rev: rev})
 	if err := graph.SaveFile(root, s, graph.Header{
-		Repo: "r", Rev: graph.HeaderRev{Commit: full[:12]}, Producers: map[string]string{"go": "gosource/v2"},
+		Repo: "r", Rev: graph.HeaderRev{Commit: full[:12]}, Producers: map[string]string{"go": "gosource/v3"},
 	}); err != nil {
 		t.Fatal(err)
 	}

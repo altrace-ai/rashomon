@@ -1,14 +1,83 @@
 package pylite
 
 import (
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
-// The records of a file's classes, the calls that name a class, and the end
-// of a def's header, apart from the files that read them (Law 10).
+// The records of a file's classes, the calls that name a class, the end of a
+// def's header, and whether a name is a module, apart from the files that read
+// them (Law 10).
+
+// isModule is IsModule of the unit an import of mod from a file of unit
+// from resolves to (owner), false when IsModule is nil or the import
+// resolves to no unit.
+func (r Resolver) isModule(from Unit, mod string) bool {
+	if r.IsModule == nil {
+		return false
+	}
+	up, known := r.owner(from, mod)
+	return known && r.IsModule(up, mod)
+}
+
+// moduleFiles are the two files that can hold module mod of unit u, clean
+// slash paths under u's module root ("" and "." both the root's own
+// directory, as inference writes "." for a project there): mod's .py file
+// and its package's __init__.py.
+func moduleFiles(u Unit, mod string) [2]string {
+	rel := path.Join(u.ModRoot, strings.ReplaceAll(mod, ".", "/"))
+	return [2]string{rel + ".py", rel + "/__init__.py"}
+}
+
+// moduleSet is the IsModule of files: the check ModuleUnder makes on disk,
+// made against the files given instead, so Build and a hook answer alike.
+// mod is a module of owner when one of its moduleFiles under a unit whose
+// Path is owner is among files.
+func (r Resolver) moduleSet(files []string) func(owner, mod string) bool {
+	set := make(map[string]bool, len(files))
+	for _, rel := range files {
+		set[rel] = true
+	}
+	byPath := map[string][]Unit{}
+	for _, u := range r.Units {
+		byPath[u.Path] = append(byPath[u.Path], u)
+	}
+	return func(owner, mod string) bool {
+		for _, u := range byPath[owner] {
+			for _, cand := range moduleFiles(u, mod) {
+				if set[cand] {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
+
+// ModuleUnder is the IsModule of a hook under root, for the units of r:
+// mod is a module of owner when its file, or its package's __init__.py, is
+// a regular file under the module root of a unit whose Path is owner. It
+// reads no file, only its mode.
+func ModuleUnder(root string, r Resolver) func(owner, mod string) bool {
+	return func(owner, mod string) bool {
+		for _, u := range r.Units {
+			if u.Path != owner {
+				continue
+			}
+			for _, cand := range moduleFiles(u, mod) {
+				if fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(cand))); err == nil && fi.Mode().IsRegular() {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
 
 // classSymID is the id of class c: the one the file that declares it writes
 // (emitClasses), and the one an import of it guesses (symIn, extras).
@@ -34,6 +103,41 @@ func emitClasses(classes []classDef, unit, mod string, file graph.ID, rev graph.
 			graph.Record{Node: &graph.Node{ID: id, Kind: "sym", Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo,
 				Attrs: map[string]string{"symkind": "class", "line": strconv.Itoa(cd.line)}}},
 			graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Declares, Dst: id, Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo}})
+	}
+	return recs
+}
+
+// inheritEdges is an inherits edge from each class file s declares to each of
+// its bases that table t holds, with the line the class is declared on and the
+// base's place in the list. A base is resolved as the method order resolves it
+// (table.base), so the two never differ. One class's base is one edge, whichever
+// branch of an if names it, and a class is no base of itself. Extract alone
+// writes them: an edit's table holds the edited file and no other, so it could
+// not write again an edge to a base another file declares, and the predicate is
+// not one Overlay carries.
+func inheritEdges(s scanned, t *table, rev graph.Rev, conf float64, algo graph.Prov) []graph.Record {
+	var recs []graph.Record
+	seen := map[[2]graph.ID]bool{}
+	for _, cd := range s.f.classes {
+		c := t.classes[classKey(s.u.Path, s.mod+"."+cd.path)]
+		if c == nil {
+			continue
+		}
+		src := classSymID(c)
+		for ord, b := range cd.bases {
+			k, ok := t.base(c, b)
+			if !ok {
+				continue
+			}
+			ends := [2]graph.ID{src, classSymID(t.classes[k])}
+			if ends[0] == ends[1] || seen[ends] {
+				continue
+			}
+			seen[ends] = true
+			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: ends[0], Pred: graph.Inherits, Dst: ends[1],
+				Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo,
+				Attrs: map[string]string{"line": strconv.Itoa(cd.line), "ord": strconv.Itoa(ord)}}})
+		}
 	}
 	return recs
 }

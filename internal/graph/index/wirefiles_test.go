@@ -99,6 +99,55 @@ func TestBuild_WritesWhatFilesOfTwoLanguagesSay(t *testing.T) {
 	}
 }
 
+// TestBuild_AnInterfaceFileWithAUnitIsJoinedToItsUsers: where a unit holds the
+// interface file, its method is the contract others serve and call, and a file
+// that names one of its types by an import is led to that type, at the unit's
+// own ids wherever the unit is. Break: leave an edge's end with no unit.
+func TestBuild_AnInterfaceFileWithAUnitIsJoinedToItsUsers(t *testing.T) {
+	for unit, ids := range map[string][2]graph.ID{
+		".":     {"sym:proto:.:method:proto/bill.Billing.Charge", "sym:proto:.:type:proto/bill.Req"},
+		"proto": {"sym:proto:proto:method:bill.Billing.Charge", "sym:proto:proto:type:bill.Req"},
+	} {
+		t.Run(unit, func(t *testing.T) {
+			files := wiredFiles()
+			files[ConfigFile] = strings.Replace(files[ConfigFile], `{"units":[`, `{"units":[{"path":"`+unit+`","lang":"proto"},`, 1)
+			files["proto/bill.proto"] = "syntax = \"proto3\";\npackage acme;\noption java_package = \"org.acme.wire\";\noption java_multiple_files = true;\n" +
+				"message Req {}\nmessage Resp {}\nservice Billing {\n  rpc Charge(Req) returns (Resp);\n}\n"
+			files["app/ask.py"] = "from proto import bill_pb2\n\n\ndef ask():\n    return bill_pb2.Req()\n"
+			files["core/src/main/java/org/acme/core/Ask.java"] = "package org.acme.core;\n\nimport org.acme.wire.Req;\n\nclass Ask {\n  Req r;\n}\n"
+			files["core/src/main/java/org/acme/core/Star.java"] = "package org.acme.core;\n\nimport org.acme.wire.*;\n\nclass Star {\n  Req r;\n}\n"
+			root := wireRoot(t, files)
+			c, err := ReadConfig(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := Build(root, "c1", c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rev := graph.RevCommit("c1")
+			got := wireEdges(r.Store, rev)
+			method, req := string(ids[0]), string(ids[1])
+			for _, want := range []string{
+				method + " resolves_to " + string(chargeRPC),
+				"file:app/ask.py references " + req,
+				"file:core/src/main/java/org/acme/core/Ask.java references " + req,
+				"file:app/client.py consumes " + string(chargeRPC),
+				"file:core/src/main/java/org/acme/core/Bill.java exposes " + string(chargeRPC),
+			} {
+				if !slices.Contains(got, want) {
+					t.Errorf("no edge %s in\n %s", want, strings.Join(got, "\n "))
+				}
+			}
+			for _, e := range got {
+				if strings.HasPrefix(e, "file:proto/") || strings.Contains(e, "Star.java") || strings.Contains(e, "sym:proto:?") {
+					t.Errorf("edge %s: the interface file exposes nothing, a star names no type and every end has its unit", e)
+				}
+			}
+		})
+	}
+}
+
 // TestBuild_TheWireEdgesSurviveTheFile: what a wire pass wrote is read back
 // from the saved index as it was built.
 func TestBuild_TheWireEdgesSurviveTheFile(t *testing.T) {

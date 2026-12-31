@@ -28,55 +28,10 @@ func (r ProtoRPC) ID() ID { return ContractID("rpc", UnknownScope, r.FullName) }
 
 // ParseProtoRPCs is every method the .proto file src declares, in its order.
 // What does not parse is passed over, and so is a method with no reply type.
-func ParseProtoRPCs(rel string, src []byte) []ProtoRPC {
-	t := lex(string(src), proto, 1)
-	var out []ProtoRPC
-	pkg := ""
-	for i := 0; i < len(t); {
-		switch {
-		case pkg == "" && t.is(i, "package"):
-			name, end := dotted(t, i+1)
-			if t.is(end, ";") {
-				pkg = name
-			}
-			i++
-		case opensService(t, i):
-			out = append(out, serviceRPCs(t, i)...)
-			i = t.past(i + 2)
-		default:
-			i = t.past(i)
-		}
-	}
-	for i := range out {
-		r := &out[i]
-		r.Path, r.Package = rel, pkg
-		r.FullName = r.Service + "/" + r.Method
-		if pkg != "" {
-			r.FullName = pkg + "." + r.FullName
-		}
-	}
-	return out
-}
+func ParseProtoRPCs(rel string, src []byte) []ProtoRPC { return ParseProtoFile(rel, src).RPCs }
 
 func opensService(t text, i int) bool {
 	return t.is(i, "service") && t.isWord(i+1) && t.is(i+2, "{")
-}
-
-// serviceRPCs is the methods of the service at i. A body its file does not
-// close ends where the next service opens.
-func serviceRPCs(t text, i int) []ProtoRPC {
-	var out []ProtoRPC
-	end := t.end(i + 2)
-	for j := i + 3; j < end && !opensService(t, j); {
-		if r, next, ok := rpcAt(t, j); ok {
-			r.Service = t[i+1].s
-			out = append(out, r)
-			j = next
-			continue
-		}
-		j = t.past(j)
-	}
-	return out
 }
 
 // rpcAt reads rpc Name (Type) returns (Type) at i, and the index after it.
@@ -99,8 +54,7 @@ func rpcType(t text, i int) (name string, stream bool, next int) {
 		return "", false, i
 	}
 	i++
-	if t.is(i, "stream") && !t.is(i+1, ")") {
-		stream = true
+	if stream = streams(t, i); stream {
 		i++
 	}
 	if t.is(i, ".") {
@@ -202,6 +156,14 @@ func wireLang(rel string) (string, dialect) {
 
 func isProto(rel string) bool { return dialectOf(rel) == proto }
 
+// ReadsRPC reports whether a scan of a tree reads the file at rel for the
+// remote methods it serves or calls: a file of a language whose generated code
+// it knows, or a .proto file, which declares them and calls none.
+func ReadsRPC(rel string) bool {
+	lang, _ := wireLang(rel)
+	return lang != "" || isProto(rel)
+}
+
 // IsSchemaFile reports whether rel is a standalone contract or table schema
 // file (Prisma, OpenAPI/Swagger, GraphQL) indexed alongside .proto files.
 func IsSchemaFile(rel string) bool {
@@ -215,16 +177,17 @@ func IsSchemaFile(rel string) bool {
 }
 
 // GRPCRecords is the contract node of every method the .proto files of files
-// declare, bound or not, and an edge from each file that serves or calls one.
+// declare, bound or not, an edge from each file that serves or calls one, and
+// one from each file that names a type of theirs by an import it states.
 func GRPCRecords(files map[string][]byte, rev Rev) []Record {
 	paths := slices.Sorted(maps.Keys(files))
-	var rpcs []ProtoRPC
+	var asts []ProtoAST
 	for _, rel := range paths {
 		if isProto(rel) {
-			rpcs = append(rpcs, ParseProtoRPCs(rel, files[rel])...)
+			asts = append(asts, ParseProtoFile(rel, files[rel]))
 		}
 	}
-	w := newGRPCWriter(rpcs, rev)
+	w := newGRPCWriter(asts, rev)
 	for _, rel := range paths {
 		w.file(rel, files[rel])
 	}
@@ -251,12 +214,12 @@ func ScanProtoGRPCWithSchemas(root string, rev Rev, onSchema func(rel string, sr
 		return lang != "" || isProto(rel) || (onSchema != nil && IsSchemaFile(rel))
 	})
 	in := &wireReader{root: root, left: maxWireScan}
-	var rpcs []ProtoRPC
+	var asts []ProtoAST
 	for _, rel := range files {
 		switch {
 		case isProto(rel):
 			if b, ok := in.read(rel); ok {
-				rpcs = append(rpcs, ParseProtoRPCs(rel, b)...)
+				asts = append(asts, ParseProtoFile(rel, b))
 			}
 		case onSchema != nil && IsSchemaFile(rel):
 			if b, ok := in.read(rel); ok {
@@ -264,9 +227,9 @@ func ScanProtoGRPCWithSchemas(root string, rev Rev, onSchema func(rel string, sr
 			}
 		}
 	}
-	w := newGRPCWriter(rpcs, rev)
+	w := newGRPCWriter(asts, rev)
 	for _, rel := range files {
-		if len(rpcs) > 0 && !isProto(rel) && !(onSchema != nil && IsSchemaFile(rel)) {
+		if w.binds() && !isProto(rel) && !(onSchema != nil && IsSchemaFile(rel)) {
 			if b, ok := in.read(rel); ok {
 				w.file(rel, b)
 			}
@@ -287,12 +250,17 @@ const (
 
 // grpcWriter writes the contracts first and then each file's edges to them.
 type grpcWriter struct {
-	x   *rpcIndex
-	rec *recorder
+	x     *rpcIndex
+	types *typeIndex
+	rec   *recorder
 }
 
-func newGRPCWriter(rpcs []ProtoRPC, rev Rev) *grpcWriter {
-	w := &grpcWriter{x: newRPCIndex(rpcs), rec: newRecorder("wiregraph-proto", rev)}
+func newGRPCWriter(asts []ProtoAST, rev Rev) *grpcWriter {
+	var rpcs []ProtoRPC
+	for i := range asts {
+		rpcs = append(rpcs, asts[i].RPCs...)
+	}
+	w := &grpcWriter{x: newRPCIndex(rpcs), types: newTypeIndex(asts), rec: newRecorder("wiregraph-proto", rev)}
 	for _, r := range w.x.order {
 		prov := w.rec.prov
 		prov.Evidence = []string{string(FileID(r.Path))}
@@ -303,6 +271,10 @@ func newGRPCWriter(rpcs []ProtoRPC, rev Rev) *grpcWriter {
 	return w
 }
 
+// binds reports whether a source file may serve, call or name anything the
+// files read declare.
+func (w *grpcWriter) binds() bool { return len(w.x.order) > 0 || !w.types.empty() }
+
 func (w *grpcWriter) file(rel string, src []byte) {
 	for _, b := range w.x.bindings(rel, src) {
 		e := Edge{Src: FileID(b.Path), Pred: Pred(b.Kind), Dst: w.x.byName[b.FullName].ID(), Conf: rpcConf,
@@ -312,4 +284,245 @@ func (w *grpcWriter) file(rel string, src []byte) {
 		}
 		w.rec.edge(e, b.Line)
 	}
+	for _, u := range w.types.uses(rel, src) {
+		w.rec.edge(Edge{Src: FileID(rel), Pred: References, Dst: u.id, Conf: rpcConf,
+			Attrs: map[string]string{"symbol": u.symbol, "lang": u.lang}}, u.line)
+	}
+}
+
+// jvm reads a file of Java, Scala or Kotlin. A name an import binds stands for
+// the whole name it was given, a package's too, as in Scala's proto.Plan.
+func (u *user) jvm() {
+	t, local := u.t, map[string]string{}
+	whole := func(name string) string {
+		head := name
+		if k := strings.IndexByte(name, '.'); k >= 0 {
+			head = name[:k]
+		}
+		if to, ok := local[head]; ok {
+			return to + name[len(head):]
+		}
+		return name
+	}
+	bind := func(as, name string, i int) {
+		if len(name) <= maxProtoName {
+			local[as] = name
+			u.use(u.x.java, name, i)
+		}
+	}
+	roots := map[string]bool{}
+	for p := range u.x.javaPkgs {
+		head, _, _ := strings.Cut(p, ".")
+		roots[head] = true
+	}
+	for i := 0; i < len(t); i++ {
+		if !t.isWord(i) || t.is(i-1, ".") {
+			continue
+		}
+		if t.is(i, "import") && t[i].first {
+			k := i + 1
+			if t.is(k, "static") {
+				k++
+			}
+			name, end := dotted(t, k)
+			switch {
+			case name == "" || strings.HasSuffix(name, "._"): // nothing, or Scala's star
+			case t.is(end, ".") && t.is(end+1, "{"):
+				of, last := whole(name), t.end(end+1)
+				for j := end + 2; j < last; j++ {
+					if !t.isWord(j) || t.is(j, "_") || !t.is(j-1, "{") && !t.is(j-1, ",") {
+						continue
+					}
+					as := t[j].s
+					switch {
+					case t.is(j+1, "=") && t.is(j+2, ">"):
+						as = t.at(j + 3)
+					case t.is(j+1, "as"):
+						as = t.at(j + 2)
+					}
+					bind(as, of+"."+t[j].s, j)
+				}
+				end = last
+			case t.is(end, "."): // Java's star, and Kotlin's
+			default:
+				as := t[end-1].s
+				if t.is(end, "as") && t.isWord(end+1) {
+					as = t[end+1].s
+					end += 2
+				}
+				bind(as, whole(name), i)
+			}
+			i = max(i, end-1)
+			continue
+		}
+		if _, ok := local[t[i].s]; !ok && !roots[t[i].s] {
+			continue
+		}
+		if name, end := dotted(t, i); end > i+1 {
+			u.use(u.x.java, whole(name), i)
+			i = end - 1
+		}
+	}
+}
+
+// golang reads a Go file: the names of a package it imports by the path the
+// option go_package gives.
+func (u *user) golang() {
+	t, local := u.t, map[string]*goPackage{}
+	spec := func(i int) {
+		if !t.isStr(i) || t.is(i-1, ".") {
+			return
+		}
+		if p := u.x.golang[t[i].s]; p != nil {
+			as := p.name
+			if t.isWord(i-1) && !t.is(i-1, "import") && t[i-1].line == t[i].line {
+				as = t[i-1].s
+			}
+			local[as] = p
+		}
+	}
+	for i := 0; i < len(t); i++ {
+		if t.is(i, "import") && t[i].first {
+			if !t.is(i+1, "(") {
+				spec(i + 1)
+				spec(i + 2)
+				continue
+			}
+			for end := t.end(i + 1); i < end; i++ {
+				spec(i)
+			}
+			continue
+		}
+		if t.isWord(i) && t.is(i+1, ".") && t.isWord(i+2) && !t.is(i-1, ".") {
+			if p := local[t[i].s]; p != nil {
+				u.use(p.names, t[i+2].s, i)
+			}
+		}
+	}
+}
+
+// pyLocal is what a name of a Python file stands for: a module, or a type of it.
+type pyLocal struct {
+	m    *pyModule
+	qual string
+}
+
+// python reads a Python file: the names of the modules it imports whose names
+// say they are generated, base_pb2 for base.proto.
+func (u *user) python() {
+	t, local := u.t, map[string]pyLocal{}
+	for i := 0; i < len(t); i++ {
+		if !t.isWord(i) || t.is(i-1, ".") {
+			continue
+		}
+		switch {
+		case t.is(i, "from") && t[i].first:
+			i = u.pyFrom(i, local)
+			continue
+		case t.is(i, "import") && t[i].first:
+			for k := i + 1; t.isWord(k); k++ {
+				name, end := dotted(t, k)
+				as := name
+				if t.is(end, "as") && t.isWord(end+1) {
+					as, end = t[end+1].s, end+2
+				}
+				if m := u.pyModule(name); m != nil {
+					local[as] = pyLocal{m: m}
+				}
+				if k, i = end, end-1; !t.is(k, ",") {
+					break
+				}
+			}
+			continue
+		}
+		name, end := dotted(t, i)
+		for of, n := name, 0; of != "" && n < maxNameParts; n++ {
+			if b, ok := local[of]; ok {
+				u.use(b.m.names, strings.Trim(b.qual+name[len(of):], "."), i)
+				break
+			}
+			of = of[:max(strings.LastIndexByte(of, '.'), 0)]
+		}
+		i = end - 1
+	}
+}
+
+// pyFrom reads the import that starts with the from at i, and is its last
+// token.
+func (u *user) pyFrom(i int, local map[string]pyLocal) int {
+	t, k, up := u.t, i+1, 0
+	for ; t.is(k, "."); k++ {
+		up++
+	}
+	of, end := "", k
+	if !t.is(k, "import") {
+		of, end = dotted(t, k)
+	}
+	if !t.is(end, "import") {
+		return i
+	}
+	if up > 0 { // from the file's own directory, or one above it
+		dir := path.Dir(u.rel)
+		for ; up > 1 && dir != "."; up-- {
+			dir = path.Dir(dir)
+		}
+		of = strings.Trim(strings.ReplaceAll(dir, "/", ".")+"."+of, ".")
+	}
+	m := u.pyModule(of)
+	if k = end + 1; t.is(k, "(") {
+		k++
+	}
+	for ; t.isWord(k); k++ {
+		at, as := k, t[k].s
+		if t.is(k+1, "as") && t.isWord(k+2) {
+			k += 2
+			as = t[k].s
+		}
+		if m != nil {
+			local[as] = pyLocal{m, t[at].s}
+			u.use(m.names, t[at].s, at)
+		} else if m := u.pyModule(of + "." + t[at].s); m != nil {
+			local[as] = pyLocal{m: m}
+		}
+		if k++; !t.is(k, ",") {
+			break
+		}
+	}
+	return max(i, k-1)
+}
+
+// pyModule is the .proto file the module name is generated from, nil for none:
+// of those of its name the one most of whose directories are the module's
+// packages too, from the last. A project may generate into another package than
+// the file's own, so one that shares none is taken where it is the only one;
+// but a library's module is no file of its name here.
+func (u *user) pyModule(name string) *pyModule {
+	pkg, last := "", name
+	if k := strings.LastIndexByte(name, '.'); k >= 0 {
+		pkg, last = name[:k], name[k+1:]
+	}
+	base, ok := strings.CutSuffix(strings.TrimSuffix(last, "_grpc"), "_pb2")
+	of := u.x.python[base]
+	if !ok || len(of) == 0 {
+		return nil
+	}
+	pkgs := strings.Split(pkg, ".")
+	var best *pyModule
+	most, tied := -1, false
+	for i := range of {
+		n, d := 0, of[i].dir
+		for n < len(d) && n < len(pkgs) && d[len(d)-1-n] == pkgs[len(pkgs)-1-n] {
+			n++
+		}
+		switch {
+		case n > most:
+			best, most, tied = &of[i], n, false
+		case n == most:
+			tied = true
+		}
+	}
+	if tied || most == 0 && pkgs[0] == "google" {
+		return nil
+	}
+	return best
 }

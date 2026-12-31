@@ -102,8 +102,12 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		w.contracts(s, bases)
 		if x != nil {
 			w.calls(s, x)
+			w.supers(s, x)
 			w.cppEdges(s, x)
 		}
+	}
+	if sp.refs != nil {
+		sp.refs(&w, kept)
 	}
 	if len(refused) > 0 {
 		return w.recs, refused

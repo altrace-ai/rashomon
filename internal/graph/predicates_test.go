@@ -100,8 +100,11 @@ func TestPredicates_Closed(t *testing.T) {
 	if Reads == ReadsFile || ReadsFile != "reads_file" {
 		t.Errorf("the session read edge is %q; it must stay apart from Reads (engine walks read Reads)", ReadsFile)
 	}
-	if len(Predicates()) != 34 || IsPredicate("may_calls") || IsPredicate("") {
-		t.Errorf("%d predicates, IsPredicate(may_calls)=%v; want 34 and false", len(Predicates()), IsPredicate("may_calls"))
+	if !listed[Inherits] || !listed[Implements] {
+		t.Errorf("inherits and implements are not both listed")
+	}
+	if len(Predicates()) != 36 || IsPredicate("may_calls") || IsPredicate("") {
+		t.Errorf("%d predicates, IsPredicate(may_calls)=%v; want 36 and false", len(Predicates()), IsPredicate("may_calls"))
 	}
 	first := Predicates()
 	first[0] = "x"

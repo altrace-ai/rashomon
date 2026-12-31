@@ -223,7 +223,7 @@ func gb1Index(t *testing.T, dir, producer, head string) {
 // alone for its dependents' too, or write a run's flags, paths or selector.
 func TestGB1e_PartialFolderAndOmittedRaceWaitForHumanWithScopedCheckpoint(t *testing.T) {
 	const race = `["go", "test", "./...", "-race"]`
-	const current, otherHead = "gosource/v2", "fedcba9876543210fedcba9876543210fedcba98"
+	const current, otherHead = "gosource/v3", "fedcba9876543210fedcba9876543210fedcba98"
 	run := func(t *testing.T, scope, argv, edit, command, producer, head string) (line string, cp, gate map[string]any, raw string) {
 		t.Helper()
 		e := newSteerEnv(t)

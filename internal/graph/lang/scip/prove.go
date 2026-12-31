@@ -54,10 +54,35 @@ func (p *prover) prove(recs []graph.Record) []graph.Record {
 			to, both := p.targets[im.to]
 			if ok && both {
 				p.edge(from.id, graph.ResolvesTo, to.id, from.proven && to.proven, nil)
+				if pred, ok := heritage(from.id, to.id); ok {
+					p.edge(from.id, pred, to.id, from.proven && to.proven, nil)
+				}
 			}
 		}
 	}
 	return append(p.confirm(recs), p.out...)
+}
+
+// heritage is what an implementation the index states between two types is: a
+// class implements a type that is no class, and any other inherits. It is false
+// for two methods, whose implementation is that alone.
+func heritage(from, to graph.ID) (graph.Pred, bool) {
+	sub, super := symKind(from), symKind(to)
+	if sub != "class" && sub != "type" || super != "class" && super != "type" {
+		return "", false
+	}
+	if sub == "class" && super == "type" {
+		return graph.Implements, true
+	}
+	return graph.Inherits, true
+}
+
+// symKind is the kind the id of a symbol names (graph.SymID), "" for another's.
+func symKind(id graph.ID) string {
+	if parts := strings.SplitN(string(id), ":", 5); len(parts) == 5 && parts[0] == "sym" {
+		return parts[3]
+	}
+	return ""
 }
 
 // define finds the declaration of each symbol a document defines: by its
@@ -213,7 +238,9 @@ func prov() graph.Prov { return graph.Prov{Extractor: provExtractor, Version: pr
 // one changed since calls is told as not known (staleReason). One on a line
 // where the index has a call under another name is kept as it was, by name: it
 // may be what stands there now. A reference treesit read by name out of a file
-// that has a document is dropped as a call is: the index binds those too.
+// that has a document is dropped as a call is: the index binds those too. So is
+// what a type of one inherits or implements, but for a type of another language,
+// which an index of this one has no declaration of to state it by.
 func (p *prover) confirm(recs []graph.Record) []graph.Record {
 	told := map[graph.ID]bool{} // a file with a document, or a symbol of one
 	for _, s := range p.sources {
@@ -251,6 +278,9 @@ func (p *prover) confirm(recs []graph.Record) []graph.Record {
 		case r.Edge.Pred == graph.Calls && told[r.Edge.Src]:
 			continue
 		case r.Edge.Pred == graph.References && told[r.Edge.Src]:
+			continue
+		case (r.Edge.Pred == graph.Inherits || r.Edge.Pred == graph.Implements) && told[r.Edge.Src] &&
+			strings.HasPrefix(string(r.Edge.Dst), "sym:"+p.r.Of+":"):
 			continue
 		case r.Edge.Pred == graph.Contains && held[r.Edge.Dst], r.Edge.Pred == graph.Declares && held[r.Edge.Src] && held[r.Edge.Dst]:
 			r.Edge.Tier, r.Edge.Conf, r.Edge.Prov = graph.Proven, 1.0, prov()

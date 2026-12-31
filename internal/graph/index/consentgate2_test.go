@@ -38,6 +38,7 @@ var readerFiles = map[string]string{
 	"cpp":    "a/x.cc",
 	"scala":  "a/X.scala",
 	"kotlin": "a/X.kt",
+	"proto":  "a/x.proto",
 }
 
 // firstNamed is the first consent scope whose screen names the files of

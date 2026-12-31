@@ -99,7 +99,30 @@ func TestSource_AnInterfaceIsListedFromWhereItIsRead(t *testing.T) {
 	}
 }
 
-// TestSource_InterfacesAskForABoundedNumberInAll: what the interfaces of
+// TestSource_AnEmbeddedTypeIsInherited: a struct and an interface inherit each
+// type they embed, beside the reference to it, and a field with a name is no
+// base. Break: write the reference alone.
+func TestSource_AnEmbeddedTypeIsInherited(t *testing.T) {
+	_, edges := standsBehind(t, "package api\n\ntype R interface{ M() }\n\ntype RW interface{ R }\n\ntype B struct{}\n\ntype T struct {\n\t*B\n\tR\n\tf F\n}\n\ntype F struct{}\n")
+	got := 0
+	for _, e := range edges {
+		if e.Pred == graph.Inherits {
+			got++
+		}
+	}
+	for _, w := range [][2]graph.ID{{"RW", "R"}, {"T", "B"}, {"T", "R"}} {
+		for _, p := range []graph.Pred{graph.Inherits, graph.References} {
+			if e, ok := edges[key("sym:go:api:type:"+w[0], p, "sym:go:api:type:"+w[1])]; !ok || e.Tier != graph.Algorithmic || e.Conf != 1.0 {
+				t.Errorf("%s %s %s = %+v, %v; want it algorithmic at 1.0", w[0], p, w[1], e, ok)
+			}
+		}
+	}
+	if got != 3 {
+		t.Errorf("%d inherits edges; want 3", got)
+	}
+}
+
+// TestSource_InterfacesAskForABoundedNumberInAll:what the interfaces of
 // one source ask for is kept up to maxAskedAll methods in all, and the ones
 // read past that are not listed: many interfaces that each embed one large
 // one would otherwise keep its methods once each.

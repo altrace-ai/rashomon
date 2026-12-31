@@ -76,6 +76,9 @@ func (r *reader) statementTS(from, end int, scope string) int {
 	case "class":
 		return r.classTS(x, end, scope, name)
 	case "interface", "enum":
+		if name == "default" && r.named != nil && r.isWord(i+1) { // the default is a type, which exportTS does not keep
+			r.f.exports = append(r.f.exports, binding{local: "default", name: r.text(i + 1)})
+		}
 		return r.typeTS(x, i+1, end, scope)
 	case "const", "let", "var":
 		if r.is(i+1, "enum") {
@@ -305,7 +308,7 @@ func (r *reader) typeTS(x extent, i, end int, scope string) int {
 	if !r.isWord(i) || open < 0 {
 		return r.endTS(x.name, end)
 	}
-	r.add("type", scope, r.text(i), extent{x.from, i, r.t[open].pair}, params{}, true)
+	r.supers(r.add("type", scope, r.text(i), extent{x.from, i, r.t[open].pair}, params{}, true), i+1, open)
 	return r.t[open].pair + 1
 }
 
@@ -347,7 +350,7 @@ func (r *reader) classTS(x extent, end int, scope, name string) int {
 		return r.endTS(i, end)
 	}
 	x.last = r.t[open].pair
-	r.add("class", scope, name, x, params{}, true)
+	r.supers(r.add("class", scope, name, x, params{}, true), i, open)
 	in := r.under(scope, name, x.name)
 	for m := open + 1; m < x.last; {
 		m = max(m+1, r.memberTS(m, x.last, in))

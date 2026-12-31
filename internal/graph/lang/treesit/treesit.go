@@ -1,11 +1,12 @@
 // Package treesit is the structural reader: TypeScript and JavaScript,
-// Python, Rust, Java, PHP, Ruby, C and C++, Scala and Kotlin, one file at a
-// time, in process, with no toolchain, no parser generated from a grammar and no
+// Python, Rust, Java, PHP, Ruby, C and C++, Scala, Kotlin and Protocol
+// Buffers, one file at a time, in process, with no toolchain, no parser generated from a grammar and no
 // cgo. It is breadth, not proof: from a file's tokens it reads the
 // declarations with the lines they span and the names of their parameters,
 // what the file imports, and the routes, requests, events and tables its
 // literals name. It reads the calls too, where the names a file binds lead
-// to the callee (calls.go), of every one of these languages but Python:
+// to the callee (calls.go), of every one of these languages but Python and
+// Protocol Buffers, which calls nothing (proto.go):
 // TypeScript and JavaScript, Rust, Java, PHP, Ruby, C and C++, Scala and
 // Kotlin. Those of Java, Scala and Kotlin, and their imports, end in one
 // another's files too (jvm_peers.go). Python's calls are package pylite's
@@ -43,11 +44,12 @@ import (
 // follows the aliases a TypeScript project configures and the files Rust's
 // path attributes name, and writes the references to types of a Java file's
 // own package; and the sixth joins those with external package imports,
-// file-based routes and enterprise contracts. An index an older version wrote
-// is without them.
+// file-based routes and enterprise contracts; and the seventh reads Protocol
+// Buffers, and what the types of TypeScript, Java, Scala and Kotlin inherit and
+// implement. An index an older version wrote is without them.
 const (
 	provExtractor = "treesit"
-	provVersion   = "6"
+	provVersion   = "7"
 )
 
 // Decl is one declaration: its kind (func, method, class, type, const or
@@ -95,6 +97,9 @@ type File struct {
 	Decls     []Decl
 	Imports   []Import
 	Contracts []Contract
+
+	supers []SuperRef // what the headers of its types name (supers.go)
+	proto  *protoFile // what a .proto file imports and names, nil for any other
 
 	// What Extract joins the calls of a language by, and Scan leaves out:
 	// the calls, the names the file takes from other modules and those it
@@ -221,14 +226,22 @@ func (r Resolver) OverlayCarried() graph.Carried {
 
 // Uses is what the text of a file says of uses: the contracts and tables
 // its literals name, and, of a language whose calls are read, the calls
-// whose callee its names lead to, none of them proven. The references
-// written are to types of a Java file's own package and no others, so none is
-// claimed, nor is a call of any other language: who uses a symbol there is
-// unknown under this reader alone.
+// whose callee its names lead to, and, of one whose headers are (heritageOf),
+// what its types inherit and implement, none of them proven. A .proto file's
+// imports and the types it names are all it uses, and each is read (refsProto).
+// The references written of any other language are to types of a Java file's own
+// package and no others, so none is claimed, nor is a call of any other
+// language: who uses a symbol there is unknown under this reader alone.
 func (r Resolver) Uses() []lang.Uses {
 	u := lang.Uses{Extractor: provExtractor, Lang: r.Of, Carried: contractPreds()}
 	if sp := specOf(r.Of); sp != nil && sp.calls != nil {
 		u.Carried = append(u.Carried, graph.Calls)
+	}
+	if _, ok := heritageOf(r.Of); ok {
+		u.Carried = append(u.Carried, graph.Inherits, graph.Implements)
+	}
+	if r.Of == "proto" {
+		u.Carried = append(u.Carried, graph.Imports, graph.References)
 	}
 	if sp := specOf(r.Of); sp != nil {
 		u.Suffixes = slices.Clone(sp.suffixes)

@@ -569,7 +569,7 @@ func TestGraphCollisions_NamesChangedSourceItCouldNotReadForDependents(t *testin
 		// The schema is a file the collider reads and no language's index does:
 		// nothing main changed can be used by a file of feature's, read or not.
 		mainDir, side := collisionTrees(t, withTest)
-		putFiles(t, mainDir, map[string]string{"schema/user.proto": "message User {\n  int64 id = 1;\n}\n"})
+		putFiles(t, mainDir, map[string]string{"schema/user.graphql": "type User {\n  id: ID!\n}\n"})
 		collisionEdit(t, side, "b/use_test.go", "_ = C", "_ = C.Port")
 		collidesNowhere(t, "a schema here and a test file there", mainDir)
 	})

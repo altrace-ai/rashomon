@@ -1,6 +1,7 @@
 // Package gopg is the Go producer behind lang.Resolver (W-M1.3): it maps
 // one pgraph sync, read whole by platform.ReadSnapshot, to graph records.
-// It parses no Go itself; pgraph is the extractor and runs out of band, so
+// It checks no Go itself, and parses a file only for its import clause, its
+// literals and which types it embeds; pgraph is the extractor and runs out of band, so
 // the hook binary links no toolchain (AD3, AD12). A Go unit is the package
 // directory (AD2); the engine reads the records and never this package.
 package gopg
@@ -8,6 +9,7 @@ package gopg
 import (
 	"context"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -37,7 +39,7 @@ const mayCallConf = 0.5
 // prov names pgraph's sidecars, as this version of the package maps them, as
 // the source of every record. The version moves when the records of one sync
 // do, and lang.CurrentProducer with it.
-var prov = graph.Prov{Extractor: "pgraph", Version: "v1"}
+var prov = graph.Prov{Extractor: "pgraph", Version: "v2"}
 
 // Producer is prov as an index's header names a producer (lang.Versioned):
 // the reader of a sync. An index read from the source for want of one names
@@ -99,7 +101,177 @@ func (Resolver) extractCtx(ctx context.Context, root string, files []string, rev
 		return nil, fmt.Errorf("gopg: %w", err)
 	}
 	m := newMapper(s, files, rev)
-	return slices.Concat(m.annotateBoundaries(root, m.records()), m.imports(root), m.contracts(root)), nil
+	return slices.Concat(m.annotateBoundaries(root, m.records()), m.embedded(root), m.imports(root), m.contracts(root)), nil
+}
+
+// maxGoSourceBytes bounds one source file read beside a sync.
+const maxGoSourceBytes = 16 << 20
+
+// embedded is an inherits edge for each embeds fact of the sync whose type
+// spells what it embeds as a field with no name, or as a type an interface
+// lists: the fact says the two types are joined, and the source which of the
+// two is made of the other. A file is read only where it holds such a type,
+// and only as the sync read it: one whose digest is another's by now says
+// nothing of these facts, and gives none. The edge has the fact's tier, since
+// the source only picks among what the type check proved.
+func (m *mapper) embedded(root string) []graph.Record {
+	byFile := map[string][]platform.Fact{}
+	for _, f := range m.s.Facts {
+		if f.Predicate != platform.PredEmbeds {
+			continue
+		}
+		if rel := m.placed[f.Subject].File; rel != "" && m.keepFile(rel) && fs.ValidPath(rel) {
+			byFile[rel] = append(byFile[rel], f)
+		}
+	}
+	if len(byFile) == 0 {
+		return nil
+	}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer rt.Close()
+	var out []graph.Record
+	seen, names := map[[2]graph.ID]bool{}, map[string]string{}
+	stated := func(pkg string) string {
+		if _, ok := names[pkg]; !ok {
+			names[pkg] = m.statedName(rt, pkg)
+		}
+		return names[pkg]
+	}
+	for rel, facts := range byFile {
+		src, err := rootio.ReadRegular(rt, rel, maxGoSourceBytes)
+		if err != nil || graph.ContentDigest(src) != m.s.Digests[rel] {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.SkipObjectResolution)
+		if err != nil {
+			continue
+		}
+		spelled := embeddedNames(f, stated)
+		for _, fact := range facts {
+			from, ok := m.symOf(fact.Subject)
+			to, known := m.symOf(fact.Object)
+			tier, conf, tiered := tierOf(fact.Tier, graph.Inherits)
+			ends := [2]graph.ID{from.id, to.id}
+			if !ok || !known || !tiered || from.id == to.id || seen[ends] || !m.keepPkg(to.pkg) {
+				continue
+			}
+			if !slices.ContainsFunc(spelled[from.qualified], func(e embeddedName) bool { return e.names(from, to) }) {
+				continue
+			}
+			seen[ends] = true
+			out = append(out, graph.Record{Edge: &graph.Edge{Src: from.id, Pred: graph.Inherits, Dst: to.id, Tier: tier, Conf: conf, Rev: m.rev, Prov: prov}})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Edge.Key() < out[j].Edge.Key() })
+	return out
+}
+
+// statedName is the name the synced package pkg gives itself in the package
+// clause of the first of its files that is still as the sync read it, "" where
+// none is or the sync does not hold pkg. An import path does not say it: the
+// last part may be a major version, or a directory of another name. A test file
+// may be of the package beside it, so none is asked.
+func (m *mapper) statedName(rt *os.Root, pkg string) string {
+	for _, rel := range m.s.Files[pkg] {
+		if strings.HasSuffix(rel, "_test.go") || !fs.ValidPath(rel) {
+			continue
+		}
+		if src, err := rootio.ReadRegular(rt, rel, maxGoSourceBytes); err == nil && graph.ContentDigest(src) == m.s.Digests[rel] {
+			if f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.PackageClauseOnly); err == nil {
+				return f.Name.Name
+			}
+		}
+	}
+	return ""
+}
+
+// embeddedName is a type as an embedded field spells it: its name, and the
+// import path of each package it may be of. local is set where no package's
+// name stands before it, so that it may be of the file's own package too.
+type embeddedName struct {
+	name  string
+	paths []string
+	local bool
+}
+
+// names reports whether e, spelled in from's package, can be to.
+func (e embeddedName) names(from, to sym) bool {
+	return e.name == to.qualified && (e.local && from.pkg == to.pkg || slices.Contains(e.paths, to.pkg))
+}
+
+// embeddedNames is what each type f declares at its top level embeds. stated is
+// the name a package gives itself (statedName): an import under no name of its
+// own binds that one. No type is spelled under the names "", of a package that
+// states none, and "_", so those bind nothing; a name spelled alone may be of a
+// package imported under ".".
+func embeddedNames(f *ast.File, stated func(pkg string) string) map[string][]embeddedName {
+	paths, out := map[string][]string{}, map[string][]embeddedName{}
+	for _, im := range f.Imports {
+		p, err := strconv.Unquote(im.Path.Value)
+		if err != nil {
+			continue
+		}
+		name := stated(p)
+		if im.Name != nil {
+			name = im.Name.Name
+		}
+		paths[name] = append(paths[name], p)
+	}
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			ts, ok := sp.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			var list *ast.FieldList
+			switch x := ts.Type.(type) {
+			case *ast.StructType:
+				list = x.Fields
+			case *ast.InterfaceType:
+				list = x.Methods
+			default:
+				continue
+			}
+			for _, fd := range list.List {
+				if len(fd.Names) > 0 {
+					continue
+				}
+				if sel, ok := bareType(fd.Type).(*ast.SelectorExpr); ok {
+					if x, ok := sel.X.(*ast.Ident); ok {
+						out[ts.Name.Name] = append(out[ts.Name.Name], embeddedName{name: sel.Sel.Name, paths: paths[x.Name]})
+					}
+				} else if name := recvName(fd.Type); name != "" {
+					out[ts.Name.Name] = append(out[ts.Name.Name], embeddedName{name: name, paths: paths["."], local: true})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// bareType is e with no pointer, parentheses or type arguments around it.
+func bareType(e ast.Expr) ast.Expr {
+	for {
+		switch x := e.(type) {
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
+		default:
+			return e
+		}
+	}
 }
 
 // imports is the Imports edges of every kept file the sync holds, its import
@@ -126,7 +298,6 @@ func (m *mapper) imports(root string) []graph.Record {
 		return nil
 	}
 	defer rt.Close()
-	const maxGoSourceBytes = 16 << 20
 	for _, pkg := range pkgs {
 		for _, rel := range m.s.Files[pkg] {
 			if !m.keepFile(rel) || !fs.ValidPath(rel) {

@@ -62,6 +62,10 @@ func TestPolyglot_AllTenCoveredLanguagesEndToEnd(t *testing.T) {
 		"native_cpp/scorer.h":  "int fast_score(int x);\n",
 		"native_cpp/scorer.cc": "#include \"scorer.h\"\nint fast_score(int x) { return x * 2; }\n",
 
+		// Protocol Buffers with no buf manifest, where a JVM build keeps them
+		"jvm/src/main/protobuf/acme/orders.proto": "syntax = \"proto3\";\npackage acme;\nimport \"acme/base.proto\";\nmessage Order { Money total = 1; }\n",
+		"jvm/src/main/protobuf/acme/base.proto":   "syntax = \"proto3\";\npackage acme;\nmessage Money { int64 units = 1; }\n",
+
 		// Vendored and testdata fixtures that must NOT become first-party units
 		"vendor/example.com/lib/go.mod":              "module example.com/lib\n",
 		"vendor/example.com/lib/lib.go":              "package lib\nfunc L() {}\n",
@@ -120,7 +124,7 @@ func TestPolyglot_AllTenCoveredLanguagesEndToEnd(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s failed: %v", name, err)
 			}
-			for _, wantLang := range []string{"go", "py", "ts", "rust", "java", "kotlin", "scala", "php", "ruby", "cpp"} {
+			for _, wantLang := range []string{"go", "py", "ts", "rust", "java", "kotlin", "scala", "php", "ruby", "cpp", "proto"} {
 				if res.Header.Producers[wantLang] == "" {
 					t.Errorf("%s: missing producer for language %q (got %+v)", name, wantLang, res.Header.Producers)
 				}
@@ -146,6 +150,7 @@ func TestPolyglot_AllTenCoveredLanguagesEndToEnd(t *testing.T) {
 				"automation/lib/deploy.rb",
 				"ops_scripts/audit_trail.rb",
 				"native_cpp/scorer.cc",
+				"jvm/src/main/protobuf/acme/orders.proto",
 			} {
 				if _, ok := res.Store.Node(graph.FileID(wantFile), rev); !ok {
 					t.Errorf("%s: missing indexed file node file:%s", name, wantFile)
@@ -156,6 +161,12 @@ func TestPolyglot_AllTenCoveredLanguagesEndToEnd(t *testing.T) {
 			callee := graph.ID("sym:py:common/python/config:func:config.prefix_mapping.resolve_prefix")
 			if _, ok := res.Store.Edge(caller, graph.Calls, callee, rev); !ok {
 				t.Errorf("%s: missing cross-directory call edge %s -> %s", name, caller, callee)
+			}
+			// A field's type, through an import stated from the source root.
+			order := graph.ID("sym:proto:.:type:jvm/src/main/protobuf/acme/orders.Order")
+			money := graph.ID("sym:proto:.:type:jvm/src/main/protobuf/acme/base.Money")
+			if _, ok := res.Store.Edge(order, graph.References, money, rev); !ok {
+				t.Errorf("%s: missing proto type edge %s -> %s", name, order, money)
 			}
 		})
 	}
