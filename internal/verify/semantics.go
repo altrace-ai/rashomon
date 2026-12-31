@@ -87,12 +87,20 @@ func owesGate(w *write, gateKind, runnerName, root string) bool {
 		}
 		return gateKind != "test"
 	}
-	if gateKind == "test" && runnerName != "" && scopeTools.FileMatchesRunner != nil {
+	if gateKind == "test" && runnerName != "" && (scopeTools.FileMatchesRunnerAt != nil || scopeTools.FileMatchesRunner != nil) {
 		if rel, ok := placed(root, w); ok {
-			return scopeTools.FileMatchesRunner(runnerName, rel)
+			// Read under root, so a C file of a cgo package is go test's.
+			return fileMatchesRunner(root, runnerName, rel)
 		}
 	}
 	return Relevant(w.Class)
+}
+
+// owedAt reports whether w is a write a gate of (gateKind, runnerName, root)
+// counts at the point: named, relevant, at or before at, of a file root
+// covers, and owed to the gate (owesGate).
+func (w *write) owedAt(gateKind, runnerName, root string, at int64) bool {
+	return w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, w) && owesGate(w, gateKind, runnerName, root)
 }
 
 func semanticsOfWrite(w *write) MutationSemantics {

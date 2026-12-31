@@ -75,6 +75,10 @@ type Inferred struct {
 	// under the root by a language's rule (byNames, card PYGATE1): a
 	// convention, so Declared is false, and From is the first such file.
 	FromNames bool
+	// Ecosystem is the closed word (lang.EcosystemOfPath) of the files the
+	// command stands for where a repository of more than one was told apart
+	// by what was touched (InferForTouched); "" otherwise.
+	Ecosystem string
 }
 
 // commands is the closed table of test commands, by their leading words:
@@ -86,7 +90,7 @@ var commands = [][]string{
 	{"pytest"}, {"python", "-m", "pytest"}, {"python3", "-m", "pytest"},
 	{"npm", "test"}, {"npm", "run", "test"}, {"yarn", "test"}, {"pnpm", "test"}, {"bun", "test"}, {"bun", "run", "test"},
 	{"jest"}, {"npx", "jest"}, {"vitest"}, {"npx", "vitest"},
-	{"mvn", "test"}, {"./mvnw", "test"}, {"gradle", "test"}, {"./gradlew", "test"},
+	{"mvn", "test"}, {"./mvnw", "test"}, {"gradle", "test"}, {"./gradlew", "test"}, {"sbt", "test"},
 	{"ctest"}, {"make", "test"},
 	{"dotnet", "test"},
 	{"vendor/bin/phpunit"}, {"phpunit"}, {"composer", "test"}, {"pest"}, {"vendor/bin/pest"}, {"php", "artisan", "test"},
@@ -136,6 +140,7 @@ func manifests() []manifest {
 			{file: "pom.xml", argv: []string{"mvn", "test"}, decide: wrapper("mvnw", []string{"./mvnw", "test"})},
 			{file: "build.gradle.kts", argv: []string{"gradle", "test"}, decide: wrapper("gradlew", []string{"./gradlew", "test"})},
 			{file: "build.gradle", argv: []string{"gradle", "test"}, decide: wrapper("gradlew", []string{"./gradlew", "test"})},
+			{file: "build.sbt", argv: []string{"sbt", "test"}},
 			{file: "CMakeLists.txt", argv: []string{"ctest"}, declared: true, decide: contains("enable_testing(", "add_test(")},
 			{file: "composer.json", argv: []string{"composer", "test"}, declared: true, decide: composer("tests/Pest.php")},
 			{file: "Gemfile", argv: []string{"bundle", "exec", "rspec"}, decide: rspec},
@@ -626,12 +631,21 @@ func byNames(root string, t lang.TestNames) (Inferred, bool) {
 	if len(t.Argv) == 0 || !slices.ContainsFunc(t.Manifests, present) && (!t.Bare || slices.ContainsFunc(lang.BuildManifests, present) || slices.ContainsFunc(nonBare, present)) {
 		return Inferred{}, false
 	}
+	if rel, ok := namesBelow(root, "", t); ok {
+		return Inferred{Argv: native(root, t.Argv), From: rel, FromNames: true}, true
+	}
+	return Inferred{}, false
+}
+
+// namesBelow is byNames' walk from start, a directory under root ("" for
+// root): the first file whose name one of t.Files matches, relative to root.
+func namesBelow(root, start string, t lang.TestNames) (string, bool) {
 	left := MaxWalk
-	for queue := []string{""}; len(queue) > 0; queue = queue[1:] {
+	for queue := []string{start}; len(queue) > 0; queue = queue[1:] {
 		dir := queue[0]
 		es, over, ok := readDir(root, dir, left)
 		if over {
-			return Inferred{}, false
+			return "", false
 		}
 		if !ok {
 			continue
@@ -645,13 +659,13 @@ func byNames(root string, t lang.TestNames) (Inferred, bool) {
 		for _, e := range es {
 			switch n := e.Name(); {
 			case e.Type().IsRegular() && matchAny(t.Files, n):
-				return Inferred{Argv: native(root, t.Argv), From: path.Join(dir, n), FromNames: true}, true
+				return path.Join(dir, n), true
 			case e.IsDir() && !skipDir(n) && !matchAny(t.Skips, n):
 				queue = append(queue, path.Join(dir, n))
 			}
 		}
 	}
-	return Inferred{}, false
+	return "", false
 }
 
 // skipDir reports whether byNames passes over a directory named name

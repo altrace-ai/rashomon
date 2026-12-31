@@ -457,42 +457,20 @@ func IsRepoWide(runnerName string, argv []string) bool {
 	return t.Known && t.RepoWide && !t.NarrowedFilter
 }
 
-// FileMatchesRunner reports whether rel is compatible with runnerName using a
-// strict per-family + neutral non-code allowlist so unlisted languages
-// (.swift, .cs, .dart, .ex, .sql, .proto, etc.) are never silently cleared.
+// FileMatchesRunner reports whether a run of runnerName is known to cover an
+// edit of rel: its ecosystem's own file, or a neutral one that is no code. It
+// is the strict half of FileMatchesRunnerAt, with no root to tell a cgo helper
+// by: a file neither lists (.sql, .proto) is not cleared, so a run's scope is
+// never read as wider than it is.
 func FileMatchesRunner(runnerName, rel string) bool {
-	return FileMatchesRunnerAt("", runnerName, rel)
-}
-
-// FileMatchesRunnerAt extends FileMatchesRunner with root-aware cgo/assembly
-// package detection so .c/.h/.s files inside a Go/cgo directory are compatible
-// with go test while standalone C/C++ files remain foreign.
-func FileMatchesRunnerAt(root, runnerName, rel string) bool {
-	family, _ := runnerOf(strings.Fields(runnerName))
-	if family == "" {
+	family, specific := runnerFileFamily(runnerName)
+	if !specific {
 		return true
 	}
-	ext := strings.ToLower(path.Ext(rel))
-	if isNeutralNonCodeExt(ext) {
-		return true
+	if eco := EcosystemOfPath(rel); eco != "" {
+		return eco == family
 	}
-	switch family {
-	case famGo:
-		if ext == ".go" {
-			return true
-		}
-		if root != "" && isGoNativeHelperExt(ext) {
-			return isGoNativePartnerDir(root, rel, ext == ".s")
-		}
-		return false
-	case famPytest:
-		return oneOf(ext, ".py .pyi .pyx .pxd")
-	case famCargo:
-		return ext == ".rs"
-	case famNpm, famPnpm, famYarn, famJest, famVitest:
-		return oneOf(ext, ".ts .tsx .mts .cts .js .jsx .mjs .cjs .vue .svelte")
-	}
-	return false
+	return isNeutralNonCodeExt(strings.ToLower(path.Ext(rel)))
 }
 
 func isNeutralNonCodeExt(ext string) bool {
@@ -503,6 +481,31 @@ func isNeutralNonCodeExt(ext string) bool {
 		".csv .tsv .xml .lock .sum .mod .work .gitignore .gitattributes .editorconfig .dockerignore "+
 		".npmrc .nvmrc .tool-versions .properties .html .htm .css .scss .less .svg .png .jpg .jpeg "+
 		".gif .ico .woff .woff2 .ttf .eot .golden .snap .fixture .tmpl .tpl .gotmpl")
+}
+
+// FileMatchesRunnerAt reports whether an edit of rel, relative to root, may
+// change what runnerName's tests say. Only a file that is another ecosystem's
+// (EcosystemOfPath: a source or a build manifest, whatever its extension) is
+// not the runner's: a file of none (.proto, .sql, .erb, .graphql, a document)
+// may be read by any ecosystem's tests, so it stays the runner's and its gate
+// stays owed.
+//
+// A runner no row of runnerFileFamily names (make test, bazel test, a script)
+// may run anything, so every file is its. For go test under a known root, a
+// .c, .h or .s file is Go's in a cgo or assembly package's directory and
+// foreign elsewhere (isGoNativePartnerDir).
+func FileMatchesRunnerAt(root, runnerName, rel string) bool {
+	family, specific := runnerFileFamily(runnerName)
+	if !specific {
+		return true
+	}
+	if ext := strings.ToLower(path.Ext(rel)); family == ecoGo && root != "" && isGoNativeHelperExt(ext) {
+		return isGoNativePartnerDir(root, rel, ext == ".s")
+	}
+	if eco := EcosystemOfPath(rel); eco != "" && eco != family {
+		return false
+	}
+	return true
 }
 
 func isGoNativeHelperExt(ext string) bool {

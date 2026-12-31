@@ -3,6 +3,8 @@ package hook
 import (
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -406,7 +408,7 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	if pl.ToolName == "Bash" && pl.HookEventName != FailureEvent {
 		rec.Backgrounded = backgroundedCall(payload) || shape.AskedBackground(pl.ToolInput)
 	}
-	p.readGateOutput(&rec, payload, &pl, &s, start)
+	lead := p.readGateOutput(&rec, payload, &pl, &s, start)
 	// The content of the file a named write names, as the call left it: the
 	// tree a later gate run is bound to (card P5A, D140). A digest of content,
 	// so it is read only where record_scope v5 keeps it.
@@ -423,6 +425,9 @@ func (p *Post) capture(payload *hookio.Payload) error {
 	wrapper := shape.WrapperRun(pl.ToolName, s.HookLaunch(), s.RunnerDigest, s.StatusMasked, s.VerbClass)
 	before, beforeName := p.readBefore(&pl)
 	p.takeRunTable(&rec, &pl, s.RunnerDigest != nil, wrapper, p.scopeV5)
+	if lead {
+		settleLead(&rec)
+	}
 	fillEditMarks(&rec, p.st, pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput)
 	rec.EditSemantics, rec.BeforeSHA = classifyEditSemanticsWithSHAs(pl.HookEventName, pl.ToolName, pl.CWD, pl.ToolInput, rec.ContentSHA256, p.scopeV5)
 	p.editSemantics = rec.EditSemantics
@@ -451,8 +456,10 @@ func (p *Post) capture(payload *hookio.Payload) error {
 
 // readGateOutput is capture's read of the call's output into rec, where s,
 // the line as it ran, is a gate run or a wrapper's (below); the read's
-// budget (gateOutputBudget) runs from start, when the record began.
-func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl *PostPayload, s *shape.Shape, start time.Time) {
+// budget (gateOutputBudget) runs from start, when the record began. lead says
+// the read kept is the first summary's of several (leadRead), which capture
+// settles once it knows the call's state (settleLead).
+func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl *PostPayload, s *shape.Shape, start time.Time) (lead bool) {
 	// A gate run's output, read, classified and dropped: three closed words
 	// survive (card GATEOUT-WIRE1). A line that names no runner and may run
 	// one -- a script, a shell, or a launcher's build target (`make check`,
@@ -519,6 +526,9 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 				}
 				out = w
 			}
+		}
+		if out.Lead != nil && s.AfterRun != nil && !failure && rec.Outcome == store.ExecOK && !rec.Backgrounded {
+			out, lead = leadRead(out, payload, pl)
 		}
 		rec.GateOutput, rec.GateCounts = &out.GateOutput, out.Counts
 		// A line that hid its runner's status and whose shell found none of
@@ -634,6 +644,83 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 	} else if pl.ToolName == "Bash" && !rec.Backgrounded {
 		p.readOtherRun(rec, payload, pl, deadline)
 	}
+	return lead
+}
+
+// leadRead is the read kept of a line that ran something past its runner, on
+// a call that ended 0, where the output's first summary passed and a later one
+// failed (out.Lead; rules version 40): `python3 -m unittest foo 2>&1 | tail
+// -4`, then a throwaway script written to /tmp to show that the old code
+// fails. Where every file the stages past the run write or run is a scratch
+// file (scratchOnly), the failure is that script's and the runner's own
+// summary, the first, is kept (lead). Where that is not shown, the words do not
+// say whose failure it is, and the read states no outcome: no_summary. A
+// first summary that failed never reaches here and stays a failure.
+//
+// The first summary is the runner's only where both streams are one: a line
+// on stderr has no place among stdout's, so with anything there it is not
+// shown.
+func leadRead(out gateout.Output, payload *hookio.Payload, pl *PostPayload) (kept gateout.Output, lead bool) {
+	var src [2]jsonscan.Span
+	err := jsonscan.Field(payload.Raw, payload.Spans[hookio.ToolResponse], streamKeys, src[:])
+	if quiet := src[1].Kind != jsonscan.String || src[1].Len <= int32(len(`""`)); err != nil || !quiet || !scratchOnly(pl, true) {
+		return gateout.NoSummary(out.Parser), false
+	}
+	return *out.Lead, true
+}
+
+// settleLead takes back a pass leadRead kept, once the call's state is known:
+// a call that moved a file of the project may have changed what the run
+// tested, so its first summary is no word on the tree it left.
+func settleLead(rec *store.Execution) {
+	if rec.CallState == nil || *rec.CallState != store.CallStateMoved || rec.GateOutput == nil || rec.GateOutput.Kind != "summary_pass" {
+		return
+	}
+	out := gateout.NoSummary(rec.GateOutput.Parser)
+	rec.GateOutput, rec.GateCounts = &out.GateOutput, nil
+}
+
+// scratchOnly reports a line whose every file written or run is a scratch
+// file (scratchFile), and at least one is: past its runner where runner is
+// set, and on the whole line, which then names none, where it is not
+// (shape.TailTargets).
+func scratchOnly(pl *PostPayload, runner bool) bool {
+	targets, runs, ok := shape.TailTargets(pl.ToolName, pl.ToolInput)
+	if !ok || runs != runner || len(targets) == 0 {
+		return false
+	}
+	for _, t := range targets {
+		if !scratchFile(t, pl.CWD) {
+			return false
+		}
+	}
+	return true
+}
+
+// scratchFile reports an absolute path under /tmp or the system's temporary
+// folder and outside the project cwd stands in. A project that is itself
+// under such a folder is told by the folder's own first name below it, so
+// /tmp/app/x.py is no scratch file of a call in /tmp/app/sub. With no cwd
+// nothing is outside it. Read by the words: a link is not followed.
+func scratchFile(file, cwd string) bool {
+	if !filepath.IsAbs(file) || !filepath.IsAbs(cwd) {
+		return false
+	}
+	for _, root := range []string{"/tmp", "/private/tmp", os.TempDir()} {
+		rest, ok := strings.CutPrefix(filepath.Clean(file), filepath.Clean(root)+"/")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, "/")
+		for _, base := range []string{root, "/private" + root, strings.TrimPrefix(root, "/private")} {
+			own, under := strings.CutPrefix(filepath.Clean(cwd)+"/", filepath.Clean(base)+"/")
+			if first, _, _ := strings.Cut(own, "/"); under && (first == "" || first == name) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // readOtherRun is readGateOutput's read of a call whose line names no runner
@@ -658,6 +745,11 @@ func (p *Post) readOtherRun(rec *store.Execution, payload *hookio.Payload, pl *P
 	out, facts := gateOutputStated(payload, failure, shape.RunnerTest, gateout.Wrapper, deadline, p.now, true)
 	if out.Kind != "summary_fail" || !gateout.Runner(out.Parser) || longerThanCall(facts, pl.DurationMS) ||
 		tracedInterrupt(out, facts, rec.Outcome == store.ExecInterrupted) {
+		return
+	}
+	// A call that ended 0 and wrote and ran scratch files alone (rules version
+	// 40): the failure is a throwaway script's, not the project's.
+	if !failure && rec.Outcome == store.ExecOK && scratchOnly(pl, false) {
 		return
 	}
 	rec.GateOutput, rec.GateCounts = &out.GateOutput, out.Counts

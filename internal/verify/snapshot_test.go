@@ -101,7 +101,7 @@ func TestVER52b_SnapshotKeysAreTheVerifyJSONList(t *testing.T) {
 		{PracticeComponents{}, []string{"gates", "claims", "spec", "integrity", "hygiene"}},
 		{Subtasks{}, []string{"boundaries", "reason", "items"}},
 		{Subtask{}, []string{"ref", "from_seq", "to_seq", "ambiguous", "record_green"}},
-		{CheckpointGate{}, []string{"gate", "kind", "source", "required", "state", "reason", "last_run_seq", "last_green_seq", "last_write_seq", "writes_since_green", "unknown_target_writes", "project_root", "tree", "scope", "impacted_units_total", "impacted_units_tested", "required_flags_ok", "narrowed_filter", "blast_cone_complete"}},
+		{CheckpointGate{}, []string{"gate", "kind", "source", "required", "state", "reason", "last_run_seq", "last_green_seq", "last_write_seq", "writes_since_green", "unknown_target_writes", "project_root", "tree", "scope", "impacted_units_total", "impacted_units_tested", "required_flags_ok", "narrowed_filter", "blast_cone_complete", "runner_name"}},
 		{TreePin{}, []string{"state", "bound"}},
 		{StatePin{}, []string{"changed", "gone", "ignored_changed", "ignored_gone", "skipped", "skipped_run", "skipped_now", "call_same", "inert_changed"}},
 		{BackgroundRef{}, []string{"family", "task_ref", "seq"}},

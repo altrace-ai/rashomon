@@ -29,6 +29,92 @@ const (
 	SourceInferred = "inferred"
 )
 
+// IsInferredGateID reports the id of an inferred gate's row: InferredGateID,
+// or a ScopedGate's, that id with the gate's ecosystem word after a colon.
+func IsInferredGateID(id string) bool {
+	return id == InferredGateID || strings.HasPrefix(id, InferredGateID+":")
+}
+
+// ScopedGate is one more inferred test command, beside the Stop's own
+// (StopInput.Inferred), in a repository of more than one ecosystem: the one
+// that tests the files of Ecosystem, a closed word, that the session wrote,
+// Rels, which the Stop's own does not test. Its row's id is ID.
+type ScopedGate struct {
+	InferredGate
+	Ecosystem string
+	Rels      []string
+}
+
+// ID is the id of the gate's row, of closed words alone.
+func (g *ScopedGate) ID() string { return InferredGateID + ":" + g.Ecosystem }
+
+// scopedGates names the ScopedGates beside inf for the files at rels under
+// root; nil names none.
+var scopedGates func(root string, rels []string, inf *InferredGate) []ScopedGate
+
+// UseScopedGates sets what names them, once, before any Stop is evaluated, as
+// UseScopeTools sets its tools: this package reads no project file.
+func UseScopedGates(f func(root string, rels []string, inf *InferredGate) []ScopedGate) {
+	scopedGates = f
+}
+
+// scopedDeclared is the ScopedGates beside inf at a Stop or a boundary, over
+// the files c's writes touched. Each is required though read from file names
+// alone (InferredGate.Pending): the ecosystem's files were written, and the
+// row that did run tested none of them. A replay of a Stop that judged no
+// inferred gate judges none of these.
+func scopedDeclared(inf *InferredGate, key []byte, root string, at int64, c *classified) []declaredGate {
+	if inf == nil || inf.Replayed || !c.checkScope || scopedGates == nil {
+		return nil
+	}
+	rels := touchedOf(c.writes, root, at)
+	if len(rels) == 0 {
+		return nil
+	}
+	var out []declaredGate
+	for _, s := range scopedGates(root, rels, inf) {
+		s.Learned = inf.Learned
+		if g, _, ok := inferredGate(&s.InferredGate, key, root); ok {
+			g.id, g.rels, g.convention = s.ID(), s.Rels, !s.Declared
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// platformGates is dgs less each ScopedGate the project does not name itself,
+// which the platform rows would else read as a declared one (platform.go
+// tests InferredGateID alone).
+func platformGates(dgs []declaredGate) []declaredGate {
+	return slices.DeleteFunc(slices.Clone(dgs), func(g declaredGate) bool { return g.convention })
+}
+
+// TouchedRels is the relevant files run's calls wrote at or before at, each
+// once, relative to root, in the record's order: what a file tool or a shell
+// line named and what a shell line landed. A call that never ran wrote none.
+func TouchedRels(run *store.Run, root string, at int64) []string {
+	if run == nil {
+		return nil
+	}
+	picked := pickExecutions(run)
+	var ws []write
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
+		x := picked[d.ToolUseID]
+		if d.Seq > at || x == nil && d.ToolName != "Bash" {
+			continue
+		}
+		ws, _ = appendWrites(ws, nil, d, x)
+	}
+	return touchedOf(ws, root, at)
+}
+
+// touchedOf is the files TouchedRels names among writes.
+func touchedOf(writes []write, root string, at int64) []string {
+	ran := slices.DeleteFunc(slices.Clone(writes), func(w write) bool { return w.SHA == &unrunSHA || w.SHA == &refusedSHA })
+	return dirtyRelPaths(&classified{writes: ran}, root, at)
+}
+
 // declaredGate is one gate a trusted or managed spec declares, as the
 // evaluator matches it to runs (card DECLARED-GATES1). runners holds the
 // runner keys of its argv and aliases matched at their runner (shape.RunnerKey:
@@ -60,8 +146,29 @@ type declaredGate struct {
 	required, pending, delegate    bool
 	runners, words, written, lines map[string]bool
 	location, program              string
-	dir, runnerName                string
+	dir, from, runnerName          string
 	primaryArgv                    []string
+	// rels and convention are a ScopedGate's: the files it stands for, and
+	// that the project does not name its command itself.
+	rels       []string
+	convention bool
+	// projectWide marks an inferred gate read from the project's CI or root
+	// Makefile (projectWideFrom), which stands for the whole project rather
+	// than one ecosystem's files (countsOwed).
+	projectWide bool
+}
+
+func projectWideFrom(from string) bool {
+	return strings.HasPrefix(from, ".github/workflows/") || from == ".gitlab-ci.yml" || from == "Makefile"
+}
+
+// countsOwed reports a gate whose unrun row counts only the writes it is owed
+// (owesGate): a command read from an ecosystem's manifest or convention, or a
+// ScopedGate's, stands for its ecosystem's files alone. A gate a spec
+// declares, and the test command the project's CI or root Makefile names, stand
+// for the whole project.
+func (g *declaredGate) countsOwed() bool {
+	return g.source == SourceInferred && (!g.projectWide || g.id != InferredGateID)
 }
 
 // addWords puts now, the runner digest of one of the gate's lines, in words,
@@ -193,7 +300,8 @@ func inferredGate(inf *InferredGate, key []byte, root string) (g declaredGate, n
 	} else {
 		g.lines[s.Digest] = true
 	}
-	g.dir, g.primaryArgv, g.runnerName = inf.Dir, inf.Argv, nameOf(s.RunnerName)
+	g.dir, g.from, g.primaryArgv, g.runnerName = inf.Dir, inf.From, inf.Argv, nameOf(s.RunnerName)
+	g.projectWide = inf.Declared && projectWideFrom(inf.From)
 	return g, g.runnerName, true
 }
 
@@ -553,9 +661,10 @@ func (g *declaredGate) state(fr []gateRun, unread, doubt *lineRun, writes []writ
 	var s GateState
 	if len(fr) > 0 {
 		s = stateOf(familyKey{runner: g.id}, g.kind, fr, writes, unnamed, root, at, pt)
+		fr = upToLast(fr, &s)
 		s = g.ownRed(s, fr, writes, unnamed, root, at, pt)
 	} else {
-		s = absentState(writes, unnamed, root, at)
+		s = absentState(g, writes, unnamed, root, at)
 	}
 	s.Gate, s.Kind, s.Family, s.Source, s.Trust, s.Required = g.id, g.kind, familyDeclared, g.source, g.trust, g.required
 	if s.LastRun != nil {
@@ -608,15 +717,29 @@ func (g *declaredGate) ownGreen(fr []gateRun) bool {
 	return slices.ContainsFunc(fr, func(r gateRun) bool { return green(&r) && !g.notOwnFull(&r) })
 }
 
+// upToLast is fr up to the run s cites as its last: all of it, but where a
+// restored tree set the runs after the green aside (contentBoundRestored).
+func upToLast(fr []gateRun, s *GateState) []gateRun {
+	n := len(fr)
+	for n > 1 && s.LastRun != nil && fr[n-1].Seq > s.LastRun.Seq {
+		n--
+	}
+	return fr[:n]
+}
+
 // absentState is a declared gate's row with no run at the point (G8):
-// Absent, never_run_after_write where a relevant named write root covers is
-// at or before at, every one counted as after a green that never was, else
-// empty_run.
-func absentState(writes []write, unnamed []int64, root string, at int64) GateState {
+// Absent, never_run_after_write where a relevant named write root covers and
+// the gate is owed is at or before at, every one counted as after a green that
+// never was, else empty_run. Every such write is owed, but for a gate that
+// stands for one ecosystem's files (countsOwed), which is owed those alone
+// (owesGate: a Python edit owes a root pom.xml's mvn test nothing).
+func absentState(dg *declaredGate, writes []write, unnamed []int64, root string, at int64) GateState {
 	var counted []write
 	for _, w := range writes {
 		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) {
-			counted = append(counted, w)
+			if !dg.countsOwed() || owesGate(&w, dg.kind, dg.runnerName, root) {
+				counted = append(counted, w)
+			}
 		}
 	}
 	g := GateState{State: Absent, Reason: EmptyRun, WritesSinceGreen: len(counted), LastWrite: lastWrite(counted), root: root}
@@ -677,7 +800,8 @@ func withDeclared(gates []GateState, dgs []declaredGate, cands []lineRun, runs [
 		row.markOther(cands)
 		row.ran = len(fr) > 0
 		row.watched = watchOf(fr, at)
-		if dgs[i].id == InferredGateID {
+		row.vouch.runner = RunnerWord(shape.RunnerNameID(dgs[i].runnerName))
+		if IsInferredGateID(dgs[i].id) {
 			row.pending, row.ownGreen = dgs[i].pending, dgs[i].ownGreen(fr)
 		}
 		gates = append(gates, row)

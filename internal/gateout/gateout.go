@@ -84,7 +84,7 @@ func Classify(kind, program string, text []byte) Output {
 // a caller with no clock holds the scan to no time.
 func ClassifyWithin(kind, program string, text []byte, deadline time.Time, now func() time.Time) Output {
 	var out Output
-	out.GateOutput = classifyWithin(kind, program, text, nil, &out.Counts, within(deadline, now))
+	out.GateOutput = classifyBlocks(kind, program, text, nil, &out.Counts, &out.Lead, within(deadline, now))
 	return out
 }
 
@@ -155,9 +155,114 @@ func unreadBudget() store.GateOutput {
 // R1), nil where none did or it printed no counts. The record keeps the two
 // apart, gate_output and gate_counts (store.Execution), since record scope v5
 // alone keeps the counts (STORE-SCHEMA11).
+//
+// Lead is set by ClassifyWithin alone, on a summary_fail of a runner that
+// prints one summary for a run, where the output holds more than one and the
+// first is a pass (summaryBlocks): that first one's read. The words above are
+// still the whole output's, and a failing summary in it still decides them.
+// Only a caller that knows a later stage printed the failure reads Lead in
+// their place (the post hook, rules version 40), and no record holds it.
 type Output struct {
 	store.GateOutput
 	Counts *store.GateCounts
+	Lead   *Output
+}
+
+// maxBlocks is how many summaries of one output are kept apart; an output with
+// more has no Lead.
+const maxBlocks = 8
+
+// summaryBlock is one summary of an output: its result, "pass", "fail" or
+// "empty", and the counts a pass printed.
+type summaryBlock struct {
+	result string
+	counts *store.GateCounts
+}
+
+// summaryBlocks are the summaries of a runner's output in the order they stand.
+// row is nil where they cannot be told apart, and then none is kept: a
+// delegate's or a wrapper's output, and a runner that prints a result for each
+// package or module (table.perUnit), whose later failure is the same run's.
+type summaryBlocks struct {
+	row    *table
+	v      [maxBlocks]summaryBlock
+	n      int
+	opened bool // a count line with no verdict yet stands past the last block (table.ran)
+}
+
+// note reads line, whose result by the row is result and after which rest
+// stands. A failing line starts a summary of its own only where it says so by
+// itself, a signature line or one under a count line (unittest's FAILED under
+// its Ran): any other, node's "# fail 1" under its "# pass 3" or a crash after
+// pytest's summary, belongs to the summary above it and fails that one.
+func (s *summaryBlocks) note(line, rest []byte, result string) {
+	switch {
+	case s.row == nil || s.n > maxBlocks:
+		return
+	case result == "ran":
+		s.opened = true
+		return
+	case result != "pass" && result != "fail" && result != "fail_line" && result != "empty":
+		return
+	}
+	failed := result == "fail" || result == "fail_line"
+	if failed && s.n > 0 && !s.opened && !matches(s.row.sig, line) {
+		s.v[s.n-1].result = "fail"
+		return
+	}
+	s.opened = false
+	if s.n++; s.n > maxBlocks {
+		return
+	}
+	b := &s.v[s.n-1]
+	if b.result = result; failed {
+		b.result = "fail"
+	}
+	if result == "pass" {
+		b.counts = s.row.passCounts(line, rest)
+	}
+}
+
+// blocksOf is the track of row's output, one that keeps nothing where no lead
+// is asked for or row's summaries cannot be told apart.
+func blocksOf(row *table, lead **Output) (s summaryBlocks) {
+	if lead != nil && row != nil && !row.perUnit {
+		s.row = row
+	}
+	return s
+}
+
+// setLead sets *lead to the first summary's read where it passed and a later
+// one failed.
+func (s *summaryBlocks) setLead(lead **Output) {
+	if s.n < 2 || s.n > maxBlocks || s.v[0].result != "pass" {
+		return
+	}
+	for _, b := range s.v[1:s.n] {
+		if b.result == "fail" {
+			*lead = &Output{GateOutput: store.GateOutput{Kind: "summary_pass", Parser: s.row.program}, Counts: s.v[0].counts}
+			return
+		}
+	}
+}
+
+// passCounts is the numbers of a passing summary line: pytest's as
+// pytestCounts reads them, and for a row with a count line and a verdict
+// (unittest) the tests that ran, where the verdict is a bare OK, since a
+// skipped or an expected failure is no pass and has no number here.
+func (row *table) passCounts(line, rest []byte) *store.GateCounts {
+	if len(row.verdict) < 2 {
+		return pytestCounts(line) // nil for any line that is not pytest's
+	}
+	var b *budget
+	if string(b.firstLine(rest)) != "OK" {
+		return nil
+	}
+	n, ok := tallyCount(line, row.verdict[0].FindSubmatchIndex(line), 1)
+	if !ok {
+		return nil
+	}
+	return &store.GateCounts{Passed: n}
 }
 
 // classify is Classify, and where facts is not nil it also records there what
@@ -172,6 +277,12 @@ func classify(kind, program string, text []byte, facts *Stated, counts **store.G
 // classifyWithin is classify with the time its scan may take, b, nil for none
 // (ClassifyWithin).
 func classifyWithin(kind, program string, text []byte, facts *Stated, counts **store.GateCounts, b *budget) store.GateOutput {
+	return classifyBlocks(kind, program, text, facts, counts, nil, b)
+}
+
+// classifyBlocks is classifyWithin, and where lead is not nil it also sets
+// there what Output.Lead says.
+func classifyBlocks(kind, program string, text []byte, facts *Stated, counts **store.GateCounts, lead **Output, b *budget) store.GateOutput {
 	switch kind {
 	case "test", "build", "lint", "typecheck", "scan":
 	default:
@@ -179,20 +290,20 @@ func classifyWithin(kind, program string, text []byte, facts *Stated, counts **s
 	}
 	row := findProgram(program)
 	if row.checks(kind) {
-		return scan(kind, program, row, text, facts, counts, b)
+		return scan(kind, program, row, text, facts, counts, nil, b)
 	}
 	if kind != "test" {
 		return store.GateOutput{Kind: "no_summary", Parser: program}
 	}
-	return scan(kind, program, row, text, facts, counts, b)
+	return scan(kind, program, row, text, facts, counts, lead, b)
 }
 
 // scan is classify's read of text, the output of a run of kind whose program
 // is row's, nil for Wrapper and for a program no row names. A row of another
 // kind than the run's does not read it. b is the time both of its passes may
 // take together, the signature pass and the read (budget): past it the output
-// is unread, budget.
-func scan(kind, program string, row *table, text []byte, facts *Stated, counts **store.GateCounts, b *budget) store.GateOutput {
+// is unread, budget. lead is classifyBlocks', nil where none is asked for.
+func scan(kind, program string, row *table, text []byte, facts *Stated, counts **store.GateCounts, lead **Output, b *budget) store.GateOutput {
 	if len(text) > MaxScanBytes {
 		reason := ReasonTooLarge
 		return store.GateOutput{Kind: "unread", Reason: &reason}
@@ -222,6 +333,7 @@ func scan(kind, program string, row *table, text []byte, facts *Stated, counts *
 	var passParser, failParser, failLineParser, emptyParser string
 	var summaries summaryCounts // pytest's summary counts (item 7 R1)
 	var ends endTrack           // the rows with end lines, by line number (table.ends)
+	blocks := blocksOf(row, lead)
 	for n := 1; len(text) > 0; n++ {
 		line := text
 		if i := bytes.IndexByte(text, '\n'); i >= 0 {
@@ -251,6 +363,7 @@ func scan(kind, program string, row *table, text []byte, facts *Stated, counts *
 			}
 		}
 		summaries.read(line, parser, result)
+		blocks.note(line, text, result)
 		switch result {
 		case "empty":
 			empty, emptyParser = true, fallback(emptyParser, parser)
@@ -282,6 +395,7 @@ func scan(kind, program string, row *table, text []byte, facts *Stated, counts *
 	if fail {
 		parser := fallback(failParser, program)
 		*counts = summaries.of(parser, "fail")
+		blocks.setLead(lead)
 		return store.GateOutput{Kind: "summary_fail", Parser: parser}
 	}
 	if failLine {

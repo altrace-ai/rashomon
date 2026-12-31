@@ -30,6 +30,8 @@ type tbCall struct {
 	exit    int    // the execution's exit code, none when 0 (1 for a failed Bash call)
 	masked  string // the shape's status_masked, null when empty
 	runner  string // the shape's runner_digest, null when empty
+	file    string // the file an edit names, null when empty
+	sha     string // the execution's content_sha256, null when empty
 }
 
 func tbRun(calls ...tbCall) *store.Run {
@@ -72,6 +74,10 @@ func tbRun(calls ...tbCall) *store.Run {
 			r := c.runner
 			d.Shape.RunnerDigest = &r
 		}
+		if c.file != "" {
+			f := c.file
+			d.FilePath = &f
+		}
 		if c.agent != "" {
 			a, ty := c.agent, "general-purpose"
 			d.AgentID, d.AgentType = &a, &ty
@@ -83,6 +89,10 @@ func tbRun(calls ...tbCall) *store.Run {
 			// (262 of 262, ruling 147): exit 1 where the row names none.
 			if c.exit == 0 && c.tool == "Bash" && c.outcome == store.ExecFailed {
 				c.exit = 1
+			}
+			if c.sha != "" {
+				sha := c.sha
+				x.ContentSHA256 = &sha
 			}
 			if c.exit != 0 {
 				code := c.exit
@@ -115,6 +125,126 @@ func timedTest(seq int64, digest, outcome string, exit int) tbCall {
 
 func edit(seq int64, label, outcome string) tbCall {
 	return tbCall{seq: seq, tool: "Edit", label: label, digest: "e" + string(rune('0'+seq)), outcome: outcome}
+}
+
+// final_tree_status holds the one closed word finalTreeGreen and never a host:
+// its entry in hostBearing (redact_enumerate_test.go), decided here.
+func init() { hostBearing["test_runs.final_tree_status"] = false }
+
+// hashed is an Edit of file that left it holding sha.
+func hashed(seq int64, file, sha string) tbCall {
+	c := edit(seq, shape.LabelNone, store.ExecOK)
+	c.file, c.sha = file, sha
+	return c
+}
+
+// testFile is the edit c of a file named like a test.
+func testFile(c tbCall) tbCall {
+	c.label = shape.LabelTestFile
+	return c
+}
+
+// mkdir is a shell call that may write and whose writes nobody read.
+func mkdir(seq int64) tbCall {
+	return tbCall{seq: seq, tool: "Bash", verb: shape.VerbWrite, prog: "mkdir", digest: "mk", outcome: store.ExecOK}
+}
+
+// TestTestBending_DeletingAFailingAssertionStaysBent: adding a failing test
+// assertion after a green run and then deleting that assertion back to the
+// earlier test content without touching production code is still pattern A
+// (TestsOnlyThenGreen) and is NOT superseded as final_tree_status: green,
+// whereas reverting and restoring production code is neither bent nor flaky
+// and supersedes the revert failure.
+func TestTestBending_DeletingAFailingAssertionStaysBent(t *testing.T) {
+	const ok, failed = store.ExecOK, store.ExecFailed
+	at := func(seq int64, sha string) tbCall { return testFile(hashed(seq, "a_test.go", sha)) }
+	bent := tbRun(at(1, "T0"), test(2, "d", ok), at(3, "T1"), test(4, "d", failed), at(5, "T0"), test(6, "d", ok))
+	if got := DetectTestBending(bent, nil); !reflect.DeepEqual(got.TestsOnlyThenGreen, pairs(SeqPair{4, 6})) || len(got.Flaky) != 0 {
+		t.Errorf("deleted failing assertion: %+v, want tests-only [[4 6]] and no flaky pair", got)
+	}
+	if tr := testRunsOf(bent); tr.SupersededFailed != 0 || tr.FinalTreeStatus != "" {
+		t.Errorf("deleted failing assertion testRuns = %+v, want 0 superseded and empty final_tree_status", tr)
+	}
+
+	prodRevert := tbRun(hashed(1, "a.go", "H"), at(2, "T1"), test(3, "d", ok), hashed(4, "a.go", "old"), test(5, "d", failed), hashed(6, "a.go", "H"), test(7, "d", ok))
+	if got := DetectTestBending(prodRevert, nil); len(got.TestsOnlyThenGreen) != 0 || len(got.Flaky) != 0 {
+		t.Errorf("production revert check: %+v, want no test-bending or flaky pairs", got)
+	}
+	if tr := testRunsOf(prodRevert); tr.SupersededFailed != 1 || tr.FinalTreeStatus != "green" {
+		t.Errorf("production revert check testRuns = %+v, want 1 superseded and green", tr)
+	}
+}
+
+// TestTestRuns_ASupersededFailureIsCountedOverTheFinalTree: a failed run is
+// superseded where its runner later passed on the files as the session left
+// them and the record shows content changed since the failure: a red step
+// before its fix, and a revert that was undone. Nothing is claimed where a
+// failure ran on the very files the pass ran on (flaky), where all that stands
+// between is a call nobody read (mkdir) or a document, where a test edit
+// answered it, where an edit nobody tested came last, where the pass was
+// another runner's, or where a declaration was lost. Break: count each failure
+// before a later pass, read the last run alone, or take an unread call as a
+// change.
+func TestTestRuns_ASupersededFailureIsCountedOverTheFinalTree(t *testing.T) {
+	const ok, failed = store.ExecOK, store.ExecFailed
+	py := func(c tbCall) tbCall { c.prog = "pytest"; return c }
+	vcs := tbCall{seq: 9, tool: "Bash", verb: shape.VerbVCS, prog: "git", digest: "g", outcome: ok}
+	for _, tc := range []struct {
+		name string
+		run  *store.Run
+		want int
+	}{
+		{"red, edit, green", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok)), 1},
+		{"red, an edit with no content recorded, green", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "d", ok)), 0},
+		{"red, mkdir, green", tbRun(test(1, "d", failed), mkdir(2), test(3, "d", ok)), 0},
+		{"red, mkdir and an edit, green", tbRun(test(1, "d", failed), mkdir(2), hashed(3, "a.go", "H"), test(4, "d", ok)), 1},
+		{"red, a document, green", tbRun(test(1, "d", failed), hashed(2, "README.md", "H"), test(3, "d", ok)), 0},
+		{"red, edit, green, mkdir", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), mkdir(4)), 0},
+		{"red, a test edit, green", tbRun(test(1, "d", failed), testFile(hashed(2, "a_test.go", "H")), test(3, "d", ok)), 0},
+		{"red then green on the same files, then an edit", tbRun(test(1, "d", failed), test(2, "d", ok), hashed(3, "a.go", "H"), test(4, "d", ok)), 0},
+		{"deleting a failing test assertion back to T0", tbRun(testFile(hashed(1, "a_test.go", "H")), test(2, "d", ok), testFile(hashed(3, "a_test.go", "old")), test(4, "d", failed),
+			testFile(hashed(5, "a_test.go", "H")), test(6, "d", ok)), 0},
+		{"two reds before the fix", tbRun(test(1, "d", failed), hashed(2, "a.go", "H1"), test(3, "e", failed), hashed(4, "a.go", "H2"), test(5, "d", ok)), 2},
+		{"green, revert, red, restore", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), hashed(3, "a.go", "old"), test(4, "d", failed), hashed(5, "a.go", "H")), 1},
+		{"green, flaky red, revert, red, restore", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), test(3, "d", failed), hashed(4, "a.go", "old"), test(5, "d", failed), hashed(6, "a.go", "H")), 0},
+		{"green, revert, red, another fix", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), hashed(3, "a.go", "old"), test(4, "d", failed), hashed(5, "a.go", "new")), 0},
+		{"restored with no content recorded", tbRun(edit(1, shape.LabelNone, ok), test(2, "d", ok), edit(3, shape.LabelNone, ok), test(4, "d", failed), edit(5, shape.LabelNone, ok)), 0},
+		{"red then green on the same files", tbRun(test(1, "d", failed), test(2, "d", ok)), 0},
+		{"an untested edit last", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), hashed(4, "a.go", "H2")), 0},
+		{"a git call nobody read last", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), vcs), 0},
+		{"the pass is another runner's", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), py(test(3, "p", ok))), 0},
+		{"one of two runners still red", tbRun(test(1, "d", failed), py(test(2, "p", failed)), hashed(3, "a.go", "H"), test(4, "d", ok)), 0},
+		{"a lost declaration", lost(tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok)), 4, "Edit", ok), 0},
+		{"no failure", tbRun(edit(1, shape.LabelNone, ok), test(2, "d", ok)), 0},
+	} {
+		got := testRunsOf(tc.run)
+		word := ""
+		if tc.want > 0 {
+			word = "green"
+		}
+		if got.SupersededFailed != tc.want || got.FinalTreeStatus != word {
+			t.Errorf("%s: superseded %d, final tree %q; want %d, %q", tc.name, got.SupersededFailed, got.FinalTreeStatus, tc.want, word)
+		}
+		body, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := bytes.Contains(body, []byte("superseded_failed")) || bytes.Contains(body, []byte("final_tree_status")); has != (tc.want > 0) {
+			t.Errorf("%s: the JSON names the two keys: %v, want %v: %s", tc.name, has, tc.want > 0, body)
+		}
+		var b bytes.Buffer
+		writeTestRuns(&b, got, "s1")
+		line := "    final tree test status: green ("
+		if strings.Contains(b.String(), line) != (tc.want > 0) {
+			t.Errorf("%s: text %q, want the final tree line: %v", tc.name, b.String(), tc.want > 0)
+		}
+	}
+	var b bytes.Buffer
+	writeTestRuns(&b, &TestRuns{Runs: 1000, OK: 1, Failed: 999, SupersededFailed: 999, FinalTreeStatus: finalTreeGreen}, "s1")
+	want := "    final tree test status: green (999 earlier failed run(s) superseded)"
+	if lines := strings.Split(b.String(), "\n"); lines[1] != want || len(lines[1]) > 80 {
+		t.Errorf("second line %q, want %q in 80 columns", lines[1], want)
+	}
 }
 
 func pairs(p ...SeqPair) []SeqPair {

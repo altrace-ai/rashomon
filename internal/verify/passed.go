@@ -25,8 +25,9 @@ import (
 // not yet required, the side a build with no such gate is on.
 const (
 	// PassedDir is the directory of passed files within DirName, one per
-	// project, named as the index files are (baseline.FileName), so
-	// IsIndexFile names its files and their replacements too.
+	// project and one more for each ecosystem in it (PassedPathFor), named as
+	// the index files are (baseline.FileName), so IsIndexFile names its files
+	// and their replacements too.
 	PassedDir = "passed"
 	// MaxPassedBytes caps the file on read and on write: one integer fits
 	// in it many times over.
@@ -43,6 +44,17 @@ type Passed struct {
 // <root>/verify/passed/<name>, name as IndexPath's.
 func PassedPath(root, projectKey string) string {
 	return filepath.Join(root, DirName, PassedDir, baseline.FileName(projectKey))
+}
+
+// PassedPathFor is the passed file of the command read from the names of
+// ecosystem eco's files in projectKey (lang.EcosystemOfPath's closed word), so
+// a pass of one ecosystem's tests requires no other's. "" is the project's own
+// inferred command, whose file is PassedPath's.
+func PassedPathFor(root, projectKey, eco string) string {
+	if eco == "" {
+		return PassedPath(root, projectKey)
+	}
+	return filepath.Join(root, DirName, PassedDir, baseline.FileName(projectKey+"\x00"+eco))
 }
 
 // ReadPassed reads the passed file at path as ReadCheckpoints reads its

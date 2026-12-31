@@ -2,6 +2,7 @@ package verify
 
 import (
 	"cmp"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -433,6 +434,122 @@ func (pt *Point) pinTo(f *fam, root string, unnamed []int64, at int64, vc *vouch
 	return true
 }
 
+// owedTo is a gate as the writes it is owed are read (write.owedAt).
+type owedTo struct {
+	kind, runnerName, root string
+	at                     int64
+}
+
+// contentBoundRestored reports a gate whose green run answers for the files as
+// they are though runs came after it: the session changed the files, ran the
+// gate on the changed ones, and put the green's back (fix, green, revert to
+// see the test fail, restore). It is proven by content sha256 alone, and holds
+// only where all of these do:
+//
+//   - no unnamed write landed in the green run or after it, and no run after
+//     it is still in the background or has no place in the record;
+//   - every file the session wrote that the gate is owed (owesGate) had a
+//     recorded sha when the green run started, one at least, and has that sha
+//     at the point: the Stop's own reading (Point.Tree), or its pin on a
+//     replay, which must read met;
+//   - each run since the green ran on other content: one of those files at
+//     least had a recorded sha that was not the green's. A run that failed on
+//     the green's own content is a flaky one, and no later edit and restore
+//     takes it back.
+//
+// A write declared while one of these runs was in flight leaves the content
+// that run read unknown, so it holds none of this. Where the point has a
+// reading of the run's listed files (Point.State), every file it names as
+// changed must be one compared here, since a restored file has a new time, and
+// none may be gone.
+func contentBoundRestored(f *fam, fr []gateRun, o owedTo, writes []write, unnamed []int64, pt *Point) bool {
+	g := f.green
+	if g == nil || g == f.last || f.last.Backgrounded || unnamedInCall(unnamed, g, o.at) || unnamedAfter(unnamed, g, o.at) {
+		return false
+	}
+	var owed []write
+	rels := map[string]bool{}
+	for i := range writes {
+		w := &writes[i]
+		if w.SHA == &refusedSHA || !w.owedAt(o.kind, o.runnerName, o.root, o.at) {
+			continue
+		}
+		owed = append(owed, *w)
+		if rel, ok := placed(o.root, w); ok {
+			rels[path.Clean(rel)] = true
+		}
+	}
+	then := shasBefore(owed, g.Seq)
+	if len(then) == 0 || !eachWritten(owed, then) || writtenIn(owed, g) {
+		return false
+	}
+	for i := range fr {
+		r := &fr[i]
+		if r.Seq > g.Seq && (r.Backgrounded || r.ExecSeq == nil || writtenIn(owed, r) || !otherContent(then, shasBefore(owed, r.Seq))) {
+			return false
+		}
+	}
+	if pt.pinned() {
+		pin, ok := pt.Pins[PinKey{Seq: g.Seq, Root: o.root}]
+		return ok && pin.State == nil && pin.Bound == boundMet.word()
+	}
+	tree := pt.treeAt()
+	for k, sha := range then {
+		if now := tree[k]; now == nil || *now != *sha {
+			return false
+		}
+	}
+	v, ok := pt.stateAt(g.ToolUseID)
+	if !ok {
+		return true
+	}
+	if slices.ContainsFunc(v.Changed, func(rel string) bool { return !rels[path.Clean(filepath.ToSlash(rel))] }) {
+		return false
+	}
+	v.Changed = nil
+	return v.SameForClear()
+}
+
+// shasBefore is the sha each file of writes, in seq order, had by the record
+// before seq, nil where the last write of it recorded none. A write declared
+// and never run left the file as it was (unrunSHA).
+func shasBefore(writes []write, seq int64) map[TreeKey]*string {
+	out := map[TreeKey]*string{}
+	for i := range writes {
+		w := &writes[i]
+		if w.Seq >= seq {
+			continue
+		}
+		k := w.key()
+		if w.SHA != &unrunSHA {
+			out[k] = w.SHA
+		} else if _, ok := out[k]; !ok {
+			out[k] = nil
+		}
+	}
+	return out
+}
+
+// eachWritten reports whether then holds a sha for each file writes name.
+func eachWritten(writes []write, then map[TreeKey]*string) bool {
+	return !slices.ContainsFunc(writes, func(w write) bool { return then[w.key()] == nil })
+}
+
+// writtenIn reports a write of writes declared while r was in flight.
+func writtenIn(writes []write, r *gateRun) bool {
+	return slices.ContainsFunc(writes, func(w write) bool { return w.Seq > r.Seq && w.Seq <= *r.ExecSeq })
+}
+
+// otherContent reports a file whose sha both a and b hold, and differ on.
+func otherContent(a, b map[TreeKey]*string) bool {
+	for k, x := range a {
+		if y := b[k]; x != nil && y != nil && *x != *y {
+			return true
+		}
+	}
+	return false
+}
+
 // vouch is what the check by file state gives bind for one green run's
 // paths that moved against its tree: same, the point's verdict for the run
 // reads Same with no folder skipped at either walk, and the run has an
@@ -441,9 +558,12 @@ func (pt *Point) pinTo(f *fam, root string, unnamed []int64, at int64, vc *vouch
 // was in flight (unnamedInCall); after, an unnamed write landed past the
 // run's execution and at or before the point (unnamedAfter); listed, the keys
 // whose files the point's walk lists with a sub-second time (Point.Listed).
-// The zero vouch speaks for no path.
+// The zero vouch speaks for no path. runner is not bind's: it is the row of the
+// declared or inferred gate's own command (withDeclared), 0 for none, which the
+// checkpoint names where the gate's last run names no runner (runnerOf).
 type vouch struct {
 	same, call, inCall, after bool
+	runner                    RunnerWord
 	listed                    map[TreeKey]bool
 }
 

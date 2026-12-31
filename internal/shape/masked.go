@@ -276,7 +276,14 @@ const (
 // 38 names no runner on a go line with GOFLAGS= ahead of it (refusesRun), as
 // PYTEST_ADDOPTS= does for pytest, since its value may hold a -run or a -short:
 // no table word and no corpus line moves, so it repeats each digest of version
-// 37 --
+// 37; version 39 adds the environment variables that narrow another runner's
+// tests; version 40 reads a command-position $NAME the line itself assigned a
+// known program as that program (resolveLine), names a line's program past its
+// leading export, unset and true stages (pastLeadingSetup), reads a
+// python3.12's rows as python3's (versionedPython) and a runner behind env,
+// command, nohup and nice as the runner (handsOn), reads past a ${ } a blank
+// cut in two (splitBrace), and names sbt's test and build runs, with a row of
+// sbt's own in gateout's table --
 // and add the new pins to the tests that hold one (rules_version_test.go here,
 // in report and in hook): a table's pin fails when the table changes without
 // a bump, the matcher pin when a field moves on one of its corpus lines
@@ -289,7 +296,7 @@ const (
 // pins stay as history of what each version decided, and a version that
 // changed no table repeats the digest above it, as versions 3 to 5 do for the
 // runner lists.
-const RulesVersion = 39
+const RulesVersion = 40
 
 // MaskedKinds is the vocabulary of status_masked, for the schema enum test.
 func MaskedKinds() []string {
@@ -383,6 +390,7 @@ var buildCommands = [][]string{
 	{"npm", "run"}, {"yarn", "run"}, {"yarn", "build"}, {"pnpm", "run"}, {"pnpm", "build"}, {"bun", "run"}, {"bun", "build"},
 	{"tsc"}, {"npx", "tsc"}, {"mvn"}, {"mvnw"}, {"gradle"}, {"gradlew"},
 	{"dotnet", "build"}, {"cmake", "--build"}, {"ninja"}, {"bazel", "build"},
+	{"sbt"},
 }
 
 // runnerList is one list of runner rows with the kind it gives a runner on it
@@ -411,7 +419,7 @@ var runnerLists = []runnerList{
 // that word. A gate keyed by such a row's name would be bound by the launcher
 // running other work, so RunnerKey keys these by their exact words (card
 // GATE-BIND1, D-b). Each entry is a row (TestGB1e_).
-var launcherRows = []string{"make", "gmake", "npm run", "yarn run", "pnpm run", "bun run", "mvn", "mvnw", "gradle", "gradlew", "ninja"}
+var launcherRows = []string{"make", "gmake", "npm run", "yarn run", "pnpm run", "bun run", "mvn", "mvnw", "gradle", "gradlew", "ninja", "sbt"}
 
 // maxRunnerGroups bounds how many distinctly-worded runners statusMasked
 // will re-run the line for. See the check inside statusMasked for why: past

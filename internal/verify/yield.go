@@ -1,6 +1,10 @@
 package verify
 
-import "github.com/altrace-ai/rashomon/v2/internal/gateout"
+import (
+	"slices"
+
+	"github.com/altrace-ai/rashomon/v2/internal/gateout"
+)
 
 // exitNotFound is a shell's exit for a program it did not find.
 const exitNotFound = 127
@@ -19,20 +23,32 @@ const exitNotFound = 127
 // owed whatever passed beside it, since it may check more than the runner
 // does, and so does one in any state but absent or red (a run in the
 // background, an unread one, a failing test elsewhere that is a doubt of it).
-// A declared gate is the project's word, never a guess, and never yields.
+// A declared gate is the project's word, never a guess, and never yields. A
+// ScopedGate yields as the Stop's own inferred gate does, but only to a runner
+// that tests the files it stands for: a green pytest says nothing of the
+// scripts npm test was named for.
 func yieldInferred(gates []GateState, dgs []declaredGate, idx *ProjectIndex) {
-	var gate *declaredGate
 	for i := range dgs {
-		if dgs[i].id == InferredGateID && dgs[i].delegate {
-			gate = &dgs[i]
+		var gate *declaredGate
+		if d := &dgs[i]; IsInferredGateID(d.id) && d.delegate {
+			gate = d
 		}
+		if gate == nil || idx != nil && gate.ranBefore(idx) {
+			continue
+		}
+		gate.yield(gates)
 	}
-	if gate == nil || idx != nil && gate.ranBefore(idx) {
-		return
+}
+
+// yield is yieldInferred for the one gate d.
+func (d *declaredGate) yield(gates []GateState) {
+	rels := d.rels
+	if len(rels) == 0 && d.countsOwed() && d.from != "" {
+		rels = []string{d.from}
 	}
 	for i := range gates {
-		if g := &gates[i]; g.Gate == InferredGateID && g.neverRan() {
-			if native := nativeGreen(gates, g.root); native != nil {
+		if g := &gates[i]; g.Gate == d.id && g.neverRan() {
+			if native := nativeGreen(gates, g.root, rels); native != nil {
 				g.Required, native.Required = false, true
 				if g.State == Red {
 					// A failed row is read whether it is owed or not (role), and
@@ -68,15 +84,16 @@ func (g *GateState) neverRan() bool {
 }
 
 // nativeGreen is the first learned test row at root whose runner is no
-// delegate and which is green, so passed after every edit it covers; nil for
-// none.
-func nativeGreen(gates []GateState, root string) *GateState {
+// delegate, which tests each of rels and which is green, so passed after every
+// edit it covers; nil for none.
+func nativeGreen(gates []GateState, root string, rels []string) *GateState {
 	for i := range gates {
 		g := &gates[i]
 		if g.PartialScope() {
 			continue
 		}
 		if g.Source == sourceLearned && g.Kind == kindTest && g.State == Green && g.root == root && g.LastRun != nil &&
+			!slices.ContainsFunc(rels, func(rel string) bool { return !fileMatchesRunner(root, g.LastRun.RunnerName.String(), rel) }) &&
 			gateout.Runner(gateout.ProgramFor("", g.LastRun.RunnerName.String())) {
 			return g
 		}

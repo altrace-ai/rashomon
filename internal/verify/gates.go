@@ -500,6 +500,12 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 	if f.ref != nil {
 		runnerName = RunnerWord(f.ref.RunnerID).String()
 	}
+	restored := contentBoundRestored(&f, fr, owedTo{kind, runnerName, root, at}, writes, unnamed, pt)
+	if restored {
+		// The green's files are back, and each run since it ran on others: the
+		// green is the last word on the files as they are, and no write counts.
+		f.last = f.green
+	}
 	for _, w := range writes {
 		if w.Path == nil || !Relevant(w.Class) || w.Seq > at || !covers(root, &w) {
 			continue
@@ -508,7 +514,9 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 			continue
 		}
 		if w.Seq > f.ref.Seq {
-			f.counted = append(f.counted, w)
+			if !restored {
+				f.counted = append(f.counted, w)
+			}
 		}
 		if w.project() != nil {
 			edit = max(edit, w.Seq)
@@ -516,28 +524,11 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 	}
 	var vc vouch
 	unpinned := false
-	if f.green == f.last {
-		// The verdict first: the vouch is built from the one the state rows
-		// read (stateMoved, stateClears), never from a second reading.
-		if v, ok := pt.stateAt(f.green.ToolUseID); ok {
-			f.state = &v
-		}
-		vc = vouchOf(pt, f.state, f.green, unnamed, at)
-		f.bound = bind(writes, unnamed, root, f.green.Seq, at, pt.treeAt(), vc)
-		// A replay from a Stop's pins reads the Stop's reading in place of
-		// the one above, which read no file there (card RC-8).
-		unpinned = pt.pinned() && !pt.pinTo(&f, root, unnamed, at, &vc)
-		if !unpinned {
-			if n, ok := inertStateCleared(&f, writes, unnamed, root, at, pt); ok {
-				f.bound = boundMet
-				f.inertChanged = n
-			} else if f.state == nil && f.bound == boundForeign {
-				if ok, n := acceptInert(writes, unnamed, root, f.green.Seq, at, pt.treeAt(), pt.pickedMap()); ok && n > 0 {
-					f.bound = boundMet
-					f.inertChanged = n
-				}
-			}
-		}
+	switch {
+	case restored:
+		f.bound = boundMet
+	case f.green == f.last:
+		vc, unpinned = bindGreen(&f, writes, unnamed, root, at, pt)
 	}
 	g := GateState{
 		Gate:             learnedGateID(kind, k),
@@ -556,7 +547,7 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 		editSeq:          edit,
 		InertChanged:     f.inertChanged,
 	}
-	if f.green == f.last {
+	if f.green == f.last && !restored {
 		pairOf(&g, fr, f.green, pt)
 	}
 	for _, r := range gateTable {
@@ -596,6 +587,34 @@ func stateOf(k familyKey, kind string, fr []gateRun, writes []write, unnamed []i
 		}
 	}
 	return g
+}
+
+// bindGreen reads the files at the point for f, whose last run is green, into
+// f's state, bind and inertChanged, and gives the vouch it bound with;
+// unpinned is GateState.unpinned.
+func bindGreen(f *fam, writes []write, unnamed []int64, root string, at int64, pt *Point) (vc vouch, unpinned bool) {
+	// The verdict first: the vouch is built from the one the state rows
+	// read (stateMoved, stateClears), never from a second reading.
+	if v, ok := pt.stateAt(f.green.ToolUseID); ok {
+		f.state = &v
+	}
+	vc = vouchOf(pt, f.state, f.green, unnamed, at)
+	f.bound = bind(writes, unnamed, root, f.green.Seq, at, pt.treeAt(), vc)
+	// A replay from a Stop's pins reads the Stop's reading in place of
+	// the one above, which read no file there (card RC-8).
+	if pt.pinned() && !pt.pinTo(f, root, unnamed, at, &vc) {
+		return vc, true
+	}
+	if n, ok := inertStateCleared(f, writes, unnamed, root, at, pt); ok {
+		f.bound = boundMet
+		f.inertChanged = n
+	} else if f.state == nil && f.bound == boundForeign {
+		if ok, n := acceptInert(writes, unnamed, root, f.green.Seq, at, pt.treeAt(), pt.pickedMap()); ok && n > 0 {
+			f.bound = boundMet
+			f.inertChanged = n
+		}
+	}
+	return vc, false
 }
 
 // unnamedInCall: an unnamed write whose call landed while the green run r was

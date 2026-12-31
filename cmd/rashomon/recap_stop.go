@@ -146,7 +146,14 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	projectDir, managedDir := specDirs()
 	sp := hook.DiscoverSpec(p.CWD, projectDir, managedDir, hook.TrustRoot(run, st.Root(), seq))
 	in.Inferred = inferredGateFrom(key, sp, idx, read)
-	clearPassed(in.Inferred, st.Root(), key)
+	var rels []string // the files the session wrote, which say whose tests are owed
+	base := in.Inferred
+	if in.Inferred != nil {
+		rels = verify.TouchedRels(run, key, seq)
+		in.Inferred = inferredFor(in.Inferred, key, rels)
+	}
+	eco := passedEco(base, in.Inferred)
+	clearPassed(in.Inferred, st.Root(), key, eco)
 	// Read before clearBeside: a gate read from the names of the project's
 	// files with no pass recorded. Its first pass writes the passed file
 	// whether it stays pending or the index makes it required (card ROW7-A).
@@ -155,6 +162,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	in.Conflicts = conflictsSeen(run, seq)
 	in.UnitOf = stopUnitOf(key)
 	v := verify.EvaluateStop(run, idx, sp, pt, now, in)
+	scoped := nameScoped(&v, key, rels, in.Inferred, in.Key)
 	v.Unbound = unboundSpecs(run, &v.Snap, sp, st.Root(), seq)
 	v.Untrusted = untrustedGates(run, sp, st.Root(), seq)
 	// The steer lines are already read; no ledger opens at Stop (learn.Open
@@ -175,13 +183,14 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 		if path != "" && unread == nil {
 			_, _ = verify.WriteIndex(path, v.Index)
 		}
-		if g := in.Inferred; g != nil && firstOpen && ((g.Pending && v.FirstPass) || (!g.Pending && joinedPass(&v.Snap))) && key != "" {
+		if g := in.Inferred; g != nil && firstOpen && ((g.Pending && v.FirstPass) || (!g.Pending && joinedPass(&v.Snap, verify.InferredGateID))) && key != "" {
 			// The first pass of a command read from the names of the
 			// project's files (card PYGATE1), pending or made required by
 			// the index (clearBeside, card ROW7-A): the next Stop requires
 			// it. A write that fails records no pass.
-			_ = verify.WritePassed(verify.PassedPath(st.Root(), key), &verify.Passed{FirstMS: now.UnixMilli()})
+			_ = verify.WritePassed(verify.PassedPathFor(st.Root(), key, eco), &verify.Passed{FirstMS: now.UnixMilli()})
 		}
+		passedBeside(&v.Snap, scoped, st.Root(), key, now.UnixMilli())
 	}
 	stands := noticeStands(st, p.SessionID, &v.Snap)
 	var notice, marker string
@@ -193,6 +202,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 		stops: event == install.EventStop, summary: summaryOn(st.Root(), key), speaks: event == install.EventStop || pending,
 		notice: notice, marker: marker, stands: stands, owed: owedNote(v, in.Inferred),
 		sp: sp, key: key, named: in.Inferred != nil && in.Inferred.Declared}
+	t.owed = owedScoped(t.owed, v, scoped)
 	if t.speaks && t.summary {
 		t.open = openAtStop(st, run, v.Snap.Gates, seq, key)
 	}

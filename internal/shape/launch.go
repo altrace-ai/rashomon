@@ -1,7 +1,9 @@
 package shape
 
 import (
+	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -99,20 +101,26 @@ func launchStage(line *listReading, toks []token, py bool, depth int) (stage int
 // on a line (`cat > t.py <<EOF ... python3 t.py`, `uv run python t.py`, one
 // inside a -c line) is no launch, as before the card.
 func pythonFile(c Command) bool {
+	_, ok := pythonOperand(c)
+	return ok
+}
+
+// pythonOperand is the index in c's words of the file pythonFile finds.
+func pythonOperand(c Command) (at int, ok bool) {
 	if len(c.Words) == 0 || !pythonName().MatchString(path.Base(c.Words[0])) {
-		return false
+		return 0, false
 	}
 	args := c.Words[1:]
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--":
-			return i+1 < len(args) && args[i+1] != "" && args[i+1] != "-" && (i+2 >= len(args) || !reportWords[args[i+2]])
+			return i + 2, i+1 < len(args) && args[i+1] != "" && args[i+1] != "-" && (i+2 >= len(args) || !reportWords[args[i+2]])
 		case a == "" || a == "-":
-			return false
+			return 0, false
 		case strings.HasPrefix(a, "--"):
 			if reportWords[a] || strings.HasPrefix(a, "--help") {
-				return false
+				return 0, false
 			}
 			if a == "--check-hash-based-pycs" {
 				i++
@@ -121,7 +129,7 @@ func pythonFile(c Command) bool {
 			for k := 1; k < len(a); k++ {
 				switch a[k] {
 				case 'c', 'm', 'h', '?', 'V':
-					return false
+					return 0, false
 				case 'W', 'X':
 					if k == len(a)-1 {
 						i++
@@ -130,10 +138,181 @@ func pythonFile(c Command) bool {
 				}
 			}
 		default:
-			return i+1 >= len(args) || !reportWords[args[i+1]]
+			return i + 1, i+1 >= len(args) || !reportWords[args[i+1]]
 		}
 	}
+	return 0, false
+}
+
+// TailTargets names every file a shell call's line writes or runs past the
+// pipeline of the one test or build runner it names, or on the whole line
+// where it names none (runner says which): what the post hook asks before it
+// reads a failing summary as some other run's than the runner's (rules version
+// 40). ok is false wherever the words do not show it all, and then nothing may
+// be concluded:
+//
+//   - two such runners, or one that runs twice; a substitution anywhere, a
+//     here-document's body among them; a compound command, a subshell or a
+//     stage in the background;
+//   - ahead of the runner, a stage that may print another run's summary: only
+//     a cd, a shell's setup, a check runner, a program that prints its own words
+//     and one that writes by its operands (ruleOf) may stand there;
+//   - in the runner's own pipeline, a stage whose standard output is sent
+//     elsewhere (stdoutAway: `pytest > /tmp/out 2>&1`): the call's output then
+//     holds none of the runner's words, and its first summary is another's;
+//   - past it, a stage that is none of these and no script named by its file
+//     (scriptFile), a cd, or a reader that shows a file (`cat old.log`).
+//
+// The names go to the hook in memory and into no record.
+func TailTargets(toolName string, toolInput json.RawMessage) (targets []string, runner, ok bool) {
+	if verbForTool(toolName) != VerbExecute {
+		return nil, false, false
+	}
+	cmd, ok := commandField(toolInput)
+	if !ok || strings.Contains(cmd, "$(") || strings.Contains(cmd, "`") {
+		return nil, false, false
+	}
+	p, _, _, _, ok := maskedRun(&listReading{cmd: cmd}, nil)
+	if !ok {
+		return nil, false, false
+	}
+	run, checks := -1, []int(nil)
+	for _, g := range p.runners {
+		switch {
+		case g.list != RunnerTest && g.list != RunnerBuild:
+			checks = append(checks, g.starts...)
+		case run >= 0 || len(g.starts) != 1:
+			return nil, false, false
+		default:
+			run = g.starts[0]
+		}
+	}
+	i, ok := programToken(p.toks, false)
+	if ok {
+		i, ok = pastDirectoryChange(p.toks, i, false)
+	}
+	if !ok {
+		return nil, false, false
+	}
+	w := &targetWalk{toks: p.toks, prog: i, reading: p.reading}
+	targets, ok = w.tail(run, checks)
+	return targets, run >= 0, ok
+}
+
+// tail is TailTargets' walk over the line's stages: run is a token of the
+// runner's stage, -1 for none, and checks one of each check runner's.
+func (w *targetWalk) tail(run int, checks []int) (targets []string, ok bool) {
+	toks, end, piped := w.toks, 0, false
+	if run >= 0 {
+		end = pipelineEnd(toks, run)
+	}
+	for s := 0; s < len(toks); {
+		e, next := stageEnd(toks, s)
+		n, stdin := len(w.targets), piped
+		piped = e < next && toks[e].text == "|"
+		if e < next && toks[e].text == "&" {
+			return nil, false
+		}
+		if run >= 0 && run < e && s < end && stdoutAway(toks, s, e) {
+			return nil, false
+		}
+		w.complete = true
+		w.stage(s, e)
+		script, plain := "", s == e || s <= run && run < e || slices.ContainsFunc(checks, func(c int) bool { return s <= c && c < e })
+		if !plain {
+			if script, plain = w.quietStage(s, e, s >= end, stdin); !plain {
+				return nil, false
+			}
+		}
+		if s >= end {
+			targets = append(targets, w.targets[n:]...)
+			switch {
+			case script != "":
+				targets = append(targets, script)
+			case !w.complete:
+				return nil, false
+			}
+		}
+		s = next
+	}
+	return targets, true
+}
+
+// stdoutAway reports a redirection in the stage toks[s:e] that sends its
+// standard output elsewhere: `>`, `>>`, `>|`, `>!`, `1>`, `&>`, `&>>` and `>&`
+// onto a file, a device (/dev/null) or another descriptor (`>&2`). One of
+// another descriptor (`2>&1`, `2>/dev/null`) and `>&1` leave it where it goes.
+func stdoutAway(toks []token, s, e int) bool {
+	for j := s; j < e; j++ {
+		t := toks[j]
+		if !t.meta || !isRedirect(t.text) {
+			continue
+		}
+		end := operatorEnd(toks, j)
+		other := j > s && t.glued && isFDPrefix(toks[j-1]) && toks[j-1].text != "1"
+		same := end > j && toks[end].text == "&" && end+1 < e && toks[end+1].text == "1"
+		if t.text[0] == '>' && !other && !same {
+			return true
+		}
+		j = end
+	}
 	return false
+}
+
+// quietStage reports a stage toks[s:e] that TailTargets reads in full: one
+// that prints no run's summary, or past the runner one that runs a script,
+// whose file it names. stdin says a pipe feeds it.
+func (w *targetWalk) quietStage(s, e int, past, stdin bool) (script string, ok bool) {
+	toks := w.toks
+	if toks[s].meta && !isRedirect(toks[s].text) || toks[s].quotedAt < 0 && reservedWord(toks[s].text) {
+		return "", false
+	}
+	if assignmentsOnly(toks[s:e]) {
+		return "", true
+	}
+	k, ok := programToken(toks[s:e], false)
+	if !ok || expands(toks[s+k]) {
+		return "", false
+	}
+	ws, c := writesIn(toks, s, e), commandOf(toks, s+k, e)
+	_, name := unwrapped(toks, s+k, path.Base(toks[s+k].text), e)
+	switch {
+	case ws.substitution:
+		return "", false
+	case ruleOf(name, ws.edit) != ruleNone:
+		return "", true
+	case name == "cd":
+		return "", !past
+	case setupProgram(name), slices.Contains(printOnly, name), readsOrPrints(name) && (stdin || ws.redirect):
+		// Such a program writes by a redirection alone, so with none on the stage
+		// the target walk has left nothing out.
+		w.complete = w.complete || !ws.redirect && !ws.writer
+		return "", true
+	case !past || readsOrPrints(name) || ws.redirect || ws.edit || ws.writer:
+		return "", false
+	}
+	return scriptFile(c)
+}
+
+// scriptFile is the script c runs, by the file its words name: a Python file
+// (pythonOperand), a shell's operand, or a script run by its own name, as
+// launch reads them. False for a line, a module or standard input.
+func scriptFile(c Command) (string, bool) {
+	if k, ok := pythonOperand(c); ok {
+		return c.word(k)
+	}
+	at, prog, ok := programPast(c)
+	switch {
+	case !ok:
+	case shells[prog]:
+		first, cline, runs := shellOperand(c.Words[at+1:])
+		if k := at + 1 + first; runs && !cline && k < len(c.Words) {
+			return c.word(k)
+		}
+	case strings.HasSuffix(prog, ".sh") || strings.HasSuffix(prog, ".bash"):
+		return c.word(at)
+	}
+	return "", false
 }
 
 // keptPython reports a line whose record names a python interpreter as its
@@ -315,8 +494,9 @@ func shellLaunch(line *listReading, args []string, depth int) bool {
 	case cline:
 		inner := line.of(args[i])
 		return depth < maxLaunchDepth && (launchesIn(inner, depth+1, false) || namesRunner(inner))
+	default:
+		return i+1 >= len(args) || !reportWords[args[i+1]]
 	}
-	return i+1 >= len(args) || !reportWords[args[i+1]]
 }
 
 // shellOperand reads a shell's arguments as the shells read their options:
@@ -372,11 +552,18 @@ func shellOperand(args []string) (at int, cline, runs bool) {
 // shell would see `timeout`, read no -c line, and leave the edit after the
 // run unplaced.
 func shellPast(c Command) (int, bool) {
+	at, prog, ok := programPast(c)
+	return at, ok && shells[prog]
+}
+
+// programPast is the index in c's words and the base name of the program c
+// runs past its prefix (prefixIn), a shell or not; false where it names none.
+func programPast(c Command) (int, string, bool) {
 	if len(c.Words) == 0 {
-		return 0, false
+		return 0, "", false
 	}
 	at, prog, ok := prefixIn(c.word, 0, path.Base(c.Words[0]), len(c.Words))
-	return at, ok && shells[prog]
+	return at, prog, ok
 }
 
 // shellLine is the line a shell command c runs by -c (card -C ORDER of
