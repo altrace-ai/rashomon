@@ -372,11 +372,19 @@ func tables() []table {
 			// says "All tests passed." and sbt itself a total for every framework,
 			// "Passed: Total 5, Failed 0, Errors 0, Passed 5", or "Failed: Total"
 			// and "Error: Total" on [error]; the build's own last line names
-			// sbt.TestsFailedException. The lines are from memory, not recorded.
+			// sbt.TestsFailedException. A project's result is no word on the run
+			// until "[success] Total time: 3 s, completed ..." stands after the last
+			// of them (ends): a run cut after one project, or whose next one did not
+			// compile, printed a pass that is not the run's. Where the output is the
+			// run's own (sbt), "Compilation failed" and "[error] Total time: 2 s" are
+			// failures (directFail), since the exit a pipe hid is 1. The lines are
+			// from memory, not recorded.
 			{program: "sbt", perUnit: true, empty: compile(`^\[info\] No tests were executed\.$`, `^\[info\] No tests to run for `),
-				pass: compile(`^\[info\] All tests passed\.$`, `^\[info\] Passed: Total \d+, Failed 0, Errors 0, Passed [1-9]\d*`),
-				fail: compile(`^\[error\] Failed: Total \d+, Failed [1-9]\d*`, `^\[error\] (Failed|Error): Total \d+, Failed \d+, Errors [1-9]\d*`, `^\[error\] .*sbt\.TestsFailedException`),
-				sig:  compile(`^\[info\] All tests passed\.$`, `^\[(info|error)\] (Passed|Failed|Error): Total \d+, Failed \d+, Errors \d+, Passed \d+`, `^\[error\] .*sbt\.TestsFailedException`)},
+				pass:       compile(`^\[info\] All tests passed\.$`, `^\[info\] Passed: Total \d+, Failed 0, Errors 0, Passed [1-9]\d*`),
+				fail:       compile(`^\[error\] Failed: Total \d+, Failed [1-9]\d*`, `^\[error\] (Failed|Error): Total \d+, Failed \d+, Errors [1-9]\d*`, `^\[error\] .*sbt\.TestsFailedException`),
+				directFail: compile(`^\[error\] .*Compilation failed$`, `^\[error\] Total time: \d+ s(?:[ ,].*)?$`),
+				ends:       compile(`^\[success\] Total time: \d+ s(?:[ ,].*)?$`),
+				sig:        compile(`^\[info\] All tests passed\.$`, `^\[(info|error)\] (Passed|Failed|Error): Total \d+, Failed \d+, Errors \d+, Passed \d+`, `^\[error\] .*sbt\.TestsFailedException`)},
 			{program: "make", delegate: true, fail: compile(`^make(\[\d+\])?: \*\*\*`)},
 			{program: "npm", delegate: true, fail: compile(`^npm (ERR!|error)`, `ELIFECYCLE`)},
 			// bun is two rows. bun test runs bun's own runner, whose summary counts

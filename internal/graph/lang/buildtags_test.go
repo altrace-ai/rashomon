@@ -7,14 +7,15 @@ import (
 )
 
 // TestFileMatchesRunner_EachEcosystemOwnsItsFilesAlone: a runner of one
-// ecosystem takes that ecosystem's sources and manifests and the neutral
-// files, and no other ecosystem's, a manifest with a neutral extension among
-// them. Break: read the neutral extensions before the manifests.
+// ecosystem takes that ecosystem's sources and manifests, and no other
+// ecosystem's. FileMatchesRunnerAt takes every file of none too: a document,
+// and a schema, a query or a template any runner's tests may read. Break: read
+// a file of no ecosystem as foreign there, and an edit of a .proto owes no gate.
 func TestFileMatchesRunner_EachEcosystemOwnsItsFilesAlone(t *testing.T) {
 	owned := map[string][]string{
 		"go":     {"a.go", "go.mod", "go.sum", "go.work"},
 		"python": {"a.py", "a.pyi", "a.pyx", "a.pxd", "pyproject.toml", "pytest.ini", "setup.py", "setup.cfg", "tox.ini", "noxfile.py", "conftest.py"},
-		"jvm":    {"A.java", "A.scala", "a.kt", "a.kts", "a.groovy", "pom.xml", "build.sbt", "build.gradle", "build.gradle.kts", "settings.gradle"},
+		"jvm":    {"A.java", "A.scala", "a.kt", "a.kts", "a.groovy", "pom.xml", "build.sbt", "plugins.sbt", "build.gradle", "build.gradle.kts", "settings.gradle"},
 		"js":     {"a.ts", "a.tsx", "a.mts", "a.cts", "a.js", "a.jsx", "a.mjs", "a.cjs", "a.vue", "a.svelte", "package.json"},
 		"rust":   {"a.rs", "Cargo.toml", "Cargo.lock"},
 		"dotnet": {"a.cs", "a.fs", "a.vb", "a.csproj", "a.fsproj", "a.sln"},
@@ -43,14 +44,20 @@ func TestFileMatchesRunner_EachEcosystemOwnsItsFilesAlone(t *testing.T) {
 		for _, runner := range names {
 			for other, files := range owned {
 				for _, f := range files {
-					if got := FileMatchesRunner(runner, "sub/"+f); got != (other == eco) {
-						t.Errorf("FileMatchesRunner(%q, %q) = %v, want %v", runner, f, got, other == eco)
+					if got, at := FileMatchesRunner(runner, "sub/"+f), FileMatchesRunnerAt("/none", runner, "sub/"+f); got != (other == eco) || at != got {
+						t.Errorf("FileMatchesRunner(%q, %q) = %v, %v at a root, want %v", runner, f, got, at, other == eco)
 					}
 				}
 			}
 			for _, f := range []string{"README.md", "config.yaml", "data.json", "Makefile"} {
 				if !FileMatchesRunner(runner, f) {
 					t.Errorf("FileMatchesRunner(%q, %q) = false, want a neutral file taken", runner, f)
+				}
+			}
+			for _, f := range []string{"README.md", "Makefile", "api/a.proto", "db/a.sql", "a.erb", "schema.graphql", "a.heex",
+				"a.cshtml", "Directory.Build.props"} {
+				if !FileMatchesRunnerAt("", runner, f) || !FileMatchesRunnerAt("/none", runner, f) {
+					t.Errorf("FileMatchesRunnerAt(%q, %q) = false, want a file of no ecosystem owed", runner, f)
 				}
 			}
 		}

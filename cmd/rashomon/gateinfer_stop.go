@@ -102,6 +102,17 @@ func inferredFor(g *verify.InferredGate, root string, rels []string) *verify.Inf
 	return first
 }
 
+// passedEco is the ecosystem whose passed file (verify.PassedPathFor) g's
+// first pass is kept in, where g is inferredFor's over base: its own where it
+// was put in base's place, by the test file it was read from, and "" where it
+// is base, whose file is the project's, which the brief reads too.
+func passedEco(base, g *verify.InferredGate) string {
+	if base == nil || g == nil || base.Dir == g.Dir && slices.Equal(base.Argv, g.Argv) {
+		return ""
+	}
+	return lang.EcosystemOfPath(g.From)
+}
+
 // scopedBeside is the commands of the ecosystems rels touch that inf, the
 // gate the Stop judges, does not test (verify.UseScopedGates).
 func scopedBeside(root string, rels []string, inf *verify.InferredGate) []verify.ScopedGate {
@@ -205,12 +216,31 @@ func replayInferred(root string, sp *spec.Compiled, idx *verify.ProjectIndex, re
 }
 
 // clearPassed makes g, a pending gate, required where the passed file of
-// the project key under storeRoot names a pass (card PYGATE1): from the
-// Stop after the first pass on, the command is the inferred gate. A file
-// that cannot be read, or no store root or key, leaves it pending.
-func clearPassed(g *verify.InferredGate, storeRoot, key string) {
-	if g != nil && g.Pending && storeRoot != "" && key != "" && verify.HasPassed(verify.PassedPath(storeRoot, key)) {
+// the project key under storeRoot, eco's own where eco names one, names a pass
+// (card PYGATE1): from the Stop after the first pass on, the command is the
+// inferred gate. A file that cannot be read, or no store root or key, leaves
+// it pending.
+func clearPassed(g *verify.InferredGate, storeRoot, key, eco string) {
+	if g != nil && g.Pending && storeRoot != "" && key != "" && verify.HasPassed(verify.PassedPathFor(storeRoot, key, eco)) {
 		g.Pending = false
+	}
+}
+
+// passedBeside writes the passed file of each of gates, the ScopedGates judged
+// at a Stop that snap holds, whose command is read from file names alone, has
+// no pass recorded, and passed in its own words: a later session that writes
+// that ecosystem's files alone is then judged by it (inferredFor). A write
+// that fails records no pass.
+func passedBeside(snap *verify.Snapshot, gates []verify.ScopedGate, storeRoot, key string, nowMS int64) {
+	if key == "" {
+		return
+	}
+	for i := range gates {
+		g := &gates[i]
+		clearPassed(&g.InferredGate, storeRoot, key, g.Ecosystem)
+		if g.Pending && joinedPass(snap, g.ID()) {
+			_ = verify.WritePassed(verify.PassedPathFor(storeRoot, key, g.Ecosystem), &verify.Passed{FirstMS: nowMS})
+		}
 	}
 }
 
@@ -230,18 +260,16 @@ func clearBeside(g *verify.InferredGate, key []byte, root string, idx *verify.Pr
 	}
 }
 
-// joinedPass reports whether snap's inferred gate row holds a pass at or
-// before the point in the gate's own words (GateState.OwnPass): for a gate
-// clearBeside made required, the pass that writes the passed file, as
-// StopView.FirstPass is for a pending one (card ROW7-A). A pass with other
-// arguments writes none (F-614-3 (b)). The row is the one evaluate's
-// pendingRow builds, since a declared gate's row is built from the gate,
-// the candidates and the writes alone. A ScopedGate's pass writes none either:
-// the passed file is the project's one, for the gate at InferredGateID. False
-// with no such row.
-func joinedPass(snap *verify.Snapshot) bool {
+// joinedPass reports whether snap's row id, an inferred gate's, holds a pass at
+// or before the point in the gate's own words (GateState.OwnPass): for a gate
+// clearBeside made required, and for a ScopedGate (passedBeside), the pass that
+// writes the passed file, as StopView.FirstPass is for a pending one (card
+// ROW7-A). A pass with other arguments writes none (F-614-3 (b)). The row is
+// the one evaluate's pendingRow builds, since a declared gate's row is built
+// from the gate, the candidates and the writes alone. False with no such row.
+func joinedPass(snap *verify.Snapshot, id string) bool {
 	for i := range snap.Gates {
-		if snap.Gates[i].Gate == verify.InferredGateID {
+		if snap.Gates[i].Gate == id {
 			return snap.Gates[i].OwnPass()
 		}
 	}

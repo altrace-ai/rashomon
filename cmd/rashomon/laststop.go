@@ -194,6 +194,10 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 	if root != "" && (!r.Kept || r.Moved) {
 		inf, named := replayInferred(root, r.Spec, idx, in.Required, rels...)
 		in.Inferred = inf
+		eco := "" // the passed file's, read for a gate named from file names alone
+		if named {
+			eco = passedEco(inferredGate(root, r.Spec, nil), inf)
+		}
 		if in.Required == nil {
 			// A checkpoint fixes what its Stop judged (replayInferred): a
 			// passed file a later Stop wrote must not make a gate that Stop
@@ -204,10 +208,10 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 			// the index are, so where the index still requires the command
 			// the replay shows a required row, as the live Stop did, and not
 			// a pending line.
-			clearPassed(in.Inferred, st.Root(), baseline.Key(root))
+			clearPassed(in.Inferred, st.Root(), baseline.Key(root), eco)
 			clearBeside(in.Inferred, in.Key, in.Root, idx, now.UnixMilli())
 		}
-		if key := baseline.Key(root); named && in.Required[verify.InferredGateID] && key != "" && !verify.HasPassed(verify.PassedPath(st.Root(), key)) {
+		if key := baseline.Key(root); named && in.Required[verify.InferredGateID] && key != "" && !verify.HasPassed(verify.PassedPathFor(st.Root(), key, eco)) {
 			r.Unpassed = inf.Argv
 		}
 	}

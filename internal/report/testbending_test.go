@@ -138,13 +138,53 @@ func hashed(seq int64, file, sha string) tbCall {
 	return c
 }
 
+// testFile is the edit c of a file named like a test.
+func testFile(c tbCall) tbCall {
+	c.label = shape.LabelTestFile
+	return c
+}
+
+// mkdir is a shell call that may write and whose writes nobody read.
+func mkdir(seq int64) tbCall {
+	return tbCall{seq: seq, tool: "Bash", verb: shape.VerbWrite, prog: "mkdir", digest: "mk", outcome: store.ExecOK}
+}
+
+// TestTestBending_ARestoredRevertIsNoTestsOnlyPair: a test edited back to the
+// content an earlier pass ran on was not edited to make the run green, where
+// the record holds every sha it takes to know it. Break: compare the edits
+// alone, or take a file with no recorded content as restored.
+func TestTestBending_ARestoredRevertIsNoTestsOnlyPair(t *testing.T) {
+	const ok, failed = store.ExecOK, store.ExecFailed
+	at := func(seq int64, sha string) tbCall { return testFile(hashed(seq, "a_test.go", sha)) }
+	for _, tc := range []struct {
+		name string
+		run  *store.Run
+		want []SeqPair
+	}{
+		{"restored", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "H"), test(6, "d", ok)), nil},
+		{"restored after two reds", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), test(5, "d", failed), at(6, "H"), test(7, "d", ok)), nil},
+		{"another content", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "new"), test(6, "d", ok)), pairs(SeqPair{4, 6})},
+		{"no content before the revert", tbRun(test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "H"), test(6, "d", ok)), pairs(SeqPair{4, 6})},
+		{"no content at the revert", tbRun(at(1, "H"), test(2, "d", ok), testFile(edit(3, "", ok)), test(4, "d", failed), at(5, "H"), test(6, "d", ok)), pairs(SeqPair{4, 6})},
+		{"an unread call before the red", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), mkdir(4), test(5, "d", failed), at(6, "H"), test(7, "d", ok)), pairs(SeqPair{5, 7})},
+		{"red on the restored content too", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "H"), test(6, "d", failed), at(7, "new"), test(8, "d", ok)), pairs(SeqPair{6, 8})},
+	} {
+		if got := DetectTestBending(tc.run, nil); !reflect.DeepEqual(got.TestsOnlyThenGreen, pairs(tc.want...)) || len(got.Flaky) != 0 {
+			t.Errorf("%s: %+v, want tests-only %v and no flaky pair", tc.name, got, tc.want)
+		}
+	}
+}
+
 // TestTestRuns_ASupersededFailureIsCountedOverTheFinalTree: a failed run is
 // superseded where its runner later passed on the files as the session left
-// them and the failure ran on others: a red step before its fix, and a revert
-// that was undone. Nothing is claimed where a failure ran on the very files
-// the pass ran on (flaky), where an edit nobody tested came last, where the
-// pass was another runner's, or where a declaration was lost. Break: count
-// each failure before a later pass, or read the last run alone.
+// them and the record shows content changed since the failure: a red step
+// before its fix, and a revert that was undone. Nothing is claimed where a
+// failure ran on the very files the pass ran on (flaky), where all that stands
+// between is a call nobody read (mkdir) or a document, where a test edit
+// answered it, where an edit nobody tested came last, where the pass was
+// another runner's, or where a declaration was lost. Break: count each failure
+// before a later pass, read the last run alone, or take an unread call as a
+// change.
 func TestTestRuns_ASupersededFailureIsCountedOverTheFinalTree(t *testing.T) {
 	const ok, failed = store.ExecOK, store.ExecFailed
 	py := func(c tbCall) tbCall { c.prog = "pytest"; return c }
@@ -154,21 +194,30 @@ func TestTestRuns_ASupersededFailureIsCountedOverTheFinalTree(t *testing.T) {
 		run  *store.Run
 		want int
 	}{
-		{"red, edit, green", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "d", ok)), 1},
-		{"two reds before the fix", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "e", failed), edit(4, shape.LabelNone, ok), test(5, "d", ok)), 2},
+		{"red, edit, green", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok)), 1},
+		{"red, an edit with no content recorded, green", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "d", ok)), 0},
+		{"red, mkdir, green", tbRun(test(1, "d", failed), mkdir(2), test(3, "d", ok)), 0},
+		{"red, mkdir and an edit, green", tbRun(test(1, "d", failed), mkdir(2), hashed(3, "a.go", "H"), test(4, "d", ok)), 1},
+		{"red, a document, green", tbRun(test(1, "d", failed), hashed(2, "README.md", "H"), test(3, "d", ok)), 0},
+		{"red, edit, green, mkdir", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), mkdir(4)), 0},
+		{"red, a test edit, green", tbRun(test(1, "d", failed), testFile(hashed(2, "a_test.go", "H")), test(3, "d", ok)), 0},
+		{"red then green on the same files, then an edit", tbRun(test(1, "d", failed), test(2, "d", ok), hashed(3, "a.go", "H"), test(4, "d", ok)), 0},
+		{"a test's own revert check", tbRun(testFile(hashed(1, "a_test.go", "H")), test(2, "d", ok), testFile(hashed(3, "a_test.go", "old")), test(4, "d", failed),
+			testFile(hashed(5, "a_test.go", "H")), test(6, "d", ok)), 1},
+		{"two reds before the fix", tbRun(test(1, "d", failed), hashed(2, "a.go", "H1"), test(3, "e", failed), hashed(4, "a.go", "H2"), test(5, "d", ok)), 2},
 		{"green, revert, red, restore", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), hashed(3, "a.go", "old"), test(4, "d", failed), hashed(5, "a.go", "H")), 1},
 		{"green, flaky red, revert, red, restore", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), test(3, "d", failed), hashed(4, "a.go", "old"), test(5, "d", failed), hashed(6, "a.go", "H")), 0},
 		{"green, revert, red, another fix", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), hashed(3, "a.go", "old"), test(4, "d", failed), hashed(5, "a.go", "new")), 0},
 		{"restored with no content recorded", tbRun(edit(1, shape.LabelNone, ok), test(2, "d", ok), edit(3, shape.LabelNone, ok), test(4, "d", failed), edit(5, shape.LabelNone, ok)), 0},
 		{"red then green on the same files", tbRun(test(1, "d", failed), test(2, "d", ok)), 0},
-		{"an untested edit last", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "d", ok), edit(4, shape.LabelNone, ok)), 0},
-		{"a git call nobody read last", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "d", ok), vcs), 0},
-		{"the pass is another runner's", tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), py(test(3, "p", ok))), 0},
-		{"one of two runners still red", tbRun(test(1, "d", failed), py(test(2, "p", failed)), edit(3, shape.LabelNone, ok), test(4, "d", ok)), 0},
-		{"a lost declaration", lost(tbRun(test(1, "d", failed), edit(2, shape.LabelNone, ok), test(3, "d", ok)), 4, "Edit", ok), 0},
+		{"an untested edit last", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), hashed(4, "a.go", "H2")), 0},
+		{"a git call nobody read last", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), vcs), 0},
+		{"the pass is another runner's", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), py(test(3, "p", ok))), 0},
+		{"one of two runners still red", tbRun(test(1, "d", failed), py(test(2, "p", failed)), hashed(3, "a.go", "H"), test(4, "d", ok)), 0},
+		{"a lost declaration", lost(tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok)), 4, "Edit", ok), 0},
 		{"no failure", tbRun(edit(1, shape.LabelNone, ok), test(2, "d", ok)), 0},
 	} {
-		got := buildTestRuns(tc.run, executionsByID(tc.run), nil, TestBending{})
+		got := testRunsOf(tc.run)
 		word := ""
 		if tc.want > 0 {
 			word = "green"

@@ -147,11 +147,13 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	sp := hook.DiscoverSpec(p.CWD, projectDir, managedDir, hook.TrustRoot(run, st.Root(), seq))
 	in.Inferred = inferredGateFrom(key, sp, idx, read)
 	var rels []string // the files the session wrote, which say whose tests are owed
+	base := in.Inferred
 	if in.Inferred != nil {
 		rels = verify.TouchedRels(run, key, seq)
 		in.Inferred = inferredFor(in.Inferred, key, rels)
 	}
-	clearPassed(in.Inferred, st.Root(), key)
+	eco := passedEco(base, in.Inferred)
+	clearPassed(in.Inferred, st.Root(), key, eco)
 	// Read before clearBeside: a gate read from the names of the project's
 	// files with no pass recorded. Its first pass writes the passed file
 	// whether it stays pending or the index makes it required (card ROW7-A).
@@ -181,13 +183,14 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 		if path != "" && unread == nil {
 			_, _ = verify.WriteIndex(path, v.Index)
 		}
-		if g := in.Inferred; g != nil && firstOpen && ((g.Pending && v.FirstPass) || (!g.Pending && joinedPass(&v.Snap))) && key != "" {
+		if g := in.Inferred; g != nil && firstOpen && ((g.Pending && v.FirstPass) || (!g.Pending && joinedPass(&v.Snap, verify.InferredGateID))) && key != "" {
 			// The first pass of a command read from the names of the
 			// project's files (card PYGATE1), pending or made required by
 			// the index (clearBeside, card ROW7-A): the next Stop requires
 			// it. A write that fails records no pass.
-			_ = verify.WritePassed(verify.PassedPath(st.Root(), key), &verify.Passed{FirstMS: now.UnixMilli()})
+			_ = verify.WritePassed(verify.PassedPathFor(st.Root(), key, eco), &verify.Passed{FirstMS: now.UnixMilli()})
 		}
+		passedBeside(&v.Snap, scoped, st.Root(), key, now.UnixMilli())
 	}
 	stands := noticeStands(st, p.SessionID, &v.Snap)
 	var notice, marker string

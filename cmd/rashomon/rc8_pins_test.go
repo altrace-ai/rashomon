@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/report/gather"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
@@ -102,6 +103,45 @@ func TestInferred_ASparkSessionOwesWhatItTouched(t *testing.T) {
 				t.Errorf("both %v: %s is %s with %d writes, named %q, want absent, 1, %s", both, id, g.State, g.WritesSinceGreen, v.Programs[id], name)
 			}
 			rc8Gate(t, r.View, id)
+		}
+	}
+}
+
+// TestInferred_APassIsItsOwnEcosystems: under a root pom.xml, a Python edit
+// whose tests pass, alone or beside a Scala edit, writes Python's passed file,
+// which makes a later pending Python gate required, and neither the project's
+// own file nor another ecosystem's, whose pending gate stays pending. Break:
+// write one file for the project, or none for a ScopedGate.
+func TestInferred_APassIsItsOwnEcosystems(t *testing.T) {
+	const pass = "Ran 3 tests in 0.010s\n\nOK\n"
+	for _, both := range []bool{false, true} {
+		x := newVR(t)
+		x.file("pom.xml", "<project/>\n")
+		x.file("python/pyspark/tests/test_foo.py", "import unittest\n")
+		x.edit("s", filepath.Join(x.cwd, "python", "pyspark", "foo.py"))
+		if both {
+			x.edit("s", filepath.Join(x.cwd, "core", "A.scala"))
+		}
+		x.bash("s", "python3 -m unittest", pass)
+		v, line := x.stop("s")
+		x.show("s", v, line)
+		root, key := x.st.Root(), baseline.Key(x.cwd)
+		for eco, want := range map[string]bool{"python": true, "ruby": false, "": false} {
+			if got := verify.HasPassed(verify.PassedPathFor(root, key, eco)); got != want {
+				t.Errorf("both %v: a pass recorded for %q: %v, want %v", both, eco, got, want)
+			}
+			g := verify.InferredGate{Argv: []string{"x"}, Pending: true}
+			if clearPassed(&g, root, key, eco); g.Pending == want {
+				t.Errorf("both %v: a pending gate of %q reads pending %v, want %v", both, eco, g.Pending, !want)
+			}
+		}
+		// The next session writes Python alone and runs nothing: the gate is owed.
+		x.cover("s2")
+		x.edit("s2", filepath.Join(x.cwd, "python", "pyspark", "foo.py"))
+		v, line = x.stop("s2")
+		x.show("s2", v, line)
+		if g := rc8Gate(t, v, verify.InferredGateID); !g.Required || g.State != verify.Absent {
+			t.Errorf("both %v: the next session's row is %s, required %v, want absent and required", both, g.State, g.Required)
 		}
 	}
 }

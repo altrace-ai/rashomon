@@ -63,7 +63,7 @@ func ecosystemOfExt(ext string) string {
 		return ecoGo
 	case ".py", ".pyi", ".pyx", ".pxd":
 		return ecoPython
-	case ".java", ".scala", ".kt", ".kts", ".groovy":
+	case ".java", ".scala", ".sbt", ".kt", ".kts", ".groovy":
 		return ecoJVM
 	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte":
 		return ecoJS

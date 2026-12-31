@@ -3704,6 +3704,10 @@
               "blast_cone_complete": {
                 "description": "True where the units the edits reach are all known; absent where they are not.",
                 "type": "boolean"
+              },
+              "runner_name": {
+                "description": "The closed runner row of the gate or its last run (shape.RunnerNames), never a word of the command; absent where no runner row applies.",
+                "type": "string"
               }
             }
           }

@@ -4,8 +4,9 @@ package gateout
 // otherrun_test.go keep: its pin of the runner tables, and a failing line for
 // each of sbt's fail patterns, in the row's order.
 func init() {
-	// RulesVersion 40 adds sbt's row (sbt).
-	tablePins[40] = "cb862474b389c3e7ff73399ad1292ed828e6dec7e5bcd8463d4218fc98e8d29b"
+	// RulesVersion 40 adds sbt's row (sbt), whose pass its build's own last
+	// line closes.
+	tablePins[40] = "0655b118527f427836810baa5e7a3606fc89fccb472df4d8d6f6bab589fa11fa"
 	failingLines["sbt"] = []string{
 		"[error] Failed: Total 5, Failed 1, Errors 0, Passed 4",
 		"[error] Error: Total 5, Failed 0, Errors 1, Passed 4",

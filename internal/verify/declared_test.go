@@ -3,6 +3,7 @@ package verify
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -412,28 +413,91 @@ func useScoped(t *testing.T, gates ...ScopedGate) {
 	UseScopedGates(func(string, []string, *InferredGate) []ScopedGate { return gates })
 }
 
-// TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed: mvn test, never run, beside
-// an edit of a Python file alone is Absent with an empty run and no write
-// since: that edit owes it nothing. Control: a Scala edit owes it one. Break:
-// count every relevant write in absentState.
+// TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed: mvn test read from a root
+// pom.xml, never run, beside an edit of a Python file alone is Absent with an
+// empty run and no write since: that edit owes it nothing. Control: a Scala
+// edit owes it one, and so does the Python edit where the project's CI names
+// the command, or a spec declares it: those stand for the whole project.
+// Break: count every relevant write in absentState, or filter every gate's.
 func TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed(t *testing.T) {
 	useLangTools(t)
 	useScoped(t)
+	const py = "python/pyspark/foo.py"
 	for _, tc := range []struct {
-		path   string
-		reason Reason
-		writes int
+		path, from string // from "" is a spec's gate
+		reason     Reason
+		writes     int
 	}{
-		{"python/pyspark/foo.py", EmptyRun, 0},
-		{"core/src/main/scala/A.scala", NeverRunAfterWrite, 1},
+		{py, "pom.xml", EmptyRun, 0},
+		{"core/src/main/scala/A.scala", "pom.xml", NeverRunAfterWrite, 1},
+		{py, ".github/workflows/ci.yml", NeverRunAfterWrite, 1},
+		{py, "", NeverRunAfterWrite, 1},
 	} {
 		r := runOf(t, edit(1, tc.path))
 		ranIn(r, "/repo", "")
-		v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml", Declared: true})
-		g, ok := gateNamed(v.Snap.Gates, InferredGateID)
-		if !ok || g.State != Absent || g.Reason != tc.reason || g.WritesSinceGreen != tc.writes {
-			t.Errorf("%s: row %+v (found %v), want absent %s with %d writes", tc.path, g, ok, tc.reason, tc.writes)
+		var gates []GateState
+		id := InferredGateID
+		if tc.from == "" {
+			id = "spec:unit"
+			gates = EvaluateStop(r, nil, dgSpec(spec.Trusted, dgGate("unit", "mvn", "test")), dgPoint(10), time.Time{}, StopInput{Key: dgKey, Root: "/repo"}).Snap.Gates
+		} else {
+			gates = giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: tc.from, Declared: tc.from != "pom.xml"}).Snap.Gates
 		}
+		g, ok := gateNamed(gates, id)
+		if !ok || g.State != Absent || g.Reason != tc.reason || g.WritesSinceGreen != tc.writes {
+			t.Errorf("%s from %q: row %+v (found %v), want absent %s with %d writes", tc.path, tc.from, g, ok, tc.reason, tc.writes)
+		}
+	}
+}
+
+// TestCheckpoint_AGateNamesItsRunnerRow: a gate no run is recorded for keeps
+// its own command's row, a gate that ran its last run's, and a command no row
+// names none; no word of the command past the row is in the record. Break:
+// write the argv, or read the last run alone.
+func TestCheckpoint_AGateNamesItsRunnerRow(t *testing.T) {
+	useLangTools(t)
+	useScoped(t)
+	for _, tc := range []struct {
+		argv []string
+		line string // the run after the edit, "" for none
+		want string
+	}{
+		{[]string{"pytest", "hunter2"}, "", "pytest"},
+		{[]string{"pytest"}, "python3 -m pytest", "python3 -m pytest"},
+		{[]string{"zig", "test", "hunter2"}, "", ""},
+	} {
+		calls := []call{edit(1, "a.py")}
+		if tc.line != "" {
+			calls = append(calls, gateCall(2, "own", store.ExecOK))
+		}
+		r := runOf(t, calls...)
+		if tc.line != "" {
+			named(t, r, 2, tc.line)
+		}
+		ranIn(r, "/repo", "")
+		cp := Cut(giStop(r, nil, &InferredGate{Argv: tc.argv, From: "ci.yml", Declared: true}).Snap, time.Time{})
+		if len(cp.Gates) != 1 || cp.Gates[0].RunnerName != tc.want {
+			t.Errorf("%q after %q: gates %+v, want one of runner %q", tc.argv, tc.line, cp.Gates, tc.want)
+		}
+		if b, err := json.Marshal(cp.Gates); err != nil || strings.Contains(string(b), "hunter2") {
+			t.Errorf("%q: the record holds a word of the command: %s (%v)", tc.argv, b, err)
+		}
+	}
+}
+
+// TestPassedPathFor_EachEcosystemHasItsFile: the empty ecosystem's file is the
+// project's, and no two ecosystems share one. Break: drop eco from the name.
+func TestPassedPathFor_EachEcosystemHasItsFile(t *testing.T) {
+	root := t.TempDir()
+	py, rb := PassedPathFor(root, "/p", "python"), PassedPathFor(root, "/p", "ruby")
+	if PassedPathFor(root, "/p", "") != PassedPath(root, "/p") || py == rb || py == PassedPath(root, "/p") {
+		t.Fatalf("paths %q, %q and %q, want three", PassedPath(root, "/p"), py, rb)
+	}
+	if err := WritePassed(py, &Passed{FirstMS: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if !HasPassed(py) || HasPassed(rb) || HasPassed(PassedPath(root, "/p")) {
+		t.Error("Python's pass is another command's")
 	}
 }
 
@@ -450,7 +514,7 @@ func TestInferred_EachTouchedEcosystemHasItsRow(t *testing.T) {
 	if got := TouchedRels(r, "/repo", 10); len(got) != 2 {
 		t.Errorf("TouchedRels = %q, want both files", got)
 	}
-	v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml", Declared: true})
+	v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml"})
 	for _, id := range []string{InferredGateID, InferredGateID + ":python"} {
 		g, ok := gateNamed(v.Snap.Gates, id)
 		if !ok || !IsInferredGateID(id) || g.State != Absent || g.WritesSinceGreen != 1 || !g.Required {
@@ -473,7 +537,7 @@ func TestInferred_AScopedDelegateYieldsToItsOwnRunner(t *testing.T) {
 		r := runOf(t, edit(1, "web/a.ts"), gateCall(2, "own", store.ExecOK))
 		named(t, r, 2, line)
 		ranIn(r, "/repo", "")
-		v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml", Declared: true})
+		v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml"})
 		if g, ok := gateNamed(v.Snap.Gates, InferredGateID+":js"); !ok || g.Required != required {
 			t.Errorf("%s: row %+v (found %v), want required %v", line, g, ok, required)
 		}

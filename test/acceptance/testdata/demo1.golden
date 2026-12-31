@@ -125,7 +125,7 @@ session demo-1
   not yet in this project's baseline: baseline established (0 hosts, loopback and client plane excluded)
   tool families:
     go (go): 3 call(s), 0 declared host(s)
-    not exercised: aws, brew, curl, gh, git, helm, kubectl, node, python
+    not exercised: aws, brew, cargo, curl, gh, git, helm, jvm, kubectl, node, python
   chains: 3
     --chain lists the calls under each prompt
   coverage: verified

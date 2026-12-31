@@ -23,7 +23,9 @@ import (
 // InferForTouched is the test commands of the project at root for the files
 // at touchedRels, slash paths relative to root: Infer's alone where nothing
 // was touched, where no touched file is of a known ecosystem, or where it
-// tests them all (a generic delegate, `make test`, tests anything). Else it is
+// tests them all (a generic delegate, `make test`, tests anything), or where
+// the project names the command itself (Inferred.Declared: its CI, its
+// Makefile, its package's test script), which no convention outranks. Else it is
 // Infer's, where that tests one of the touched ecosystems, then one for each
 // other touched ecosystem that has one, in the ecosystems' own order. It is
 // never without Infer's command and one or more others at once, and nil where
@@ -39,6 +41,9 @@ func InferForTouched(root string, touchedRels []string, by ...lang.TestNames) []
 // ScopedFrom is InferForTouched over base, what Infer named at root, so a
 // caller that holds it reads the project's files for it once.
 func ScopedFrom(root string, base Inferred, touchedRels []string, by ...lang.TestNames) []Inferred {
+	if base.Declared {
+		return []Inferred{base}
+	}
 	touched := map[string][]string{}
 	for _, rel := range touchedRels {
 		if eco := lang.EcosystemOfPath(rel); eco != "" {

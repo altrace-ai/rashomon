@@ -6,6 +6,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/gateout"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
@@ -125,6 +126,13 @@ type TestBending struct {
 // re-running the main agent's tests where they ran still pairs. A lone cd
 // between two runs is an edit here as well (class execute), so a cd that left
 // the directory unchanged (one that failed, or `cd .`) still stops the pair.
+//
+// A revert made to see a test fail and then undone is no pattern A: the pass
+// after the restore ran on the content an earlier pass of the same command ran
+// on, so no test was edited to make it green. It is known only where the
+// record holds each file's content (treeSeen): every file written since that
+// earlier pass is back at the sha it had there, a sha changed for the failed
+// run between them, and no call wrote what the record did not read.
 func DetectTestBending(run *store.Run, denied map[string]bool) TestBending {
 	if run == nil {
 		return detectTestBending(nil, nil, denied)
@@ -156,8 +164,13 @@ func detectTestBending(run *store.Run, executed map[string][]store.Execution, de
 		testEdits  int // test-file edits that ran ok
 		otherEdits int // any other edit that may have run
 		anyEdits   int // any edit that may have run
+		// green is the files at the command's last pass, nil before one, and
+		// reverted that this run failed on other content than that.
+		green    *treeSeen
+		reverted bool
 	}
 	var testEdits, otherEdits, anyEdits int
+	now := treeSeen{shas: map[string]string{}}
 	// The same command in the same directory: the shape digest and the cwd
 	// digest, compared together. A run at no known directory (cwd digest
 	// "") is marked in none of them, so none pairs with it: two such runs
@@ -181,6 +194,7 @@ func detectTestBending(run *store.Run, executed map[string][]store.Execution, de
 		if prev, ok := last[key]; ok && isRun {
 			pair := SeqPair{prev.seq, d.Seq}
 			switch {
+			case prev.reverted && !failed && prev.green.same(now): // the restore of a revert check
 			case prev.failed && !failed && otherEdits == prev.otherEdits && testEdits > prev.testEdits:
 				out.TestsOnlyThenGreen = append(out.TestsOnlyThenGreen, pair)
 			case prev.failed != failed && anyEdits == prev.anyEdits:
@@ -198,10 +212,19 @@ func detectTestBending(run *store.Run, executed map[string][]store.Execution, de
 		}
 		// And the mark AFTER it counts, so the next run of this command
 		// does not see this run as between.
+		green := last[key].green
+		reverted := isRun && failed && green != nil && now.changedFrom(*green)
+		if isRun && !failed {
+			green = &treeSeen{maps.Clone(now.shas), now.unread}
+		}
 		if isRun && d.CWDDigest != "" {
 			last[key] = mark{
 				seq: d.Seq, failed: failed, testEdits: testEdits, otherEdits: otherEdits, anyEdits: anyEdits,
+				green: green, reverted: reverted,
 			}
+		}
+		if mayEdit(d) && (!isRun || d.Shape.MayWrite) {
+			now.wrote(d, outcomeRecord(executed[d.ToolUseID]))
 		}
 	}
 	return out
@@ -452,22 +475,45 @@ type treeSeen struct {
 
 func (t treeSeen) same(o treeSeen) bool { return t.unread == o.unread && maps.Equal(t.shas, o.shas) }
 
-// familyRun is one test run with a result: what it saw, and whether it failed.
+// changedFrom reports a file t holds a sha for that o holds another for, or
+// none: content the record shows written between the two. A change nobody read
+// (unread) shows none, since a mkdir or a git add is one too, and neither does
+// a document's, which no test's outcome rests on.
+func (t treeSeen) changedFrom(o treeSeen) bool {
+	for file, sha := range t.shas {
+		if o.shas[file] == sha {
+			continue
+		}
+		switch strings.ToLower(path.Ext(file)) {
+		case ".md", ".markdown", ".rst", ".adoc":
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// familyRun is one test run with a result: its call, what it saw, and whether
+// it failed.
 type familyRun struct {
+	seq    int64
 	seen   treeSeen
 	failed bool
 }
 
 // supersede sets SupersededFailed and FinalTreeStatus where every failed run
 // is answered: a run of its family (runFamily) passed on the files as the
-// session left them, and it failed on others. So a red step before its fix
-// counts, and so does a revert made to see a test fail and then undone, which
-// ends on the pass's own content; a run that failed on the very files the pass
-// ran on is a flaky one, and then nothing is claimed for the session. Nor is
-// it where a call's declaration was lost, or a call after the last pass may
-// have changed a file (treeSeen): a `git commit` whose landed files were not
-// read is such a call. The pass is one of the same runner, not of the same
-// tests: it may have run fewer than the failed run did.
+// session left them, and it failed on content the record shows was then
+// changed (changedFrom). So a red step before its fix counts, and so does a
+// revert made to see a test fail and then undone, which ends on the pass's own
+// content. A run that failed on the very files the pass ran on, or with no
+// recorded change since but a call nobody read (`mkdir`, `git add`), may be a
+// flaky one, and a failed run of a pair TestBending holds was answered by a
+// test edit or by nothing: then nothing is claimed for the session. Nor is it
+// where a call's declaration was lost, or a call after the last pass may have
+// changed a file (treeSeen): a `git commit` whose landed files were not read is
+// such a call. The pass is one of the same runner, not of the same tests: it
+// may have run fewer than the failed run did.
 func (t *TestRuns) supersede(run *store.Run, executed map[string][]store.Execution, denied map[string]bool) {
 	if _, failed, _, _ := t.totals(); failed == 0 || t.Undeclared > 0 {
 		return
@@ -490,12 +536,19 @@ func (t *TestRuns) supersede(run *store.Run, executed map[string][]store.Executi
 				if f == "" && failed > 0 {
 					return
 				}
-				families[f] = append(families[f], familyRun{seen: treeSeen{maps.Clone(now.shas), now.unread}, failed: failed > 0})
+				families[f] = append(families[f], familyRun{seq: d.Seq, seen: treeSeen{maps.Clone(now.shas), now.unread}, failed: failed > 0})
 			}
 		}
 		if mayEdit(d) && (!ran || d.Shape.MayWrite) {
 			now.wrote(d, rec)
 		}
+	}
+	bent := map[int64]bool{}
+	for _, p := range t.TestsOnlyThenGreen {
+		bent[p[0]] = true
+	}
+	for _, p := range t.Flaky {
+		bent[p.Seqs[0]], bent[p.Seqs[1]] = true, true
 	}
 	n := 0
 	for _, runs := range families {
@@ -504,7 +557,7 @@ func (t *TestRuns) supersede(run *store.Run, executed map[string][]store.Executi
 			switch {
 			case !r.failed:
 				passed = passed || r.seen.same(now)
-			case r.seen.same(now):
+			case bent[r.seq] || !now.changedFrom(r.seen):
 				return
 			default:
 				failed++

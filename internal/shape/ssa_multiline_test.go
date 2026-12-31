@@ -219,6 +219,24 @@ func TestTailTargets(t *testing.T) {
 		{run + run + "python3 /tmp/x.py", nil, false, false},
 		{"python3 /tmp/x.py; " + run + "python3 /tmp/x.py", nil, false, false},
 		{"./a.sh; " + run + "python3 /tmp/x.py", nil, false, false},
+		// The run's output went elsewhere, so no summary shown is its own.
+		{"pytest > /tmp/out 2>&1; python3 /tmp/pass.py; python3 /tmp/fail.py", nil, false, false},
+		{"> /tmp/out pytest; python3 /tmp/x.py", nil, false, false},
+		{"pytest >> /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest >| /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest >! /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest &> /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest &>> /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest >& /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest 1> /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest 1>> /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest > /dev/null; python3 /tmp/x.py", nil, false, false},
+		{"pytest >&2; python3 /tmp/x.py", nil, false, false},
+		{"pytest 2>&1 | tail -4 > /tmp/out; python3 /tmp/x.py", nil, false, false},
+		{"pytest; python3 /tmp/x.py", []string{"/tmp/x.py"}, true, true},
+		{"pytest 2>&1 | tail -4; python3 /tmp/x.py", []string{"/tmp/x.py"}, true, true},
+		{"pytest 2>/dev/null; python3 /tmp/x.py", []string{"/tmp/x.py"}, true, true},
+		{"pytest 2>&1; cat > /tmp/x.py <<'E'\nx\nE\npython3 /tmp/x.py", []string{"/tmp/x.py", "/tmp/x.py"}, true, true},
 	} {
 		raw, _ := json.Marshal(map[string]string{"command": c.cmd})
 		got, runner, ok := TailTargets("Bash", raw)

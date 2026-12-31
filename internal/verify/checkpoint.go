@@ -80,6 +80,19 @@ type CheckpointGate struct {
 	RequiredFlagsOK     *bool     `json:"required_flags_ok,omitempty"`
 	NarrowedFilter      bool      `json:"narrowed_filter,omitempty"`
 	BlastConeComplete   bool      `json:"blast_cone_complete,omitempty"`
+	// RunnerName is the closed runner row (shape.RunnerNames) of the gate's
+	// last run, or of the gate's own command where that run names none or none
+	// is recorded (runnerOf); never a word of the command, and absent where no
+	// row applies.
+	RunnerName string `json:"runner_name,omitempty"`
+}
+
+// runnerOf is g's RunnerName in a checkpoint.
+func runnerOf(g *GateState) string {
+	if g.LastRun != nil && g.LastRun.RunnerName != 0 {
+		return g.LastRun.RunnerName.String()
+	}
+	return g.vouch.runner.String()
 }
 
 // RootIn is g's project root in a checkpoint whose own root is root: the
@@ -223,7 +236,7 @@ func project(snap Snapshot) projected {
 		g, s := &snap.Gates[i], seqs[3*i:3*i+3]
 		p.gates[i] = CheckpointGate{Gate: g.Gate, Kind: g.Kind, Source: g.Source, Required: g.Required, State: g.State,
 			Reason: g.Reason, LastRunSeq: seqInto(g.LastRun, &s[0]), LastGreenSeq: seqInto(g.LastGreen, &s[1]),
-			WritesSinceGreen: g.WritesSinceGreen, UnknownTarget: g.UnknownTarget}
+			WritesSinceGreen: g.WritesSinceGreen, UnknownTarget: g.UnknownTarget, RunnerName: runnerOf(g)}
 		p.gates[i].scoped(&g.scope)
 		if g.LastWrite != nil {
 			s[2] = g.LastWrite.Seq

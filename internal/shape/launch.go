@@ -157,6 +157,9 @@ func pythonOperand(c Command) (at int, ok bool) {
 //   - ahead of the runner, a stage that may print another run's summary: only
 //     a cd, a shell's setup, a check runner, a program that prints its own words
 //     and one that writes by its operands (ruleOf) may stand there;
+//   - in the runner's own pipeline, a stage whose standard output is sent
+//     elsewhere (stdoutAway: `pytest > /tmp/out 2>&1`): the call's output then
+//     holds none of the runner's words, and its first summary is another's;
 //   - past it, a stage that is none of these and no script named by its file
 //     (scriptFile), a cd, or a reader that shows a file (`cat old.log`).
 //
@@ -210,6 +213,9 @@ func (w *targetWalk) tail(run int, checks []int) (targets []string, ok bool) {
 		if e < next && toks[e].text == "&" {
 			return nil, false
 		}
+		if run >= 0 && run < e && s < end && stdoutAway(toks, s, e) {
+			return nil, false
+		}
 		w.complete = true
 		w.stage(s, e)
 		script, plain := "", s == e || s <= run && run < e || slices.ContainsFunc(checks, func(c int) bool { return s <= c && c < e })
@@ -230,6 +236,27 @@ func (w *targetWalk) tail(run int, checks []int) (targets []string, ok bool) {
 		s = next
 	}
 	return targets, true
+}
+
+// stdoutAway reports a redirection in the stage toks[s:e] that sends its
+// standard output elsewhere: `>`, `>>`, `>|`, `>!`, `1>`, `&>`, `&>>` and `>&`
+// onto a file, a device (/dev/null) or another descriptor (`>&2`). One of
+// another descriptor (`2>&1`, `2>/dev/null`) and `>&1` leave it where it goes.
+func stdoutAway(toks []token, s, e int) bool {
+	for j := s; j < e; j++ {
+		t := toks[j]
+		if !t.meta || !isRedirect(t.text) {
+			continue
+		}
+		end := operatorEnd(toks, j)
+		other := j > s && t.glued && isFDPrefix(toks[j-1]) && toks[j-1].text != "1"
+		same := end > j && toks[end].text == "&" && end+1 < e && toks[end+1].text == "1"
+		if t.text[0] == '>' && !other && !same {
+			return true
+		}
+		j = end
+	}
+	return false
 }
 
 // quietStage reports a stage toks[s:e] that TailTargets reads in full: one

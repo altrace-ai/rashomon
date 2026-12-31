@@ -134,6 +134,10 @@ func TestInferForTouched_EachTouchedEcosystemItsGate(t *testing.T) {
 		{"nothing touched", spark, nil, []string{"||mvn test"}},
 		{"docs alone", spark, []string{"docs/a.md"}, []string{"||mvn test"}},
 		{"make test covers both", and("Makefile", "test:\n\tmvn test\n"), []string{py, scala}, []string{"||make test"}},
+		{"make test over go.mod", map[string]string{"Makefile": "test:\n\t./all.sh\n", "go.mod": goMod, "a.go": "package a\n"}, []string{"a.go"}, []string{"||make test"}},
+		{"a CI command over go.mod", map[string]string{".github/workflows/ci.yml": "steps:\n  - run: npm test\n", "go.mod": goMod, "a.go": "package a\n"},
+			[]string{"a.go"}, []string{"||npm test"}},
+		{"a CI command over Python's names", and(".gitlab-ci.yml", "test:\n  script:\n    - mvn test\n"), []string{py, scala}, []string{"||mvn test"}},
 		{"sbt", map[string]string{"build.sbt": "name := \"a\"\n", scala: ""}, []string{scala}, []string{"||sbt test"}},
 		{"a touched ecosystem with no tests", map[string]string{"pom.xml": "<project/>\n", py: ""}, []string{py}, []string{"||mvn test"}},
 	} {

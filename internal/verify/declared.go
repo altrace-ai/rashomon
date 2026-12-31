@@ -152,6 +152,17 @@ type declaredGate struct {
 	// that the project does not name its command itself.
 	rels       []string
 	convention bool
+	// inferredDeclared is InferredGate.Declared: the project names the inferred
+	// command itself (countsOwed).
+	inferredDeclared bool
+}
+
+// countsOwed reports a gate whose unrun row counts only the writes it is owed
+// (owesGate): a command read by convention, or a ScopedGate's, stands for its
+// ecosystem's files alone. A gate a spec declares, and the test command the
+// project's CI or Makefile names, stand for the whole project.
+func (g *declaredGate) countsOwed() bool {
+	return g.source == SourceInferred && (!g.inferredDeclared || g.id != InferredGateID)
 }
 
 // addWords puts now, the runner digest of one of the gate's lines, in words,
@@ -284,6 +295,7 @@ func inferredGate(inf *InferredGate, key []byte, root string) (g declaredGate, n
 		g.lines[s.Digest] = true
 	}
 	g.dir, g.primaryArgv, g.runnerName = inf.Dir, inf.Argv, nameOf(s.RunnerName)
+	g.inferredDeclared = inf.Declared
 	return g, g.runnerName, true
 }
 
@@ -646,7 +658,7 @@ func (g *declaredGate) state(fr []gateRun, unread, doubt *lineRun, writes []writ
 		fr = upToLast(fr, &s)
 		s = g.ownRed(s, fr, writes, unnamed, root, at, pt)
 	} else {
-		s = absentState(g.kind, g.runnerName, writes, unnamed, root, at)
+		s = absentState(g, writes, unnamed, root, at)
 	}
 	s.Gate, s.Kind, s.Family, s.Source, s.Trust, s.Required = g.id, g.kind, familyDeclared, g.source, g.trust, g.required
 	if s.LastRun != nil {
@@ -711,14 +723,15 @@ func upToLast(fr []gateRun, s *GateState) []gateRun {
 
 // absentState is a declared gate's row with no run at the point (G8):
 // Absent, never_run_after_write where a relevant named write root covers and
-// the gate is owed (owesGate: a Python edit owes mvn test nothing) is at or
-// before at, every one counted as after a green that never was, else
-// empty_run.
-func absentState(kind, runnerName string, writes []write, unnamed []int64, root string, at int64) GateState {
+// the gate is owed is at or before at, every one counted as after a green that
+// never was, else empty_run. Every such write is owed, but for a gate that
+// stands for one ecosystem's files (countsOwed), which is owed those alone
+// (owesGate: a Python edit owes a root pom.xml's mvn test nothing).
+func absentState(dg *declaredGate, writes []write, unnamed []int64, root string, at int64) GateState {
 	var counted []write
 	for _, w := range writes {
 		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) {
-			if owesGate(&w, kind, runnerName, root) {
+			if !dg.countsOwed() || owesGate(&w, dg.kind, dg.runnerName, root) {
 				counted = append(counted, w)
 			}
 		}
@@ -781,6 +794,7 @@ func withDeclared(gates []GateState, dgs []declaredGate, cands []lineRun, runs [
 		row.markOther(cands)
 		row.ran = len(fr) > 0
 		row.watched = watchOf(fr, at)
+		row.vouch.runner = RunnerWord(shape.RunnerNameID(dgs[i].runnerName))
 		if IsInferredGateID(dgs[i].id) {
 			row.pending, row.ownGreen = dgs[i].pending, dgs[i].ownGreen(fr)
 		}

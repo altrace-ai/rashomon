@@ -558,9 +558,12 @@ func otherContent(a, b map[TreeKey]*string) bool {
 // was in flight (unnamedInCall); after, an unnamed write landed past the
 // run's execution and at or before the point (unnamedAfter); listed, the keys
 // whose files the point's walk lists with a sub-second time (Point.Listed).
-// The zero vouch speaks for no path.
+// The zero vouch speaks for no path. runner is not bind's: it is the row of the
+// declared or inferred gate's own command (withDeclared), 0 for none, which the
+// checkpoint names where the gate's last run names no runner (runnerOf).
 type vouch struct {
 	same, call, inCall, after bool
+	runner                    RunnerWord
 	listed                    map[TreeKey]bool
 }
 

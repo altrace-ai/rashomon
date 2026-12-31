@@ -134,10 +134,12 @@
         "not_exercised": [
           "aws",
           "brew",
+          "cargo",
           "curl",
           "gh",
           "go",
           "helm",
+          "jvm",
           "kubectl",
           "node",
           "python"
