@@ -68,7 +68,7 @@ render() {
 # Written by scripts/publish-homebrew-formula.sh in altrace-ai/rashomon at each
 # stable release. An edit made here is overwritten by the next one.
 class Rashomon < Formula
-  desc "Zero-network 9-lang blast-radius graph, AutoSteer & Zero-Day Harness X-Ray"
+  desc "Zero-network 10-lang blast-radius graph, AutoSteer & Zero-Day Harness X-Ray"
   homepage "https://github.com/altrace-ai/rashomon"
   version "${VERSION}"
   license "Apache-2.0"

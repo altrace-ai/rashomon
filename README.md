@@ -4,16 +4,16 @@
 
 ### Agents only see the files they open — and repeat the mistakes you already fixed.
 
-**Zero-network 9-language blast-radius graph (`24ms–213ms` on ref repos), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison` / `.pth` / planted binaries), and `<4ms` `AutoSteer` for Claude Code, Cursor, Codex & Antigravity.**
+**Zero-network 10-language blast-radius graph (`24ms–213ms` on ref repos), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison` / `.pth` / planted binaries), `client-audit`, and `<4ms` `AutoSteer` for Claude Code, Cursor, Codex & Antigravity.**
 
 [![GitHub stars](https://img.shields.io/github/stars/altrace-ai/rashomon?style=flat-square&logo=github)](https://github.com/altrace-ai/rashomon/stargazers)
 [![License](https://img.shields.io/github/license/altrace-ai/rashomon?style=flat-square)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/altrace-ai/rashomon?style=flat-square&include_prereleases)](https://github.com/altrace-ai/rashomon/releases)
-[![npm](https://img.shields.io/npm/v/@altrace/rashomon?style=flat-square&logo=npm)](https://www.npmjs.com/package/@altrace/rashomon)
+[![Homebrew](https://img.shields.io/badge/Homebrew-altrace--ai%2Frashomon-FBB040?style=flat-square&logo=homebrew&logoColor=white)](https://github.com/altrace-ai/homebrew-rashomon)
 [![Zero network](https://img.shields.io/badge/network-0%20calls-3DBCAB?style=flat-square)](#what-it-records-and-what-it-never-stores)
 [![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/7FCX5wb2tG)
 
-[**Live Web Playground (0 Install)**](https://altrace-ai.github.io/rashomon-xray) · [First 90 Seconds](#first-90-seconds-0-tokens-0-network-calls) · [Why Rashomon](#why-developers-install-rashomon) · [Causal Notes & Smart Completion](#what-youll-see-causal-notes-0-nagging--harness-x-ray) · [Privacy](#what-it-records-and-what-it-never-stores) · [Reference](docs/REFERENCE.md)
+[**Live Web Playground (0 Install)**](https://www.altrace.io/xray) · [First 90 Seconds](#first-90-seconds-0-tokens-0-network-calls) · [Why Rashomon](#why-developers-install-rashomon) · [Causal Notes & Smart Completion](#what-youll-see-causal-notes-0-nagging--harness-x-ray) · [Privacy](#what-it-records-and-what-it-never-stores) · [Reference](docs/REFERENCE.md)
 
 </div>
 
@@ -22,27 +22,26 @@
 ## First 90 Seconds (0 Tokens, 0 Network Calls)
 
 ### 1 · Preview in Browser (0s — Zero Install, Mobile-Friendly)
-Click through real interactive blast-radius & harness X-Rays on **`honojs/hono`** (`213ms`, `526` routes), **`pallets/click`** (`155ms`), **`serde-rs/json`** (`59ms`), **`spf13/cobra`** (`24ms`), and **`apache/spark`** (with unindexed Scala gaps shown honestly):  
-👉 **[Open Zero-Install Web Playground →](https://altrace-ai.github.io/rashomon-xray)**
+Click through real interactive blast-radius & harness X-Rays on **`honojs/hono`** (`213ms`, `526` routes), **`pallets/click`** (`155ms`), **`serde-rs/json`** (`59ms`), **`spf13/cobra`** (`24ms`), and **`apache/spark`**:  
+👉 **[Open Zero-Install Web Playground →](https://www.altrace.io/xray)**
 
 ### 2 · X-Ray Your Own Repo & Agent Harness (15s — Read-Only, No Hooks, No Consent Prompt)
 No `watch`, no background daemon, no local store created, zero outbound network connections from `rashomon`:
 
 ```sh
-# Option A: Instant ephemeral run via npx (macOS & Linux; bundles pure-Go binary, 0 postinstall scripts)
-# Always run npx from a trusted directory outside untrusted repos with --root <repo>
-# so repo-local .npmrc registry overrides or committed node_modules/.bin shims cannot intercept npx:
-npx -y @altrace/rashomon xray --root /path/to/repo --out /tmp/rashomon-xray.html
-
-# Option B: Homebrew (macOS & Linux)
+# Option A: Homebrew (macOS & Linux — installs both `rashomon` and `pgraph`)
 brew install altrace-ai/rashomon/rashomon
+rashomon xray --out /tmp/rashomon-xray.html
+
+# Option B: Standalone Install Script (verifies archive SHA-256 against Sigstore-signed checksums.txt)
+curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh | sh
 rashomon xray --out /tmp/rashomon-xray.html
 ```
 
-*(Omit `--out` to write `rashomon-xray.html` and `rashomon-graph.html` into your current directory. Prefer a standalone script? `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh | sh` verifies archive SHA-256 against `checksums.txt`, and releases also publish keyless Sigstore `cosign` bundles `checksums.txt.bundle` / `rashomon-plugin.zip.bundle` plus GitHub Artifact Attestations.)*
+*(Omit `--out` to write `rashomon-xray.html` and `rashomon-graph.html` into your current directory. Every release publishes keyless Sigstore `cosign` bundles `checksums.txt.bundle` / `rashomon-plugin.zip.bundle` plus GitHub Artifact Attestations.)*
 
 In one sub-second local pass, `rashomon xray` maps:
-1. **3-Hop Polyglot Blast Radius:** Highest-fan-in files, exposed HTTP routes, SQL tables, and cross-repo seams across **Go, TypeScript, JavaScript, Python, Rust, Java, Ruby, PHP, and C/C++**.
+1. **3-Hop Polyglot Blast Radius:** Highest-fan-in files, exposed HTTP routes, SQL tables, and cross-repo seams across **Go, TypeScript/JavaScript, Python, Rust, Java, Scala, Kotlin, Ruby, PHP, and C/C++**.
 2. **Zero-Day Agent Execution-Boundary & Harness Risks:** Offline scan for `.mcp.json` SHA-256 **`MCPoison`** schema drift, `.venv` executable `.pth` `import ` hooks, `Shai-Hulud`-class `package.json` `preinstall`/`postinstall` & CI/OIDC workflow hooks, planted ELF/Mach-O/PE/Wasm binaries, `*_BASE_URL` endpoint hijacks, `.git/config` `fsmonitor`/`sshCommand` persistence, and hidden `Trojan Source / BiDi Unicode` in `CLAUDE.md` or `.cursorrules`.
 3. **Compaction & Retry Tape:** Which standing instructions vanished across local Claude Code / Cursor / Codex context compactions.
 
@@ -50,7 +49,6 @@ In one sub-second local pass, `rashomon xray` maps:
 Run in a **standard OS terminal tab** *(Rashomon's `selfguard` refuses hook/rule changes launched from inside an agent subprocess)*:
 
 ```sh
-# If you used npx above, install durably first: npm i -g @altrace/rashomon
 rashomon watch --agent all --index   # shows 10s local-only scope summary; undo anytime via `rashomon purge`
 rashomon shield on                   # optional (ships off): block destructive calls & harness boundary tampering in PreToolUse
 ```
@@ -74,7 +72,7 @@ A diff can compile cleanly and pass local folder tests while breaking **105 call
 
 ```mermaid
 flowchart LR
-    U["1. Understand<br/>9-lang graph &amp; harness X-Ray"] --> G["2. Guide<br/>causal file:line delta notes"]
+    U["1. Understand<br/>10-lang graph &amp; harness X-Ray"] --> G["2. Guide<br/>causal file:line delta notes"]
     G --> O["3. Observe<br/>AST mutations, pipes &amp; peers"]
     O --> I["4. Intervene<br/>PreToolUse deny &amp; 3-strike loop break"]
     I --> V["5. Verify<br/>smart completion: knew · told · seen"]
@@ -174,7 +172,7 @@ rashomon spec trust .claude/rashomon/spec.json
 
 - **Pre-call vs. Post-edit honesty:** `protect_path`, standing directives, and opt-in `rashomon shield on` refuse calls **before execution** in Claude Code. `forbid_code` and non-implied `forbid_command` rules are evaluated **after the call lands** and held at `Stop` (max 1 continuation per turn).
 - **Replay backtest honesty:** Without `rashomon bodies on` and `--failure-session <id>`, `spec backtest` has no labeled transcripts (`0/0/0` = **`no_evidence`**, never proof of safety). `0 false blocks` applies strictly to **replayed local historical sessions**, never a guarantee on all unseen future inputs.
-- **Known polyglot completeness gap:** On `apache/spark` (`f445487161d4`), v2.0 indexed `3,007` supported files (`99.21%` of supported, `28.47%` of all `10,563` listed source files), while **12/12** sampled Java methods called only from unindexed Scala (`6,825` `.scala` files) printed `0` without an unclaimed-language warning. First-class Scala/Kotlin readers and `graph doctor` gap warnings ship in v2.1.
+- **Polyglot completeness & honest gap reporting:** Rashomon v2.2 indexes 10 registered language ecosystems (Go, TypeScript/JavaScript, Python, Rust, Java, Scala, Kotlin, Ruby, PHP, C/C++) with incremental `rashomon graph update` discovery and live uncommitted working-tree overlays, while reporting **`unknown`** (never `0`) via `graph doctor` and unclaimed-extension gap warnings whenever unconfigured subprojects or unread peer-language extensions (such as Groovy, Clojure, Swift, or Zig) could hold additional callers.
 - **Platform & signing status:** macOS & Linux supported. Native Windows hooks are not supported yet because `watch` quotes POSIX shell commands (run inside **WSL2**). Release `checksums.txt` and `rashomon-plugin.zip` carry keyless Sigstore `cosign` bundles (`*.bundle`) and all release archives carry GitHub Artifact Attestations (`gh attestation verify` / `cosign verify-blob`); `install.sh` verifies SHA-256 against `checksums.txt`, while native macOS notarization / Windows Authenticode signatures are not yet applied.
 
 ---
@@ -183,8 +181,7 @@ rashomon spec trust .claude/rashomon/spec.json
 
 | Route | Command |
 | --- | --- |
-| **Zero-Install Ephemeral X-Ray (`npx`)** | `npx -y @altrace/rashomon xray --root /path/to/repo` *(run outside untrusted repos; durable hooks: `npm i -g @altrace/rashomon`)* |
-| **Homebrew (macOS / Linux)** | `brew install altrace-ai/rashomon/rashomon` |
+| **Homebrew (macOS / Linux — Recommended)** | `brew install altrace-ai/rashomon/rashomon` *(upgrade anytime via `brew update && brew upgrade rashomon`)* |
 | **Install Script (SHA-256 checked)** | `curl -fsSL https://raw.githubusercontent.com/altrace-ai/rashomon/main/install.sh \| sh` |
 | **Claude Code Plugin** | `/plugin marketplace add altrace-ai/rashomon` then `/plugin install rashomon@rashomon` |
 | **Go 1.25+ (`pgraph` requires Go 1.26+)** | `go install github.com/altrace-ai/rashomon/v2/cmd/rashomon@latest` |
@@ -198,7 +195,7 @@ rashomon spec trust .claude/rashomon/spec.json
 | **Try & See** *(0 setup)* | `rashomon demo` · `rashomon xray` · `rashomon graph view` · `rashomon graph report` · `rashomon graph impact NAME` · `rashomon graph workspace [--write]` · `rashomon audit` |
 | **Set Up & Guard** | `rashomon watch [--agent all] [--index]` · `rashomon edit-marks on` · `rashomon shield on` · `rashomon mcp` · `rashomon wrap` · `rashomon graph index` · `rashomon graph update` |
 | **Learn & Enforce** | `rashomon diagnose` · `rashomon learn mine [--agent all]` · `rashomon learn corrections [--draft\|--apply]` · `rashomon spec compile` · `rashomon spec backtest` · `rashomon spec trust` · `rashomon learn report [--apply]` · `rashomon learn promote` / `share` |
-| **Inspect & Control** | `rashomon report [--html]` · `rashomon status` · `rashomon steer off\|on` · `rashomon learn off\|on` · `rashomon detach` · `rashomon forget` · `rashomon purge` · `rashomon version` |
+| **Inspect & Control** | `rashomon report [--html]` · `rashomon client-audit` · `rashomon status` · `rashomon steer off\|on` · `rashomon learn off\|on` · `rashomon detach` · `rashomon forget` · `rashomon purge` · `rashomon version` |
 
 Full flags live in [docs/REFERENCE.md](docs/REFERENCE.md#commands) and `rashomon help --all`.
 
