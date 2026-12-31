@@ -672,6 +672,9 @@ func (r Resolver) write(s scanned, t *table, rev graph.Rev, defConf, callConf, r
 			graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Declares, Dst: id, Tier: graph.Algorithmic, Conf: defConf, Rev: rev, Prov: algo}})
 	}
 	recs = append(recs, emitClasses(f.classes, u.Path, mod, file, rev, defConf, algo)...)
+	if committed {
+		recs = append(recs, emitClassBases(s, x, rev, callConf, algo)...)
+	}
 	for _, m := range r.imported(u, f) {
 		if up, known := r.owner(u, m); known {
 			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: file, Pred: graph.Imports, Dst: graph.SymID(Lang, up, "mod", m),

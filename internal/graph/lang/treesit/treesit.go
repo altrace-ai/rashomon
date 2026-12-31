@@ -103,6 +103,7 @@ type File struct {
 	binds, exports []binding
 	spans          []Decl
 	refs           []typeRef // the types it names where one stands (refsJava)
+	bases          []baseRef // the supertypes, traits and interfaces a type extends or implements (inherit.go)
 	mayCalls       []Call    // member calls whose receiver type is unknown (cpp)
 	fnRefs         []Call    // names in value position that may name a function (cpp)
 }

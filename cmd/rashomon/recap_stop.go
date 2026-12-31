@@ -146,6 +146,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	projectDir, managedDir := specDirs()
 	sp := hook.DiscoverSpec(p.CWD, projectDir, managedDir, hook.TrustRoot(run, st.Root(), seq))
 	in.Inferred = inferredGateFrom(key, sp, idx, read)
+	in.Inferred = refinePolyglotInferredGate(key, run, in.Inferred)
 	clearPassed(in.Inferred, st.Root(), key)
 	// Read before clearBeside: a gate read from the names of the project's
 	// files with no pass recorded. Its first pass writes the passed file

@@ -305,6 +305,9 @@ func (r *reader) typeTS(x extent, i, end int, scope string) int {
 	if !r.isWord(i) || open < 0 {
 		return r.endTS(x.name, end)
 	}
+	if r.is(x.name, "interface") {
+		r.basesTS(within(scope, r.text(i)), i+1, open)
+	}
 	r.add("type", scope, r.text(i), extent{x.from, i, r.t[open].pair}, params{}, true)
 	return r.t[open].pair + 1
 }
@@ -346,6 +349,7 @@ func (r *reader) classTS(x extent, end int, scope, name string) int {
 	if open < 0 || name == "" {
 		return r.endTS(i, end)
 	}
+	r.basesTS(within(scope, name), x.name+1, open)
 	x.last = r.t[open].pair
 	r.add("class", scope, name, x, params{}, true)
 	in := r.under(scope, name, x.name)

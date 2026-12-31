@@ -357,6 +357,7 @@ func (r *reader) typeJVM(from, k, end int, scope string) int {
 	if was, ok := r.at[kind+" "+scope+text]; ok && r.is(k, "class") {
 		r.f.Decls[was].body = false // the object's, which gives way
 	}
+	r.basesJVM(within(scope, text), name+1, lo, hi, next)
 	r.add(kind, scope, text, x, params{}, true)
 	if lo >= hi || !r.nest(k) {
 		return next

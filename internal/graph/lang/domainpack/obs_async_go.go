@@ -227,7 +227,7 @@ func TransitiveAsyncBlocking(roots, sinks, barriers map[string]bool, edges map[s
 // >=1 ref to A still remains.
 func PartialMigration(baseRefsA, headRefsA, gainedB int) bool {
 	migrated := baseRefsA - headRefsA
-	return migrated >= 2 && headRefsA >= 1 && gainedB >= 2
+	return migrated >= 2 && headRefsA >= 1 && gainedB >= 2 && headRefsA <= migrated*3
 }
 
 // TelemetryContractBroken reports metric literals referenced by alert files
