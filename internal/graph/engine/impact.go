@@ -193,7 +193,11 @@ func (w *blastWalk) dependents(id graph.ID) []Dependent {
 			}
 		}
 	}
-	add("", false, w.g.In(id, w.rev, graph.Calls, graph.MayCall, graph.References, graph.Inherits, graph.Implements))
+	uses := []graph.Pred{graph.Calls, graph.MayCall, graph.References, graph.Inherits, graph.Implements}
+	if contractKind(id) == "" { // to a contract it is from its own declaration, which uses nothing
+		uses = append(uses, graph.ResolvesTo)
+	}
+	add("", false, w.g.In(id, w.rev, uses...))
 	w.overrides(id, add)
 	if userPred(id) != "" {
 		add("", false, w.g.In(id, w.rev, graph.Exposes, graph.Consumes, graph.Publishes, graph.Subscribes, graph.Reads, graph.Writes, graph.Migrates))

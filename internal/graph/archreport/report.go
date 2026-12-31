@@ -37,6 +37,9 @@ const (
 )
 
 // Report is the structured architectural intelligence summary of a graph view.
+// HiddenTestHubs and HiddenTestCycles are how many test and documentation
+// symbols would be among the GodNodes, and how many more Cycles there would be,
+// were that code ranked too (Options.IncludeTests).
 type Report struct {
 	Repo              string            `json:"repo"`
 	Commit            string            `json:"commit"`
@@ -48,6 +51,7 @@ type Report struct {
 	ScopeMode         string            `json:"scope_mode,omitempty"`
 	ExcludedTestFiles int               `json:"excluded_test_files,omitempty"`
 	ExcludedDocFiles  int               `json:"excluded_doc_files,omitempty"`
+	HiddenTestHubs    int               `json:"hidden_test_hubs,omitempty"`
 	HiddenTestCycles  int               `json:"hidden_test_cycles,omitempty"`
 	TotalUnits        int               `json:"total_units"`
 	TotalFiles        int               `json:"total_files"`
@@ -64,6 +68,10 @@ type Report struct {
 	Cycles            []Cycle           `json:"cycles,omitempty"`
 	EntryPoints       []EntryPoint      `json:"entry_points,omitempty"`
 	Questions         []string          `json:"questions"`
+
+	// shownHubs is the Markdown table's hubs, one method of each class and as
+	// many as GodNodes may hold; nil for a report Build did not make.
+	shownHubs []GodNode
 }
 
 // Community is one cohesive subsystem cluster discovered in the code graph.
@@ -80,8 +88,9 @@ type Community struct {
 }
 
 // GodNode is a high-centrality symbol or module that multiple subsystems
-// depend on. FanIn counts its distinct callers and referencers and its
-// distinct subtypes and implementers; InheritFanIn is the second part alone.
+// depend on. FanIn counts what calls it, names it, is a subtype of it or
+// implements it, each once whichever of these it does; InheritFanIn counts the
+// subtypes and implementers among them.
 type GodNode struct {
 	ID                string `json:"id"`
 	Name              string `json:"name"`
@@ -229,7 +238,7 @@ func Build(g graph.View, h graph.Header, rev graph.Rev, opts Options) Report {
 	rep.TotalCommunities = len(communities)
 	rep.CrossEdges = crossEdges
 	rep.Communities = communities[:min(len(communities), opts.MaxCommunities)]
-	rep.GodNodes = computeGodNodes(m, opts.MaxGodNodes)
+	rep.GodNodes, rep.shownHubs, rep.HiddenTestHubs = computeGodNodes(m, opts.MaxGodNodes)
 	rep.DataHubs, rep.Bridges = computeDataHubsAndBridges(m, opts.MaxBridges)
 	rep.Cycles, rep.HiddenTestCycles = computeCycles(m)
 	rep.EntryPoints = computeEntryPoints(m)

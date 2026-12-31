@@ -42,7 +42,7 @@ func TestImpact_OverWhatTheWiredReadersWrite(t *testing.T) {
 	both := func(proven, inclusive int) figure.Figure {
 		return figure.Figure{Proven: proven, Inclusive: inclusive, ProvenKnown: true, InclusiveKnown: true}
 	}
-	named := both(1, 1)
+	named := both(2, 2) // Square, which implements it, and Holder, which embeds it
 	named.Truncated = true
 	for _, c := range []struct {
 		name                 string

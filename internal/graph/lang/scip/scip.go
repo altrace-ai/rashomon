@@ -57,7 +57,7 @@ const maxSourceBytes = 1 << 20
 // Producer states.
 const (
 	provExtractor = "scip"
-	provVersion   = "2"
+	provVersion   = "3"
 )
 
 // staleReason is why a file whose document no longer describes it is among

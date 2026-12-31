@@ -56,7 +56,7 @@ func saveIndexAt(t *testing.T, dir, commit string, s *graph.Store, mutateHeader 
 	h := graph.Header{
 		Repo:      "github.com/example/app",
 		Rev:       graph.HeaderRev{Commit: commit},
-		Producers: map[string]string{"py": "pylite/17"},
+		Producers: map[string]string{"py": "pylite/18"},
 	}
 	if mutateHeader != nil {
 		mutateHeader(&h)
@@ -128,7 +128,7 @@ func TestStage1ProdVsTestAndStage2Symbols(t *testing.T) {
 	rev := graph.RevCommit(commit)
 
 	s := graph.NewStore()
-	prov := graph.Prov{Extractor: "pylite", Version: "17"}
+	prov := graph.Prov{Extractor: "pylite", Version: "18"}
 	s.AssertNode(graph.Node{ID: "file:app/service.py", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Prov: prov})
 	s.AssertNode(graph.Node{ID: "file:tests/test_only.py", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Prov: prov})
 	s.AssertNode(graph.Node{ID: "pkg:py:requests", Kind: "pkg", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Prov: prov, Attrs: map[string]string{"name": "requests", "lang": "py"}})

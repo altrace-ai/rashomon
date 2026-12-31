@@ -14,8 +14,8 @@ m("A0N1 pytest -c/-o leaves narrowed filter undetected", "internal/graph/lang/ta
   "--lf",
   "TestFV21_PytestConfigAndBuildTagsAndPolyglot")
 
-m("A0N1 contracts wire/v2 dropped from CurrentProducer", "internal/graph/lang/scope_fresh.go",
-  "\tcase \"contracts\":\n\t\treturn prod == \"wire/v2\"\n",
+m("A0N1 contracts wire/v3 dropped from CurrentProducer", "internal/graph/lang/scope_fresh.go",
+  "\tcase \"contracts\":\n\t\treturn prod == \"wire/v3\"\n",
   "",
   "TestScopeFresh_P14And40Hex")
 

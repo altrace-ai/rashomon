@@ -498,7 +498,7 @@ func TestImpact_ASubtypeDependsOnItsSupertype(t *testing.T) {
 	b.file("app/core/subs.x", "supers")
 	want := map[graph.ID]graph.Pred{}
 	for name, preds := range map[string][]graph.Pred{
-		"A": {graph.References, graph.Inherits}, "B": {graph.ResolvesTo, graph.Implements}, "C": {graph.Implements}, "D": {graph.References},
+		"A": {graph.References, graph.Inherits}, "B": {graph.ResolvesTo, graph.Implements}, "C": {graph.ResolvesTo}, "D": {graph.References},
 	} {
 		sub := b.sym("app/core/subs.x", "x", "class", name)
 		for _, p := range preds {
@@ -633,6 +633,9 @@ func TestImpact_ARemoteMethodIsReadByItsOwnPass(t *testing.T) {
 	wantFigure(t, "FanIn", got.FanIn, exact(0, 2))
 	if len(got.Gaps) != 0 {
 		t.Errorf("Gaps = %+v, want none", got.Gaps)
+	}
+	if ids := directIDs(b.impact(string(rpc))); !slices.Equal(ids, []graph.ID{"file:app/core/client.py", "file:app/core/server.go"}) {
+		t.Errorf("who depends on the contract = %v; its declaration does not", ids)
 	}
 }
 

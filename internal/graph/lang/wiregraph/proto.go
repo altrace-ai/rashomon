@@ -290,6 +290,81 @@ func (w *grpcWriter) file(rel string, src []byte) {
 	}
 }
 
+// jvm reads a file of Java, Scala or Kotlin. A name an import binds stands for
+// the whole name it was given, a package's too, as in Scala's proto.Plan.
+func (u *user) jvm() {
+	t, local := u.t, map[string]string{}
+	whole := func(name string) string {
+		head := name
+		if k := strings.IndexByte(name, '.'); k >= 0 {
+			head = name[:k]
+		}
+		if to, ok := local[head]; ok {
+			return to + name[len(head):]
+		}
+		return name
+	}
+	bind := func(as, name string, i int) {
+		if len(name) <= maxProtoName {
+			local[as] = name
+			u.use(u.x.java, name, i)
+		}
+	}
+	roots := map[string]bool{}
+	for p := range u.x.javaPkgs {
+		head, _, _ := strings.Cut(p, ".")
+		roots[head] = true
+	}
+	for i := 0; i < len(t); i++ {
+		if !t.isWord(i) || t.is(i-1, ".") {
+			continue
+		}
+		if t.is(i, "import") && t[i].first {
+			k := i + 1
+			if t.is(k, "static") {
+				k++
+			}
+			name, end := dotted(t, k)
+			switch {
+			case name == "" || strings.HasSuffix(name, "._"): // nothing, or Scala's star
+			case t.is(end, ".") && t.is(end+1, "{"):
+				of, last := whole(name), t.end(end+1)
+				for j := end + 2; j < last; j++ {
+					if !t.isWord(j) || t.is(j, "_") || !t.is(j-1, "{") && !t.is(j-1, ",") {
+						continue
+					}
+					as := t[j].s
+					switch {
+					case t.is(j+1, "=") && t.is(j+2, ">"):
+						as = t.at(j + 3)
+					case t.is(j+1, "as"):
+						as = t.at(j + 2)
+					}
+					bind(as, of+"."+t[j].s, j)
+				}
+				end = last
+			case t.is(end, "."): // Java's star, and Kotlin's
+			default:
+				as := t[end-1].s
+				if t.is(end, "as") && t.isWord(end+1) {
+					as = t[end+1].s
+					end += 2
+				}
+				bind(as, whole(name), i)
+			}
+			i = max(i, end-1)
+			continue
+		}
+		if _, ok := local[t[i].s]; !ok && !roots[t[i].s] {
+			continue
+		}
+		if name, end := dotted(t, i); end > i+1 {
+			u.use(u.x.java, whole(name), i)
+			i = end - 1
+		}
+	}
+}
+
 // golang reads a Go file: the names of a package it imports by the path the
 // option go_package gives.
 func (u *user) golang() {

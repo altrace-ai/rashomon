@@ -1,14 +1,83 @@
 package pylite
 
 import (
+	"os"
+	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
-// The records of a file's classes, the calls that name a class, and the end
-// of a def's header, apart from the files that read them (Law 10).
+// The records of a file's classes, the calls that name a class, the end of a
+// def's header, and whether a name is a module, apart from the files that read
+// them (Law 10).
+
+// isModule is IsModule of the unit an import of mod from a file of unit
+// from resolves to (owner), false when IsModule is nil or the import
+// resolves to no unit.
+func (r Resolver) isModule(from Unit, mod string) bool {
+	if r.IsModule == nil {
+		return false
+	}
+	up, known := r.owner(from, mod)
+	return known && r.IsModule(up, mod)
+}
+
+// moduleFiles are the two files that can hold module mod of unit u, clean
+// slash paths under u's module root ("" and "." both the root's own
+// directory, as inference writes "." for a project there): mod's .py file
+// and its package's __init__.py.
+func moduleFiles(u Unit, mod string) [2]string {
+	rel := path.Join(u.ModRoot, strings.ReplaceAll(mod, ".", "/"))
+	return [2]string{rel + ".py", rel + "/__init__.py"}
+}
+
+// moduleSet is the IsModule of files: the check ModuleUnder makes on disk,
+// made against the files given instead, so Build and a hook answer alike.
+// mod is a module of owner when one of its moduleFiles under a unit whose
+// Path is owner is among files.
+func (r Resolver) moduleSet(files []string) func(owner, mod string) bool {
+	set := make(map[string]bool, len(files))
+	for _, rel := range files {
+		set[rel] = true
+	}
+	byPath := map[string][]Unit{}
+	for _, u := range r.Units {
+		byPath[u.Path] = append(byPath[u.Path], u)
+	}
+	return func(owner, mod string) bool {
+		for _, u := range byPath[owner] {
+			for _, cand := range moduleFiles(u, mod) {
+				if set[cand] {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
+
+// ModuleUnder is the IsModule of a hook under root, for the units of r:
+// mod is a module of owner when its file, or its package's __init__.py, is
+// a regular file under the module root of a unit whose Path is owner. It
+// reads no file, only its mode.
+func ModuleUnder(root string, r Resolver) func(owner, mod string) bool {
+	return func(owner, mod string) bool {
+		for _, u := range r.Units {
+			if u.Path != owner {
+				continue
+			}
+			for _, cand := range moduleFiles(u, mod) {
+				if fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(cand))); err == nil && fi.Mode().IsRegular() {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
 
 // classSymID is the id of class c: the one the file that declares it writes
 // (emitClasses), and the one an import of it guesses (symIn, extras).

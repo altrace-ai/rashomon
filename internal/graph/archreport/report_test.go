@@ -152,8 +152,8 @@ func TestCuration_BoilerplateIsDemotedAndNamedForItsOwner(t *testing.T) {
 }
 
 // A domain abstraction many types extend outranks a utility with as many
-// callers, and a subtype that also names its base twice is one dependent of
-// each sort. A guessed edge counts for nothing.
+// callers, and a subtype that also names its base is one dependent, however
+// many edges say so. A guessed edge counts for nothing.
 func TestCuration_SubtypesPromoteDomainAbstractions(t *testing.T) {
 	c := newCurated()
 	plan := c.sym("sql/plan/SparkPlan.scala", "class", "plan.SparkPlan")
@@ -166,10 +166,11 @@ func TestCuration_SubtypesPromoteDomainAbstractions(t *testing.T) {
 		c.edge(sub, graph.Calls, util)
 	}
 	c.tiered(c.sym("sql/exec/G.scala", "class", "exec.G"), graph.MayCall, util, graph.Inferred)
+	c.edge(c.sym("sql/exec/U.scala", "func", "exec.U.plan"), graph.References, plan)
 
 	rep := c.build(false)
-	if at, g := god(rep, "SparkPlan"); at != 0 || g.InheritFanIn != 3 || g.FanIn != 6 {
-		t.Errorf("SparkPlan at %d with %+v, want first, 3 subtypes in a fan-in of 6", at, g)
+	if at, g := god(rep, "SparkPlan"); at != 0 || g.InheritFanIn != 3 || g.FanIn != 4 {
+		t.Errorf("SparkPlan at %d with %+v, want first, 3 subtypes in a fan-in of 4", at, g)
 	}
 	if at, g := god(rep, "trim"); at <= 0 || g.FanIn != 3 || g.InheritFanIn != 0 {
 		t.Errorf("trim at %d with %+v, want below, fan-in 3", at, g)
@@ -268,6 +269,88 @@ func TestCuration_ACycleThroughATestIsHiddenAndSaid(t *testing.T) {
 	}
 }
 
+// A production cycle does not hide that test code closes another.
+func TestCuration_AHiddenCycleIsSaidBesideAProductionOne(t *testing.T) {
+	c := newCurated()
+	pair := func(x, y, back string) {
+		a, a2 := c.sym(x+"/m/A.scala", "func", x+".a"), c.sym(x+"/m/A.scala", "func", x+".a2")
+		b, b2 := c.sym(y+"/m/B.scala", "func", y+".b"), c.sym(y+"/m/"+back, "func", y+".b2")
+		c.edge(a, graph.Calls, b)
+		c.edge(b2, graph.Calls, a2)
+	}
+	pair("alpha", "beta", "B.scala")
+	pair("gamma", "delta", "B_test.scala")
+	rep := c.build(false)
+	if len(rep.Cycles) != 1 || rep.HiddenTestCycles != 1 {
+		t.Fatalf("cycles %+v, %d hidden; want 1 and 1", rep.Cycles, rep.HiddenTestCycles)
+	}
+	const line = "_Excluded 1 additional cycle(s) running through test or example code (`--include-tests` lists them)._"
+	if md := FormatMarkdown(rep); !strings.Contains(md, line) {
+		t.Errorf("the hidden cycle is not said:\n%s", md)
+	}
+}
+
+// Examples that call one production symbol many times over do not draw it into
+// their community, nor that community into production's cycles; and a test file
+// stays in the community of its own symbols. Breaks: propagate a label over an
+// edge out of scope; or over none a test has an end of.
+func TestCuration_ExamplesDrawNoProductionSymbol(t *testing.T) {
+	c := newCurated()
+	session := c.sym("core/sql/Session.scala", "class", "sql.Session")
+	builder := c.sym("core/sql/Session.scala", "method", "sql.Session.builder")
+	run := c.sym("core/exec/Exec.scala", "func", "exec.run")
+	c.edge(run, graph.Calls, builder)
+	c.edge(session, graph.References, run)
+	for _, n := range []string{"A", "B", "C", "D", "E", "F"} {
+		ex := c.sym("examples/"+n+".scala", "func", n+".main")
+		c.edge(ex, graph.Calls, builder)
+		c.edge(ex, graph.Calls, session)
+	}
+	// Its unit is not the directory its file's label is read from.
+	suite := graph.SymID("scala", "core", "class", "sql.SessionSuite")
+	file := graph.FileID("core/src/test/SessionSuite.scala")
+	c.s.AssertNode(graph.Node{ID: file, Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: c.rev, Attrs: map[string]string{"lang": "scala"}})
+	c.s.AssertNode(graph.Node{ID: suite, Kind: "sym", Tier: graph.Algorithmic, Conf: 1, Rev: c.rev, Attrs: map[string]string{"symkind": "class"}})
+	c.edge(file, graph.Declares, suite)
+
+	rep := c.build(false)
+	if _, g := god(rep, "Session.builder"); g.Community != "core/sql" {
+		t.Errorf("builder is in %q, want core/sql", g.Community)
+	}
+	for _, cy := range rep.Cycles {
+		if slices.Contains(cy.Members, "examples") {
+			t.Errorf("the examples are in a production cycle: %+v", cy)
+		}
+	}
+	for _, com := range rep.Communities {
+		if com.ID == "examples" && com.Symbols != 6 || com.ID == "core/src" {
+			t.Errorf("community %+v; want the examples' own 6 symbols, and no test file by itself", com)
+		}
+	}
+}
+
+// The report says how many test symbols would be among its hubs, and none where
+// they are.
+func TestCuration_HiddenTestHubsAreSaid(t *testing.T) {
+	c := newCurated()
+	helper := c.sym("lib/src/test/Helper.scala", "func", "Helper.make")
+	for _, n := range []string{"A", "B"} {
+		c.edge(c.sym("lib/src/test/"+n+".scala", "func", n+".check"), graph.Calls, helper)
+	}
+	c.edge(c.sym("app/App.scala", "func", "App.start"), graph.Calls, c.sym("app/Conf.scala", "func", "Conf.load"))
+	prod, all := c.build(false), c.build(true)
+	if prod.HiddenTestHubs != 1 || all.HiddenTestHubs != 0 {
+		t.Errorf("%d and, with tests, %d hidden hubs; want 1 and none", prod.HiddenTestHubs, all.HiddenTestHubs)
+	}
+	const said = "_Excluded 1 test or example symbol(s)"
+	if md := FormatMarkdown(prod); !strings.Contains(md, said) {
+		t.Errorf("the hidden hub is not said:\n%s", md)
+	}
+	if md := FormatMarkdown(all); strings.Contains(md, "_Excluded") {
+		t.Errorf("a hidden hub is said with every file in scope:\n%s", md)
+	}
+}
+
 func TestCuration_EntryPointsAreProductions(t *testing.T) {
 	c := newCurated()
 	main := c.sym("app/Main.scala", "method", "app.Main.main")
@@ -298,6 +381,32 @@ func TestCuration_MarkdownShowsOneMethodPerClass(t *testing.T) {
 	}
 	if md := FormatMarkdown(Report{GodNodes: []GodNode{get, set}}); !strings.Contains(md, "`Conf.set`") {
 		t.Errorf("hubs of one class alone are cut:\n%s", md)
+	}
+}
+
+// The place of a method left out of the table goes to the next hub, while the
+// JSON holds the ranking's own first ones. Break: leave the places empty.
+func TestCuration_TheTableIsFilledPastMethodsOfOneClass(t *testing.T) {
+	c := newCurated()
+	for i, n := range []string{"get", "set", "put"} { // the more callers, the higher
+		for _, by := range []string{"A", "B", "C", "D"}[:4-i] {
+			c.edge(c.sym("app/"+by+".scala", "func", by+".f"), graph.Calls, c.sym("app/Conf.scala", "method", "app.Conf."+n))
+		}
+	}
+	for _, n := range []string{"load", "save"} {
+		c.edge(c.sym("app/A.scala", "func", "A.f"), graph.Calls, c.sym("app/Io.scala", "func", "Io."+n))
+	}
+	rep := Build(c.s, graph.Header{}, c.rev, Options{MaxGodNodes: 3})
+	if len(rep.GodNodes) != 3 || rep.GodNodes[0].Name != "Conf.get" {
+		t.Fatalf("GodNodes = %+v, want 3 from Conf.get", rep.GodNodes)
+	}
+	rows, left := hubRows(rep)
+	var names []string
+	for _, g := range rows {
+		names = append(names, g.Name)
+	}
+	if want := []string{"Conf.get", "load", "save"}; !slices.Equal(names, want) || left == 0 {
+		t.Errorf("the table shows %v with %d left out; want %v", names, left, want)
 	}
 }
 
@@ -361,7 +470,7 @@ func TestPolyglot_ArchReportCommunitiesGodNodesBridgesAndTarjanCycles(t *testing
 	hdr := graph.Header{
 		Repo:      "example.com/commerce",
 		Rev:       graph.HeaderRev{Commit: "c1"},
-		Producers: map[string]string{"py": "pylite/17", "ts": "treesit/6"},
+		Producers: map[string]string{"py": "pylite/18", "ts": "treesit/7"},
 	}
 	rep := Build(s, hdr, rev, Options{
 		SourceLabel:   "indexed commit c1",

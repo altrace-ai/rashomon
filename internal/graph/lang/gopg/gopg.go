@@ -39,7 +39,7 @@ const mayCallConf = 0.5
 // prov names pgraph's sidecars, as this version of the package maps them, as
 // the source of every record. The version moves when the records of one sync
 // do, and lang.CurrentProducer with it.
-var prov = graph.Prov{Extractor: "pgraph", Version: "v1"}
+var prov = graph.Prov{Extractor: "pgraph", Version: "v2"}
 
 // Producer is prov as an index's header names a producer (lang.Versioned):
 // the reader of a sync. An index read from the source for want of one names
@@ -133,7 +133,13 @@ func (m *mapper) embedded(root string) []graph.Record {
 	}
 	defer rt.Close()
 	var out []graph.Record
-	seen := map[[2]graph.ID]bool{}
+	seen, names := map[[2]graph.ID]bool{}, map[string]string{}
+	stated := func(pkg string) string {
+		if _, ok := names[pkg]; !ok {
+			names[pkg] = m.statedName(rt, pkg)
+		}
+		return names[pkg]
+	}
 	for rel, facts := range byFile {
 		src, err := rootio.ReadRegular(rt, rel, maxGoSourceBytes)
 		if err != nil || graph.ContentDigest(src) != m.s.Digests[rel] {
@@ -143,7 +149,7 @@ func (m *mapper) embedded(root string) []graph.Record {
 		if err != nil {
 			continue
 		}
-		spelled := embeddedNames(f)
+		spelled := embeddedNames(f, stated)
 		for _, fact := range facts {
 			from, ok := m.symOf(fact.Subject)
 			to, known := m.symOf(fact.Object)
@@ -163,40 +169,57 @@ func (m *mapper) embedded(root string) []graph.Record {
 	return out
 }
 
-// embeddedName is a type as an embedded field spells it: its name, whether a
-// package's name stands before it, and that package's import path where the
-// file's import clause says it.
+// statedName is the name the synced package pkg gives itself in the package
+// clause of the first of its files that is still as the sync read it, "" where
+// none is or the sync does not hold pkg. An import path does not say it: the
+// last part may be a major version, or a directory of another name. A test file
+// may be of the package beside it, so none is asked.
+func (m *mapper) statedName(rt *os.Root, pkg string) string {
+	for _, rel := range m.s.Files[pkg] {
+		if strings.HasSuffix(rel, "_test.go") || !fs.ValidPath(rel) {
+			continue
+		}
+		if src, err := rootio.ReadRegular(rt, rel, maxGoSourceBytes); err == nil && graph.ContentDigest(src) == m.s.Digests[rel] {
+			if f, err := parser.ParseFile(token.NewFileSet(), rel, src, parser.PackageClauseOnly); err == nil {
+				return f.Name.Name
+			}
+		}
+	}
+	return ""
+}
+
+// embeddedName is a type as an embedded field spells it: its name, and the
+// import path of each package it may be of. local is set where no package's
+// name stands before it, so that it may be of the file's own package too.
 type embeddedName struct {
-	name, path string
-	qualified  bool
+	name  string
+	paths []string
+	local bool
 }
 
 // names reports whether e, spelled in from's package, can be to.
 func (e embeddedName) names(from, to sym) bool {
-	switch {
-	case e.name != to.qualified:
-		return false
-	case !e.qualified:
-		return from.pkg == to.pkg
-	}
-	return e.path == to.pkg || e.path == "" && from.pkg != to.pkg
+	return e.name == to.qualified && (e.local && from.pkg == to.pkg || slices.Contains(e.paths, to.pkg))
 }
 
-// embeddedNames is what each type f declares at its top level embeds.
-func embeddedNames(f *ast.File) map[string][]embeddedName {
-	paths := map[string]string{}
+// embeddedNames is what each type f declares at its top level embeds. stated is
+// the name a package gives itself (statedName): an import under no name of its
+// own binds that one. No type is spelled under the names "", of a package that
+// states none, and "_", so those bind nothing; a name spelled alone may be of a
+// package imported under ".".
+func embeddedNames(f *ast.File, stated func(pkg string) string) map[string][]embeddedName {
+	paths, out := map[string][]string{}, map[string][]embeddedName{}
 	for _, im := range f.Imports {
 		p, err := strconv.Unquote(im.Path.Value)
 		if err != nil {
 			continue
 		}
-		name := path.Base(p)
+		name := stated(p)
 		if im.Name != nil {
 			name = im.Name.Name
 		}
-		paths[name] = p
+		paths[name] = append(paths[name], p)
 	}
-	out := map[string][]embeddedName{}
 	for _, d := range f.Decls {
 		gd, ok := d.(*ast.GenDecl)
 		if !ok {
@@ -222,10 +245,10 @@ func embeddedNames(f *ast.File) map[string][]embeddedName {
 				}
 				if sel, ok := bareType(fd.Type).(*ast.SelectorExpr); ok {
 					if x, ok := sel.X.(*ast.Ident); ok {
-						out[ts.Name.Name] = append(out[ts.Name.Name], embeddedName{name: sel.Sel.Name, path: paths[x.Name], qualified: true})
+						out[ts.Name.Name] = append(out[ts.Name.Name], embeddedName{name: sel.Sel.Name, paths: paths[x.Name]})
 					}
 				} else if name := recvName(fd.Type); name != "" {
-					out[ts.Name.Name] = append(out[ts.Name.Name], embeddedName{name: name})
+					out[ts.Name.Name] = append(out[ts.Name.Name], embeddedName{name: name, paths: paths["."], local: true})
 				}
 			}
 		}

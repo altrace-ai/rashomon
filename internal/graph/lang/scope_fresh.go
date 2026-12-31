@@ -36,13 +36,13 @@ const (
 func CurrentProducer(langKey, prod string) bool {
 	switch langKey {
 	case "go":
-		return prod == "pgraph/v1" || prod == "gosource/v2"
+		return prod == "pgraph/v2" || prod == "gosource/v3"
 	case "py":
-		return prod == "pylite/17"
+		return prod == "pylite/18"
 	case "ts", "rust", "java", "php", "ruby", "cpp", "scala", "kotlin", "proto":
-		return prod == "scip/2+treesit/6" || prod == "treesit/6"
+		return prod == "scip/3+treesit/7" || prod == "treesit/7"
 	case "contracts":
-		return prod == "wire/v2"
+		return prod == "wire/v3"
 	}
 	return false
 }

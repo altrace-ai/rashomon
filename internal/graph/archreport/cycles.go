@@ -23,10 +23,11 @@ const (
 )
 
 // hubStat is what the counted edges say of one symbol. Each neighbour is
-// counted once for its uses and once for its subtyping, however many edges
-// join the two.
+// counted once among its users and once among its subtypes, however many edges
+// join the two, and once among its dependents, which are both.
 type hubStat struct {
 	users, subtypes, fanOut int
+	dependents              map[graph.ID]bool
 	crossLang               bool
 	comms, units            map[string]bool // of what depends on it, its own left out
 }
@@ -44,7 +45,7 @@ func (m *model) hubStats() map[graph.ID]*hubStat {
 	stats := map[graph.ID]*hubStat{}
 	get := func(id graph.ID) *hubStat {
 		if stats[id] == nil {
-			stats[id] = &hubStat{comms: map[string]bool{}, units: map[string]bool{}}
+			stats[id] = &hubStat{dependents: map[graph.ID]bool{}, comms: map[string]bool{}, units: map[string]bool{}}
 		}
 		return stats[id]
 	}
@@ -75,6 +76,7 @@ func (m *model) hubStats() map[graph.ID]*hubStat {
 
 // addDependent counts the source of e, whose target is d's symbol.
 func (m *model) addDependent(d *hubStat, e graph.Edge, subtype bool) {
+	d.dependents[e.Src] = true
 	if subtype {
 		d.subtypes++
 	} else {
@@ -132,7 +134,27 @@ func hubWeightBP(si *symInfo) int64 {
 	return oneBP
 }
 
-func computeGodNodes(m *model, limit int) []GodNode {
+// computeGodNodes is the first limit hubs of the ranking, the hubs the Markdown
+// table shows (distinctHubs), and how many test and documentation symbols would
+// be among the first limit were they ranked too.
+func computeGodNodes(m *model, limit int) (top, shown []GodNode, hidden int) {
+	ranked := rankHubs(m)
+	top = ranked[:min(len(ranked), limit)]
+	if !m.opts.IncludeTests {
+		all := *m
+		all.opts.IncludeTests = true
+		wide := rankHubs(&all)
+		for _, g := range wide[:min(len(wide), limit)] {
+			if !m.inScope(graph.ID(g.ID)) {
+				hidden++
+			}
+		}
+	}
+	return top, distinctHubs(ranked, limit), hidden
+}
+
+// rankHubs is every hub in scope, the highest score first.
+func rankHubs(m *model) []GodNode {
 	type scored struct {
 		GodNode
 		score int64
@@ -141,7 +163,7 @@ func computeGodNodes(m *model, limit int) []GodNode {
 	for id, d := range m.hubStats() {
 		si := m.syms[id]
 		weight := hubWeightBP(si)
-		if weight == 0 || d.users+d.subtypes == 0 && d.fanOut < 3 {
+		if weight == 0 || len(d.dependents) == 0 && d.fanOut < 3 {
 			continue
 		}
 		all = append(all, scored{score: d.scoreBP(weight), GodNode: GodNode{
@@ -151,7 +173,7 @@ func computeGodNodes(m *model, limit int) []GodNode {
 			Lang:              si.lang,
 			Community:         m.commOf[id],
 			Tier:              string(si.tier),
-			FanIn:             d.users + d.subtypes,
+			FanIn:             len(d.dependents),
 			InheritFanIn:      d.subtypes,
 			FanOut:            d.fanOut,
 			CallerCommunities: len(d.comms),
@@ -163,13 +185,13 @@ func computeGodNodes(m *model, limit int) []GodNode {
 			cmp.Compare(b.score, a.score),
 			cmp.Compare(b.CallerCommunities, a.CallerCommunities),
 			cmp.Compare(b.InheritFanIn, a.InheritFanIn),
-			cmp.Compare(b.FanIn, a.FanIn), // subtypes tie here, so this is the users
+			cmp.Compare(b.FanIn, a.FanIn),
 			cmp.Compare(b.FanOut, a.FanOut),
 			strings.Compare(a.ID, b.ID),
 		)
 	})
 	var out []GodNode
-	for _, s := range all[:min(len(all), limit)] {
+	for _, s := range all {
 		out = append(out, s.GodNode)
 	}
 	return out

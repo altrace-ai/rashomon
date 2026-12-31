@@ -2,7 +2,6 @@ package wiregraph
 
 import (
 	"bytes"
-	"path"
 	"strings"
 )
 
@@ -17,7 +16,7 @@ type binder struct {
 
 func (x *rpcIndex) bindings(rel string, src []byte) []GRPCBinding {
 	lang, d := wireLang(rel)
-	if lang == "" || !x.namedIn(src) {
+	if lang == "" || !x.namedIn(src) || generated(rel, src) {
 		return nil
 	}
 	b := &binder{t: lex(string(src), d, 1), x: x, rel: rel, lang: lang}
@@ -107,12 +106,10 @@ func (b *binder) python(i int) {
 	b.path(i)
 }
 
-// classAt is the Python class the name at i declares, or the one it is a base
-// of, over however many lines its header is; "" for neither.
+// classAt is the Python class the name at i is a base of, over however many
+// lines its header is; "" for none. The class of that name itself serves
+// nothing: it is the base a server is made from.
 func classAt(t text, i int) string {
-	if t.is(i-1, "class") {
-		return t[i].s
-	}
 	_, open := callee(t, i)
 	name := open - 1
 	if t.is(name, "]") && t[name].mate >= 0 { // class Impl[T](Base)
@@ -438,115 +435,8 @@ type typeUse struct {
 	line         int
 }
 
-// typeIndex is what the declared types and services are named in the code each
-// language's generator writes: by the whole name in Java, by the package an
-// import states in Go, and by the module in Python, under its last name.
-type typeIndex struct {
-	java     map[string]ID
-	javaPkgs map[string]bool // what a file that names one spells: a package, or in Scala the one around it and a brace
-	golang   map[string]*goPackage
-	python   map[string][]pyModule
-}
-
-type goPackage struct {
-	name  string
-	names map[string]ID
-}
-
-type pyModule struct {
-	dir   []string // of the .proto file, part by part
-	names map[string]ID
-}
-
-func (x *typeIndex) empty() bool { return len(x.python) == 0 }
-
-func newTypeIndex(asts []ProtoAST) *typeIndex {
-	x := &typeIndex{java: map[string]ID{}, javaPkgs: map[string]bool{}, golang: map[string]*goPackage{}, python: map[string][]pyModule{}}
-	for i := range asts {
-		if a := &asts[i]; len(a.Decls) > 0 {
-			x.add(a)
-		}
-	}
-	return x
-}
-
-func (x *typeIndex) add(a *ProtoAST) {
-	py := pyModule{dir: strings.Split(path.Dir(a.Path), "/"), names: map[string]ID{}}
-	base := strings.ReplaceAll(strings.TrimSuffix(path.Base(a.Path), ".proto"), "-", "_")
-	java := a.JavaPackage + "."
-	if !a.JavaMultipleFiles {
-		java += a.JavaOuter() + "."
-	}
-	var gen *goPackage
-	if a.GoImport != "" {
-		if gen = x.golang[a.GoImport]; gen == nil {
-			gen = &goPackage{name: a.GoName, names: map[string]ID{}}
-			x.golang[a.GoImport] = gen
-		}
-	}
-	for _, d := range a.Decls {
-		id := ProtoSymbol(a.Path, d.Kind, d.Qual)
-		var inJava, inGo []string
-		switch d.Kind {
-		case "type":
-			py.names[d.Qual] = id
-			inJava, inGo = []string{java + d.Qual}, []string{goIdent(d.Qual)}
-		case "class":
-			for _, n := range []string{d.Name + "Stub", d.Name + "Servicer", "add_" + d.Name + "Servicer_to_server"} {
-				py.names[n] = id
-			}
-			inJava = []string{a.JavaPackage + "." + d.Name + "Grpc", a.JavaPackage + "." + d.Name + "GrpcKt"}
-			s := goIdent(d.Name)
-			inGo = []string{s + "Client", s + "Server", "New" + s + "Client", "Register" + s + "Server", "Unimplemented" + s + "Server", s + "_ServiceDesc"}
-		}
-		if a.JavaPackage != "" { // a type of no package is named by its bare name, which any type may have
-			x.javaPkgs[a.JavaPackage] = true
-			if k := strings.LastIndexByte(a.JavaPackage, '.'); k > 0 {
-				x.javaPkgs[a.JavaPackage[:k]+".{"] = true
-			}
-			for _, n := range inJava {
-				x.java[n] = id
-			}
-		}
-		if gen != nil {
-			for _, n := range inGo {
-				gen.names[n] = id
-			}
-		}
-	}
-	x.python[base] = append(x.python[base], py)
-}
-
-// goIdent is a declaration's name as Go's generator spells it: each part in
-// camel case, an underscore between a type and the one it lies in.
-func goIdent(qual string) string {
-	var b strings.Builder
-	lower := func(i int) bool { return i < len(qual) && qual[i] >= 'a' && qual[i] <= 'z' }
-	start := true // the next letter is a capital
-	for i := range len(qual) {
-		c := qual[i]
-		switch {
-		case c == '.':
-			b.WriteByte('_')
-			start = true
-		case c == '_' && (i == 0 || qual[i-1] == '.'):
-			b.WriteByte('X')
-			start = true
-		case c == '_' && lower(i+1):
-			start = true
-		default:
-			if start && lower(i) {
-				c -= 'a' - 'A'
-			}
-			b.WriteByte(c)
-			start = c >= '0' && c <= '9'
-		}
-	}
-	return b.String()
-}
-
 // generated reports whether a generator wrote the file: what it names of the
-// file it is made from is no use of it.
+// file it is made from is no use of it, and serves and calls nothing.
 func generated(rel string, src []byte) bool {
 	for _, suffix := range []string{"_pb2.py", "_pb2_grpc.py", ".pb.go"} {
 		if strings.HasSuffix(rel, suffix) {
@@ -621,80 +511,5 @@ func (u *user) use(names map[string]ID, name string, i int) {
 			return
 		}
 		name = name[:max(strings.LastIndexByte(name, '.'), 0)]
-	}
-}
-
-// jvm reads a file of Java, Scala or Kotlin. A name an import binds stands for
-// the whole name it was given, a package's too, as in Scala's proto.Plan.
-func (u *user) jvm() {
-	t, local := u.t, map[string]string{}
-	whole := func(name string) string {
-		head := name
-		if k := strings.IndexByte(name, '.'); k >= 0 {
-			head = name[:k]
-		}
-		if to, ok := local[head]; ok {
-			return to + name[len(head):]
-		}
-		return name
-	}
-	bind := func(as, name string, i int) {
-		if len(name) <= maxProtoName {
-			local[as] = name
-			u.use(u.x.java, name, i)
-		}
-	}
-	roots := map[string]bool{}
-	for p := range u.x.javaPkgs {
-		head, _, _ := strings.Cut(p, ".")
-		roots[head] = true
-	}
-	for i := 0; i < len(t); i++ {
-		if !t.isWord(i) || t.is(i-1, ".") {
-			continue
-		}
-		if t.is(i, "import") && t[i].first {
-			k := i + 1
-			if t.is(k, "static") {
-				k++
-			}
-			name, end := dotted(t, k)
-			switch {
-			case name == "" || strings.HasSuffix(name, "._"): // nothing, or Scala's star
-			case t.is(end, ".") && t.is(end+1, "{"):
-				of, last := whole(name), t.end(end+1)
-				for j := end + 2; j < last; j++ {
-					if !t.isWord(j) || t.is(j, "_") || !t.is(j-1, "{") && !t.is(j-1, ",") {
-						continue
-					}
-					as := t[j].s
-					switch {
-					case t.is(j+1, "=") && t.is(j+2, ">"):
-						as = t.at(j + 3)
-					case t.is(j+1, "as"):
-						as = t.at(j + 2)
-					}
-					bind(as, of+"."+t[j].s, j)
-				}
-				end = last
-			case t.is(end, "."): // Java's star, and Kotlin's
-			default:
-				as := t[end-1].s
-				if t.is(end, "as") && t.isWord(end+1) {
-					as = t[end+1].s
-					end += 2
-				}
-				bind(as, whole(name), i)
-			}
-			i = max(i, end-1)
-			continue
-		}
-		if _, ok := local[t[i].s]; !ok && !roots[t[i].s] {
-			continue
-		}
-		if name, end := dotted(t, i); end > i+1 {
-			u.use(u.x.java, whole(name), i)
-			i = end - 1
-		}
 	}
 }

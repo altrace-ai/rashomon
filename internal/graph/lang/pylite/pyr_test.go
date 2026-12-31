@@ -219,14 +219,15 @@ func TestPYR_ALambdasCommasAreItsOwn(t *testing.T) {
 // TestPYR_TheReaderIsPyliteFour (card PY-R, version 4; version 11 since
 // TABLE LINKS, 09467281; version 13 since closure.go; version 14 since a
 // nested def's header is read past a default that spans lines; version 16
-// since a class is a node): the reader states pylite/16 as the producer an
+// since a class is a node; version 18 since a class inherits from its bases):
+// the reader states pylite/18 as the producer an
 // index header names, and every record it writes on Extract and on Overlay
 // has that provenance, so an index an earlier version wrote, the third among
 // them, whose sigs and counts split a lambda, is read as holding no py
-// records until it is built again. Break: stay on version 15.
+// records until it is built again. Break: stay on version 17.
 func TestPYR_TheReaderIsPyliteFour(t *testing.T) {
-	if got := pyrResolver.Producer(); got != "pylite/17" {
-		t.Errorf("Producer %q; want pylite/17", got)
+	if got := pyrResolver.Producer(); got != "pylite/18" {
+		t.Errorf("Producer %q; want pylite/18", got)
 	}
 	for _, b := range pyrBoth(t, "r/lib/m.py", pyrEndSrc) {
 		n := 0
@@ -241,8 +242,8 @@ func TestPYR_TheReaderIsPyliteFour(t *testing.T) {
 				continue
 			}
 			n++
-			if p.Extractor != "pylite" || p.Version != "17" {
-				t.Errorf("%s: a record from %s/%s; want pylite/17", b.how, p.Extractor, p.Version)
+			if p.Extractor != "pylite" || p.Version != "18" {
+				t.Errorf("%s: a record from %s/%s; want pylite/18", b.how, p.Extractor, p.Version)
 				break
 			}
 		}

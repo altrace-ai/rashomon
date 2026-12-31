@@ -73,7 +73,7 @@ class Self extends Self {}
 		"java:class:p/A.R implements java:type:p/Two.Two",
 		"java:class:p/A.R implements java:type:q/Far.Far",
 		"java:class:p/A.R implements java:type:q/Outer.Outer.Inner",
-		"java:type:p/A.E inherits java:type:p/One.One",
+		"java:type:p/A.E implements java:type:p/One.One",
 		"java:type:p/A.I inherits java:type:p/One.One",
 		"java:type:p/A.I inherits java:type:p/Two.Two",
 	})
@@ -170,7 +170,8 @@ class L : (Int) -> Unit, Two
 
 // TestSupers_TS: a class and an interface name theirs past their type
 // arguments, through a namespace, a barrel, a default and a name given on; the
-// call of a mixin names none.
+// call of a mixin names none; and a class a header says is implemented is, class
+// though it is.
 func TestSupers_TS(t *testing.T) {
 	eq(t, "ts", heritageIn(t, "ts", map[string]string{
 		"a.ts": `import Main, { Base, One as Uno, type Two } from './all';
@@ -187,6 +188,7 @@ const K = class extends Base {};
 class Merged {}
 namespace Merged { export const a = 1 }
 class M extends Merged {}
+class P extends Main implements Merged, Base<string> {}
 `,
 		"all.ts":  "export * from './lib';\nexport { default } from './lib';\n",
 		"lib.ts":  "export class Base<T> {}\nexport interface One<T> {}\nexport interface Two {}\nexport namespace In { export interface Deep {} }\nexport default class Boot {}\n",
@@ -201,6 +203,9 @@ class M extends Merged {}
 		"ts:class:a.K inherits ts:class:lib.Base",
 		"ts:class:a.M inherits ts:class:a.Merged",
 		"ts:class:a.N.Y implements ts:type:a.N.X",
+		"ts:class:a.P implements ts:class:a.Merged",
+		"ts:class:a.P implements ts:class:lib.Base",
+		"ts:class:a.P inherits ts:class:lib.Boot",
 		"ts:class:a.Z implements ts:type:a.N.X",
 		"ts:type:a.I inherits ts:type:lib.One",
 		"ts:type:a.I inherits ts:type:lib.Two",
@@ -348,8 +353,9 @@ func TestProto_AnInnerNameHidesAnOuterOne(t *testing.T) {
 }
 
 // TestProto_UnitsAndUses: the repository is one unit under the manifest of a
-// build of another language, none under a Go module's, and one for each buf
-// module; and the reader claims no calls, which these files do not have.
+// build of another language, a Go module's too, and one for each buf module; and
+// the reader claims the imports and the types these files name, and no calls,
+// which they do not have.
 func TestProto_UnitsAndUses(t *testing.T) {
 	r := Resolver{Of: "proto"}
 	for _, c := range []struct {
@@ -358,7 +364,8 @@ func TestProto_UnitsAndUses(t *testing.T) {
 	}{
 		{[]string{"pom.xml", "core/src/main/protobuf/a.proto"}, []string{"."}, "."},
 		{[]string{"a.proto"}, nil, "."},
-		{[]string{"go.mod", "api/a.proto"}, []string{"."}, ""},
+		{[]string{"go.mod", "main.go", "api/a.proto"}, []string{"."}, "."},
+		{[]string{"go.work", "api/a.proto"}, []string{"."}, "."},
 		{[]string{"go.mod", "api/buf.yaml", "api/v1/a.proto"}, []string{"."}, "api"},
 		{[]string{"buf.yaml", "v1/a.proto"}, nil, "."},
 	} {
@@ -370,7 +377,7 @@ func TestProto_UnitsAndUses(t *testing.T) {
 			t.Errorf("%v: units %v, want %q", c.files, got, c.want)
 		}
 	}
-	if u := r.Uses()[0]; u.Carried.Has(graph.Calls) || u.Carried.Has(graph.References) {
+	if u := r.Uses()[0]; u.Carried.Has(graph.Calls) || !u.Carried.Has(graph.References) || !u.Carried.Has(graph.Imports) {
 		t.Errorf("the reader claims %s", u.Carried)
 	}
 }

@@ -43,7 +43,11 @@ func clusterWeight(p graph.Pred) float64 {
 }
 
 // clusterGraph labels every symbol and file with its community (m.commOf) and
-// summarizes the communities.
+// summarizes the communities. An edge between a node the rankings count and one
+// they do not joins no label: an example that calls production code would
+// otherwise draw it into the examples' community, and that community into
+// production's cycles. Two nodes left out keep theirs, so a test file and its
+// symbols stay together.
 func clusterGraph(m *model) ([]Community, int) {
 	label := make(map[graph.ID]string, len(m.syms)+len(m.files))
 	nodeOrder := make([]graph.ID, 0, len(m.syms)+len(m.files))
@@ -60,7 +64,7 @@ func clusterGraph(m *model) ([]Community, int) {
 	adj := make(map[graph.ID][]weightedNbr, len(nodeOrder))
 	for _, e := range m.edges {
 		w := clusterWeight(e.Pred)
-		if w == 0 || e.Src == e.Dst || label[e.Src] == "" || label[e.Dst] == "" {
+		if w == 0 || e.Src == e.Dst || label[e.Src] == "" || label[e.Dst] == "" || m.inScope(e.Src) != m.inScope(e.Dst) {
 			continue
 		}
 		adj[e.Src] = append(adj[e.Src], weightedNbr{to: e.Dst, w: w})

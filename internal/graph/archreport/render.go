@@ -174,12 +174,17 @@ func writeCommunitiesSection(b *strings.Builder, rep Report) {
 	b.WriteString("\n")
 }
 
-// distinctHubs is hubs with each class's methods after its first left out, and
-// how many that was: ten methods of one class are one hub to a reader. When
-// every hub is a method of one class, all of them stay.
-func distinctHubs(hubs []GodNode) (kept []GodNode, left int) {
+// distinctHubs is the first limit of hubs with each class's methods after its
+// first left out: ten methods of one class are one hub to a reader, and the
+// place of each goes to the next hub. When every hub is a method of one class,
+// all of them stay.
+func distinctHubs(hubs []GodNode, limit int) []GodNode {
+	var kept []GodNode
 	owners := map[string]bool{}
 	for _, g := range hubs {
+		if len(kept) == limit {
+			break
+		}
 		if g.Kind == "method" {
 			// The id up to the method's own name is its owner's, unit and all.
 			owner := g.ID[:max(0, strings.LastIndexByte(g.ID, '.'))]
@@ -191,9 +196,28 @@ func distinctHubs(hubs []GodNode) (kept []GodNode, left int) {
 		kept = append(kept, g)
 	}
 	if len(kept) == 1 {
-		return hubs, 0
+		return hubs[:min(len(hubs), limit)]
 	}
-	return kept, len(hubs) - len(kept)
+	return kept
+}
+
+// hubRows is the hubs the table shows, and how many of rep.GodNodes it leaves
+// out as another method of a class it shows.
+func hubRows(rep Report) (rows []GodNode, left int) {
+	rows = rep.shownHubs
+	if rows == nil {
+		rows = distinctHubs(rep.GodNodes, len(rep.GodNodes))
+	}
+	shown := map[string]bool{}
+	for _, g := range rows {
+		shown[g.ID] = true
+	}
+	for _, g := range rep.GodNodes {
+		if !shown[g.ID] {
+			left++
+		}
+	}
+	return rows, left
 }
 
 func writeGodNodesSection(b *strings.Builder, rep Report) {
@@ -201,7 +225,7 @@ func writeGodNodesSection(b *strings.Builder, rep Report) {
 	if len(rep.GodNodes) == 0 {
 		b.WriteString("_No high-fan-in symbol hubs detected yet._\n\n")
 	} else {
-		hubs, left := distinctHubs(rep.GodNodes)
+		hubs, left := hubRows(rep)
 		b.WriteString("| Symbol | Kind | Community | Lang | Tier | Fan-In | Subtypes | Cross-Cluster Callers | Fan-Out |\n")
 		b.WriteString("| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |\n")
 		for _, g := range hubs {
@@ -213,6 +237,9 @@ func writeGodNodesSection(b *strings.Builder, rep Report) {
 		if left > 0 {
 			fmt.Fprintf(b, "_%d more method(s) of the classes above rank as hubs too; `--json` lists them._\n\n", left)
 		}
+	}
+	if rep.HiddenTestHubs > 0 {
+		fmt.Fprintf(b, "_Excluded %d test or example symbol(s) that would rank among the top hubs (`--include-tests` lists them)._\n\n", rep.HiddenTestHubs)
 	}
 	if len(rep.DataHubs) > 0 {
 		b.WriteString("### Shared Data & API Contract Hubs\n\n")
@@ -247,6 +274,9 @@ func writeBridgesAndCyclesSection(b *strings.Builder, rep Report) {
 			fmt.Fprintf(b, "- `%s` <-> `%s`\n", strings.Join(cy.Members, "` <-> `"), cy.Members[0])
 		}
 		b.WriteString("\n")
+		if rep.HiddenTestCycles > 0 {
+			fmt.Fprintf(b, "_Excluded %d additional cycle(s) running through test or example code (`--include-tests` lists them)._\n\n", rep.HiddenTestCycles)
+		}
 	case rep.HiddenTestCycles > 0:
 		fmt.Fprintf(b, "- **Circular Dependencies (Tarjan SCC):** `0` production community cycles detected (`%d` test/example cycle(s) excluded).\n\n",
 			rep.HiddenTestCycles)

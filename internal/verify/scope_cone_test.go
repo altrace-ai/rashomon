@@ -55,7 +55,7 @@ func scopeIndex(t *testing.T, root string, h graph.Header) {
 		h.Rev.Commit = scopeHead[:12]
 	}
 	if h.Producers == nil {
-		h.Producers = map[string]string{"go": "gosource/v2"}
+		h.Producers = map[string]string{"go": "gosource/v3"}
 	}
 	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o700); err != nil {
 		t.Fatal(err)
@@ -203,9 +203,9 @@ func TestScope_AGreenBacksThePointOnlyWhereItCoversTheEdits(t *testing.T) {
 		{"a language not claimed", gap(graph.Header{Unclaimed: []graph.UnclaimedLang{{Ext: ".zig", Files: 1}}}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
 		{"the index of another commit", gap(graph.Header{Rev: graph.HeaderRev{Commit: "fedcba987654"}}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
 		{"the index of no commit", gap(graph.Header{Rev: graph.HeaderRev{Commit: "C1"}}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
-		{"both by the synced reader", by(map[string]string{"go": "pgraph/v1", "py": "pylite/17"}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopeBlastComplete, 1, 1, "ok", nil},
-		{"an older reader of Go", by(map[string]string{"go": "gosource/v1"}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
-		{"an older reader of another language", by(map[string]string{"go": "gosource/v2", "py": "pylite/16"}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
+		{"both by the synced reader", by(map[string]string{"go": "pgraph/v2", "py": "pylite/18"}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopeBlastComplete, 1, 1, "ok", nil},
+		{"an older reader of Go", by(map[string]string{"go": "gosource/v2"}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
+		{"an older reader of another language", by(map[string]string{"go": "gosource/v3", "py": "pylite/17"}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
 		{"no reader named", by(map[string]string{}), []string{"edit pkgB/x.go", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
 		{"an unnamed write before the run", whole, []string{"edit pkgB/x.go", "run?", "go test -race ./pkgB"}, ScopePartial, 1, 1, "ok", nil},
 		{"a file the index does not hold", whole, []string{"edit pkgB/new.go", "go test -race ./pkgB"}, ScopePartial, 0, 0, "ok", nil},

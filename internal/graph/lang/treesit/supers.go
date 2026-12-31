@@ -15,10 +15,12 @@ import (
 
 // SuperRef is one type the header of another names: the name, with those it is
 // reached through, as the file spells it, and the line it stands on. Sub and
-// Kind are the qualified name and the kind of the type whose header it is.
+// Kind are the qualified name and the kind of the type whose header it is, and
+// Implements is whether the word its list follows is implements.
 type SuperRef struct {
 	Sub, Kind, Raw string
 	Line           int
+	Implements     bool
 }
 
 // heritage is how a language's headers state it: the words a list of types
@@ -61,15 +63,19 @@ func (r *reader) supers(k, i, end int) {
 	ends := func(j int) bool {
 		return j >= end || r.in(j, h.parts...) || r.in(j, h.opens...) || r.in(j, h.stops...)
 	}
+	implements := false
 	for i < end && !r.in(i, h.stops...) {
 		// Here i is at what opens a list, or at what stands between two types.
+		if r.in(i, h.opens...) {
+			implements = r.is(i, "implements")
+		}
 		name, next := r.superName(i+1, end)
 		for next = r.typeArgs(next); h.called && r.is(next, "("); {
 			next = r.past(next)
 		}
 		if name != "" && (ends(next) || r.sp.lang == "kotlin" && r.is(next, "by")) {
 			d := r.f.Decls[k]
-			r.f.supers = append(r.f.supers, SuperRef{Sub: d.Qual, Kind: d.Kind, Raw: name, Line: r.t[i+1].line})
+			r.f.supers = append(r.f.supers, SuperRef{Sub: d.Qual, Kind: d.Kind, Raw: name, Line: r.t[i+1].line, Implements: implements})
 		}
 		for i = max(next, i+1); !ends(i); {
 			i = r.passSuper(i)
@@ -250,9 +256,11 @@ func (x *symIndex) givenTS(m *module, b binding, rest string) (sym, bool) {
 
 // supers writes what each type of s says it is one of, where the names lead to
 // a declaration: in the files of its language, then in those of another it
-// names the types of. A class implements a type that is no class and inherits
-// one that is; what a trait or an interface extends it inherits. Each is
-// written once for the two, at the line of the first.
+// names the types of. What the header says is implemented is, an enumeration's
+// interface and a class TypeScript takes the shape of among it. Where it does
+// not say, a class implements a type that is no class and inherits one that is;
+// what a trait or an interface extends it inherits. Each is written once for
+// the two, at the line of the first.
 func (w *writer) supers(s scanned, x *symIndex) {
 	m := x.modules[s.at.stem]
 	seen := map[[2]graph.ID]bool{}
@@ -269,7 +277,7 @@ func (w *writer) supers(s scanned, x *symIndex) {
 		}
 		seen[key] = true
 		pred := graph.Inherits
-		if ref.Kind == "class" && to.kind == "type" {
+		if ref.Implements || ref.Kind == "class" && to.kind == "type" {
 			pred = graph.Implements
 		}
 		w.edge(src, pred, to.id, confCall, map[string]string{"line": strconv.Itoa(ref.Line)})
