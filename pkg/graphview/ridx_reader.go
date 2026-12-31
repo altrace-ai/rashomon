@@ -463,7 +463,7 @@ func (v *ridxView) edge(i uint32) Edge {
 		Attrs: v.attrsOf(v.edgeAttrs, i), Tier: m.tier, Conf: m.conf, Status: m.status}
 }
 
-func (v *ridxView) Header() Header       { return v.hdr }
+func (v *ridxView) Header() Header       { return v.hdr.clone() }
 func (v *ridxView) Integrity() Integrity { return v.integ }
 func (v *ridxView) Err() error           { return nil }
 func (v *ridxView) Close() error         { return nil }

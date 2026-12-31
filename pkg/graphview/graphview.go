@@ -18,6 +18,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
@@ -119,6 +121,14 @@ type Header struct {
 // HeaderRev is the committed revision the records are at.
 type HeaderRev struct {
 	Commit string `json:"commit"`
+}
+
+func (h Header) clone() Header {
+	h.Producers = maps.Clone(h.Producers)
+	h.RefusedFiles = slices.Clone(h.RefusedFiles)
+	h.LeftOutDirs = slices.Clone(h.LeftOutDirs)
+	h.Unclaimed = slices.Clone(h.Unclaimed)
+	return h
 }
 
 // Refusal is one file a resolver was handed and could not read.

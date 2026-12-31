@@ -16,7 +16,15 @@ const revKindOverlay = "overlay"
 
 // wireRev is the part of a record's revision a reader judges it by.
 type wireRev struct {
-	Kind string
+	Kind   string
+	Commit string
+}
+
+func (r wireRev) admittedBy(commit string) bool {
+	if r.Kind == revKindOverlay {
+		return false
+	}
+	return r.Commit == "" || commit == "" || r.Commit == commit
 }
 
 // wireRecord is one line after the header: a node or an edge.
@@ -72,11 +80,11 @@ func readJSONL(h Header, dec *json.Decoder) (View, error) {
 			held++
 		}
 		switch {
-		case rec.Node != nil && rec.Node.Rev.Kind != revKindOverlay:
+		case rec.Node != nil && rec.Node.Rev.admittedBy(h.Rev.Commit):
 			n := rec.Node.Node
 			n.Status = cmp.Or(n.Status, Asserted)
 			put(nodes, n.ID, n, n.Status)
-		case rec.Edge != nil && rec.Edge.Rev.Kind != revKindOverlay:
+		case rec.Edge != nil && rec.Edge.Rev.admittedBy(h.Rev.Commit):
 			e := rec.Edge.Edge
 			e.Status = cmp.Or(e.Status, Asserted)
 			put(edges, edgeKey{e.Src, e.Pred, e.Dst}, e, e.Status)
@@ -111,7 +119,7 @@ func newMemView(h Header, integ Integrity, nodes map[ID]Node, edges map[edgeKey]
 	return v
 }
 
-func (v *memView) Header() Header       { return v.hdr }
+func (v *memView) Header() Header       { return v.hdr.clone() }
 func (v *memView) Integrity() Integrity { return v.integ }
 func (v *memView) Err() error           { return nil }
 func (v *memView) Close() error         { return nil }

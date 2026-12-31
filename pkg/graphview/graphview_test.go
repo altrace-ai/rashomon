@@ -178,6 +178,11 @@ func checkSample(t *testing.T, v graphview.View) {
 		h.LeftOut != 1 || len(h.LeftOutDirs) != 1 || h.LeftOutDirs[0].Path != "deps" {
 		t.Errorf("header %+v", h)
 	}
+	h.Producers["x"] = "mutated"
+	h.LeftOutDirs[0].Path = "mutated"
+	if again := v.Header(); again.Producers["x"] == "mutated" || again.LeftOutDirs[0].Path == "mutated" {
+		t.Error("a caller's write to Header fields reached the view")
+	}
 	n, _ := v.Node("file:a")
 	n.Attrs["line"] = "changed"
 	v.Out("file:a")[0].Attrs["of"] = "changed"
@@ -237,6 +242,19 @@ func TestSchema1RecordsWithNoRevAreHeld(t *testing.T) {
 	b, _ := v.Node("file:b")
 	if a.Status != graphview.Asserted || b.Status != graphview.Unresolved {
 		t.Errorf("statuses %q and %q", a.Status, b.Status)
+	}
+
+	// Records naming a different explicit non-empty commit neither overwrite nor retract C1's view.
+	vOther := fromBytes(t, fmt.Sprintf(head1, 6)+
+		`{"Node":{"ID":"file:a","Kind":"file","Rev":{"Kind":"commit","Commit":"C1"}}}`+"\n"+
+		`{"Node":{"ID":"file:a","Kind":"wrong","Rev":{"Kind":"commit","Commit":"C0"}}}`+"\n"+
+		`{"Node":{"ID":"file:a","Status":"retracted","Rev":{"Kind":"commit","Commit":"C0"}}}`+"\n"+
+		`{"Edge":{"Src":"file:a","Pred":"imports","Dst":"file:b"}}`+"\n"+
+		`{"Edge":{"Src":"file:a","Pred":"imports","Dst":"file:b","Status":"retracted","Rev":{"Kind":"commit","Commit":"C0"}}}`+"\n"+
+		`{"Edge":{"Src":"file:a","Pred":"calls","Dst":"file:b","Rev":{"Kind":"commit","Commit":"C0"}}}`+"\n")
+	na, ok := vOther.Node("file:a")
+	if !ok || na.Kind != "file" || len(edgesOf(vOther)) != 1 || vOther.Integrity() != (graphview.Integrity{RecordsNamed: 6, RecordsHeld: 6}) {
+		t.Errorf("foreign-commit records leaked into C1 view: node=%+v (%v) edges=%+v integ=%+v", na, ok, edgesOf(vOther), vOther.Integrity())
 	}
 }
 
