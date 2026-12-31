@@ -59,8 +59,24 @@ type Resolution struct {
 // worse one than either present value, which is the point: a handler that
 // cannot read its own configuration must not claim to know it. A failure that
 // does not last is a different thing and is retried; see loadEntries.
+//
+// Resolve knows no working directory, so it reads no project's settings;
+// ResolveAt does.
 func Resolve(st *store.Store, sessionID, event string) Resolution {
+	return ResolveAt(st, sessionID, event, "")
+}
+
+// ResolveAt is Resolve for a session working in cwd. Where the user's file and
+// the plugin both say absent, it asks whether the entry came from another file
+// Claude Code reads there, or from one passed with --settings (installedElsewhere).
+func ResolveAt(st *store.Store, sessionID, event, cwd string) Resolution {
 	res := Resolution{HookEntry: store.EntryUnknown, Probe: store.ProbeUnknown}
+	if fresh, err := st.ProbeFresh(sessionID); err == nil {
+		res.Probe = store.ProbeAbsent
+		if fresh {
+			res.Probe = store.ProbeFresh
+		}
+	}
 
 	settingsOK, settingsPresent := false, false
 	if path, err := settings.UserPath(); err == nil {
@@ -87,15 +103,79 @@ func Resolve(st *store.Store, sessionID, event string) Resolution {
 		// with both actually checked, is the config genuinely absent rather
 		// than partly unread.
 		res.HookEntry = store.EntryAbsent
-	}
-
-	if fresh, err := st.ProbeFresh(sessionID); err == nil {
-		res.Probe = store.ProbeAbsent
-		if fresh {
-			res.Probe = store.ProbeFresh
+		started, err := st.Fired(sessionID, install.EventSessionStart)
+		if installedElsewhere(st, sessionID, event, cwd, res.Probe == store.ProbeFresh && err == nil && started) {
+			res.HookEntry = store.EntryPresentSettings
 		}
 	}
 	return res
+}
+
+// installedElsewhere reports that the entry for event is ours and is not in the
+// user's file: it stands, whole, in the project's, its local or the managed
+// settings, or no file holds an entry of ours at all, and then only one passed
+// with --settings can have started this process. That last is evidence and not
+// a reading: started says SessionStart's entry ran for this session, and for
+// the post entry the recorder's must have run too, but what matcher the passed
+// entry has is in no file this handler can find.
+//
+// It never excuses an entry that was edited. A user's file that holds any entry
+// of ours was installed by watch and has lost this one; so has a project's that
+// holds others and not this. Inside a plugin's directory the plugin's own
+// hooks.json is the answer. A file that does not read answers no.
+func installedElsewhere(st *store.Store, sessionID, event, cwd string, started bool) bool {
+	if inPlugin, err := install.InPlugin(); cwd == "" || err != nil || inPlugin {
+		return false
+	}
+	loc, err := settings.DefaultLocations(cwd)
+	if err != nil {
+		return false
+	}
+	if _, some, err := oursIn(loc.User, st.InstallID(), event); err != nil || some {
+		return false
+	}
+	edited := false
+	for _, path := range []string{loc.Local, loc.Project, loc.Managed} {
+		whole, some, err := oursIn(path, st.InstallID(), event)
+		if err != nil {
+			return false
+		}
+		if whole {
+			return true
+		}
+		edited = edited || some
+	}
+	if edited || !started {
+		return false
+	}
+	if event == install.EventPostToolUse {
+		recorded, err := st.Fired(sessionID, install.EventPreToolUse)
+		return err == nil && recorded
+	}
+	return event == install.EventPreToolUse
+}
+
+// oursIn reads the settings file at path once: whether it holds our entry for
+// event as watch installs it, its --install left out or naming this install,
+// and whether it holds any entry of ours on any event.
+func oursIn(path, installID, event string) (whole, some bool, err error) {
+	doc, err := settings.Load(path)
+	for attempt := 1; err != nil && attempt < settingsAttempts; attempt++ {
+		time.Sleep(settingsRetryPause)
+		doc, err = settings.Load(path)
+	}
+	if err != nil {
+		return false, false, err
+	}
+	for _, e := range install.Events() {
+		entries, err := doc.HookEntries(e)
+		if err != nil {
+			return false, false, err
+		}
+		some = some || install.OursOrUnmarkedIn(entries, installID, e)
+		whole = whole || e == event && install.PresentOrUnmarkedIn(entries, installID, e)
+	}
+	return whole, some, nil
 }
 
 // How far loadEntries goes before it gives up.
@@ -145,10 +225,14 @@ func entryEvent(phase string) string {
 // probe's, because an absent entry explains an absent probe and not the other
 // way round.
 func BuildCoverage(st *store.Store, sessionID, phase, reason, cwd string, now time.Time) store.Coverage {
-	res := Resolve(st, sessionID, entryEvent(phase))
+	res := ResolveAt(st, sessionID, entryEvent(phase), cwd)
 	if phase == store.PhaseStart {
-		// This invocation is the probe; it has just marked itself.
+		// This invocation is the probe; it has just marked itself. It is
+		// SessionStart's entry running too, whose marker is written after it.
 		res.Probe = store.ProbeFresh
+		if res.HookEntry == store.EntryAbsent && installedElsewhere(st, sessionID, entryEvent(phase), cwd, true) {
+			res.HookEntry = store.EntryPresentSettings
+		}
 	}
 
 	// A cwd no file can be opened at is left out, and said so (REC-52).

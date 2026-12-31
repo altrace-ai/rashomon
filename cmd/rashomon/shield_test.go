@@ -90,7 +90,11 @@ func TestShield_AnAgentSessionCannotLiftIt(t *testing.T) {
 
 func TestShield_NoStoreAndABrokenConfigAreOff(t *testing.T) {
 	st, _ := stcStore(t)
-	const broken = `{"shield":true}`
+	lswConfig(t, st.Root(), `{"shield":true}`)
+	if out := stcRun(t, cmdShield); !strings.HasPrefix(out, "shield: on (") {
+		t.Errorf("a bare shield over an unquoted true = %q, want on", out)
+	}
+	const broken = `{"shield":1}`
 	lswConfig(t, st.Root(), broken)
 	if out := stcRun(t, cmdShield); !strings.HasPrefix(out, "shield: off (config.json is unreadable: ") {
 		t.Errorf("a bare shield = %q, want off and why", out)

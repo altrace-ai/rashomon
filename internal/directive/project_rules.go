@@ -23,7 +23,7 @@ import (
 // ProjectRules, from the directives a session's fold says stand to the rules
 // they are enforced as. No item holds a word of the person's: a clause is its
 // keyed digest and its length, a path is one the project has, and a program
-// is one of a closed list.
+// is one of a closed list, with a subcommand of a closed table or none.
 
 // factPrefix opens a directive's fact id, and factDomain its digest's input.
 const (
@@ -210,7 +210,7 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 	}
 	out := []string{}
 	add := func(d session.DirectiveRef, recent bool) {
-		shares := d.SaidDigest == it.SaidDigest || overlap(d.ScopePathDigests, it.ScopePathDigests) || overlap(d.Programs, it.Programs)
+		shares := d.SaidDigest == it.SaidDigest || overlap(d.ScopePathDigests, it.ScopePathDigests) || overlapPrograms(d.Programs, it.Programs)
 		opposite := d.Polarity == polarityPos && it.Polarity == polarityNeg || d.Polarity == polarityNeg && it.Polarity == polarityPos
 		takes := shares && (opposite || sn.replacing || sn.class == classRevoke) || bare && recent
 		if takes && d.FactID != it.FactID && !slices.Contains(out, d.FactID) {
@@ -234,6 +234,17 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 // overlap reports whether a and b hold a string in common.
 func overlap(a, b []string) bool {
 	return slices.ContainsFunc(a, func(s string) bool { return slices.Contains(b, s) })
+}
+
+// overlapPrograms reports whether a and b name a program in common, one of
+// them perhaps by a subcommand alone: leave to use git takes back a ban on git
+// commit, and leave to push an image one on docker.
+func overlapPrograms(a, b []string) bool {
+	return slices.ContainsFunc(a, func(x string) bool {
+		return slices.ContainsFunc(b, func(y string) bool {
+			return x == y || strings.HasPrefix(x, y+" ") || strings.HasPrefix(y, x+" ")
+		})
+	})
 }
 
 // token is one word of a clause as a path or a program may be written, its
@@ -336,16 +347,85 @@ func scopePaths(root, said string) []string {
 }
 
 // programsOf is the programs of the closed list that a clause names, sorted,
-// each once.
-func programsOf(said string) []string {
+// each once, one with its subcommand where a word of the closed table follows
+// it ("git push").
+func programsOf(said string) []string { return programsIn(tokensOf(said), false) }
+
+// programsIn is the programs ts names. A word after a program is kept only
+// where subcommands lists it for that program, so no word of the person's is.
+// With forbids the programs are what a "do not" bans, and a read is never one:
+// a subcommand that only reads names nothing, and neither does git alone,
+// whose reads every session needs.
+func programsIn(ts []token, forbids bool) []string {
 	out := []string{}
-	for _, t := range tokensOf(said) {
-		if closedProgram(t.text) || packageProgram(t.text) {
-			out = append(out, t.text)
+	for i := 0; i < len(ts); i++ {
+		prog := ts[i].text
+		if !closedProgram(prog) && !packageProgram(prog) {
+			continue
+		}
+		at := subcommandAt(prog, ts, i+1)
+		sub, reads := "", false
+		if at < len(ts) {
+			acts, looks := subcommands(prog)
+			if reads = hasWord(looks, ts[at].text); reads || hasWord(acts, ts[at].text) {
+				sub = ts[at].text
+			}
+		}
+		switch {
+		case forbids && (reads || sub == "" && prog == "git"):
+		case sub == "":
+			out = append(out, prog)
+		default:
+			out = append(out, prog+" "+sub)
+		}
+		if sub != "" {
+			i = at // the subcommand is no program of its own ("git rm")
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// subcommandAt is the place in ts of the first word from i on that is no flag
+// of prog, len(ts) for none. git's -C and -c take the word after them.
+func subcommandAt(prog string, ts []token, i int) int {
+	for i < len(ts) && strings.HasPrefix(ts[i].text, "-") {
+		if w := ts[i].text; prog == "git" && (w == "-C" || w == "-c") {
+			i++
+		}
+		i++
+	}
+	return min(i, len(ts))
+}
+
+// hasWord reports whether w is one of the words of list, which spaces part.
+func hasWord(list, w string) bool { return slices.Contains(strings.Fields(list), w) }
+
+// subcommands is the closed table of a program's subcommands: those that
+// change something, and those that only read. Both are "" for a program whose
+// first word is no subcommand, or is one this table does not know.
+func subcommands(prog string) (acts, reads string) {
+	switch prog {
+	case "git":
+		return "commit push reset rebase merge checkout switch restore clean stash tag cherry-pick am revert pull fetch clone rm mv add init " +
+				"submodule worktree bisect notes config gc prune",
+			"status diff log show rev-parse branch blame grep ls-files cat-file describe shortlog reflog"
+	case "docker":
+		return "push pull rm rmi stop kill prune system compose run exec build tag login logout volume network restart start",
+			"ps images inspect logs info version stats"
+	case "kubectl":
+		return "delete apply create patch replace scale rollout drain cordon uncordon taint exec edit label annotate expose run set",
+			"get describe logs top explain diff version cluster-info config"
+	case "terraform":
+		return "destroy apply import taint untaint state force-unlock init workspace",
+			"plan show output validate fmt version providers graph"
+	case "aws", "gcloud":
+		return "delete rm remove terminate destroy deploy create update put sync cp mv", "describe list get ls"
+	case "launchctl", "systemctl":
+		return "start stop restart reload enable disable load unload bootstrap bootout kill mask unmask",
+			"status list is-active is-enabled show cat"
+	}
+	return "", ""
 }
 
 // forbiddenProgramsOf is programsOf for a negative directive, excluding
@@ -354,24 +434,25 @@ func programsOf(said string) []string {
 // named program is what the person demands rather than forbids.
 func forbiddenProgramsOf(said string) []string {
 	ws := wordsOf(unquoted(said))
-	for _, w := range ws {
+	for i, w := range ws {
+		if i > 0 {
+			if acts, _ := subcommands(ws[i-1]); hasWord(acts, w) {
+				continue // "docker stop" is what is banned, not an omission
+			}
+		}
 		switch w {
 		case "skip", "skipping", "omit", "omitting", "bypass", "bypassing", "stop", "stopping", "finish", "finishing":
 			return []string{}
 		}
 	}
-	out := []string{}
-	for _, t := range tokensOf(said) {
+	ts := tokensOf(said)
+	if i := slices.IndexFunc(ts, func(t token) bool {
 		low := strings.ToLower(t.text)
-		if !t.code && (low == "without" || low == "until" || low == "unless") {
-			break
-		}
-		if closedProgram(t.text) || packageProgram(t.text) {
-			out = append(out, t.text)
-		}
+		return !t.code && (low == "without" || low == "until" || low == "unless")
+	}); i >= 0 {
+		ts = ts[:i]
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return programsIn(ts, true)
 }
 
 // closedProgram reports a program a directive may be enforced on, in the case
@@ -439,7 +520,7 @@ func ProjectRules(ds []session.DirectiveRef) []spec.DeclaredRule {
 			id := directiveRuleID(key)
 			out = append(out, spec.DeclaredRule{ID: id, Source: spec.SourceImplied, Rule: spec.Rule{
 				ID: id, Kind: string(spec.ForbidCommand), HardControl: ruleControl, Why: ruleCommandWhy,
-				Command: &spec.CommandMatch{Argv: []string{p}},
+				Command: &spec.CommandMatch{Argv: strings.Fields(p)},
 			}})
 		}
 	}

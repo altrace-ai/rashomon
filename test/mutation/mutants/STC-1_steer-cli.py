@@ -77,9 +77,12 @@ m("STC-1 steer on an unreadable file gives the raw error", S,
 m("STC-1 --repair works in an agent session", S,
   "\tif s := selfguard.AgentSignal(os.Getenv); s != \"\" {\n\t\treturn selfguard.Refusal(s, \"repair replaces",
   "\tif s := \"\"; s != \"\" {\n\t\treturn selfguard.Refusal(s, \"repair replaces", "TestSTC1o_")
-m("STC-1 steer on and off work in an agent session", S,
-  "\tif s := selfguard.AgentSignal(os.Getenv); s != \"\" {\n\t\treturn selfguard.Refusal(s, \"the steer switch",
-  "\tif s := \"\"; s != \"\" {\n\t\treturn selfguard.Refusal(s, \"the steer switch", "TestSTC1q_")
+m("STC-1 steer off works in an agent session", S,
+  "\tif s := selfguard.AgentSignal(os.Getenv); off && s != \"\" {\n\t\treturn selfguard.Refusal(s, \"the steer switch",
+  "\tif s := \"\"; off && s != \"\" {\n\t\treturn selfguard.Refusal(s, \"the steer switch", "TestSTC1q_")
+m("STC-1 steer headless off works in an agent session", "cmd/rashomon/steerenv.go",
+  "\tif s := selfguard.AgentSignal(os.Getenv); s != \"\" {\n\t\treturn selfguard.Refusal(s, why, command",
+  "\tif s := \"\"; s != \"\" {\n\t\treturn selfguard.Refusal(s, why, command", "TestSTC1q_")
 m("STC-1 --repair replaces without the person saying yes", S,
   "\tif !ok {\n\t\treturn errors.New(\"nothing was written\")\n\t}\n", "\t_ = ok\n", "TestSTC1o_")
 m("STC-1 --repair asks about a file that reads", S,

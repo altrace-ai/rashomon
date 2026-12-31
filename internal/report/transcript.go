@@ -116,6 +116,12 @@ func isDenial(isError bool, text string) bool {
 	if strings.Contains(text, " in this command can't be checked before it runs") && !strings.HasPrefix(text, "Exit code ") {
 		return true
 	}
+	// A PreToolUse hook's refusal, rashomon's own or another's, opens with the
+	// event and the tool, which varies, so it is anchored on the event and
+	// confirmed by the clause after the tool.
+	if strings.HasPrefix(text, "PreToolUse:") && (strings.Contains(text, " hook error: ") || strings.Contains(text, " hook denied")) {
+		return true
+	}
 	// Auto mode blocks a call it cannot classify when its classifier model is
 	// unreachable. The sentence opens with that model's id, which varies, so it
 	// is anchored on the "claude-" id prefix and the fixed clause after it.

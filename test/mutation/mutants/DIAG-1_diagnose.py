@@ -95,9 +95,6 @@ m("DIAG-1 a gate redaction emptied is drafted", W,
   "!gone(c.Gate.Argv) &&", "(true || !gone(c.Gate.Argv)) &&", "TestDraft_NoPathIsInAnIDOrAGate")
 m("DIAG-1 a rule redaction emptied is drafted", W,
   "!gone(matched(c.Rule)) &&", "(true || !gone(matched(c.Rule))) &&", "TestRedact_TheWholeReportInBothForms")
-m("DIAG-1 an agent session writes a pack","cmd/rashomon/diagnose.go",
-  "\tif s := selfguard.AgentSignal(os.Getenv); s != \"\" {\n", "\tif s := selfguard.AgentSignal(os.Getenv); false && s != \"\" {\n",
-  "TestDiagnose_AnAgentReadsAndDoesNotWriteThePack")
 
 # The ledger's caps.
 m("H-V4 a label file grows past what the prompt path reads", K,

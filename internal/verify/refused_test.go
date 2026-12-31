@@ -97,6 +97,53 @@ func TestRefused_OnlyTheCallThatIsCertain(t *testing.T) {
 	}
 }
 
+// TestRefused_APretoolDeniedNamesItsCall: a pretool_denied settles its own call
+// by id, with an earlier declaration still open, where the rule_hit beside it
+// names neither, and out of any order. One of a call that ran, or of no call,
+// names none and leaves the answer nil, and the rule_hits are not read beside
+// it. With no pretool_denied the rule_hit's place still answers. Break: read
+// the refusal by position first, or name a call in picked.
+func TestRefused_APretoolDeniedNamesItsCall(t *testing.T) {
+	denial := func(id string) store.PretoolDenied {
+		return *store.NewPretoolDenied("s1", id, "frozen", "spec", "sha256:1", 1)
+	}
+	openFirst := func() *store.Run {
+		r := unrun(unrun(runOf(t, refusedEdit(1, "a.go"), refusedEdit(2, "b.go")), 1), 2)
+		r.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, r, 2))}
+		return r
+	}
+	ran := runOf(t, refusedEdit(1, "a.go"))
+	for _, tc := range []struct {
+		name    string
+		run     *store.Run
+		denials []store.PretoolDenied
+		want    []string
+	}{
+		{"no pretool_denied, an earlier call open", openFirst(), nil, nil},
+		{"an earlier call open", openFirst(), []store.PretoolDenied{denial(callID(2))}, []string{callID(2)}},
+		{"both, the later first", openFirst(), []store.PretoolDenied{denial(callID(2)), denial(callID(1))}, []string{callID(1), callID(2)}},
+		{"a call that ran", ran, []store.PretoolDenied{denial(callID(1))}, nil},
+		{"no id", openFirst(), []store.PretoolDenied{denial("")}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run.PretoolDenied = tc.denials
+			refused := refusedCalls(tc.run, pickExecutions(tc.run))
+			if got := slices.Sorted(maps.Keys(refused)); !slices.Equal(got, tc.want) {
+				t.Errorf("refused %q, want %q", got, tc.want)
+			}
+			if len(tc.denials) > 0 && tc.want == nil && refused != nil {
+				t.Errorf("refused %v, want nil", refused)
+			}
+		})
+	}
+
+	legacy := unrun(runOf(t, refusedEdit(1, "a.go")), 1)
+	legacy.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, legacy, 1))}
+	if got := refusedCalls(legacy, pickExecutions(legacy)); len(got) != 1 || !got[callID(1)] {
+		t.Errorf("a run before the kind: refused %v, want %s by its rule_hit", got, callID(1))
+	}
+}
+
 // TestRefused_ACallThatRanBetweenHidesNoOpenOne: x is refused by a slow hook
 // whose rule_hit lands last, p runs, and the person cancels d, so the hit
 // stands right after d's terminal. It may be x's, so neither is named. Where x

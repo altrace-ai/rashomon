@@ -158,6 +158,10 @@ func marksOf(run *store.Run, prev *fold.File) (marks []fold.Mark, last int64, wh
 		t := &run.Terminals[i]
 		whole = whole && (follows(t.ToolUseID, t.Seq) || namesNoCall(t))
 	}
+	for i := range run.PretoolDenied {
+		d := &run.PretoolDenied[i]
+		whole = whole && (d.ToolUseID == "" || follows(d.ToolUseID, d.Seq))
+	}
 	return s.marks, last, whole
 }
 
@@ -276,11 +280,12 @@ func (r *folded) digest(st *store.Store, sessionID, promptID, lastAssistantMessa
 func readWhole(st *store.Store, sessionID, promptID, lastAssistantMessage string, now time.Time, expired func() bool) (*Digest, error) {
 	run := &store.Run{Dir: st.DirName(sessionID)}
 	rf, err := st.FoldRunConsistent(sessionID, readLockBudget, store.RunVisitor{
-		Declaration: func(d *store.Declaration) { run.Declarations = append(run.Declarations, *d) },
-		Execution:   func(x *store.Execution) { run.Executions = append(run.Executions, *x) },
-		Terminal:    func(t *store.Terminal) { run.Terminals = append(run.Terminals, *t) },
-		Coverage:    func(c *store.Coverage) { run.Coverage = append(run.Coverage, *c) },
-		Halt:        expired,
+		Declaration:   func(d *store.Declaration) { run.Declarations = append(run.Declarations, *d) },
+		Execution:     func(x *store.Execution) { run.Executions = append(run.Executions, *x) },
+		Terminal:      func(t *store.Terminal) { run.Terminals = append(run.Terminals, *t) },
+		Coverage:      func(c *store.Coverage) { run.Coverage = append(run.Coverage, *c) },
+		PretoolDenied: func(d *store.PretoolDenied) { run.PretoolDenied = append(run.PretoolDenied, *d) },
+		Halt:          expired,
 	})
 	if errors.Is(err, store.ErrHalted) {
 		return nil, ErrTimeBudget

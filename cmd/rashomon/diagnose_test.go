@@ -83,26 +83,15 @@ func TestDiagnose_ReadsTheProjectItIsGiven(t *testing.T) {
 	has(t, out, "3 sessions read")
 }
 
-// An agent may read the diagnosis, and may not write the drafts of the rules
-// it is held to.
-func TestDiagnose_AnAgentReadsAndDoesNotWriteThePack(t *testing.T) {
-	home, dir := diagnosed(t)
+// An agent may read the diagnosis and write its drafts, none of which applies
+// until a person moves it into place; and no pack goes over another.
+func TestDiagnose_AnAgentReadsAndWritesThePack(t *testing.T) {
+	_, dir := diagnosed(t)
 	pack := filepath.Join(dir, "pack")
-	before := treeState(t, home)
 	t.Setenv("CLAUDECODE", "1")
-	_, errs, code := said(t, "diagnose", "--out-pack", pack)
-	if code == 0 {
-		t.Error("an agent session wrote a pack")
-	}
-	wantRefusal(t, "diagnose --out-pack", errs, "diagnose --out-pack", "written")
-	if treeState(t, home) != before {
-		t.Error("the refusal left a file")
-	}
 	if out, _, code := said(t, "diagnose"); code != 0 || !strings.Contains(out, "3 sessions read") {
 		t.Errorf("an agent could not read it: code %d", code)
 	}
-
-	t.Setenv("CLAUDECODE", "")
 	out, errs, code := said(t, "diagnose", "--out-pack", pack)
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, errs)

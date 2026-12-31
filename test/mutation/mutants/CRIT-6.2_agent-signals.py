@@ -5,7 +5,6 @@ ALL = "TestCRIT62_EveryAgentsVariableIsASignal"
 m("CRIT-6.2 Codex's sandbox is no agent", G, "\t{\"CODEX_SANDBOX\", \"Codex\"},\n", "", ALL)
 m("CRIT-6.2 Codex's own run is no agent", G, "\t{\"CODEX_CI\", \"Codex\"},\n", "", ALL)
 m("CRIT-6.2 Cursor's agent is no agent", G, "\t{\"CURSOR_AGENT\", \"Cursor\"},\n", "", ALL)
-m("CRIT-6.2 Cursor's trace is no agent", G, "\t{\"CURSOR_TRACE_ID\", \"Cursor\"},\n", "", ALL)
 m("CRIT-6.2 Antigravity is no agent", G, "\t{\"ANTIGRAVITY_AGENT\", \"Antigravity\"},\n", "", ALL)
 m("CRIT-6.2 Gemini CLI is no agent", G, "\t{\"GEMINI_CLI\", \"Gemini CLI\"},\n", "", ALL)
 m("CRIT-6.2 every refusal speaks of Claude Code's ! lines", G,

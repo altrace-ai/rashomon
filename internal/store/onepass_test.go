@@ -115,6 +115,13 @@ func readTwoPass(run *Run, line []byte) {
 		if err = json.Unmarshal(line, &rec); err == nil {
 			run.Directives = append(run.Directives, rec)
 		}
+	case TypePretoolDenied:
+		var rec PretoolDenied
+		if err = json.Unmarshal(line, &rec); err == nil {
+			if err = ownEvent(run, &rec.EventHeader); err == nil {
+				run.PretoolDenied = append(run.PretoolDenied, rec)
+			}
+		}
 	default:
 		var rec EventHeader
 		err = json.Unmarshal(line, &rec)
@@ -180,6 +187,10 @@ func writerRecord(kind string, version int) any {
 		return *e
 	case TypeDirective:
 		e := NewDirectiveRecord(onePassSession, nil, []DirectiveItem{}, at)
+		e.SchemaVersion, e.Seq = version, &seq
+		return *e
+	case TypePretoolDenied:
+		e := NewPretoolDenied(onePassSession, "toolu_1p", "keep-1p", "spec", "sha256:1p", at)
 		e.SchemaVersion, e.Seq = version, &seq
 		return *e
 	}

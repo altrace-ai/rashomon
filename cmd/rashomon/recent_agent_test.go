@@ -55,17 +55,16 @@ func TestSG2_ARecentCallRefusesTheGuardedCommands(t *testing.T) {
 		{[]string{"purge", "--binary"}, "purge --binary", "removed"},
 		{[]string{"steer", "off"}, "steer off --user", "written"},
 		{[]string{"steer", "on", "--repair"}, "steer on --repair", "written"},
-		{[]string{"summary", "off"}, "summary off --user", "written"},
+		{[]string{"steer", "headless", "off"}, "steer headless off", "written"},
+		{[]string{"steer", "continue-untested", "off"}, "steer continue-untested off", "written"},
 		{[]string{"edit-marks", "off"}, "edit-marks off", "written"},
 		{[]string{"shield", "off"}, "shield off", "written"},
 		{[]string{"bodies", "on"}, "bodies on", "written"},
-		{[]string{"audit", "--keep"}, "audit --keep", "kept"},
 		{[]string{"learn", "off"}, "learn off --user", "written"},
 		{[]string{"learn", "mine"}, "learn mine", "written"},
 		{[]string{"learn", "propose"}, "learn propose", "written"},
 		{[]string{"learn", "ingest"}, "learn ingest", "changed"},
 		{[]string{"learn", "replay", "--label", pack}, "learn replay --label", "written"},
-		{[]string{"diagnose", "--out-pack", pack}, "diagnose --out-pack", "written"},
 		{[]string{"graph", "knowledge", "trust", "--all"}, "graph knowledge trust --all", "written"},
 		{[]string{"graph", "knowledge", "untrust", "k1"}, "graph knowledge untrust k1", "written"},
 	} {
@@ -156,7 +155,7 @@ func TestSG2_EveryGuardHasItsSecondCheck(t *testing.T) {
 			total += checks
 		}
 	}
-	if total != 32 {
-		t.Errorf("found %d second checks, want the 32 guards TestAGRF1 counts", total)
+	if total != 29 {
+		t.Errorf("found %d second checks, want the 29 guards TestAGRF1 counts", total)
 	}
 }

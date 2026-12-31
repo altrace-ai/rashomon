@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
@@ -113,10 +114,10 @@ func TestSTC1_SteerRefusesWhatItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// The steered agent must not turn its own notes off: steer on and off, either
-// scope, refuse an agent session as repair does, and write nothing. The seed
-// is not in writeConfig's form, so even a write that changes no switch would
-// show.
+// The steered agent must not turn its own notes off: steer off, either scope,
+// and each headless switch's off refuse an agent session as repair does, and
+// write nothing. The seed is not in writeConfig's form, so even a write that
+// changes no switch would show. What turns them on is anyone's.
 func TestSTC1q_AnAgentSessionCannotSetTheSteerSwitch(t *testing.T) {
 	st, _ := stcStore(t)
 	p := filepath.Join(st.Root(), store.FileConfig)
@@ -127,7 +128,8 @@ func TestSTC1q_AnAgentSessionCannotSetTheSteerSwitch(t *testing.T) {
 	t.Setenv("CLAUDECODE", "1")
 	for _, c := range []struct{ args, run string }{
 		{"off", "off --user"}, {"off --user", "off --user"}, {"off --project", "off --project"},
-		{"on", "on --user"}, {"on --user", "on --user"}, {"on --project", "on --project"},
+		{"headless off", "headless off"}, {"headless --continue off", "headless --continue off"},
+		{"headless on --continue off", "headless on --continue off"}, {"continue-untested off", "continue-untested off"},
 	} {
 		if err := cmdSteer(strings.Fields(c.args), io.Discard); err == nil {
 			t.Errorf("steer %s in an agent session = nil, want a refusal naming `rashomon steer %s`", c.args, c.run)
@@ -141,37 +143,88 @@ func TestSTC1q_AnAgentSessionCannotSetTheSteerSwitch(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(st.Root(), store.FileConfigLock)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("an agent session took the config lock: %v", err)
 	}
-}
-
-// The Stop line's verification must not be hidden by the agent it checks:
-// summary on and off, either scope, refuse an agent session and write nothing,
-// while a bare summary still says the state.
-func TestAGSM1_AnAgentSessionCannotSetTheSummarySwitch(t *testing.T) {
-	st, _ := stcStore(t)
-	p := filepath.Join(st.Root(), store.FileConfig)
-	seed := "{ \"summary\": false }\n"
-	if err := os.WriteFile(p, []byte(seed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLAUDECODE", "1")
-	for _, c := range []struct{ args, run string }{
-		{"off", "off --user"}, {"off --project", "off --project"}, {"on", "on --user"}, {"on --project", "on --project"},
+	declareRashomon(t, st.Root(), time.Now())
+	for args, want := range map[string]string{
+		"on": "steer: on (", "on --project": "steer: ", "headless on": "steer headless: on ",
+		"headless --continue on": "steer headless: on ", "continue-untested on": "steer continue-untested: on",
+		"headless": "steer headless: on ", "continue-untested": "steer continue-untested: on",
 	} {
-		if err := cmdSummary(strings.Fields(c.args), io.Discard); err == nil {
-			t.Errorf("summary %s in an agent session = nil, want a refusal naming `rashomon summary %s`", c.args, c.run)
-		} else {
-			wantRefusal(t, "summary "+c.args, err.Error(), "summary "+c.run, "written")
+		if out := stcRun(t, cmdSteer, strings.Fields(args)...); !strings.HasPrefix(out, want) {
+			t.Errorf("steer %s in an agent session = %q, want %q", args, out, want)
 		}
 	}
-	if b, _ := os.ReadFile(p); string(b) != seed {
-		t.Errorf("an agent session changed config.json: %q", b)
+}
+
+// TestHeadless_TheVerbsSetAndSayTheSwitches: each of steer headless and steer
+// continue-untested says its state and writes nothing with no word, sets the
+// key it names with one and leaves the others, and says so where every note is
+// off besides. Break: set the headless notes from --continue's word.
+func TestHeadless_TheVerbsSetAndSayTheSwitches(t *testing.T) {
+	st, _ := stcStore(t)
+	before := stcTree(t, st.Root())
+	state := func(headless, cont, untested bool) string {
+		return fmt.Sprintf("steer headless: %s (claude -p, Agent SDK programs and CI); continue: %s (claude -p and Agent SDK programs)\nsteer continue-untested: %s\n",
+			onOffWord(headless), onOffWord(cont), onOffWord(untested))
 	}
-	if _, err := os.Lstat(filepath.Join(st.Root(), store.FileConfigLock)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("an agent session took the config lock: %v", err)
+	says := func() string { return stcRun(t, cmdSteer, "headless") + stcRun(t, cmdSteer, "continue-untested") }
+	if got, want := says(), state(true, false, true); got != want {
+		t.Errorf("with no switch set: %q, want %q", got, want)
 	}
-	var out bytes.Buffer
-	if err := cmdSummary(nil, &out); err != nil || !strings.HasPrefix(out.String(), "summary: off (you: off") {
-		t.Errorf("a bare summary in an agent session = %q, %v; want the state", out.String(), err)
+	if after := stcTree(t, st.Root()); after != before {
+		t.Errorf("asking changed the store:\nbefore %s\nafter  %s", before, after)
+	}
+	for _, c := range []struct {
+		args                     string
+		headless, cont, untested bool
+	}{
+		{"headless off", false, false, true},
+		{"headless --continue on", false, true, true},
+		{"continue-untested off", false, true, false},
+		{"headless on --continue off", true, false, false},
+		{"headless off --continue", false, true, false},
+		{"continue-untested on", false, true, true},
+		{"headless on", true, true, true},
+	} {
+		stcRun(t, cmdSteer, strings.Fields(c.args)...)
+		if got, want := says(), state(c.headless, c.cont, c.untested); got != want {
+			t.Errorf("after steer %s: %q, want %q", c.args, got, want)
+		}
+		cfg, err := store.ReadConfig(st.Root())
+		if err != nil || cfg.SteerHeadlessOn() != c.headless || cfg.ContinueHeadlessOn() != c.cont || cfg.ContinueUntestedOn() != c.untested {
+			t.Errorf("after steer %s the config is %+v, %v", c.args, cfg, err)
+		}
+	}
+	for _, args := range []string{"headless maybe", "headless on now", "headless --continue on now", "headless --continue maybe", "continue-untested maybe", "continue-untested on now"} {
+		if err := cmdSteer(strings.Fields(args), io.Discard); err == nil || !strings.Contains(err.Error(), "unknown argument") {
+			t.Errorf("steer %s = %v, want it refused", args, err)
+		}
+	}
+	stcRun(t, cmdSteer, "off")
+	if out := stcRun(t, cmdSteer, "headless"); !strings.Contains(out, "every note is off until `rashomon steer on`") {
+		t.Errorf("steer headless with the notes off = %q, want it to say so", out)
+	}
+	lswConfig(t, st.Root(), `{"steer_headless":1}`)
+	if out := stcRun(t, cmdSteer, "headless"); !strings.HasPrefix(out, "steer: off (config.json is unreadable: steer_headless: ") {
+		t.Errorf("steer headless over a bad value = %q, want off and the key", out)
+	}
+	if err := cmdSteer([]string{"headless", "on"}, io.Discard); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("steer headless on over a bad value = %v, want the refusal", err)
+	}
+}
+
+// TestAGSM1_AnAgentSessionMaySetTheSummarySwitch: summary on and off, either
+// scope, run in an agent session and after a recent call.
+func TestAGSM1_AnAgentSessionMaySetTheSummarySwitch(t *testing.T) {
+	st, _ := stcStore(t)
+	t.Setenv("CLAUDECODE", "1")
+	declareRashomon(t, st.Root(), time.Now())
+	for _, c := range []struct{ args, want string }{
+		{"off", "summary: off\n"}, {"on", "summary: on\n"},
+		{"off --project", "summary: off for this project ("}, {"on --project", "summary: on for this project ("}, {"", "summary: on (you: on"},
+	} {
+		if out := stcRun(t, cmdSummary, strings.Fields(c.args)...); !strings.HasPrefix(out, c.want) {
+			t.Errorf("summary %s in an agent session = %q, want %q", c.args, out, c.want)
+		}
 	}
 }
 
@@ -188,7 +241,12 @@ func TestSTC1_NoStoreHoldsNoSwitch(t *testing.T) {
 			t.Error("a read verb with no store said nothing")
 		}
 	}
-	for _, args := range [][]string{{"explain"}, {"log"}} {
+	for _, args := range []string{"headless on", "continue-untested off"} {
+		if err := cmdSteer(strings.Fields(args), io.Discard); err == nil || !strings.Contains(err.Error(), "nothing has been recorded here yet") {
+			t.Errorf("steer %s with no store = %v, want the no-store refusal", args, err)
+		}
+	}
+	for _, args := range [][]string{{"explain"}, {"log"}, {"headless"}, {"continue-untested"}} {
 		if out := stcRun(t, cmdSteer, args...); !strings.Contains(out, "nothing has been recorded here") {
 			t.Errorf("steer %v with no store = %q", args, out)
 		}
@@ -516,7 +574,7 @@ func TestSTC1_VerbsAreDispatchedAndHaveUsage(t *testing.T) {
 			t.Errorf("verbNamed(%q) is nil", v)
 		}
 	}
-	for _, line := range []string{"rashomon steer [off|on] [--user|--project]", "rashomon steer explain", "rashomon steer log [--all] [--json]", "rashomon scorecard [--json]"} {
+	for _, line := range []string{"rashomon steer [off|on] [--user|--project]", "rashomon steer headless [on|off]", "rashomon steer continue-untested [on|off]", "rashomon steer explain", "rashomon steer log [--all] [--json]", "rashomon scorecard [--json]"} {
 		if !strings.Contains(verbUsage, line) {
 			t.Errorf("verbUsage lacks %q", line)
 		}

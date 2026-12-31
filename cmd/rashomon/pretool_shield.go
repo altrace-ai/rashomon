@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
@@ -10,9 +11,7 @@ import (
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
-	"github.com/altrace-ai/rashomon/v2/internal/directive"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
@@ -24,7 +23,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
-	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // What is enforced before a call (contract C4): a trusted spec rule the call
@@ -72,6 +70,7 @@ func pretoolConcerns(p *hookio.Payload) bool {
 type pretoolAt struct {
 	hook.StopCall
 	tool, agentID, root string
+	toolUseID           string
 	input               []byte
 	id                  harness.Identity
 	now                 time.Time
@@ -83,7 +82,8 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	at := pretoolAt{id: id, now: now}
 	if p.Strs(hookio.Into(hookio.SessionID, &at.SessionID), hookio.Into(hookio.PromptID, &at.PromptID),
 		hookio.Into(hookio.CWD, &at.CWD), hookio.Into(hookio.PermissionMode, &at.PermissionMode),
-		hookio.Into(hookio.ToolName, &at.tool), hookio.Into(hookio.AgentID, &at.agentID)) != nil || at.CWD == "" {
+		hookio.Into(hookio.ToolName, &at.tool), hookio.Into(hookio.AgentID, &at.agentID),
+		hookio.Into(hookio.ToolUseID, &at.toolUseID)) != nil || at.CWD == "" {
 		return nil
 	}
 	at.input, at.root = p.Value(hookio.ToolInput), baseline.Key(at.CWD)
@@ -111,13 +111,16 @@ func (at *pretoolAt) pretoolContext(st *store.Store, sp *spec.Compiled, env hook
 }
 
 // denied is the refusal of the call for v, nil where the policy
-// (steer.DecideIntervention) refuses nothing. Its rule_hit, under ruleID and at
-// no landed seq, is durable before it prints (REC-34). One that could not be
-// written does not let the call through: the refusal is what the person asked
-// for, and the record only tells of it.
+// (steer.DecideIntervention) refuses nothing. How certain v is, is the
+// caller's to say: one that says nothing refuses nothing. Its rule_hit, under
+// ruleID and at no landed seq, and the pretool_denied that names the call are
+// durable before it prints (REC-34). One that could not be written does not let
+// the call through: the refusal is what the person asked for, and the record
+// only tells of it. An id over the cap is no key a declaration was kept under,
+// so it leaves the rule_hit alone.
 func (at *pretoolAt) denied(st *store.Store, client steer.Client, v steer.Violation, ruleID, sourceDigest, said, lift string) []byte {
 	event := string(steer.EventPreToolUse)
-	v.Certainty, v.AgentID = steer.CertDeterministic, at.agentID
+	v.AgentID = at.agentID
 	if steer.DecideIntervention(v, steer.StagePreTool, steer.CapsFor(event, client)) != steer.ActionPreToolDeny {
 		return nil
 	}
@@ -127,16 +130,18 @@ func (at *pretoolAt) denied(st *store.Store, client steer.Client, v steer.Violat
 		return nil
 	}
 	_ = st.AppendRecord(at.SessionID, store.NewRuleHit(at.SessionID, event, ruleID, sourceDigest, 0, at.now.UnixMilli()))
+	if at.toolUseID != "" && len(at.toolUseID) <= store.MaxIDBytes {
+		_ = st.AppendRecord(at.SessionID, store.NewPretoolDenied(at.SessionID, at.toolUseID, ruleID, v.Source, sourceDigest, at.now.UnixMilli()))
+	}
 	_ = st.Flush()
 	return b
 }
 
-// pretoolSeverity is the severity of dr before a call runs: a protected path,
-// or a command the session's own standing directive forbids, is a hard control
-// refused before the tool runs; a repository forbid_command or forbid_code rule
-// is an obligation judged on the landed call and held at Stop.
+// pretoolSeverity is the severity of dr before a call runs: a protected path is
+// a hard control refused before the tool runs; every other rule is an
+// obligation judged on the landed call and held at Stop.
 func pretoolSeverity(dr *spec.DeclaredRule) steer.Severity {
-	if dr.Rule.Kind == string(spec.ProtectPath) || (dr.Rule.Kind == string(spec.ForbidCommand) && dr.Source == spec.SourceImplied) {
+	if dr.Rule.Kind == string(spec.ProtectPath) {
 		return steer.SevHardControl
 	}
 	return steer.SevObligation
@@ -146,27 +151,11 @@ func pretoolSeverity(dr *spec.DeclaredRule) steer.Severity {
 // no trust binding first: a call in a project with no such rule, or one none of
 // them names, reads nothing of the record. Only a call one names has the run
 // read, for whether this session wrote its own binding (hook.TrustRoot), and
-// the spec read again under the answer.
-func withSessionDirectives(sp *spec.Compiled, rules []spec.DeclaredRule) *spec.Compiled {
-	if len(rules) == 0 {
-		return sp
-	}
-	out := spec.Compiled{Trust: spec.Builtin}
-	if sp != nil {
-		out = *sp
-		out.Rules = slices.Clone(sp.Rules)
-	}
-	out.Rules = append(out.Rules, rules...)
-	return &out
-}
-
+// the spec read again under the answer. What the person said in a prompt is no
+// rule here: it is read by a heuristic, and a heuristic refuses no call.
 func specDeny(st *store.Store, at *pretoolAt) []byte {
 	projectDir, managedDir := specDirs()
-	var dirRules []spec.DeclaredRule
-	if st != nil && at.SessionID != "" {
-		dirRules = directive.ProjectRules(session.LoadFrontier(st, at.SessionID).Directives)
-	}
-	sp := withSessionDirectives(hook.DiscoverSpecIn(at.CWD, at.root, projectDir, managedDir, st.Root(), hook.TrustedRoot{}), dirRules)
+	sp := hook.DiscoverSpecIn(at.CWD, at.root, projectDir, managedDir, st.Root(), hook.TrustedRoot{})
 	if sp == nil || !slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool {
 		return dr.Rule.ID != "" && pretoolSeverity(&dr) == steer.SevHardControl
 	}) {
@@ -181,7 +170,7 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 		return nil
 	}
 	if run, err := st.ReadRunConsistent(at.SessionID, hook.SteerReadBudget); err == nil {
-		sp = withSessionDirectives(hook.DiscoverSpecAt(at.CWD, at.root, projectDir, managedDir, hook.TrustRoot(run, st.Root(), run.LastSeq())), dirRules)
+		sp = hook.DiscoverSpecAt(at.CWD, at.root, projectDir, managedDir, hook.TrustRoot(run, st.Root(), run.LastSeq()))
 	}
 	broken := call.broken(sp)
 	if len(broken) == 0 {
@@ -190,20 +179,20 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 	ctx := at.pretoolContext(st, sp, env)
 	for _, dr := range broken {
 		trust := sp.TrustOf(dr.Source)
-		digest := "session:directive"
+		digest := dr.ID // an implied rule has no file: its slot names it ("builtin:task-file")
 		if dr.Source >= 0 && dr.Source < len(sp.Sources) {
 			digest = sp.Sources[dr.Source].Digest
 		}
 		said := "rashomon rule " + dr.Rule.ID + " refuses this call: " + strings.TrimRight(dr.Rule.Why, ". ")
 		lift := ". The rule is in a spec the person running this session trusts, and only they can lift it."
 		if dr.Source == spec.SourceImplied {
-			lift = ". The person running this session stated this standing directive, and only they can revoke it."
+			lift = ". The rule is rashomon's own, and only the person running this session can make the change."
 		}
 		if dr.Rule.Alternative != "" {
 			lift = ". Instead: " + strings.TrimRight(dr.Rule.Alternative, ". ") + lift
 		}
 		v := steer.Violation{RuleID: policyID(dr.Rule.ID), Source: steer.SourceSpec, Severity: pretoolSeverity(dr),
-			Trusted: trust == spec.Trusted || trust == spec.Managed || trust == spec.Builtin}
+			Certainty: steer.CertDeterministic, Trusted: trust == spec.Trusted || trust == spec.Managed || trust == spec.Builtin}
 		if b := at.denied(st, ctx.Client, v, dr.Rule.ID, digest, said, lift); len(b) > 0 {
 			return b
 		}
@@ -223,24 +212,19 @@ func policyID(id string) string {
 }
 
 // pretoolCall is what a call says it will do, read once for every rule: a
-// shell's line and its commands, and the project's files it writes or moves by
-// name.
+// shell line's commands, and the project's files it writes or moves by name.
 type pretoolCall struct {
-	tool, line string
-	cmds       []shape.Command
-	whole      bool
-	writes     []pretoolWrite
-	root       string
+	cmds   []shape.Command
+	writes []pretoolWrite
 }
 
 // pretoolWrite is one file a call will write and how, in protect_path's modes.
 type pretoolWrite struct{ rel, mode string }
 
 func readPretoolCall(at *pretoolAt) *pretoolCall {
-	c := &pretoolCall{tool: at.tool, root: at.root}
+	c := &pretoolCall{}
 	if line, ok := shape.CommandLine(at.tool, at.input, store.MaxCommandBytes); ok {
-		c.line = line
-		c.cmds, c.whole = shape.Commands(line)
+		c.cmds, _ = shape.Commands(line)
 		targets, _ := shape.WrittenPaths(at.tool, at.input)
 		for _, name := range targets {
 			c.write(at, name, true)
@@ -341,15 +325,11 @@ func (c *pretoolCall) names(program, name string) bool {
 	})
 }
 
-// broken is the rules of sp the call would break, in the spec's order.
+// broken is the hard controls of sp the call would break, in the spec's order:
+// the protect_path rules (pretoolSeverity) that cover a file it writes.
 func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 	if sp == nil {
 		return nil
-	}
-	var hits []verify.RuleHit
-	if c.line != "" {
-		hits = verify.RulesAtCall(sp, verify.RuleCall{ToolName: c.tool, Command: c.line, Cmds: c.cmds, CmdsRead: true, CmdsOK: c.whole},
-			verify.Point{}, string(steer.EventPreToolUse)).Hits
 	}
 	var out []*spec.DeclaredRule
 	for i := range sp.Rules {
@@ -357,16 +337,9 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 		if dr.Rule.ID == "" || pretoolSeverity(dr) != steer.SevHardControl {
 			continue
 		}
-		found := false
-		switch spec.RuleKind(dr.Rule.Kind) {
-		case spec.ForbidCommand:
-			found = slices.ContainsFunc(hits, func(h verify.RuleHit) bool { return h.RuleID == dr.ID })
-		case spec.ProtectPath:
-			found = slices.ContainsFunc(c.writes, func(w pretoolWrite) bool {
-				return dr.Rule.Covers(w.rel) && (len(dr.Rule.Modes) == 0 || slices.Contains(dr.Rule.Modes, w.mode))
-			})
-		}
-		if found {
+		if slices.ContainsFunc(c.writes, func(w pretoolWrite) bool {
+			return dr.Rule.Covers(w.rel) && (len(dr.Rule.Modes) == 0 || slices.Contains(dr.Rule.Modes, w.mode))
+		}) {
 			out = append(out, dr)
 		}
 	}
@@ -445,7 +418,9 @@ func shieldNote(st *store.Store, at *pretoolAt) []byte {
 	if env.Arm == steer.ArmOff {
 		return nil
 	}
-	if cfg, err := store.ReadConfig(st.Root()); err == nil && cfg.ShieldOn() {
+	// A file with one bad value still says what its other keys are: a mistyped
+	// edit_marks does not lift a shield the person turned on.
+	if cfg, err := store.ReadConfig(st.Root()); (err == nil || errors.Is(err, store.ErrConfigUnreadable)) && cfg.ShieldOn() {
 		ctx := at.pretoolContext(st, nil, env)
 		return shieldDeny(st, at, f, ctx.Client)
 	}
@@ -560,7 +535,8 @@ func readForShield(path string) ([]byte, bool) {
 // does the client's channel: Claude Code holds a call that is refused whoever
 // made it and whatever its version (Ruling 2B).
 func shieldDeny(st *store.Store, at *pretoolAt, f shield.Finding, client steer.Client) []byte {
-	v := steer.Violation{RuleID: f.Rule, Source: steer.SourceShield, Severity: steer.SevHardControl, Trusted: true}
+	v := steer.Violation{RuleID: f.Rule, Source: steer.SourceShield, Severity: steer.SevHardControl,
+		Certainty: steer.CertDeterministic, Trusted: true}
 	return at.denied(st, client, v, f.Rule, shieldSourceDigest, "rashomon shield: "+f.Clause, shieldLift)
 }
 

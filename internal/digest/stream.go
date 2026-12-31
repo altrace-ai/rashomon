@@ -70,6 +70,8 @@ type folder struct {
 	execs []store.Execution   // cap: foldMaxCalls
 	terms []store.Terminal    // cap: foldMaxCalls
 	covs  []store.Coverage
+	// denied are the hook's refusals of calls not declared before the region.
+	denied []store.PretoolDenied // cap: foldMaxCalls
 
 	early     bool                 // a record came before a declaration of its call, or has none
 	installID bool                 // a kept coverage record names the install
@@ -109,12 +111,13 @@ func (f *folder) fail(err error, why string) {
 
 func (f *folder) visitor(expired func() bool) store.RunVisitor {
 	return store.RunVisitor{
-		Declaration: f.declaration,
-		Execution:   f.execution,
-		Terminal:    f.terminal,
-		Coverage:    f.coverage,
-		Halt:        func() bool { return f.err != nil || expired() },
-		Line:        f.saved.line,
+		Declaration:   f.declaration,
+		Execution:     f.execution,
+		Terminal:      f.terminal,
+		Coverage:      f.coverage,
+		PretoolDenied: f.pretoolDenied,
+		Halt:          func() bool { return f.err != nil || expired() },
+		Line:          f.saved.line,
 	}
 }
 
@@ -217,6 +220,7 @@ func (f *folder) before(id string) bool {
 func (f *folder) dropEarlier() {
 	f.execs = slices.DeleteFunc(f.execs, func(x store.Execution) bool { return f.before(x.ToolUseID) })
 	f.terms = slices.DeleteFunc(f.terms, func(t store.Terminal) bool { return f.before(t.ToolUseID) })
+	f.denied = slices.DeleteFunc(f.denied, func(d store.PretoolDenied) bool { return f.before(d.ToolUseID) })
 }
 
 // declare numbers id. A call of the region that an earlier turn declared too
@@ -261,6 +265,20 @@ func (f *folder) terminal(t *store.Terminal) {
 		return
 	}
 	f.terms = append(f.terms, *t)
+}
+
+// pretoolDenied keeps a refusal of one of the region's calls. One that names
+// no call bears on none.
+func (f *folder) pretoolDenied(d *store.PretoolDenied) {
+	if d.ToolUseID == "" || f.before(d.ToolUseID) {
+		return
+	}
+	f.early = f.early || !f.isDeclared(d.ToolUseID)
+	if len(f.denied) >= foldMaxCalls {
+		f.fail(errFoldCap, "refusals in the turn")
+		return
+	}
+	f.denied = append(f.denied, *d)
 }
 
 // coverageKey is what report.RollupCoverage can read off a record that is no
@@ -341,7 +359,7 @@ func (f *folder) finish() error {
 func (f *folder) run(dir string, r store.RunFold) *store.Run {
 	return &store.Run{
 		Dir: dir, Declarations: f.decls, Executions: f.execs, Terminals: f.terms, Coverage: f.covs,
-		Skipped: r.Skipped, Ignored: r.Ignored,
+		PretoolDenied: f.denied, Skipped: r.Skipped, Ignored: r.Ignored,
 	}
 }
 

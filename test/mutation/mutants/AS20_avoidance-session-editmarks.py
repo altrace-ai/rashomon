@@ -44,7 +44,7 @@ m("AS20 edit-marks allows --project", M,
   "\tif project {\n\t\treturn errNoProjectMarks\n\t}",
   "\tif false && project {\n\t\treturn errNoProjectMarks\n\t}",
   "TestEditMarks_RefusesWhatItDoesNotKnow")
-m("AS20 edit-marks lets an agent session flip the switch", M,
-  "\tif s := selfguard.AgentSignal(os.Getenv); s != \"\" {",
-  "\tif s := selfguard.AgentSignal(os.Getenv); false && s != \"\" {",
+m("AS20 edit-marks lets an agent session turn the marks off", M,
+  "\tif s := selfguard.AgentSignal(os.Getenv); to == store.SwitchOff && s != \"\" {",
+  "\tif s := selfguard.AgentSignal(os.Getenv); false && to == store.SwitchOff && s != \"\" {",
   "TestEditMarks_AnAgentSessionCannotSetTheSwitch")

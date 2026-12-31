@@ -67,6 +67,10 @@ const TypeAfterHit = "after_hit"
 // (thencheck.go), at EventSchemaVersion and critical.
 const TypeThenCheck = "then_check"
 
+// TypePretoolDenied is the PreToolUse hook's record of a call it refused, by
+// the call's id (pretooldenied.go), at EventSchemaVersion and critical.
+const TypePretoolDenied = "pretool_denied"
+
 // kindVersion is the version each writer stamps on its kind (REC-1): call
 // kinds at 13, coverage and gaps unchanged at 3, every new kind at 5, the
 // spec_event, after_hit and then_check added after the freeze included. It is
@@ -99,6 +103,7 @@ var kindVersion = map[string]int{
 	TypeUnitBriefMiss: EventSchemaVersion,
 	TypeConflictCheck: EventSchemaVersion,
 	TypeDirective:     EventSchemaVersion,
+	TypePretoolDenied: EventSchemaVersion,
 }
 
 // KindVersion returns the version a writer stamps on kind, and whether kind

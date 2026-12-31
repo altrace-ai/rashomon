@@ -54,10 +54,11 @@ func pretoolStrikeDeny(st *store.Store, at *pretoolAt) []byte {
 	}
 	ctx := at.pretoolContext(st, sp, env)
 	v := steer.Violation{
-		RuleID:   "strike-3-halt",
-		Source:   steer.SourceSpec,
-		Severity: steer.SevHardControl,
-		Trusted:  true,
+		RuleID:    "strike-3-halt",
+		Source:    steer.SourceSpec,
+		Severity:  steer.SevHardControl,
+		Certainty: steer.CertDeterministic, // three recorded failures, counted
+		Trusted:   true,
 	}
 	lift := ". Show the failing check output to the user to confirm next steps, or pass the check once the underlying fix is complete."
 	return at.denied(st, ctx.Client, v, "strike-3-halt", "builtin:strike3", reason, lift)

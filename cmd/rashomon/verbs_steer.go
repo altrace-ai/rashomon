@@ -21,11 +21,21 @@ import (
 const steerUsage = `  rashomon steer [off|on] [--user|--project]
                                say whether the notes are on, or turn them off
                                or on for you (--user, the default) or for this
-                               project (--project), from your own terminal
-                               (never from an agent session); off sends the
-                               agent no note and shows you what it would have
-                               said, recording goes on, and the end-of-turn
-                               line still prints
+                               project (--project); off is refused in an agent
+                               session, sends the agent no note and shows you
+                               what it would have said, recording goes on, and
+                               the end-of-turn line still prints
+  rashomon steer headless [on|off] [--continue [on|off]]
+                               say or choose whether claude -p, Agent SDK
+                               programs and runs under CI get the notes (on by
+                               default) and, with --continue, whether a Stop in
+                               claude -p or an SDK program may add a turn (off
+                               by default); off is refused in an agent session
+  rashomon steer continue-untested [on|off]
+                               say or choose whether a Stop may continue the
+                               turn once over an untested change or a failed
+                               test (on by default); off is refused in an agent
+                               session
   rashomon steer on --repair   replace a config.json that does not read, after
                                asking on your terminal (never from an agent
                                session); until then the notes are off
@@ -76,6 +86,10 @@ func cmdSteer(args []string, stdout io.Writer) error {
 			return steerRepair(stdout, project, askOnTerminal)
 		}
 		return steerSet(stdout, args[0] == "off", project)
+	case "headless":
+		return steerHeadless(stdout, args[1:])
+	case "continue-untested":
+		return steerUntested(stdout, args[1:])
 	case "explain":
 		if len(args) > 1 {
 			return fmt.Errorf("unknown argument %q", args[1])
@@ -236,15 +250,17 @@ func steerVerb(off, project bool) string {
 	return v + " --user"
 }
 
-// steerSet is `steer off|on`: the scope's key, under the config lock. It is
-// refused in an agent session as repair is, so the steered agent cannot turn
-// its own notes off.
+// steerSet is `steer off|on`: the scope's key, under the config lock. Off is
+// refused in an agent session, so the steered agent cannot turn its own notes
+// off; on gives it more of them, so anyone may ask for it.
 func steerSet(stdout io.Writer, off, project bool) error {
-	if s := selfguard.AgentSignal(os.Getenv); s != "" {
+	if s := selfguard.AgentSignal(os.Getenv); off && s != "" {
 		return selfguard.Refusal(s, "the steer switch sets what your agent is told", "steer "+steerVerb(off, project), "written")
 	}
-	if err := refuseRecent("the steer switch sets what your agent is told", "steer "+steerVerb(off, project), "written"); err != nil {
-		return err
+	if off {
+		if err := refuseRecent("the steer switch sets what your agent is told", "steer "+steerVerb(off, project), "written"); err != nil {
+			return err
+		}
 	}
 	st, err := openStoreForRead()
 	if errors.Is(err, store.ErrNoStore) {

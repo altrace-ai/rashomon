@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,26 +78,30 @@ type Config struct {
 	Shield string `json:"shield,omitempty"`
 	// ContinueUntested is whether a Stop may continue the turn once on what
 	// the record says of it: a done claim over an untested change or a failed
-	// test, or a call that matched a rule of the spec. nil is on. It is set
-	// by hand in config.json; no verb writes it, and `rashomon steer off`
+	// test, or a call that matched a rule of the spec. nil is on. `rashomon
+	// steer continue-untested on|off` writes it, and `rashomon steer off`
 	// stops the continue with every other note.
 	ContinueUntested *bool `json:"continue_untested,omitempty"`
 	// SteerHeadless is whether a session nobody watches, claude -p, an Agent
 	// SDK program or a run under CI, gets the notes an attended one gets. nil
-	// is off. It is set by hand in config.json; no verb writes it, and it
-	// lifts no other switch: `rashomon steer off` and a missing consent still
-	// stop every note.
+	// is on. `rashomon steer headless on|off` writes it, and it lifts no other
+	// switch: `rashomon steer off` and a missing consent still stop every note.
 	SteerHeadless *bool `json:"steer_headless,omitempty"`
 	// MCPBaselines stores per-project/server canonical HMAC-SHA256 digests
 	// approved for .mcp.json / .cursor/mcp.json / .claude/settings*.json,
 	// written strictly via UpdateConfig so TRU-23 stays pinned.
 	MCPBaselines map[string]string `json:"mcp_baselines,omitempty"`
+	// ContinueHeadless is whether the Stop's continue also runs in claude -p
+	// and Agent SDK programs, where the turn it adds is one nobody asked for
+	// and somebody pays for. nil is off. `rashomon steer headless --continue
+	// on|off` writes it.
+	ContinueHeadless *bool `json:"continue_headless,omitempty"`
 
 	extra map[string]json.RawMessage
 }
 
 // configKeys are the keys Config names, which extra never holds.
-var configKeys = []string{"mcp_baselines", "summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "shield", "continue_untested", "steer_headless"}
+var configKeys = []string{"mcp_baselines", "summary", "summary_projects", "steer_user", "steer_projects", "learn_user", "learn_projects", "edit_marks", "shield", "continue_untested", "steer_headless", "continue_headless"}
 
 // SummaryOn is the summary switch for the user's account, with its default
 // applied: on unless the file says false.
@@ -158,16 +163,21 @@ func (c Config) ShieldSwitchedOff() bool { return steerSwitchOff(c.Shield) }
 // applied: on unless the file says false.
 func (c Config) ContinueUntestedOn() bool { return c.ContinueUntested == nil || *c.ContinueUntested }
 
-// SteerHeadlessOn reports the headless switch, with its default applied: off
-// unless the file says true.
-func (c Config) SteerHeadlessOn() bool { return c.SteerHeadless != nil && *c.SteerHeadless }
+// SteerHeadlessOn reports the headless switch, with its default applied: on
+// unless the file says false.
+func (c Config) SteerHeadlessOn() bool { return c.SteerHeadless == nil || *c.SteerHeadless }
+
+// ContinueHeadlessOn reports whether the Stop's continue runs in a session
+// nobody watches, with its default applied: off unless the file says true.
+func (c Config) ContinueHeadlessOn() bool { return c.ContinueHeadless != nil && *c.ContinueHeadless }
 
 // WithheldSwitchedOff is the reason a *_withheld key gives for a field a
 // switch of config.json turned off (record_v5.go: switched_off).
 const WithheldSwitchedOff = "switched_off"
 
 // ErrConfigUnreadable is what a config.json that is there but does not read
-// (it cannot be opened, does not parse, or is over its size) matches under errors.Is. The hook
+// (it cannot be opened, does not parse, is over its size, or gives a switch a
+// value of the wrong kind) matches under errors.Is. The hook
 // clamps the notes on it (steer's config_unreadable) and `steer on --repair`
 // is the one writer that replaces such a file.
 var ErrConfigUnreadable = errors.New("config.json is unreadable")
@@ -194,7 +204,9 @@ func ConfigReason(err error) string {
 // error, at the cost of one open that fails ENOENT (regfile.Open): the Stop
 // hook and every post call this, and most installs have none. A file that is
 // not a regular one, or does not parse, is an error, which the caller
-// decides how to read.
+// decides how to read. A switch takes a word or a JSON boolean (Config.set).
+// One given neither is an error too, and the Config returned beside it holds
+// every other key: a bad edit_marks does not lift a shield set on.
 func ReadConfig(root string) (Config, error) {
 	f, err := regfile.Open(filepath.Join(root, FileConfig))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -210,24 +222,137 @@ func ReadConfig(root string) (Config, error) {
 	}
 	var c Config
 	if err == nil {
-		err = json.Unmarshal(b, &c)
-	}
-	if err == nil {
 		err = json.Unmarshal(b, &c.extra)
 	}
 	if err != nil {
 		return Config{}, unreadableConfig{err}
 	}
-	// By strings.EqualFold, as encoding/json matched the key to its field: a
-	// hand's "Steer_User" set SteerUser above, and kept in extra it would be
-	// written back beside every later change, so `steer on` would print on
-	// over a file whose next read is off (STORE-4).
-	for k := range c.extra {
-		if slices.ContainsFunc(configKeys, func(own string) bool { return strings.EqualFold(k, own) }) {
-			delete(c.extra, k)
-		}
+	if err := c.take(b); err != nil {
+		return c, unreadableConfig{err}
 	}
 	return c, nil
+}
+
+// take moves the keys this build names out of extra and into their fields, and
+// returns the first that held the wrong kind of value once every other is
+// read. b, which parses, is walked in its own order, so the last of a key
+// written twice wins each time. Keys match by strings.EqualFold: a hand's
+// "Steer_User" sets SteerUser, and kept in extra it would be written back
+// beside every later change, so `steer on` would print on over a file whose
+// next read is off (STORE-4).
+func (c *Config) take(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return err // the file is null, which sets nothing
+	}
+	var bad error
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return err
+		}
+		k, _ := tok.(string)
+		i := slices.IndexFunc(configKeys, func(own string) bool { return strings.EqualFold(k, own) })
+		if i < 0 {
+			continue
+		}
+		delete(c.extra, k)
+		if err := c.set(configKeys[i], v); err != nil && bad == nil {
+			bad = fmt.Errorf("%s: %w", configKeys[i], err)
+		}
+	}
+	return bad
+}
+
+// set reads one key's value into its field.
+func (c *Config) set(key string, v json.RawMessage) (err error) {
+	switch key {
+	case "summary":
+		c.Summary, err = switchBool(v)
+	case "summary_projects":
+		c.SummaryProjects, err = switchWords(v)
+	case "steer_user":
+		c.SteerUser, err = switchWord(v)
+	case "steer_projects":
+		c.SteerProjects, err = switchWords(v)
+	case "learn_user":
+		c.LearnUser, err = switchWord(v)
+	case "learn_projects":
+		c.LearnProjects, err = switchWords(v)
+	case "edit_marks":
+		c.EditMarks, err = switchWord(v)
+	case "shield":
+		c.Shield, err = switchWord(v)
+	case "continue_untested":
+		c.ContinueUntested, err = switchBool(v)
+	case "steer_headless":
+		c.SteerHeadless, err = switchBool(v)
+	case "continue_headless":
+		c.ContinueHeadless, err = switchBool(v)
+	case "mcp_baselines":
+		err = json.Unmarshal(v, &c.MCPBaselines)
+	}
+	return err
+}
+
+// errSwitchValue is a switch set to what no switch takes.
+var errSwitchValue = errors.New(`want "on", "off", true or false`)
+
+// switchWord is a switch kept as a word. A quoted word is kept as it was
+// written, since "On" and "true" are not "on" and each switch says how it
+// reads them; an unquoted true or false can only mean on or off.
+func switchWord(v json.RawMessage) (string, error) {
+	switch string(v) {
+	case "true":
+		return SwitchOn, nil
+	case "false":
+		return SwitchOff, nil
+	}
+	var s string
+	if json.Unmarshal(v, &s) != nil {
+		return "", errSwitchValue
+	}
+	return s, nil
+}
+
+// switchWords is a switch by project. The projects whose value reads are kept
+// beside the error for one whose value does not.
+func switchWords(v json.RawMessage) (map[string]string, error) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(v, &raw) != nil {
+		return nil, errors.New("want an object of switches by project")
+	}
+	out := make(map[string]string, len(raw))
+	var bad error
+	for project, v := range raw {
+		s, err := switchWord(v)
+		if err != nil {
+			bad = err
+			continue
+		}
+		out[project] = s
+	}
+	return out, bad
+}
+
+// switchBool is a switch kept as true or false; nil is unset. It takes the
+// words too, in any case, and an empty one is unset.
+func switchBool(v json.RawMessage) (*bool, error) {
+	s, err := switchWord(v)
+	on := strings.EqualFold(s, SwitchOn) || strings.EqualFold(s, "true")
+	switch {
+	case err != nil:
+		return nil, err
+	case s == "":
+		return nil, nil
+	case !on && !strings.EqualFold(s, SwitchOff) && !strings.EqualFold(s, "false"):
+		return nil, errSwitchValue
+	}
+	return &on, nil
 }
 
 // UpdateConfig is the one writer of root's config: under the lock on
@@ -243,9 +368,9 @@ func UpdateConfig(root string, change func(*Config)) (Config, error) {
 }
 
 // RepairConfig is UpdateConfig for the one case it refuses: a file that is
-// there and does not read (ErrConfigUnreadable) is replaced, its content
-// lost, by the zero Config with change applied. A file that reads is updated
-// as UpdateConfig does. Only a command a person confirmed calls it.
+// there and does not read (ErrConfigUnreadable) is replaced by what ReadConfig
+// could still take from it, nothing where it does not parse, with change
+// applied. A file that reads is updated as UpdateConfig does. Only a command a person confirmed calls it.
 func RepairConfig(root string, change func(*Config)) (Config, error) {
 	return updateConfig(root, change, true)
 }

@@ -71,6 +71,55 @@ func TestC4_DecideInterventionIsTheFourRowMatrix(t *testing.T) {
 	}
 }
 
+// TestC4_ADirectiveIsNeverMoreThanAHint: a violation read from the person's
+// prose is a nudge after a tool where context prints and nothing anywhere
+// else, whatever severity, certainty and trust its caller states and whatever
+// the client carries. The same violation from a spec denies, which is the
+// proof the source is what holds it back. Break: drop the firewall, or set
+// only one of the two fields.
+func TestC4_ADirectiveIsNeverMoreThanAHint(t *testing.T) {
+	for _, sev := range []Severity{0, SevAdvisory, SevObligation, SevHardControl, 99} {
+		for _, cert := range []Certainty{0, CertHeuristic, CertDeterministic, 99} {
+			for _, trusted := range []bool{true, false} {
+				v := Violation{RuleID: "directive-0a1b2c3d4e5f", Source: SourceDirective, Severity: sev, Certainty: cert, Trusted: trusted}
+				for _, stage := range allStages {
+					for _, cap := range allCaps() {
+						want := ActionSuppress
+						if stage == StagePostTool && cap&CapContext != 0 {
+							want = ActionAdvisoryNudge
+						}
+						if got := DecideIntervention(v, stage, cap); got != want {
+							t.Errorf("%+v: stage %d, channels %04b = %d, want %d", v, stage, cap, got, want)
+						}
+					}
+				}
+			}
+		}
+	}
+	v := Violation{RuleID: "directive-0a1b2c3d4e5f", Source: SourceSpec, Severity: SevHardControl, Certainty: CertDeterministic, Trusted: true}
+	if got := DecideIntervention(v, StagePreTool, CapDeny); got != ActionPreToolDeny {
+		t.Errorf("control: a spec's violation = %d, want a deny", got)
+	}
+}
+
+// TestC4_NoCertaintyIsSuppressed: a violation whose caller never said how sure
+// it is does nothing at any stage, from any source but a directive's: a
+// forgotten field fails open to silence and never to a refusal.
+func TestC4_NoCertaintyIsSuppressed(t *testing.T) {
+	for _, source := range []string{SourceShield, SourceSpec, SourceConflict, SourceGuardrail, SourceVerify, SourceLearn, ""} {
+		for _, sev := range []Severity{SevObligation, SevHardControl} {
+			for _, stage := range allStages {
+				for _, cap := range allCaps() {
+					v := Violation{RuleID: "r1", Source: source, Severity: sev, Trusted: true}
+					if got := DecideIntervention(v, stage, cap); got != ActionSuppress {
+						t.Errorf("%+v: stage %d, channels %04b = %d, want it suppressed", v, stage, cap, got)
+					}
+				}
+			}
+		}
+	}
+}
+
 // TestC4_AColonInARuleIDIsRefused: a rule id is slot.RuleID's, so the shield's,
 // a guardrail's, a directive's and a spec's own ids decide, and one with a
 // colon, or of any other shape, is suppressed at every stage over every

@@ -1,7 +1,7 @@
 # SEED-2 (card SEED1-KEEP, PF-HD8 and PF-HD17's typed rows): `rashomon audit
 # --keep` counts the days before the install, per project, keeps the count in
-# the store by stable ids, only ever grows it, and refuses in an agent session;
-# the brief says it; purge takes it.
+# the store by stable ids, and only ever grows it; the brief says it; purge
+# takes it.
 S = "internal/seed/seed.go"
 P = "internal/seed/kept.go"
 A = "cmd/rashomon/audit.go"
@@ -38,16 +38,13 @@ m("SEED-2 a record over the cap is read", P,
 m("SEED-2 a record of another version is read", P,
   "\tif k.Version != keptVersion {\n", "\tif false {\n", "TestSEED2b_")
 
-# Only grows; never in an agent session; never a count of nothing.
+# Only grows; never a count of nothing.
 m("SEED-2 a smaller recount replaces the kept count", A,
   "\tkept := s.Sessions > 0 && (!had || s.Sessions >= old.All.Sessions)\n",
   "\tkept := s.Sessions > 0\n\t_, _ = had, old\n", "TestSEED2c_")
 m("SEED-2 a count of no sessions is kept", A,
   "\tkept := s.Sessions > 0 && (!had || s.Sessions >= old.All.Sessions)\n",
   "\tkept := !had || s.Sessions >= old.All.Sessions\n", "TestSEED2c_")
-m("SEED-2 --keep runs in an agent session", A,
-  "\tif s := selfguard.AgentSignal(os.Getenv); s != \"\" {\n",
-  "\tif s := selfguard.AgentSignal(os.Getenv); false && s != \"\" {\n", "TestSEED2c_")
 
 # The brief's words.
 m("SEED-2 a rule's block counts as a correction", P,

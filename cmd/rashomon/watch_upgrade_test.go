@@ -238,30 +238,31 @@ func TestUpgradePlugin_TakesTheFlagAlone(t *testing.T) {
 	upgradeUntouched(t, home, plugin)
 }
 
-// TestUpgradePlugin_AnAgentSessionIsRefused: under any agent's variable the
-// upgrade is refused before the plugin is looked for, with the refusal watch
-// gives, naming the command for the person to run and no way round it.
-func TestUpgradePlugin_AnAgentSessionIsRefused(t *testing.T) {
-	for _, signal := range selfguard.Signals() {
-		t.Run(signal, func(t *testing.T) {
-			home, plugin := upgradeHome(t)
-			t.Setenv(signal, "1")
-			var out bytes.Buffer
-			err := upgradePlugin(nil, upgradeProgram(t), &out)
-			if err == nil || out.Len() != 0 {
-				t.Fatalf("under %s the upgrade gave %v and printed %q", signal, err, out.String())
-			}
-			for _, want := range []string{"upgrading the installed plugin replaces its recorder binary, so only you can run it",
-				"`rashomon watch --upgrade-plugin`", "Nothing was written.", signal + " is set here"} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("the refusal under %s does not say %q: %v", signal, want, err)
-				}
-			}
-			if strings.Contains(err.Error(), "--yes") {
-				t.Errorf("the refusal names --yes: %v", err)
-			}
-			upgradeUntouched(t, home, plugin)
-		})
+// TestUpgradePlugin_BringsTheOtherCachedCopiesToo: every other copy
+// installed_plugins.json lists is upgraded in the same run and counted in a
+// line of its own.
+func TestUpgradePlugin_BringsTheOtherCachedCopiesToo(t *testing.T) {
+	_, plugin := upgradeHome(t)
+	second := filepath.Join(filepath.Dir(plugin), "1.8.0")
+	putFiles(t, second, map[string]string{".claude-plugin/plugin.json": "{\"name\": \"rashomon\", \"version\": \"1.8.0\"}\n"})
+	doc, err := json.Marshal(map[string]any{"version": 2, "plugins": map[string]any{"rashomon@altrace": []any{
+		map[string]any{"scope": "user", "installPath": plugin}, map[string]any{"scope": "project", "installPath": second},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFiles(t, os.Getenv("CLAUDE_CONFIG_DIR"), map[string]string{"plugins/installed_plugins.json": string(doc)})
+	var out bytes.Buffer
+	if err := upgradePlugin(nil, upgradeProgram(t), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "rashomon: upgraded 1 other cached copy of the plugin\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("printed %q; want it to end %q", out.String(), want)
+	}
+	for _, dir := range []string{plugin, second} {
+		if got, _ := upgradeHolds(t, dir, "bin/rashomon-"+runtime.GOOS+"-"+runtime.GOARCH); got != "this build's recorder" {
+			t.Errorf("%s holds the recorder %q", dir, got)
+		}
 	}
 }
 
@@ -278,43 +279,22 @@ func upgradeStore(t *testing.T) string {
 	return root
 }
 
-// TestUpgradePlugin_ARecentCallIsRefused (SG-2, Technical spec 7.2.4): with no
-// agent's variable set, a call that ran rashomon seconds ago has the upgrade
-// refuse in the words of its first refusal, through upgradePlugin and through
-// main, print nothing, and leave the plugin and the store byte for byte as
-// they were. Break: take refuseRecent out of upgradePlugin, and an agent that
-// cleared its variables replaces the program every hook of the plugin runs.
-func TestUpgradePlugin_ARecentCallIsRefused(t *testing.T) {
+// TestUpgradePlugin_AnAgentSessionMayRunIt: under every agent's variable, and
+// after a call that ran rashomon seconds ago, the upgrade runs, says so, and
+// leaves the store as it was: it brings the recorder up to date and takes no
+// oversight away. Break: put a guard back, and a session cannot bring its own
+// recorder to the build it is told to.
+func TestUpgradePlugin_AnAgentSessionMayRunIt(t *testing.T) {
 	home, plugin := upgradeHome(t)
 	root := upgradeStore(t)
 	declareRashomon(t, root, time.Now())
-	before := treeState(t, plugin, root)
-	want := "upgrading the installed plugin replaces its recorder binary" + recentRefusal("watch --upgrade-plugin", "written")
-	var out bytes.Buffer
-	if err := upgradePlugin(nil, upgradeProgram(t), &out); err == nil || !strings.Contains(err.Error(), want) || out.Len() != 0 {
-		t.Errorf("after a recent call the upgrade gave %v and printed %q; want %q and nothing", err, out.String(), want)
+	for _, s := range selfguard.Signals() {
+		t.Setenv(s, "1")
 	}
-	stdout, stderr, code := said(t, "watch", "--upgrade-plugin")
-	if code != exitFail || stdout != "" || !strings.Contains(stderr, want) {
-		t.Errorf("rashomon watch --upgrade-plugin after a recent call: exit %d, stdout %q, stderr %q; want %q", code, stdout, stderr, want)
-	}
-	if after := treeState(t, plugin, root); after != before {
-		t.Errorf("a refused upgrade changed the plugin or the store:\n%s\nwas:\n%s", after, before)
-	}
-	upgradeUntouched(t, home, plugin)
-}
-
-// TestUpgradePlugin_AnOldCallLeavesThePersonsUpgrade: the same call, a minute
-// past selfguard.RecentWindow, refuses nothing: the upgrade runs for the
-// person, says so, and leaves the store as it was.
-func TestUpgradePlugin_AnOldCallLeavesThePersonsUpgrade(t *testing.T) {
-	home, plugin := upgradeHome(t)
-	root := upgradeStore(t)
-	declareRashomon(t, root, time.Now().Add(-selfguard.RecentWindow-time.Minute))
 	before := treeState(t, root)
 	var out bytes.Buffer
 	if err := upgradePlugin(nil, upgradeProgram(t), &out); err != nil {
-		t.Fatalf("after a call older than the window the upgrade gave %v", err)
+		t.Fatalf("in an agent session the upgrade gave %v", err)
 	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	recorder, launcher := filepath.Join(plugin, "bin", "rashomon-"+platform), filepath.Join(plugin, "bin", "rashomon")

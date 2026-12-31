@@ -24,6 +24,7 @@ package report
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -594,6 +595,7 @@ func (sess *Session) addTranscripts(run *store.Run, executed map[string]bool, re
 	for id := range executed {
 		hooked[id] = true
 	}
+	reads = settleReadsHookDenied(reads, byPath, run.HookDeniedIDs())
 	for _, path := range TranscriptPaths(run) {
 		t := accounting(path, reads[path], byPath[path], executed, hooked)
 		if t.Status == TranscriptUnreadable {
@@ -629,6 +631,7 @@ func TranscriptPaths(run *store.Run) []string {
 	return paths
 }
 
+// accounting is one transcript group's equation: the ids the run recorded
 // accounting is one transcript group's equation: the ids the run recorded
 // against path, set against what the read step read there. A read with no set
 // -- the file absent, unreadable, or never reached -- leaves every count null.
@@ -722,6 +725,45 @@ func accounting(path string, read TranscriptReading, recorded, executed, hooked 
 	sort.Strings(t.DeniedByUser)
 	sort.Strings(t.DeclaredWithoutResult)
 	return t
+}
+
+func settleReadsHookDenied(reads map[string]TranscriptReading, byPath map[string]map[string]bool, hookDenied map[string]bool) map[string]TranscriptReading {
+	if len(hookDenied) == 0 || len(reads) == 0 {
+		return reads
+	}
+	out := maps.Clone(reads)
+	for path, rd := range out {
+		if rd.Err != nil || rd.Set == nil {
+			continue
+		}
+		cp := *rd.Set
+		cp.Results, cp.Denied = settleHookDenied(rd.Set, byPath[path], hookDenied)
+		rd.Set = &cp
+		out[path] = rd
+	}
+	return out
+}
+
+// settleHookDenied is set's results and denials with each hookDenied call of
+// this group -- recorded against the path, or in its transcript -- moved from
+// the first to the second: a refusal whose words isDenial does not know still
+// left a tool_result, and the store says the call never ran. set is the
+// caller's and is not written.
+func settleHookDenied(set *TranscriptSet, recorded, hookDenied map[string]bool) (results, denied map[string]bool) {
+	if len(hookDenied) == 0 {
+		return set.Results, set.Denied
+	}
+	results, denied = maps.Clone(set.Results), maps.Clone(set.Denied)
+	if denied == nil {
+		denied = map[string]bool{}
+	}
+	for id := range hookDenied {
+		if recorded[id] || set.IDs[id] {
+			delete(results, id)
+			denied[id] = true
+		}
+	}
+	return results, denied
 }
 
 // CountDeclarations tallies a run's declarations against its executions:

@@ -291,8 +291,18 @@ func TestPF1z_AttendanceFollowsTheSurface(t *testing.T) {
 	})
 	t.Run("sdk-cli surface", func(t *testing.T) {
 		out, l := run(t, "CLAUDE_CODE_ENTRYPOINT=sdk-cli")
+		if out.HookSpecificOutput.AdditionalContext == "" || l.str("state") != "delivered" || l.str("attendance") != "unattended" {
+			t.Errorf("sdk-cli default: note %q, state %q, attendance %q, suppressed_by %q, want a delivered note, unattended",
+				out.HookSpecificOutput.AdditionalContext, l.str("state"), l.str("attendance"), l.str("suppressed_by"))
+		}
+	})
+	t.Run("sdk-cli surface with steer_headless false", func(t *testing.T) {
+		out, l := runWith(t, func(e *env) []string {
+			e.hlConfig(`{"steer_headless":false}`)
+			return []string{"CLAUDE_CODE_ENTRYPOINT=sdk-cli"}
+		})
 		if out.HookSpecificOutput.AdditionalContext != "" {
-			t.Errorf("an unattended surface printed a note: %q", out.HookSpecificOutput.AdditionalContext)
+			t.Errorf("an unattended surface with steer_headless false printed a note: %q", out.HookSpecificOutput.AdditionalContext)
 		}
 		if l.str("attendance") != "unattended" || l.str("suppressed_by") != "no_mirror" {
 			t.Errorf("line attendance %q, suppressed_by %q, want unattended, no_mirror", l.str("attendance"), l.str("suppressed_by"))
@@ -342,15 +352,17 @@ func TestPF1z_AttendanceFollowsTheSurface(t *testing.T) {
 // who set dontAsk gets no preflight and no word that it was withheld.
 func TestPF1z_DontAskIsNotAnAbsentPerson(t *testing.T) {
 	for _, c := range []struct {
-		name, entrypoint, attendance string
-		sent                         bool
+		name, entrypoint, config, attendance string
+		sent                                 bool
 	}{
-		{"the interactive CLI", "cli", "attended", true},
-		{"an SDK program", "sdk-cli", "unattended", false},
+		{"the interactive CLI", "cli", "", "attended", true},
+		{"an SDK program", "sdk-cli", "", "unattended", true},
+		{"an SDK program with steer_headless false", "sdk-cli", `{"steer_headless":false}`, "unattended", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newSteerEnv(t)
 			e.ruleProject()
+			e.hlConfig(c.config)
 			_, out := e.promptMode("dontAsk", e.cwd, "fix the nil check in "+pf1bPath, "prompt-2", "CLAUDE_CODE_ENTRYPOINT="+c.entrypoint)
 			lines := e.steerLines()
 			if len(lines) != 1 {

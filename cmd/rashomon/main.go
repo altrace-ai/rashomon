@@ -337,15 +337,15 @@ func cmdProbe(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return nil
 		}
 		st := openForHook(args, stderr)
-		if st == nil {
-			return nil
-		}
-		if standsDown(args, st, stderr) {
+		if st == nil || standsDown(args, st, stderr) {
 			return nil
 		}
 		// The plugin route's consent lands before the probe syncs the
 		// markers from consent.json (PLUGIN-CONSENT1).
 		lead := pluginConsent(phase, payload, args, st.Root())
+		if lead == "" {
+			headlessFirstRunConsent(phase, payload, args, id, st.Root())
+		}
 		// See cmdHook's own comment on payload != nil.
 		var runErr error
 		if payload != nil {

@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
-	"github.com/altrace-ai/rashomon/v2/internal/selfguard"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -51,17 +49,6 @@ func cmdSummary(args []string, stdout io.Writer) error {
 	for i, a := range words {
 		if i > 0 || a != "on" && a != "off" {
 			return fmt.Errorf("unknown argument %q", a)
-		}
-	}
-	// Setting the switch, on or off, is the person's: an agent that could turn
-	// the Stop line off could hide the verification it carries. A bare query
-	// writes nothing and is allowed.
-	if s := selfguard.AgentSignal(os.Getenv); s != "" && len(words) == 1 {
-		return selfguard.Refusal(s, "the summary switch sets whether the end-of-turn line prints its value line", "summary "+steerVerb(words[0] == "off", project), "written")
-	}
-	if len(words) == 1 {
-		if err := refuseRecent("the summary switch sets whether the end-of-turn line prints its value line", "summary "+steerVerb(words[0] == "off", project), "written"); err != nil {
-			return err
 		}
 	}
 	st, err := openStoreForRead()

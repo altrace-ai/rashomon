@@ -371,12 +371,13 @@ func wholeLines(path string) (cur FileCursor, err error) {
 // It is how a caller holds the read to a deadline. Line is told the file and
 // the offset each line starts at before that line's record is handed over.
 type RunVisitor struct {
-	Declaration func(*Declaration)
-	Execution   func(*Execution)
-	Terminal    func(*Terminal)
-	Coverage    func(*Coverage)
-	Halt        func() bool
-	Line        func(file string, at int64)
+	Declaration   func(*Declaration)
+	Execution     func(*Execution)
+	Terminal      func(*Terminal)
+	Coverage      func(*Coverage)
+	PretoolDenied func(*PretoolDenied)
+	Halt          func() bool
+	Line          func(file string, at int64)
 }
 
 // ErrHalted is a read its visitor's Halt stopped before the end.
@@ -468,6 +469,8 @@ func (v *RunVisitor) visit(one *Run) {
 		v.Terminal(&one.Terminals[0])
 	case len(one.Coverage) > 0 && v.Coverage != nil:
 		v.Coverage(&one.Coverage[0])
+	case len(one.PretoolDenied) > 0 && v.PretoolDenied != nil:
+		v.PretoolDenied(&one.PretoolDenied[0])
 	}
 }
 

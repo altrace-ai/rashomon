@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
@@ -71,8 +72,9 @@ func TestEditMarks_RefusesWhatItDoesNotKnow(t *testing.T) {
 }
 
 // TestEditMarks_AnAgentSessionCannotSetTheSwitch: the marks say what an agent's
-// edit took out of the tests, so on and off refuse an agent session and write
-// nothing, while the bare verb still says the state.
+// edit took out of the tests, so off refuses an agent session and writes
+// nothing, while the bare verb still says the state and on, which marks more of
+// the agent's edits, is anyone's.
 func TestEditMarks_AnAgentSessionCannotSetTheSwitch(t *testing.T) {
 	st, _ := stcStore(t)
 	p := filepath.Join(st.Root(), store.FileConfig)
@@ -81,13 +83,11 @@ func TestEditMarks_AnAgentSessionCannotSetTheSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDECODE", "1")
-	for _, word := range []string{"on", "off"} {
-		var out, errOut bytes.Buffer
-		if code := run([]string{"edit-marks", word}, nil, &out, &errOut); code != exitFail || out.Len() != 0 {
-			t.Errorf("edit-marks %s in an agent session: exit %d, stdout %q", word, code, out.String())
-		}
-		wantRefusal(t, "edit-marks "+word, errOut.String(), "edit-marks "+word, "written")
+	var stdout, errOut bytes.Buffer
+	if code := run([]string{"edit-marks", "off"}, nil, &stdout, &errOut); code != exitFail || stdout.Len() != 0 {
+		t.Errorf("edit-marks off in an agent session: exit %d, stdout %q", code, stdout.String())
 	}
+	wantRefusal(t, "edit-marks off", errOut.String(), "edit-marks off", "written")
 	if b, err := os.ReadFile(p); err != nil || string(b) != seed {
 		t.Errorf("an agent session changed config.json: %q, %v", b, err)
 	}
@@ -96,6 +96,11 @@ func TestEditMarks_AnAgentSessionCannotSetTheSwitch(t *testing.T) {
 	}
 	if out := stcRun(t, cmdEditMarks); !strings.HasPrefix(out, "edit-marks: on (") {
 		t.Errorf("a bare edit-marks in an agent session = %q, want the state", out)
+	}
+	lswConfig(t, st.Root(), `{}`)
+	declareRashomon(t, st.Root(), time.Now())
+	if out := stcRun(t, cmdEditMarks, "on"); !strings.HasPrefix(out, "edit-marks: on (") {
+		t.Errorf("edit-marks on in an agent session = %q, want it set", out)
 	}
 }
 
@@ -121,7 +126,11 @@ func TestEditMarks_NoStoreHoldsNoSwitch(t *testing.T) {
 // mark over it, so the state is off with the reason, and on leaves the file.
 func TestEditMarks_AConfigThatDoesNotReadIsOffAndIsNotReplaced(t *testing.T) {
 	st, _ := stcStore(t)
-	const broken = `{"edit_marks":true}`
+	lswConfig(t, st.Root(), `{"edit_marks":true}`)
+	if out := stcRun(t, cmdEditMarks); !strings.HasPrefix(out, "edit-marks: on (") {
+		t.Errorf("a bare edit-marks over an unquoted true = %q, want on", out)
+	}
+	const broken = `{"edit_marks":1}`
 	lswConfig(t, st.Root(), broken)
 	if out := stcRun(t, cmdEditMarks); !strings.HasPrefix(out, "edit-marks: off (config.json is unreadable: ") {
 		t.Errorf("a bare edit-marks = %q, want off and why", out)

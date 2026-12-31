@@ -112,10 +112,11 @@ func storeFiles() map[string]storeFile {
 	// (card SPEC-RULES-STOP1), after_hit (card SPEC-RULES1 1b), then_check (card ORDER-LIVE1) and
 	// plan_check (card W-M2.6 hook half), unitbrief_miss (card m2-unitbrief-hook1 D7) and
 	// conflict_check (card m2-seam1 D4), and the catch-up's outcome_join (card BG-OUTCOME
-	// phase 1); the spill file holds none of them.
+	// phase 1), and the PreToolUse hook's pretool_denied; the spill file holds none of them.
 	records := map[string][]string{"verify": checkpointKeys, "spec_event": specEventKeys, "after_hit": afterHitKeys,
 		"then_check": thenCheckKeys, "plan_check": planCheckKeys, "unitbrief_miss": unitBriefMissKeys,
 		"conflict_check": conflictCheckKeys,
+		"pretool_denied": pretoolDeniedKeys,
 		"outcome_join":   outcomeJoinKeys,
 		"instructions":   instructionsKeys,
 		"directive":      directiveKeys,

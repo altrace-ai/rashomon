@@ -1,6 +1,7 @@
 package selfguard
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,6 @@ func TestCRIT62_EveryAgentsVariableIsASignal(t *testing.T) {
 		"CODEX_SANDBOX":     "Codex",
 		"CODEX_CI":          "Codex",
 		"CURSOR_AGENT":      "Cursor",
-		"CURSOR_TRACE_ID":   "Cursor",
 		"ANTIGRAVITY_AGENT": "Antigravity",
 		"GEMINI_CLI":        "Gemini CLI",
 	}
@@ -48,6 +48,22 @@ func TestCRIT62_EveryAgentsVariableIsASignal(t *testing.T) {
 	}
 	if got := AgentSignal(env(map[string]string{"CURSOR_TRACE_ID": "x", "CLAUDECODE": "1"})); got != EnvClaudeCode {
 		t.Errorf("Claude Code in Cursor's terminal: signal %q", got)
+	}
+	// Cursor sets the trace id in the terminal it opens for a person.
+	if got := AgentSignal(env(map[string]string{"CURSOR_TRACE_ID": "x"})); got != "" {
+		t.Errorf("a person in Cursor's terminal: signal %q, want none", got)
+	}
+}
+
+// TestCRIT62_ARefusalIsToldFromAnotherError, wrapped or not.
+func TestCRIT62_ARefusalIsToldFromAnotherError(t *testing.T) {
+	for _, signal := range []string{EnvClaudeCode, SignalRecentDeclaration} {
+		if err := Refusal(signal, "purge deletes your record", "purge", "removed"); !Refused(err) || !Refused(fmt.Errorf("watch: %w", err)) {
+			t.Errorf("%s: a refusal is not told as one", signal)
+		}
+	}
+	if Refused(nil) || Refused(os.ErrNotExist) {
+		t.Error("an error that is no refusal is told as one")
 	}
 }
 

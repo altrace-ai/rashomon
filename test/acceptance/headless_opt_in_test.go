@@ -8,14 +8,15 @@ import (
 )
 
 const (
-	hlPrint    = "CLAUDE_CODE_ENTRYPOINT=sdk-cli"
-	hlConfigOn = `{"steer_headless":true}`
+	hlPrint     = "CLAUDE_CODE_ENTRYPOINT=sdk-cli"
+	hlConfigOn  = `{"steer_headless":true}`
+	hlConfigOff = `{"steer_headless":false}`
 	// hlVar once stood for the config key. A repository's committed settings
 	// can set a variable, so nothing reads it.
 	hlVar     = "RASHOMON_STEER_HEADLESS=1"
 	hlProgram = "CLAUDE_AGENT_SDK_VERSION=0.3.316"
-	// hlNotice is the one line a claude -p session prints today in place of
-	// its first note.
+	// hlNotice is the one line a claude -p session with steer_headless off
+	// prints in place of its first note.
 	hlNotice = "rashomon: a note was built and not sent to the agent (Claude Code 2.1.280, PostToolUse; " +
 		"delivery verified from 2.1.280): claude -p and SDK sessions receive no notes by design. Shown once per session."
 )
@@ -31,11 +32,12 @@ type hlCase struct {
 
 func hlCases() []hlCase {
 	return []hlCase{
-		{"claude -p", []string{hlPrint}, "", false},
+		{"claude -p", []string{hlPrint}, "", true},
 		{"claude -p, the config", []string{hlPrint}, hlConfigOn, true},
-		{"claude -p, the variable alone", []string{hlPrint, hlVar}, "", false},
-		{"claude -p, the config says false, the variable 1", []string{hlPrint, hlVar}, `{"steer_headless":false}`, false},
-		{"claude -p under CI, the config", []string{hlPrint, "CI=true"}, hlConfigOn, true},
+		{"claude -p, the config says false", []string{hlPrint}, hlConfigOff, false},
+		{"claude -p, the config says false, the variable 1", []string{hlPrint, hlVar}, hlConfigOff, false},
+		{"claude -p under CI", []string{hlPrint, "CI=true"}, "", true},
+		{"claude -p under CI, the config says false", []string{hlPrint, "CI=true"}, hlConfigOff, false},
 		{"claude -p, the config, steer off", []string{hlPrint}, `{"steer_headless":true,"steer_user":"off"}`, false},
 	}
 }
@@ -61,7 +63,7 @@ func (e *env) hlMasked(env ...string) string {
 }
 
 // TestHeadless_ThePromptsNoteFollowsTheOptIn: a claude -p prompt carries the
-// note to the agent only where the person opted in, and its steer line says
+// note to the agent unless the person set it off, and its steer line says
 // unattended either way. Break: open the mirror and leave ED-9's clamp.
 func TestHeadless_ThePromptsNoteFollowsTheOptIn(t *testing.T) {
 	for _, c := range hlCases() {
@@ -85,8 +87,8 @@ func TestHeadless_ThePromptsNoteFollowsTheOptIn(t *testing.T) {
 }
 
 // TestHeadless_ThePostsNoteFollowsTheOptIn: the same for the note after a
-// call. With no opt-in the post prints today's one line for the person, byte
-// for byte, and nothing for the agent. Break: read the opt-in on the prompt
+// call. With steer_headless off the post prints one line for the person, byte
+// for byte, and nothing for the agent. Break: read the switch on the prompt
 // path alone.
 func TestHeadless_ThePostsNoteFollowsTheOptIn(t *testing.T) {
 	for _, c := range hlCases() {
@@ -100,24 +102,69 @@ func TestHeadless_ThePostsNoteFollowsTheOptIn(t *testing.T) {
 			if c.sent && !strings.Contains(maText(t, stdout), maMaskedVet) {
 				t.Errorf("the post printed %q, want %q", stdout, maMaskedVet)
 			}
-			if c.config == "" && !c.sent && !printsOnly(stdout, hlNotice) {
-				t.Errorf("the post printed %q, want today's line alone: %q", stdout, hlNotice)
+			if c.config == hlConfigOff && len(c.env) == 1 && !printsOnly(stdout, hlNotice) {
+				t.Errorf("the post printed %q, want the one line alone: %q", stdout, hlNotice)
 			}
 		})
 	}
 	t.Run("CI at a prompt", func(t *testing.T) {
-		if out := newSteerEnv(t).hlMasked("CI=true"); out != "" {
-			t.Errorf("no opt-in: the post printed %q, want nothing", out)
+		if out := newSteerEnv(t).hlMasked("CI=true"); !strings.Contains(out, `"additionalContext"`) {
+			t.Errorf("nothing set: the post printed %q, want a note for the agent", out)
 		}
-		if out := newSteerEnv(t).hlMasked("CI=true", hlVar); out != "" {
-			t.Errorf("the variable alone: the post printed %q, want nothing", out)
-		}
-		e := newSteerEnv(t)
-		e.hlConfig(hlConfigOn)
-		if out := e.hlMasked("CI=true"); !strings.Contains(out, `"additionalContext"`) {
-			t.Errorf("the opt-in: the post printed %q, want a note for the agent", out)
+		for _, env := range [][]string{{"CI=true"}, {"CI=true", hlVar}} {
+			e := newSteerEnv(t)
+			e.hlConfig(hlConfigOff)
+			if out := e.hlMasked(env...); out != "" {
+				t.Errorf("the config says false, under %q: the post printed %q, want nothing", env, out)
+			}
 		}
 	})
+}
+
+// TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered: claude -p with this
+// binary's hooks passed by --settings, on a machine nothing was installed on,
+// is steered from its first run with no screen: SessionStart leaves one
+// first_run_notice record, the note reaches the agent, and every coverage
+// record says the entry is there, though no file on disk holds it. A
+// session at a prompt with no install records no consent. Break: leave coverage
+// reading the user's file alone, and the whole run reads as unhooked.
+func TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered(t *testing.T) {
+	e := newEnv(t)
+	start := func(env ...string) {
+		t.Helper()
+		if res := e.run(e.sessionPayload("start", testSession), append([]string{stAgent, "CI="}, env...), "probe", "start"); res.exitCode != 0 {
+			t.Fatalf("probe start: exit %d, stderr %q", res.exitCode, res.stderr)
+		}
+	}
+	start("CLAUDE_CODE_ENTRYPOINT=cli")
+	if b, err := os.ReadFile(filepath.Join(e.home, "consent.json")); err == nil {
+		t.Fatalf("a session at a prompt recorded consent: %s", b)
+	}
+	start(hlPrint)
+	recorded := string(e.consentBytes())
+	if strings.Count(recorded, "\n") != 1 || !strings.Contains(recorded, `"via":"first_run_notice"`) {
+		t.Fatalf("consent.json holds %q, want one first_run_notice record", recorded)
+	}
+	if out := e.hlMasked(hlPrint); !strings.Contains(out, `"additionalContext"`) {
+		t.Errorf("the post printed %q, want a note for the agent", out)
+	}
+	if res := e.run(e.sessionPayload("end", testSession), []string{stAgent, "CI=", hlPrint}, "probe", "end"); res.exitCode != 0 {
+		t.Fatalf("probe end: exit %d, stderr %q", res.exitCode, res.stderr)
+	}
+	if got := string(e.consentBytes()); got != recorded {
+		t.Errorf("the run went on to change consent.json to %q", got)
+	}
+	for _, phase := range []string{"start", "end"} {
+		recs := e.coverage(testSession, phase)
+		if len(recs) == 0 {
+			t.Errorf("no %s coverage record", phase)
+		}
+		for _, r := range recs {
+			if got := r.str("hook_entry"); got != "present_settings" {
+				t.Errorf("the %s record says hook_entry %q: %s", phase, got, r.raw)
+			}
+		}
+	}
 }
 
 // TestHeadless_TheOptInRecordsNoProgramThePersonDeclined: an Agent SDK program

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // Every kind the 1.2.0 record carries, a literal copy of the Contracts and
@@ -31,6 +32,8 @@ var frozenKindVersions = map[string]int{
 	// The seventh (C5): registered here, its record and writer land with
 	// store/directive_record.go.
 	"directive": 5,
+	// The eighth: a call the PreToolUse hook refused, by its id.
+	"pretool_denied": 5,
 }
 
 func TestKindVersionsAreTheFrozenTable(t *testing.T) {
@@ -79,12 +82,64 @@ func TestAcceptsKindFollowsTheAcceptanceTable(t *testing.T) {
 		{"unitbrief_miss", 5, true}, {"unitbrief_miss", 4, false}, {"unitbrief_miss", 6, false},
 		{"conflict_check", 5, true}, {"conflict_check", 4, false}, {"conflict_check", 6, false},
 		{"directive", 5, true}, {"directive", 4, false}, {"directive", 6, false},
+		{"pretool_denied", 5, true}, {"pretool_denied", 4, false}, {"pretool_denied", 6, false},
 		{"steer", 1, false}, {"nothing", 5, false},
 	}
 	for _, c := range cases {
 		if got := AcceptsKind(c.kind, c.version); got != c.want {
 			t.Errorf("AcceptsKind(%q, %d) = %v, want %v", c.kind, c.version, got, c.want)
 		}
+	}
+}
+
+// TestPretoolDenied_NamesTheRefusedCallAndNoOther: a pretool_denied AppendRecord
+// takes reads back whole, through ReadRun and through a RunVisitor alike; its
+// call is one HookDeniedIDs names and Unexecuted does not, a declared call with
+// no refusal still reads unexecuted, and a refused id that ran all the same is
+// neither. A run with none has a nil set. Break: leave the id out of
+// Unexecuted's exclusion, or name a call that has an execution.
+func TestPretoolDenied_NamesTheRefusedCallAndNoOther(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"toolu_refused", "toolu_lost", "toolu_ran"} {
+		if err := st.AppendDeclaration(testDecl("s1", id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.AppendExecution(Execution{Type: TypeExecution, SchemaVersion: SchemaVersion, ToolUseID: "toolu_ran", SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"toolu_refused", "toolu_ran", ""} {
+		if err := st.AppendRecord("s1", NewPretoolDenied("s1", id, "keep-migrations", "spec", "sha256:1", 1000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := st.ReadRun("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Skipped != 0 || run.Ignored != 0 || len(run.PretoolDenied) != 3 {
+		t.Fatalf("read %d skipped, %d ignored, %+v; want three pretool_denied", run.Skipped, run.Ignored, run.PretoolDenied)
+	}
+	if d := run.PretoolDenied[0]; !d.Critical || d.Seq == nil || d.ToolUseID != "toolu_refused" || d.RuleID != "keep-migrations" ||
+		d.Regime != "spec" || d.SourceDigest != "sha256:1" || d.RecordedAtMS != 1000 {
+		t.Errorf("read back %+v", d)
+	}
+	if got := run.HookDeniedIDs(); !reflect.DeepEqual(got, map[string]bool{"toolu_refused": true}) {
+		t.Errorf("HookDeniedIDs = %v, want toolu_refused alone", got)
+	}
+	if got := run.Unexecuted(); !reflect.DeepEqual(got, []string{"toolu_lost"}) {
+		t.Errorf("Unexecuted = %v, want toolu_lost alone", got)
+	}
+	var seen []PretoolDenied
+	v := RunVisitor{PretoolDenied: func(d *PretoolDenied) { seen = append(seen, *d) }}
+	if _, err := st.FoldRunConsistent("s1", time.Second, v); err != nil || !reflect.DeepEqual(seen, run.PretoolDenied) {
+		t.Errorf("the visitor saw %+v (%v), want %+v", seen, err, run.PretoolDenied)
+	}
+	if got := (&Run{}).HookDeniedIDs(); got != nil {
+		t.Errorf("a run with no refusal has the set %v, want nil", got)
 	}
 }
 

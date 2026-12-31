@@ -301,12 +301,10 @@ func readPlan(refuse func(settings.Locations) error) (*watchPlan, error) {
 	plan := &watchPlan{loc: loc, root: root, exe: exe, exeSHA256: exeSHA, installID: id}
 	// An unreadable consent.json covers nothing and has no prior: the
 	// screen is shown and asked again rather than trusted.
-	if covered, err := consent.ScopeCovered(root); err == nil {
-		plan.covered = covered
-	}
 	if recs, err := consent.Read(root); err == nil {
 		if r, ok := consent.LastAccepted(recs); ok {
 			plan.prior = &r
+			plan.covered = consent.ScopeCoveredBy(recs)
 		}
 	}
 	return plan, nil
