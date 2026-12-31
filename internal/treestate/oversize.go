@@ -78,13 +78,20 @@ func WalkSession(st *store.Store, sessionID, root string, key []byte, f Filter, 
 }
 
 // walkSessionLimit is WalkSession with its file bound given, so a test
-// reaches the bound without twenty thousand files. Walk asks Listed of a file
-// before it reads its own bound, so more than MaxFiles files listed is that
-// bound hit, and a project of fewer never counts so many, however early its
-// deadline ends the walk. A limit below MaxFiles is applied once Walk ends.
+// reaches the bound without twenty thousand files. It inspects the live length
+// of w.entries (from which w.skip has already dropped any unreadable folder's
+// entries) at the moment Listed admits the next regular file, so overLimit is
+// true only when limit+1 unskipped regular listed files were reached -- never
+// when skipped folders and a passed deadline end a smaller walk early.
 func walkSessionLimit(st *store.Store, sessionID, root string, key []byte, f Filter, deadline time.Time, now func() time.Time, limit int) (Walked, bool) {
 	if st == nil || sessionID == "" || f.Listed == nil {
 		return Walk(root, key, f, deadline, now)
+	}
+	if root == "" || !filepath.IsAbs(root) {
+		return Walked{}, false
+	}
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		return Walked{}, false
 	}
 	// The stamp is taken before the walk: an index written during it leaves a
 	// marker that no longer matches, never one that vouches for the new files.
@@ -94,22 +101,27 @@ func walkSessionLimit(st *store.Store, sessionID, root string, key []byte, f Fil
 	if stamped && kept == mark {
 		return Walked{}, false
 	}
-	listed, keeps := 0, f.Listed
+	overLimit, keeps := false, f.Listed
+	var wk *walker
 	f.Listed = func(rel string) bool {
 		if !keeps(rel) {
 			return false
 		}
-		listed++
+		if len(wk.entries) >= limit {
+			overLimit = true
+		}
 		return true
 	}
-	w, ok := Walk(root, key, f, deadline, now)
-	if limit < MaxFiles && listed > limit {
-		w, ok = Walked{}, false
+	wk = &walker{f: f, mac: domainMAC(key, pathDomain), deadline: deadline, now: now, maxDir: MaxDirEntries}
+	var w Walked
+	ok := wk.tick() && wk.folder(root, "") && len(wk.skipped) <= MaxSkipped && !overLimit
+	if ok {
+		w, ok = walkedFrom(wk.entries, wk.skipped, f.Aside, deadline, now)
 	}
 	switch {
 	case ok && kept != "":
 		st.RemoveTreeState(sessionID, name)
-	case !ok && listed > limit && stamped:
+	case !ok && overLimit && stamped:
 		_ = st.WriteTreeState(sessionID, name, []byte(mark))
 	}
 	return w, ok

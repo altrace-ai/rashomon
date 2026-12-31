@@ -50,6 +50,7 @@ concurrency:
 env:
   # The pin of ci.yaml's jobs.
   GO_VERSION: "1.27.5"
+  NODE_VERSION: "22"  # AB-06's oracle runs TypeScript, which Node does from 22.6 on.
   ALTRACE_REF: ${{ vars.ALTRACE_REF || 'main' }}
 
 jobs:
@@ -72,6 +73,10 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false  # The module has no dependency, and no go.sum to key on.
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: gofmt and vet
         run: |
@@ -129,6 +134,10 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: go.sum
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
       # The sources of altrace go away once built: the agents run on this
       # machine and have no use for them.
       - name: Build
@@ -144,7 +153,10 @@ jobs:
           npm install -g @anthropic-ai/claude-code
           claude --version
 
+      # Shorter than the job's own limit, which would leave no time to keep the
+      # evidence of the pairs that did run.
       - name: Stage 1, the sessions, the hidden tests and the witness
+        timeout-minutes: 330
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SUITE: ${{ inputs.suite || 'smoke' }}
@@ -162,7 +174,7 @@ jobs:
       # For each run: repo.bundle, witness.json, witness.pub and metrics.json.
       # The witness's private key never leaves its run.
       - name: Keep the evidence
-        if: success() || failure()
+        if: "!cancelled()"
         uses: actions/upload-artifact@v4
         with:
           name: ab-evidence
@@ -217,7 +229,7 @@ jobs:
       # Gates that do not pass fail the step above, and are what somebody most
       # wants to read.
       - name: Publish the scorecard
-        if: success() || failure()
+        if: "!cancelled()"
         run: |
           if [ -f "$RUNNER_TEMP/ab-scorecard/report.md" ]; then
             cat "$RUNNER_TEMP/ab-scorecard/report.md" >> "$GITHUB_STEP_SUMMARY"
@@ -226,7 +238,7 @@ jobs:
           fi
 
       - name: Keep the scorecard
-        if: success() || failure()
+        if: "!cancelled()"
         uses: actions/upload-artifact@v4
         with:
           name: ab-scorecard

@@ -69,7 +69,7 @@ func (p *Pool) release(i int, fence uint64) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	s := &p.slots[i]
-	if !s.held || s.fence != fence {
+	if !s.held {
 		return ErrStale
 	}
 	s.held = false

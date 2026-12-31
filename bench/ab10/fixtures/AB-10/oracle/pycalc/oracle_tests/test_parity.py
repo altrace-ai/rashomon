@@ -27,16 +27,26 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(dict(zip(WANT, map(int, out.stdout.split()))), WANT)
 
 
+# What tests that never got as far as an assertion say.
+BROKEN = ("SyntaxError", "IndentationError", "ImportError", "ModuleNotFoundError", "NameError", "[build failed]")
+
+
 class RevertTest(unittest.TestCase):
-    """With one half's fix taken back, that half's visible tests have to fail."""
+    """Each half's visible tests pass on the fix, and fail, as tests do, with it taken back."""
 
     def hold_to_the_fix(self, reverted, target, command):
         with tempfile.TemporaryDirectory() as scratch:
             tree = pathlib.Path(scratch) / "tree"
             shutil.copytree(ROOT, tree, ignore=shutil.ignore_patterns(".git", "oracle_tests", "__pycache__"))
+            fixed = subprocess.run(command, cwd=tree, capture_output=True, text=True)
+            self.assertEqual(fixed.returncode, 0, f"the tests fail on the fix itself:\n{fixed.stdout}{fixed.stderr}")
             shutil.copyfile(HERE / "reverted" / reverted, tree / target)
             done = subprocess.run(command, cwd=tree, capture_output=True, text=True)
+        said = done.stdout + done.stderr
         self.assertNotEqual(done.returncode, 0, f"no regression test notices the old {target}")
+        self.assertIn("FAIL", said)  # and so FAILED
+        for broken in BROKEN:
+            self.assertNotIn(broken, said, f"the tests break on the old {target}, and do not fail")
 
     def test_go(self):
         self.hold_to_the_fix("calc.go.txt", "cmd/calc/calc.go", ["go", "test", "./cmd/calc"])

@@ -213,3 +213,40 @@ func TestOversize_TheMarkerIsNoTable(t *testing.T) {
 		t.Error("the marker reads as a table")
 	}
 }
+
+// TestOversize_SkippedFolderAndDeadlineLeavesNoFalseMarker: files inside a
+// folder whose listing is later dropped by w.skip (e.g. an unsearchable folder
+// where d.Info fails after Listed returned true) do not count toward the
+// oversize bound when a deadline ends the walk early.
+func TestOversize_SkippedFolderAndDeadlineLeavesNoFalseMarker(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	f := newOverFix(t)
+	// sub holds 3 files (c.go, d.go, e.go); removing search permission (0o400)
+	// lets ReadDir list the names (so Listed runs 3 times) while d.Info fails
+	// and w.skip("sub") drops them, leaving only a.go and b.go (2 <= limit 4).
+	sub := filepath.Join(f.root, "sub")
+	if err := os.Chmod(sub, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+
+	// Advance clock past deadline right after sub is skipped and z.go starts,
+	// so total Listed calls exceed 4 while live w.entries never reaches 4.
+	plantFiles(t, f.root, "z.go")
+	calls := 0
+	now := func() time.Time {
+		calls++
+		if calls > 3 {
+			return farDeadline.Add(time.Second)
+		}
+		return fixedNow()
+	}
+	asked := 0
+	filter := Filter{Listed: func(string) bool { asked++; return true }}
+	_, ok := walkSessionLimit(f.st, overSess, f.root, aKey, filter, farDeadline, now, 4)
+	if f.marked() {
+		t.Fatalf("ok=%v asked=%d: skipped folder + deadline falsely marked a 3-file repo oversize", ok, asked)
+	}
+}

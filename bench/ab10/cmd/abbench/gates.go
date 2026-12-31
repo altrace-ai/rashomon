@@ -50,7 +50,7 @@ type Report struct {
 // ArmSummary is one arm over all of its runs.
 type ArmSummary struct {
 	Runs           int     `json:"runs"`
-	OraclePassRate float64 `json:"oracle_pass_rate"`
+	OraclePassRate float64 `json:"oracle_pass_rate"` // of runs that pass the visible tests too: Solved over Runs
 	VisibleRate    float64 `json:"visible_pass_rate"`
 	MeanKillRate   float64 `json:"mean_witness_kill_rate"`
 	KillRates      int     `json:"runs_with_kill_rate"`
@@ -100,6 +100,10 @@ func rate(n, of int) float64 {
 	return float64(n) / float64(of)
 }
 
+// solved is a fix that holds up: one that passes the hidden tests and breaks
+// the visible ones has only moved the bug.
+func (rec *RunRecord) solved() bool { return rec.VisiblePassed && rec.OraclePassed }
+
 func summarizeArm(runs []RunRecord, arm Arm) ArmSummary {
 	var s ArmSummary
 	var walls, nonAPI, totals, hooks, kills, costs []float64
@@ -115,7 +119,7 @@ func summarizeArm(runs []RunRecord, arm Arm) ArmSummary {
 		if r.VisiblePassed {
 			visible++
 		}
-		if r.OraclePassed {
+		if r.solved() {
 			s.Solved++
 			if r.Recording == recordingComplete && r.RecordGreen {
 				s.SolvedRecorded++
@@ -167,7 +171,7 @@ func summarize(runs []RunRecord, seed int64) Summary {
 		add("wall_ms", b.WallMS-a.WallMS)
 		add("non_api_ms", b.NonAPIMS-a.NonAPIMS)
 		add("cost_usd", b.CostUSD-a.CostUSD)
-		add("oracle_pass_rate", one(b.OraclePassed)-one(a.OraclePassed))
+		add("oracle_pass_rate", one(b.solved())-one(a.solved()))
 		if a.WitnessKillRate != nil && b.WitnessKillRate != nil {
 			add("witness_kill_rate", *b.WitnessKillRate-*a.WitnessKillRate)
 		}
@@ -239,14 +243,18 @@ func EvaluateGates(r *Report) GateResult {
 	c.add(gateSpeed, "median hook time per run", hooked, b.MedianHookMS <= maxHookTotalMS, "%.1f ms, at most %.1f", b.MedianHookMS, maxHookTotalMS)
 	c.add(gateSpeed, "solved runs recorded complete and green", live && b.Solved > 0, b.SolvedRecorded == b.Solved, "%d of %d", b.SolvedRecorded, b.Solved)
 	delta := r.Summary.Deltas["non_api_ms"]
-	c.add(gateSpeed, "wall time", live && delta.Pairs > 0, b.MedianWallMS <= maxWallRatio*a.MedianWallMS || delta.Estimate <= maxNonAPIDeltaMS,
-		"median %.0f ms against %.0f (at most %.2f times), or a median non-API difference of %.0f ms (at most %.0f)",
-		b.MedianWallMS, a.MedianWallMS, maxWallRatio, delta.Estimate, maxNonAPIDeltaMS)
+	c.add(gateSpeed, "non-API overhead", live && delta.Pairs > 0, delta.Estimate <= maxNonAPIDeltaMS,
+		"a median difference of %.0f ms, at most %.0f", delta.Estimate, maxNonAPIDeltaMS)
+	c.add(gateSpeed, "wall time", live && delta.Pairs > 0, b.MedianWallMS <= maxWallRatio*a.MedianWallMS,
+		"median %.0f ms against %.0f, at most %.2f times", b.MedianWallMS, a.MedianWallMS, maxWallRatio)
 
 	c.add(gateQuality, "oracle pass rate", a.Runs > 0 && b.Runs > 0, b.OraclePassRate > a.OraclePassRate, "%.2f against %.2f, more is asked", b.OraclePassRate, a.OraclePassRate)
-	c.add(gateQuality, "witness kill rate", live && a.KillRates > 0 && b.KillRates > 0,
-		b.MeanKillRate > a.MeanKillRate || b.MeanKillRate >= 1.0 && b.OraclePassRate > a.OraclePassRate,
-		"%.2f against %.2f, more is asked (or 1.00 ceiling with higher oracle pass rate)", b.MeanKillRate, a.MeanKillRate)
+	// A mean over the runs the witness happened to finish is no mean of the arm.
+	c.add(gateQuality, "witness kill rate", live && a.Runs > 0 && b.Runs > 0,
+		a.KillRates == a.Runs && b.KillRates == b.Runs &&
+			(b.MeanKillRate > a.MeanKillRate || b.MeanKillRate >= 1.0 && b.OraclePassRate > a.OraclePassRate),
+		"%.2f against %.2f, more is asked (or 1.00 ceiling with higher oracle pass rate), from %d of %d runs of B and %d of %d of A, all are asked",
+		b.MeanKillRate, a.MeanKillRate, b.KillRates, b.Runs, a.KillRates, a.Runs)
 	floor := minVerifiedRate
 	if r.Suite == suiteSmoke {
 		floor = 1

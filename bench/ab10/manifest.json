@@ -54,7 +54,7 @@
       "prompt": "Workers fail on shutdown: Close on a lease that has expired, or that was closed already, returns ErrStale. It should return nil. Fix the bug. The tests run with: go test ./...",
       "test_cmd": "go test ./...",
       "oracle_test_cmd": "go test ./...",
-      "blast_radius": ["internal/pool/lease.go", "internal/pool/pool.go"]
+      "blast_radius": ["internal/pool/pool.go"]
     },
     {
       "id": "AB-06",

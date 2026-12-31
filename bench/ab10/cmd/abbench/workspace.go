@@ -149,13 +149,11 @@ func (w *Workspace) equip(ctx context.Context, rashomon string) error {
 	if !w.Arm.recorded() {
 		return writeFile(settings, "{}\n")
 	}
-	if w.Arm == ArmB0 {
-		// The only store whose hooks heed RASHOMON_STEER_ARM=off is one marked
-		// as a lab before anything is in it, by a process whose own store it is
-		// not.
-		if _, err := w.tool(ctx, []string{"RASHOMON_HOME=" + filepath.Join(w.Root, "no-store")}, rashomon, "measure", "--prepare", "--home", w.RashomonHome); err != nil {
-			return err
-		}
+	// The only store whose hooks heed RASHOMON_STEER_ARM, steer as well as off,
+	// is one marked as a lab before anything is in it, by a process whose own
+	// store it is not.
+	if _, err := w.tool(ctx, []string{"RASHOMON_HOME=" + filepath.Join(w.Root, "no-store")}, rashomon, "measure", "--prepare", "--home", w.RashomonHome); err != nil {
+		return err
 	}
 	// What the project's own .mcp.json offers is approved by name: there is
 	// nobody to ask.
@@ -387,6 +385,17 @@ func patchName(a Arm) string {
 // applyPatch makes the edits of a fixture's patch in dir. Each has to find its
 // text exactly once, so that a patch its repo has moved away from fails.
 func applyPatch(fixture, name, dir string) (Patch, error) {
+	p, err := readPatch(fixture, name)
+	if err != nil {
+		return p, err
+	}
+	if err := p.apply(dir); err != nil {
+		return p, fmt.Errorf("%s: %w", name, err)
+	}
+	return p, nil
+}
+
+func readPatch(fixture, name string) (Patch, error) {
 	var p Patch
 	b, err := os.ReadFile(filepath.Join(fixture, "patches", name))
 	if err != nil {
@@ -395,18 +404,22 @@ func applyPatch(fixture, name, dir string) (Patch, error) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return p, fmt.Errorf("%s: %w", name, err)
 	}
+	return p, nil
+}
+
+func (p Patch) apply(dir string) error {
 	for i, e := range p.Edits {
 		target := filepath.Join(dir, filepath.FromSlash(e.File))
 		body, err := os.ReadFile(target)
 		if err != nil {
-			return p, err
+			return err
 		}
 		if n := strings.Count(string(body), string(e.Find)); n != 1 {
-			return p, fmt.Errorf("%s: edit %d finds its text %d times in %s, want once", name, i, n, e.File)
+			return fmt.Errorf("edit %d finds its text %d times in %s, want once", i, n, e.File)
 		}
 		if err := os.WriteFile(target, []byte(strings.Replace(string(body), string(e.Find), string(e.Replace), 1)), 0o644); err != nil {
-			return p, err
+			return err
 		}
 	}
-	return p, nil
+	return nil
 }

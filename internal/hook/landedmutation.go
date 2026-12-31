@@ -198,7 +198,7 @@ func (h *Handler) beforeLine(p *Payload, s *shape.Shape, key []byte, root string
 	switch {
 	case gate:
 		st.AsideAsked = true
-		st.Walk, _, st.WalkOK = treeWalkSession(h.st, h.sessionID, key, p.CWD, h.now, treeWalkBudget)
+		st.Walk, _, st.WalkOK = TreeWalkSession(h.st, h.sessionID, key, p.CWD, h.now, treeWalkBudget)
 	case !st.Lexical:
 		st.Walk, st.WalkOK = treeWalkNoAsideSession(h.st, h.sessionID, key, root, h.now, mutationWalkBudget)
 	}

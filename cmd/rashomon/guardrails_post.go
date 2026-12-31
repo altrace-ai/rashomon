@@ -377,7 +377,7 @@ func (r *rail) began() time.Time {
 // maxRailFiles at most, and false where the project was not walked.
 func (r *rail) changed(since time.Time) ([]string, bool) {
 	if r.walked == nil {
-		w, _, ok := hook.TreeWalk(r.st.Key(), r.call.Cwd, time.Now, railWalk)
+		w, _, ok := hook.TreeWalkSession(r.st, r.call.Session, r.st.Key(), r.call.Cwd, time.Now, railWalk)
 		if !ok {
 			return nil, false
 		}

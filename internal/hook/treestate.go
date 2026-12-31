@@ -61,14 +61,14 @@ func TreeFilter() treestate.Filter {
 // one answer. The decision is cut asideReserve before the walk's deadline,
 // so a slow one costs the walk its aside rows and never its table.
 func TreeWalk(key []byte, cwd string, now func() time.Time, budget time.Duration) (treestate.Walked, string, bool) {
-	return treeWalkSession(nil, "", key, cwd, now, budget)
+	return TreeWalkSession(nil, "", key, cwd, now, budget)
 }
 
-// treeWalkSession is TreeWalk for a call of a session of st: where a walk of
+// TreeWalkSession is TreeWalk for a call of a session of st: where a walk of
 // the session found the project over treestate.MaxFiles files, and git's
 // index has not changed since, it is no table at once
 // (treestate.WalkSession).
-func treeWalkSession(st *store.Store, sessionID string, key []byte, cwd string, now func() time.Time, budget time.Duration) (treestate.Walked, string, bool) {
+func TreeWalkSession(st *store.Store, sessionID string, key []byte, cwd string, now func() time.Time, budget time.Duration) (treestate.Walked, string, bool) {
 	root := baseline.Key(cwd)
 	if root == "" || !walkable(root) {
 		return treestate.Walked{}, "", false
@@ -393,7 +393,7 @@ func (p *Post) takeRunTable(rec *store.Execution, pl *PostPayload, named, wrappe
 		p.removeFamilyTables(fk, "", pre)
 		return
 	}
-	w, root, ok := treeWalkSession(p.st, p.sessionID, key, pl.CWD, p.now, treeWalkBudget)
+	w, root, ok := TreeWalkSession(p.st, p.sessionID, key, pl.CWD, p.now, treeWalkBudget)
 	if !ok {
 		return
 	}
@@ -478,7 +478,7 @@ func takePreTable(st *store.Store, sessionID, toolUseID, cwd string, now func() 
 		return
 	}
 	key := st.Key()
-	w, root, ok := treeWalkSession(st, sessionID, key, cwd, now, treeWalkBudget)
+	w, root, ok := TreeWalkSession(st, sessionID, key, cwd, now, treeWalkBudget)
 	if !ok {
 		return
 	}

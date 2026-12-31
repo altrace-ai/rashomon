@@ -101,8 +101,9 @@ type resultEvent struct {
 	PermissionDenials []json.RawMessage `json:"permission_denials"`
 }
 
-// sessionWaits are the hook events that hold the session up until they answer.
-var sessionWaits = map[string]bool{"PreToolUse": true, "PostToolUse": true, "PostToolUseFailure": true, "UserPromptSubmit": true}
+// sessionWaits are the hook events that hold the session up until they answer:
+// SessionStart its first turn, and Stop its end.
+var sessionWaits = map[string]bool{"SessionStart": true, "UserPromptSubmit": true, "PreToolUse": true, "PostToolUse": true, "PostToolUseFailure": true, "Stop": true}
 
 // streamParser folds the lines of --output-format stream-json.
 type streamParser struct {

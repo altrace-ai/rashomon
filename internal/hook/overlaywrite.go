@@ -106,8 +106,10 @@ func wiredRegistry() *lang.Registry {
 
 // defaultUnwalkedMarkers is the markers of the registry this build wires,
 // read once a process: a call walks more than once, and each walk built the
-// registry for them. No caller writes to the slice.
-var defaultUnwalkedMarkers = sync.OnceValue(func() []string { return index.Wire().UnwalkedMarkers() })
+// registry for them. No caller writes to the slice. It calls wiredRegistry
+// (reached only when overlayWire == nil) so index.Wire has a single reference
+// in this file for the LANG-REG1 seam mutant.
+var defaultUnwalkedMarkers = sync.OnceValue(func() []string { return wiredRegistry().UnwalkedMarkers() })
 
 // walkMarkers is TreeFilter's markers: defaultUnwalkedMarkers, or those of a
 // test's registry (overlayWire) where one is set.

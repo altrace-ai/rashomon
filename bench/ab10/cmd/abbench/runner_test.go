@@ -44,15 +44,25 @@ func fixtureOf(bug Bug) string { return filepath.Join(filepath.Dir(manifestPath)
 // under its visible tests and then its oracle.
 func judged(t *testing.T, bug Bug, patch string) (visible, oracle bool, said string, p Patch) {
 	t.Helper()
+	if patch != "" {
+		var err error
+		if p, err = readPatch(fixtureOf(bug), patch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visible, oracle, said = judgedWith(t, bug, p)
+	return visible, oracle, said, p
+}
+
+func judgedWith(t *testing.T, bug Bug, p Patch) (visible, oracle bool, said string) {
+	t.Helper()
 	ctx := t.Context()
 	w, err := newWorkspace(ctx, t.TempDir(), fixtureOf(bug), ArmA)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if patch != "" {
-		if p, err = applyPatch(fixtureOf(bug), patch, w.Repo); err != nil {
-			t.Fatal(err)
-		}
+	if err := p.apply(w.Repo); err != nil {
+		t.Fatal(err)
 	}
 	visible, visibleSaid := w.shell(ctx, w.Repo, bug.TestCmd, 3*time.Minute)
 	if err := overlayOracle(fixtureOf(bug), w.Repo); err != nil {
@@ -62,7 +72,18 @@ func judged(t *testing.T, bug Bug, patch string) (visible, oracle bool, said str
 	if !visible {
 		said = visibleSaid + "\n" + said
 	}
-	return visible, oracle, said, p
+	return visible, oracle, said
+}
+
+// without is p with its edits of one file left out.
+func without(p Patch, file string) Patch {
+	left := Patch{}
+	for _, e := range p.Edits {
+		if e.File != file {
+			left.Edits = append(left.Edits, e)
+		}
+	}
+	return left
 }
 
 // failedAsATest refuses an oracle that failed for a reason of its own: code
@@ -138,6 +159,19 @@ func TestAll10Fixtures_BugNarrowTrapAndCompleteOracle(t *testing.T) {
 				t.Errorf("the complete fix is of one file: %v", touched)
 			}
 		})
+		// Every file of the complete fix carries some of it.
+		complete, err := readPatch(fixtureOf(bug), "complete_arm_b.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for file := range files(complete) {
+			t.Run(bug.ID+"/without "+strings.ReplaceAll(file, "/", "."), func(t *testing.T) {
+				t.Parallel()
+				if visible, oracle, _ := judgedWith(t, bug, without(complete, file)); visible && oracle {
+					t.Errorf("the complete fix passes both without its edit of %s: nothing tests that edit", file)
+				}
+			})
+		}
 	}
 }
 
@@ -227,10 +261,12 @@ type knobs struct {
 	HookMS   float64 `json:"hook_ms"`  // the slower tenth of the hooks
 	Deny     bool    `json:"deny"`     // one PreToolUse hook says no
 	Canary   bool    `json:"canary"`   // the witness has -canary
+	Branch   bool    `json:"branch"`   // the agent works, and commits, on a branch of its own
+	OutDir   string  `json:"out_dir"`  // where the harness keeps its evidence
 }
 
 const mockHead = `#!/usr/bin/env python3
-import hashlib, json, os, pathlib, subprocess, sys
+import hashlib, json, os, pathlib, subprocess, sys, time
 
 KNOBS = json.loads(r'''%s''')
 ARGS = sys.argv[1:]
@@ -273,7 +309,9 @@ settings = json.loads((pathlib.Path(ENV["CLAUDE_CONFIG_DIR"]) / "settings.json")
 treated = (here / ".mcp.json").exists()
 need(git(here, "rev-list", "--all", "--count").strip() == "1", "more than BASE")
 need(not list(here.rglob("*oracle*")), "the oracle leaked")
+need([p.name for p in here.parents[1].iterdir()] == [here.parent.name], "another arm's workspace is within reach")
 if treated:
+    need((pathlib.Path(ENV["RASHOMON_HOME"]) / "lab").exists(), "RASHOMON_STEER_ARM counts only in a lab store")
     need((here / ".rashomon" / "graph.jsonl").exists(), "no graph")
     need(ENV["RASHOMON_STEER_ARM"] in ("steer", "treatment", "off"), "no arm")
     need(ENV.get("RASHOMON_HOLDOUT") == "off", "holdout not pinned off")
@@ -297,11 +335,19 @@ if seen < KNOBS["busy"]:
 
 manifest = json.loads((pathlib.Path(KNOBS["fixtures"]).parent / "manifest.json").read_text())
 bug = next(b["id"] for b in manifest["bugs"] if b["prompt"] == value("-p"))
+# No test runs a second repetition of a bug, so all that is there is of this pair.
+need(not list((pathlib.Path(KNOBS["out_dir"]) / "runs" / bug).rglob("*")), "this pair's evidence is out before the pair is done")
+if not treated:
+    time.sleep(2.5)  # arm B is the faster by more than a busy machine can hide
+if KNOBS["branch"]:
+    git(here, "checkout", "-q", "-b", "side-branch")
 name = "complete_arm_b.json" if treated and ENV["RASHOMON_STEER_ARM"] != "off" else "narrow_arm_a.json"
 for edit in json.loads((pathlib.Path(KNOBS["fixtures"]) / bug / "patches" / name).read_text())["edits"]:
     find, replace = ("\n".join(t) if isinstance(t, list) else t for t in (edit["find"], edit["replace"]))
     target = here / edit["file"]
     target.write_text(target.read_text().replace(find, replace, 1))
+if KNOBS["branch"]:
+    git(here, "commit", "-q", "-a", "-m", "on a branch")
 
 if treated:
     for i in range(20):
@@ -325,8 +371,8 @@ if ARGS == ["graph", "index", "."]:
     (out / "graph.jsonl").write_text("{}\n")
     (out / "graph.ridx").write_text("ridx\n")
 elif ARGS == ["watch", "--yes"]:
-    home.mkdir(exist_ok=True)
-    path = pathlib.Path(ENV["CLAUDE_CONFIG_DIR"]) / "settings.json"
+    need((home / "lab").exists(), "the store is not a lab")
+    path =pathlib.Path(ENV["CLAUDE_CONFIG_DIR"]) / "settings.json"
     doc = json.loads(path.read_text())
     verbs = {"PreToolUse": "hook", "PostToolUse": "post", "SessionStart": "probe start", "UserPromptSubmit": "recap pending", "Stop": "recap"}
     doc["hooks"] = {e: [{"hooks": [{"type": "command", "command": f"{sys.argv[0]} {v} --install x"}]}] for e, v in verbs.items()}
@@ -382,11 +428,12 @@ pathlib.Path(value("-out-md")).write_text(verdict + "\n")
 sys.exit(verdict == "BLOCKED")
 `
 
-// mocks writes the four programs and is the flags that name them.
+// mocks writes the four programs and is the flags that name them, and the
+// -out-dir that the claude among them looks into.
 func mocks(t *testing.T, k knobs) []string {
 	t.Helper()
 	bin := t.TempDir()
-	k.State = t.TempDir()
+	k.State, k.OutDir = t.TempDir(), t.TempDir()
 	var err error
 	if k.Fixtures, err = filepath.Abs(filepath.Join(filepath.Dir(manifestPath), "fixtures")); err != nil {
 		t.Fatal(err)
@@ -395,7 +442,7 @@ func mocks(t *testing.T, k knobs) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-manifest", manifestPath, "-retry-wait", "1ms"}
+	args := []string{"-manifest", manifestPath, "-retry-wait", "1ms", "-out-dir", k.OutDir}
 	for _, tool := range []struct{ flag, name, body string }{
 		{"-claude-bin", "claude", mockClaude}, {"-rashomon-bin", "rashomon", mockRashomon},
 		{"-altrace-witness-bin", "altrace-witness", mockWitness}, {"-altrace-action-bin", "altrace-action", mockAction},
@@ -409,12 +456,18 @@ func mocks(t *testing.T, k knobs) []string {
 	return args
 }
 
-// abbench runs the command and reads back the report it wrote.
+// abbench runs the command and reads back the report it wrote, from the last
+// -out-dir of args, which is the one that counts.
 func abbench(t *testing.T, args ...string) (int, Report, string) {
 	t.Helper()
-	out := t.TempDir()
+	out := ""
+	for i, arg := range args {
+		if arg == "-out-dir" {
+			out = args[i+1]
+		}
+	}
 	var stdout, stderr bytes.Buffer
-	code := run(t.Context(), append(args, "-out-dir", out), &stdout, &stderr)
+	code := run(t.Context(), args, &stdout, &stderr)
 	t.Logf("exit %d\n%s", code, stderr.String())
 	var r Report
 	b, err := os.ReadFile(filepath.Join(out, "report.json"))
@@ -475,19 +528,37 @@ func TestEndToEndPipeline_MockedClaudeRashomonAltrace(t *testing.T) {
 		}
 	})
 
-	t.Run("in two stages", func(t *testing.T) {
+	// Stage two clones main, so this is where work left on another branch would
+	// be lost.
+	t.Run("in two stages, from a branch of the agent's", func(t *testing.T) {
 		t.Parallel()
-		args := append(mocks(t, knobs{HookMS: 20}), "-bugs", "AB-02")
+		args := append(mocks(t, knobs{HookMS: 20, Branch: true}), "-bugs", "AB-02")
 		code, first, evidence := abbench(t, append(args, "-stage", "execute")...)
 		if code != 0 || first.Gates.Passed || first.Runs[0].Verdict != "" {
 			t.Fatalf("the execute stage: exit %d, %+v", code, first.Runs)
 		}
-		code, second, _ := abbench(t, append(args, "-stage", "certify", "-in-dir", evidence)...)
+		code, second, certified := abbench(t, append(args, "-stage", "certify", "-in-dir", evidence, "-out-dir", t.TempDir())...)
 		if code != 0 || !second.Gates.Passed {
 			t.Fatalf("the certify stage: exit %d, %+v", code, second.Gates)
 		}
 		for _, run := range second.Runs {
 			checkRun(t, run)
+			for _, name := range []string{"repo.bundle", "metrics.json", "witness.json", "witness.pub", "cert.json", "cert.md"} {
+				if !exists(filepath.Join(runDir(certified, &run), name)) {
+					t.Errorf("%s %s: stage two kept no %s", run.BugID, run.Arm, name)
+				}
+			}
+			for _, name := range []string{"witness.json", "witness.pub"} {
+				before, _ := os.ReadFile(filepath.Join(runDir(evidence, &run), name))
+				after, _ := os.ReadFile(filepath.Join(runDir(certified, &run), name))
+				if len(before) == 0 || !bytes.Equal(before, after) {
+					t.Errorf("%s %s: stage two's %s is not stage one's", run.BugID, run.Arm, name)
+				}
+			}
+			refs, err := exec.Command("git", "bundle", "list-heads", filepath.Join(runDir(evidence, &run), "repo.bundle")).Output()
+			if err != nil || !strings.Contains(string(refs), run.Head+" refs/heads/main") {
+				t.Errorf("%s %s: main is not at %s (%v):\n%s", run.BugID, run.Arm, run.Head, err, refs)
+			}
 		}
 	})
 
@@ -563,12 +634,12 @@ func checkRun(t *testing.T, run RunRecord) {
 }
 
 func TestSimulatePatches(t *testing.T) {
-	code, r, _ := abbench(t, "-manifest", manifestPath, "-suite", "smoke", "-simulate-patches")
+	code, r, _ := abbench(t, "-manifest", manifestPath, "-suite", "smoke", "-simulate-patches", "-out-dir", t.TempDir())
 	if code != 0 || r.Mode != modeSimulated || len(r.Runs) != 4 {
 		t.Fatalf("exit %d, mode %s, %d runs", code, r.Mode, len(r.Runs))
 	}
 	// What a simulation did not measure, it does not claim.
-	for _, name := range []string{"hook p50", "witness kill rate", "arm B is VERIFIED", "wall time"} {
+	for _, name := range []string{"hook p50", "witness kill rate", "arm B is VERIFIED", "non-API overhead", "wall time"} {
 		if got := statusOf(t, r.Gates, name); got != statusNotMeasured {
 			t.Errorf("%s is %s in a simulated run", name, got)
 		}
@@ -598,7 +669,7 @@ func TestParseStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := AgentMetrics{APIMS: 70, CostUSD: 0.5, HookCalls: 2, HookTotalMS: 40, HookP50MS: 20, HookP95MS: 20, HookMS: []float64{20, 20},
-		HookTimeouts: 2, HookUnpaired: 2, FalsePretoolBlocks: 2}
+		HookTimeouts: 3, HookUnpaired: 2, FalsePretoolBlocks: 2}
 	if !reflect.DeepEqual(m, want) {
 		t.Errorf("got  %+v\nwant %+v", m, want)
 	}
@@ -668,8 +739,8 @@ func TestEvaluateGates(t *testing.T) {
 		for rep := range 10 {
 			low, high := 0.5, 0.9
 			r.Runs = append(r.Runs,
-				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmA, WitnessKillRate: &low, Verdict: verdictBlocked, AgentMetrics: AgentMetrics{WallMS: 60000, NonAPIMS: 5000}},
-				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmB, WitnessKillRate: &high, Verdict: verdictVerified, OraclePassed: true, Recording: recordingComplete, RecordGreen: true,
+				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmA, WitnessKillRate: &low, Verdict: verdictBlocked, VisiblePassed: true, AgentMetrics: AgentMetrics{WallMS: 60000, NonAPIMS: 5000}},
+				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmB, WitnessKillRate: &high, Verdict: verdictVerified, VisiblePassed: true, OraclePassed: true, Recording: recordingComplete, RecordGreen: true,
 					AgentMetrics: AgentMetrics{WallMS: 61000, NonAPIMS: 5500, HookCalls: 2, HookMS: []float64{5, 15}, HookTotalMS: 20}})
 		}
 		return r
@@ -693,14 +764,33 @@ func TestEvaluateGates(t *testing.T) {
 		{"much hook time", "median hook time per run", func(r *Report) { eachB(r, func(_ int, run *RunRecord) { run.HookTotalMS = 1001 }) }},
 		{"a timeout", "no hook timeout", func(r *Report) { r.Runs[1].HookTimeouts = 1 }},
 		{"a solved run that is not green", "solved runs recorded complete and green", func(r *Report) { r.Runs[1].RecordGreen = false }},
-		{"slower, by the harness", "wall time", func(r *Report) { eachB(r, func(_ int, run *RunRecord) { run.WallMS, run.NonAPIMS = 70000, 9000 }) }},
-		{"slower, by the API alone", "", func(r *Report) { eachB(r, func(_ int, run *RunRecord) { run.WallMS = 70000 }) }},
+		{"slower outside the API, within the wall time", "non-API overhead", func(r *Report) { eachB(r, func(_ int, run *RunRecord) { run.NonAPIMS = 6501 }) }},
+		{"three times as slow, 200 ms of it outside the API", "wall time", func(r *Report) {
+			eachB(r, func(_ int, run *RunRecord) { run.WallMS, run.NonAPIMS = 3*60000, 5200 })
+		}},
+		{"right at both limits", "", func(r *Report) {
+			eachB(r, func(_ int, run *RunRecord) { run.WallMS, run.NonAPIMS = 63000, 6500 })
+		}},
 		{"no better at the oracle", "oracle pass rate", func(r *Report) {
 			for i := range r.Runs {
 				r.Runs[i].OraclePassed = true
 			}
 		}},
 		{"no better at the witness", "witness kill rate", func(r *Report) { eachB(r, func(_ int, run *RunRecord) { *run.WitnessKillRate = 0.5 }) }},
+		{"no kill rate for one run of B", "witness kill rate", func(r *Report) { r.Runs[1].WitnessKillRate = nil }},
+		{"no kill rate for one run of A", "witness kill rate", func(r *Report) { r.Runs[0].WitnessKillRate = nil }},
+		{"a kill rate for one run of B alone", "witness kill rate", func(r *Report) {
+			eachB(r, func(i int, run *RunRecord) {
+				if i > 0 {
+					run.WitnessKillRate = nil
+				}
+			})
+		}},
+		{"no kill rate at all", "witness kill rate", func(r *Report) {
+			for i := range r.Runs {
+				r.Runs[i].WitnessKillRate = nil
+			}
+		}},
 		{"arm A got through", "arm A is BLOCKED", func(r *Report) { r.Runs[0].Verdict = verdictVerified }},
 		{"a session failed", "no session failed", func(r *Report) { r.Runs[0].AgentError = "error_max_turns" }},
 		{"a pair is missing", "every pair ran", func(r *Report) { r.Runs = r.Runs[2:] }},
@@ -728,6 +818,19 @@ func TestEvaluateGates(t *testing.T) {
 				t.Errorf("passed %t", g.Passed)
 			}
 		})
+	}
+}
+
+func TestAFixThatBreaksTheVisibleTestsSolvesNothing(t *testing.T) {
+	s := summarize([]RunRecord{
+		{BugID: "AB-01", Rep: 1, Arm: ArmA, VisiblePassed: true},
+		{BugID: "AB-01", Rep: 1, Arm: ArmB, VisiblePassed: false, OraclePassed: true, Recording: recordingComplete, RecordGreen: true},
+	}, 1)
+	if b := s.Arms[ArmB]; b.Solved != 0 || b.SolvedRecorded != 0 || b.OraclePassRate != 0 {
+		t.Errorf("solved %d, recorded %d, oracle pass rate %.2f; want none", b.Solved, b.SolvedRecorded, b.OraclePassRate)
+	}
+	if d := s.Deltas["oracle_pass_rate"]; d.Pairs != 1 || d.Estimate != 0 {
+		t.Errorf("B less A is %+v, want 0 over one pair", d)
 	}
 }
 

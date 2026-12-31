@@ -78,11 +78,16 @@ func (b *bench) runPair(ctx context.Context, bug Bug, rep int) ([]RunRecord, err
 	}
 }
 
+// tryPair writes a pair's evidence once all of its arms have run. Until then
+// it is held in memory, and each arm's workspace is gone before the next
+// starts: a file on disk, wherever it is, is one the next agent could read the
+// fix from.
 func (b *bench) tryPair(ctx context.Context, bug Bug, rep, attempt int) ([]RunRecord, error) {
 	var records []RunRecord
+	var kept []evidence
 	for i, arm := range armOrder(b.seed, bug.ID, rep, b.withB0) {
 		rec := RunRecord{BugID: bug.ID, Rep: rep, Arm: arm, RanFirst: i == 0, Attempt: attempt}
-		err := b.runArm(ctx, bug, &rec)
+		files, err := b.runArm(ctx, bug, &rec)
 		b.spent += rec.CostUSD // a session that was thrown away was paid for as well
 		if err != nil {
 			return nil, fmt.Errorf("%s rep %d arm %s: %w", bug.ID, rep, arm, err)
@@ -93,49 +98,55 @@ func (b *bench) tryPair(ctx context.Context, bug Bug, rep, attempt int) ([]RunRe
 				b.logf("  %s", trouble)
 			}
 		}
-		records = append(records, rec)
+		records, kept = append(records, rec), append(kept, files)
+	}
+	for i, files := range kept {
+		if err := b.export(&records[i], files); err != nil {
+			return nil, err
+		}
 	}
 	return records, nil
 }
 
-func (b *bench) runArm(ctx context.Context, bug Bug, rec *RunRecord) error {
+// runArm runs one arm and is what there is to export of it.
+func (b *bench) runArm(ctx context.Context, bug Bug, rec *RunRecord) (evidence, error) {
 	fixture := filepath.Join(b.fixtures, bug.ID)
 	w, err := newWorkspace(ctx, b.work, fixture, rec.Arm)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(w.Root)
 	rec.Base = w.Base
 	if b.simulate {
 		if _, err := applyPatch(fixture, patchName(rec.Arm), w.Repo); err != nil {
-			return err
+			return nil, err
 		}
 	} else {
 		begun := time.Now()
 		if err := w.equip(ctx, b.rashomonBin); err != nil {
-			return err
+			return nil, err
 		}
 		rec.SetupMS = ms(time.Since(begun))
 		// Before either arm's first command the packages its tests need are
 		// compiled, so that running second is no head start.
 		w.shell(ctx, w.Repo, bug.TestCmd, b.testTimeout)
 		if rec.AgentMetrics, err = b.runAgent(ctx, w, bug); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := b.commit(ctx, w, rec); err != nil {
-		return err
+		return nil, err
 	}
 	if err := b.stageOne(ctx, w, bug, fixture, rec); err != nil {
-		return err
+		return nil, err
 	}
 	if b.stage == stageAll && !b.simulate {
-		b.certify(ctx, w, w.Repo, w.Outside, rec)
+		b.certify(ctx, w, rec)
 	}
 	if b.outDir == "" || b.simulate {
-		return nil
+		return nil, nil
 	}
-	return b.export(ctx, w, rec)
+	return collect(ctx, w, rec)
 }
 
 // agentArgs is the session both arms get. No --safe-mode: it would take the
@@ -212,7 +223,10 @@ func (b *bench) commit(ctx context.Context, w *Workspace, rec *RunRecord) error 
 			message += "\n\n" + trailer
 		}
 	}
-	for _, args := range [][]string{{"reset", "-q", "--soft", w.Base}, {"add", "-A"}} {
+	// main first, wherever the agent left HEAD: it is the branch that the
+	// bundle holds and that stage two clones. -B moves the branch to where HEAD
+	// is, so the tree stays as it was.
+	for _, args := range [][]string{{"checkout", "-q", "-B", "main"}, {"reset", "-q", "--soft", w.Base}, {"add", "-A"}} {
 		if _, err := w.git(ctx, args...); err != nil {
 			return err
 		}
@@ -335,16 +349,17 @@ func takesCanary(ctx context.Context, witness string) bool {
 
 // certify is stage two: altrace-action over the committed repository, in a
 // process that has run none of its code. -witness-inline is never given: the
-// witness ran before, elsewhere, and its signature says so.
-func (b *bench) certify(ctx context.Context, w *Workspace, repo, evidence string, rec *RunRecord) {
+// witness ran before, elsewhere, and its signature says so. Its report and
+// public key are in w.Outside.
+func (b *bench) certify(ctx context.Context, w *Workspace, rec *RunRecord) {
 	if b.actionBin == "" {
 		rec.CertError = "no altrace-action"
 		return
 	}
 	cert := filepath.Join(w.Outside, "cert.json")
-	args := []string{"-repo", repo, "-base", rec.Base, "-head", rec.Head}
-	if report := filepath.Join(evidence, "witness.json"); exists(report) {
-		args = append(args, "-witness-json", report, "-witness-pubkeys", filepath.Join(evidence, "witness.pub"))
+	args := []string{"-repo", w.Repo, "-base", rec.Base, "-head", rec.Head}
+	if report := filepath.Join(w.Outside, "witness.json"); exists(report) {
+		args = append(args, "-witness-json", report, "-witness-pubkeys", filepath.Join(w.Outside, "witness.pub"))
 	}
 	args = append(args, "-receipts", "required", "-fail-closed", "-out-json", cert, "-out-md", filepath.Join(w.Outside, "cert.md"))
 	r := execute(ctx, w.Outside, w.testEnv(), "", b.actionBin, args...)
@@ -375,35 +390,61 @@ func runDir(root string, rec *RunRecord) string {
 	return filepath.Join(root, "runs", rec.BugID, "rep-"+strconv.Itoa(rec.Rep), string(rec.Arm))
 }
 
-// export keeps what stage two needs somewhere else, and what a person would
-// read: the repository as a bundle, the witness's report and public key, the
-// certificate and the numbers. The transcript stays behind.
-func (b *bench) export(ctx context.Context, w *Workspace, rec *RunRecord) error {
-	dir, err := filepath.Abs(runDir(b.outDir, rec))
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	refs := []string{"HEAD", "refs/heads/main"}
-	if rec.Receipt != "" {
-		refs = append(refs, notesRef)
-	}
-	if _, err := w.git(ctx, append([]string{"bundle", "create", "-q", filepath.Join(dir, "repo.bundle")}, refs...)...); err != nil {
-		return err
-	}
-	for _, name := range []string{"witness.json", "witness.pub", "cert.json", "cert.md"} {
-		body, err := os.ReadFile(filepath.Join(w.Outside, name))
+// evidence is a run's files by name.
+type evidence map[string][]byte
+
+// add reads those of names that are in dir. One that is not there was not
+// made.
+func (e evidence) add(dir string, names ...string) error {
+	for _, name := range names {
+		body, err := os.ReadFile(filepath.Join(dir, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
-		}
-		if err == nil {
-			err = os.WriteFile(filepath.Join(dir, name), body, 0o644)
 		}
 		if err != nil {
 			return err
 		}
+		e[name] = body
+	}
+	return nil
+}
+
+func (e evidence) write(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for name, body := range e {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// collect is what stage two needs somewhere else, and what a person would
+// read: the repository as a bundle, the witness's report and public key, and
+// the certificate. The transcript stays behind.
+func collect(ctx context.Context, w *Workspace, rec *RunRecord) (evidence, error) {
+	refs := []string{"HEAD", "refs/heads/main"}
+	if rec.Receipt != "" {
+		refs = append(refs, notesRef)
+	}
+	if _, err := w.git(ctx, append([]string{"bundle", "create", "-q", filepath.Join(w.Outside, "repo.bundle")}, refs...)...); err != nil {
+		return nil, err
+	}
+	files := evidence{}
+	return files, files.add(w.Outside, "repo.bundle", "witness.json", "witness.pub", "cert.json", "cert.md")
+}
+
+// export keeps a run's files, and its numbers, under --out-dir. A run that has
+// none (a simulated one, or one without --out-dir) leaves nothing there.
+func (b *bench) export(rec *RunRecord, files evidence) error {
+	if files == nil {
+		return nil
+	}
+	dir := runDir(b.outDir, rec)
+	if err := files.write(dir); err != nil {
+		return err
 	}
 	return writeJSON(filepath.Join(dir, "metrics.json"), rec)
 }
@@ -412,7 +453,7 @@ func (b *bench) export(ctx context.Context, w *Workspace, rec *RunRecord) error 
 // its bundle, and the graph is made again from it rather than taken from the
 // job that ran the agent.
 func (b *bench) certifyExported(ctx context.Context, rec *RunRecord) error {
-	evidence, err := filepath.Abs(runDir(b.inDir, rec))
+	from, err := filepath.Abs(runDir(b.inDir, rec))
 	if err != nil {
 		return err
 	}
@@ -431,7 +472,11 @@ func (b *bench) certifyExported(ctx context.Context, rec *RunRecord) error {
 			return err
 		}
 	}
-	bundle := filepath.Join(evidence, "repo.bundle")
+	witnessed := evidence{}
+	if err := errors.Join(witnessed.add(from, "witness.json", "witness.pub"), witnessed.write(w.Outside)); err != nil {
+		return err
+	}
+	bundle := filepath.Join(from, "repo.bundle")
 	if _, err := w.git(ctx, "clone", "-q", "-b", "main", bundle, "."); err != nil {
 		return err
 	}
@@ -451,11 +496,15 @@ func (b *bench) certifyExported(ctx context.Context, rec *RunRecord) error {
 			return err
 		}
 	}
-	b.certify(ctx, w, w.Repo, evidence, rec)
+	b.certify(ctx, w, rec)
 	if b.outDir == "" {
 		return nil
 	}
-	return b.export(ctx, w, rec)
+	files, err := collect(ctx, w, rec)
+	if err != nil {
+		return err
+	}
+	return b.export(rec, files)
 }
 
 func exists(name string) bool {

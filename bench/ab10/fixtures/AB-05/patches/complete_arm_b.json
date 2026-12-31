@@ -2,8 +2,8 @@
   "edits": [
     {
       "file": "internal/pool/pool.go",
-      "find": "func (p *Pool) release(i int, fence uint64) error {",
-      "replace": "// release frees the slot while it is still fence's, and is ErrStale, with the\n// slot left alone, where it is not.\nfunc (p *Pool) release(i int, fence uint64) error {"
+      "find": "\tif !s.held {\n\t\treturn ErrStale",
+      "replace": "\tif !s.held || s.fence != fence {\n\t\treturn ErrStale"
     },
     {
       "file": "internal/pool/lease.go",
