@@ -49,6 +49,9 @@ func (u *unclaimedCounts) see(root, rel string, mode fs.FileMode) {
 	}
 	if u.explicit && u.relevant[res.Lang()] {
 		if _, claimed := u.explicitCl.producer(root, rel); !claimed {
+			if lang.IsProjectManifestName(path.Base(rel)) {
+				return
+			}
 			u.by[lang.CanonicalSourceExt(path.Ext(rel))]++
 		}
 	}
@@ -76,6 +79,9 @@ func (u *unclaimedCounts) seeBuildManifest(root, rel string, mode fs.FileMode) {
 		if i, ok := u.explicitCl.at[l]; ok && coversManifestDir(dir, u.explicitCl.ps[i].paths) {
 			return
 		}
+	}
+	if dir != "." && hasExplicitSubdirUnit(dir, u.explicitCl.ps) {
+		return
 	}
 	u.unconfiguredManifests++
 }
@@ -106,6 +112,17 @@ func (u *unclaimedCounts) init(root string) {
 			}
 		}
 	}
+}
+
+func hasExplicitSubdirUnit(dir string, ps []producer) bool {
+	for _, prod := range ps {
+		for _, p := range prod.paths {
+			if p != "." && (p == dir || strings.HasPrefix(p, dir+"/")) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func coversManifestDir(dir string, paths []string) bool {
@@ -162,7 +179,7 @@ func newOmittedTracker(ps []producer) omittedTracker {
 }
 
 func (o *omittedTracker) see(root, rel string, mode fs.FileMode) {
-	if !mode.IsRegular() || len(o.relevant) == 0 || ignoredOmittedPath(rel) {
+	if !mode.IsRegular() || len(o.relevant) == 0 || ignoredOmittedPath(rel) || lang.IsProjectManifestName(path.Base(rel)) {
 		return
 	}
 	if o.reg == nil {

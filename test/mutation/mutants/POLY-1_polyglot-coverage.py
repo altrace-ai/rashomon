@@ -88,4 +88,20 @@ m("POLY-1 Tarjan SCC drops circular community dependencies", "internal/graph/arc
   "\t\t\tif len(scc) >= 999 {\n",
   "TestPolyglot_ArchReportCommunitiesGodNodesBridgesAndTarjanCycles")
 
+m("POLY-1 Python project-root __init__.py dropped from inferred units", PYI,
+  "\tif hasRootInit {\n",
+  "\tif false && hasRootInit {\n",
+  "TestPolyglot_PythonProjectRootInitSetupAndLargeBridgeModuleZeroFalseOmissions")
+
+m("POLY-1 project build manifest setup.py triggers false omitted-directory warning", "internal/graph/index/unclaimed.go",
+  "\tif !mode.IsRegular() || len(o.relevant) == 0 || ignoredOmittedPath(rel) || lang.IsProjectManifestName(path.Base(rel)) {\n",
+  "\tif !mode.IsRegular() || len(o.relevant) == 0 || ignoredOmittedPath(rel) {\n",
+  "TestPolyglot_PythonProjectRootInitSetupAndLargeBridgeModuleZeroFalseOmissions")
+
+m("POLY-1 JVM-Python BridgeRecords 1MiB file cap triggers false WireCut on 1-4MiB Python modules", "internal/graph/lang/wiregraph_records.go",
+  "\tmaxBridgeFile = 4 << 20\n",
+  "\tmaxBridgeFile = 1 << 20\n",
+  "TestPolyglot_PythonProjectRootInitSetupAndLargeBridgeModuleZeroFalseOmissions")
+
+
 

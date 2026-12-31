@@ -327,3 +327,129 @@ func TestPolyglot_RefreshConfigPreservesServiceMapKnowledgeAndPrunesDeletedUnits
 		}
 	}
 }
+
+func TestPolyglot_PythonProjectRootInitSetupAndLargeBridgeModuleZeroFalseOmissions(t *testing.T) {
+	largeMap := "MAPPING = {\n" + strings.Repeat("    'k': 1,\n", 110_000) + "}\n\ndef lookup_prefix(k):\n    return MAPPING.get(k, 0)\n"
+	root := wireRoot(t, map[string]string{
+		"common/python/setup.py":                "from setuptools import setup\nsetup(name='common-py')\n",
+		"common/python/__init__.py":             "COMMON_VERSION = '1.0'\n",
+		"common/python/config/__init__.py":      "",
+		"common/python/config/prefix_map.py":    largeMap,
+		"batch_spark/setup.py":                  "from setuptools import setup\nsetup(name='batch-spark')\n",
+		"batch_spark/__init__.py":               "def spark_banner():\n    return 'ready'\n",
+		"batch_spark/addr_mis/Makefile":         "all:\n\t@true\n",
+		"batch_spark/addr_mis/native_mis.cpp":   "int mis_native(int x) { return x + 2; }\n",
+		"batch_spark/addr_mis/setup.py":         "from setuptools import setup, Extension\nsetup(name='addr-mis', ext_modules=[Extension('addr_mis', ['native_mis.cpp'])])\n",
+		"batch_spark/addr_scoring/Makefile":     "all:\n\t@true\n",
+		"batch_spark/addr_scoring/native.cpp":   "int score_native(int x) { return x + 1; }\n",
+		"batch_spark/addr_scoring/setup.py":     "from setuptools import setup\nsetup(name='addr-scoring')\n",
+		"batch_spark/addr_scoring/__init__.py":  "def init_addr():\n    return 1\n",
+		"batch_spark/addr_scoring/job/run.py":   "from config.prefix_map import lookup_prefix\n\ndef run_job(k):\n    return lookup_prefix(k)\n",
+		"identity_util/requirements.txt":        "pyspark\n",
+		"identity_util/__init__.py":             "def normalize_id(raw):\n    return raw\n",
+		"identity_util/core/parse.py":           "def parse_id(s):\n    return s\n",
+		"gateway-api/setup.py":                  "from setuptools import setup\nsetup(name='gateway-api')\n",
+		"gateway-api/service/routes.py":         "def health():\n    return 'ok'\n",
+		"search-python/pyproject.toml":          "[project]\nname = \"search-python\"\n",
+		"search-python/setup.py":                "from setuptools import setup\nsetup(name='search-python')\n",
+		"search-python/__init__.py":             "def search_root_helper():\n    return True\n",
+		"search-python/search_svc/__init__.py":  "",
+		"search-python/search_svc/query.py":     "def run_query(q):\n    return q\n",
+		"validator/pyproject.toml":              "[project]\nname = \"validator\"\n",
+		"validator/__init__.py":                 "def validate_payload(p):\n    return bool(p)\n",
+		"jvm_jobs/Runner.scala":                 "package jvmjobs\nobject Runner { def main(): Int = 1 }\n",
+		"pinning/kotlin/build.gradle":           "plugins { id 'org.jetbrains.kotlin.jvm' }\n",
+		"pinning/kotlin/src/main/kotlin/Pin.kt": "package pinning\nfun pinKey(k: String): String = k\n",
+	})
+
+	inf, err := Infer(root)
+	if err != nil {
+		t.Fatalf("Infer failed: %v", err)
+	}
+	if len(inf.Left) != 0 {
+		t.Fatalf("Infer left out unexpected paths: %+v", inf.Left)
+	}
+
+	// Simulate upgrading an older .rashomon/graph.json (missing project-root __init__.py units)
+	// via RefreshConfig + BuildIncremental, then verify zero warnings and zero unconfigured manifests.
+	var legacyUnits []Unit
+	for _, u := range inf.Config.Units {
+		if strings.HasSuffix(u.Path, "/__init__.py") || u.Path == "__init__.py" {
+			continue
+		}
+		legacyUnits = append(legacyUnits, u)
+	}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	if err := os.MkdirAll(filepath.Join(root, ".rashomon"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteRefreshedConfig(rt, encodeConfig(legacyUnits)); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg, err := ReadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preRes, err := Build(root, "c1", legacyCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.SaveFile(root, preRes.Store, preRes.Header); err != nil {
+		t.Fatal(err)
+	}
+
+	ref, err := RefreshConfig(root)
+	if err != nil {
+		t.Fatalf("RefreshConfig failed: %v", err)
+	}
+	if len(ref.Added) == 0 || len(ref.Left) != 0 {
+		t.Fatalf("RefreshConfig Added=%d Left=%+v, want root __init__.py units added and 0 left", len(ref.Added), ref.Left)
+	}
+	if err := WriteRefreshedConfig(rt, ref.Bytes); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := BuildIncremental(root, "c1", ref.Config)
+	if err != nil {
+		t.Fatalf("BuildIncremental failed: %v", err)
+	}
+	if len(res.Left) != 0 {
+		t.Fatalf("Build emitted false omitted/WireCut warnings: %+v", res.Left)
+	}
+	if res.UnconfiguredManifests != 0 {
+		t.Fatalf("Build reported false UnconfiguredManifests=%d after RefreshConfig", res.UnconfiguredManifests)
+	}
+	if len(res.Header.Unclaimed) != 0 {
+		t.Fatalf("Build counted setup.py or covered files as unclaimed: %+v", res.Header.Unclaimed)
+	}
+	if len(res.Refused) != 0 {
+		t.Fatalf("Build refused valid files: %+v", res.Refused)
+	}
+
+	rev := graph.RevCommit("c1")
+	for _, wantFile := range []graph.ID{
+		"file:common/python/__init__.py",
+		"file:common/python/config/prefix_map.py",
+		"file:batch_spark/__init__.py",
+		"file:batch_spark/addr_mis/native_mis.cpp",
+		"file:batch_spark/addr_scoring/__init__.py",
+		"file:batch_spark/addr_scoring/job/run.py",
+		"file:batch_spark/addr_scoring/native.cpp",
+		"file:identity_util/__init__.py",
+		"file:identity_util/core/parse.py",
+		"file:gateway-api/service/routes.py",
+		"file:search-python/__init__.py",
+		"file:search-python/search_svc/query.py",
+		"file:validator/__init__.py",
+		"file:jvm_jobs/Runner.scala",
+		"file:pinning/kotlin/src/main/kotlin/Pin.kt",
+	} {
+		if _, ok := res.Store.Node(wantFile, rev); !ok {
+			t.Errorf("missing indexed file node %s", wantFile)
+		}
+	}
+}
