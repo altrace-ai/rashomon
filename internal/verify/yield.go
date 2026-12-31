@@ -42,9 +42,13 @@ func yieldInferred(gates []GateState, dgs []declaredGate, idx *ProjectIndex) {
 
 // yield is yieldInferred for the one gate d.
 func (d *declaredGate) yield(gates []GateState) {
+	rels := d.rels
+	if len(rels) == 0 && d.countsOwed() && d.from != "" {
+		rels = []string{d.from}
+	}
 	for i := range gates {
 		if g := &gates[i]; g.Gate == d.id && g.neverRan() {
-			if native := nativeGreen(gates, g.root, d.rels); native != nil {
+			if native := nativeGreen(gates, g.root, rels); native != nil {
 				g.Required, native.Required = false, true
 				if g.State == Red {
 					// A failed row is read whether it is owed or not (role), and

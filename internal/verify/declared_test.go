@@ -425,13 +425,17 @@ func TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed(t *testing.T) {
 	const py = "python/pyspark/foo.py"
 	for _, tc := range []struct {
 		path, from string // from "" is a spec's gate
+		argv       []string
 		reason     Reason
 		writes     int
 	}{
-		{py, "pom.xml", EmptyRun, 0},
-		{"core/src/main/scala/A.scala", "pom.xml", NeverRunAfterWrite, 1},
-		{py, ".github/workflows/ci.yml", NeverRunAfterWrite, 1},
-		{py, "", NeverRunAfterWrite, 1},
+		{py, "pom.xml", []string{"mvn", "test"}, EmptyRun, 0},
+		{py, "package.json", []string{"npm", "test"}, EmptyRun, 0},
+		{"a.go", "pyproject.toml", []string{"pytest"}, EmptyRun, 0},
+		{"core/src/main/scala/A.scala", "pom.xml", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
+		{py, ".github/workflows/ci.yml", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
+		{py, "Makefile", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
+		{py, "", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
 	} {
 		r := runOf(t, edit(1, tc.path))
 		ranIn(r, "/repo", "")
@@ -439,9 +443,9 @@ func TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed(t *testing.T) {
 		id := InferredGateID
 		if tc.from == "" {
 			id = "spec:unit"
-			gates = EvaluateStop(r, nil, dgSpec(spec.Trusted, dgGate("unit", "mvn", "test")), dgPoint(10), time.Time{}, StopInput{Key: dgKey, Root: "/repo"}).Snap.Gates
+			gates = EvaluateStop(r, nil, dgSpec(spec.Trusted, dgGate("unit", tc.argv...)), dgPoint(10), time.Time{}, StopInput{Key: dgKey, Root: "/repo"}).Snap.Gates
 		} else {
-			gates = giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: tc.from, Declared: tc.from != "pom.xml"}).Snap.Gates
+			gates = giStop(r, nil, &InferredGate{Argv: tc.argv, From: tc.from, Declared: tc.from != "pom.xml"}).Snap.Gates
 		}
 		g, ok := gateNamed(gates, id)
 		if !ok || g.State != Absent || g.Reason != tc.reason || g.WritesSinceGreen != tc.writes {

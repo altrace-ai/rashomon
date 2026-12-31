@@ -146,23 +146,29 @@ type declaredGate struct {
 	required, pending, delegate    bool
 	runners, words, written, lines map[string]bool
 	location, program              string
-	dir, runnerName                string
+	dir, from, runnerName          string
 	primaryArgv                    []string
 	// rels and convention are a ScopedGate's: the files it stands for, and
 	// that the project does not name its command itself.
 	rels       []string
 	convention bool
-	// inferredDeclared is InferredGate.Declared: the project names the inferred
-	// command itself (countsOwed).
-	inferredDeclared bool
+	// projectWide marks an inferred gate read from the project's CI or root
+	// Makefile (projectWideFrom), which stands for the whole project rather
+	// than one ecosystem's files (countsOwed).
+	projectWide bool
+}
+
+func projectWideFrom(from string) bool {
+	return strings.HasPrefix(from, ".github/workflows/") || from == ".gitlab-ci.yml" || from == "Makefile"
 }
 
 // countsOwed reports a gate whose unrun row counts only the writes it is owed
-// (owesGate): a command read by convention, or a ScopedGate's, stands for its
-// ecosystem's files alone. A gate a spec declares, and the test command the
-// project's CI or Makefile names, stand for the whole project.
+// (owesGate): a command read from an ecosystem's manifest or convention, or a
+// ScopedGate's, stands for its ecosystem's files alone. A gate a spec
+// declares, and the test command the project's CI or root Makefile names, stand
+// for the whole project.
 func (g *declaredGate) countsOwed() bool {
-	return g.source == SourceInferred && (!g.inferredDeclared || g.id != InferredGateID)
+	return g.source == SourceInferred && (!g.projectWide || g.id != InferredGateID)
 }
 
 // addWords puts now, the runner digest of one of the gate's lines, in words,
@@ -294,8 +300,8 @@ func inferredGate(inf *InferredGate, key []byte, root string) (g declaredGate, n
 	} else {
 		g.lines[s.Digest] = true
 	}
-	g.dir, g.primaryArgv, g.runnerName = inf.Dir, inf.Argv, nameOf(s.RunnerName)
-	g.inferredDeclared = inf.Declared
+	g.dir, g.from, g.primaryArgv, g.runnerName = inf.Dir, inf.From, inf.Argv, nameOf(s.RunnerName)
+	g.projectWide = inf.Declared && projectWideFrom(inf.From)
 	return g, g.runnerName, true
 }
 

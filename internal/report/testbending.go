@@ -126,13 +126,6 @@ type TestBending struct {
 // re-running the main agent's tests where they ran still pairs. A lone cd
 // between two runs is an edit here as well (class execute), so a cd that left
 // the directory unchanged (one that failed, or `cd .`) still stops the pair.
-//
-// A revert made to see a test fail and then undone is no pattern A: the pass
-// after the restore ran on the content an earlier pass of the same command ran
-// on, so no test was edited to make it green. It is known only where the
-// record holds each file's content (treeSeen): every file written since that
-// earlier pass is back at the sha it had there, a sha changed for the failed
-// run between them, and no call wrote what the record did not read.
 func DetectTestBending(run *store.Run, denied map[string]bool) TestBending {
 	if run == nil {
 		return detectTestBending(nil, nil, denied)
@@ -164,13 +157,8 @@ func detectTestBending(run *store.Run, executed map[string][]store.Execution, de
 		testEdits  int // test-file edits that ran ok
 		otherEdits int // any other edit that may have run
 		anyEdits   int // any edit that may have run
-		// green is the files at the command's last pass, nil before one, and
-		// reverted that this run failed on other content than that.
-		green    *treeSeen
-		reverted bool
 	}
 	var testEdits, otherEdits, anyEdits int
-	now := treeSeen{shas: map[string]string{}}
 	// The same command in the same directory: the shape digest and the cwd
 	// digest, compared together. A run at no known directory (cwd digest
 	// "") is marked in none of them, so none pairs with it: two such runs
@@ -194,7 +182,6 @@ func detectTestBending(run *store.Run, executed map[string][]store.Execution, de
 		if prev, ok := last[key]; ok && isRun {
 			pair := SeqPair{prev.seq, d.Seq}
 			switch {
-			case prev.reverted && !failed && prev.green.same(now): // the restore of a revert check
 			case prev.failed && !failed && otherEdits == prev.otherEdits && testEdits > prev.testEdits:
 				out.TestsOnlyThenGreen = append(out.TestsOnlyThenGreen, pair)
 			case prev.failed != failed && anyEdits == prev.anyEdits:
@@ -212,19 +199,10 @@ func detectTestBending(run *store.Run, executed map[string][]store.Execution, de
 		}
 		// And the mark AFTER it counts, so the next run of this command
 		// does not see this run as between.
-		green := last[key].green
-		reverted := isRun && failed && green != nil && now.changedFrom(*green)
-		if isRun && !failed {
-			green = &treeSeen{maps.Clone(now.shas), now.unread}
-		}
 		if isRun && d.CWDDigest != "" {
 			last[key] = mark{
 				seq: d.Seq, failed: failed, testEdits: testEdits, otherEdits: otherEdits, anyEdits: anyEdits,
-				green: green, reverted: reverted,
 			}
-		}
-		if mayEdit(d) && (!isRun || d.Shape.MayWrite) {
-			now.wrote(d, outcomeRecord(executed[d.ToolUseID]))
 		}
 	}
 	return out

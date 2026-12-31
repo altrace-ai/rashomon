@@ -22,14 +22,15 @@ import (
 
 // InferForTouched is the test commands of the project at root for the files
 // at touchedRels, slash paths relative to root: Infer's alone where nothing
-// was touched, where no touched file is of a known ecosystem, or where it
-// tests them all (a generic delegate, `make test`, tests anything), or where
-// the project names the command itself (Inferred.Declared: its CI, its
-// Makefile, its package's test script), which no convention outranks. Else it is
-// Infer's, where that tests one of the touched ecosystems, then one for each
-// other touched ecosystem that has one, in the ecosystems' own order. It is
-// never without Infer's command and one or more others at once, and nil where
-// Infer names none.
+// was touched, where no touched file is of a known ecosystem, where it tests
+// them all (a generic delegate, `make test`, tests anything), or where the
+// project's CI or root Makefile names the command (ProjectWideFrom), which no
+// convention outranks. An ecosystem's own manifest (package.json, pytest.ini,
+// pyproject.toml) speaks for that ecosystem alone and outranks no other touched
+// ecosystem. Else it is Infer's, where that tests one of the touched
+// ecosystems, then one for each other touched ecosystem that has one, in the
+// ecosystems' own order. It is never without Infer's command and one or more
+// others at once, and nil where Infer names none.
 func InferForTouched(root string, touchedRels []string, by ...lang.TestNames) []Inferred {
 	base, ok := Infer(root, by...)
 	if !ok {
@@ -38,10 +39,17 @@ func InferForTouched(root string, touchedRels []string, by ...lang.TestNames) []
 	return ScopedFrom(root, base, touchedRels, by...)
 }
 
+// ProjectWideFrom reports a source in Infer that speaks for the whole
+// repository rather than one ecosystem's files: a CI workflow or a root
+// Makefile.
+func ProjectWideFrom(from string) bool {
+	return strings.HasPrefix(from, ".github/workflows/") || from == ".gitlab-ci.yml" || from == "Makefile"
+}
+
 // ScopedFrom is InferForTouched over base, what Infer named at root, so a
 // caller that holds it reads the project's files for it once.
 func ScopedFrom(root string, base Inferred, touchedRels []string, by ...lang.TestNames) []Inferred {
-	if base.Declared {
+	if ProjectWideFrom(base.From) {
 		return []Inferred{base}
 	}
 	touched := map[string][]string{}

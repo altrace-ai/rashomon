@@ -138,16 +138,35 @@ func TestInferForTouched_EachTouchedEcosystemItsGate(t *testing.T) {
 		{"a CI command over go.mod", map[string]string{".github/workflows/ci.yml": "steps:\n  - run: npm test\n", "go.mod": goMod, "a.go": "package a\n"},
 			[]string{"a.go"}, []string{"||npm test"}},
 		{"a CI command over Python's names", and(".gitlab-ci.yml", "test:\n  script:\n    - mvn test\n"), []string{py, scala}, []string{"||mvn test"}},
+		{"root pyproject pytest with pom.xml editing scala", map[string]string{"pyproject.toml": "[tool.pytest.ini_options]\n", "pom.xml": "<project/>\n", scala: ""},
+			[]string{scala}, []string{"jvm||mvn test"}},
+		{"root package.json with go.mod editing go", map[string]string{"package.json": `{"scripts":{"test":"jest"}}`, "go.mod": goMod, "a.go": "package a\n"},
+			[]string{"a.go"}, []string{"go||go test ./..."}},
+		{"two foreign ecosystems under root pom.xml", map[string]string{
+			"pom.xml": "<project/>\n", "web/package.json": `{"scripts":{"test":"jest"}}`, "web/a.ts": "export const x = 1\n",
+			py: "", "python/pyspark/tests/test_foo.py": "import unittest\n",
+		}, []string{"web/a.ts", py}, []string{"js|web|npm test", "python||python3 -m unittest"}},
 		{"sbt", map[string]string{"build.sbt": "name := \"a\"\n", scala: ""}, []string{scala}, []string{"||sbt test"}},
 		{"a touched ecosystem with no tests", map[string]string{"pom.xml": "<project/>\n", py: ""}, []string{py}, []string{"||mvn test"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			root := project(t, tc.files)
+			ins := InferForTouched(root, tc.rels, names)
 			var got []string
-			for _, in := range InferForTouched(project(t, tc.files), tc.rels, names) {
+			for _, in := range ins {
 				got = append(got, in.Ecosystem+"|"+in.Dir+"|"+strings.Join(in.Argv, " "))
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("InferForTouched = %q, want %q", got, tc.want)
+			}
+			if len(ins) > 1 {
+				var rescoped []string
+				for _, in := range ScopedFrom(root, ins[0], tc.rels, names) {
+					rescoped = append(rescoped, in.Ecosystem+"|"+in.Dir+"|"+strings.Join(in.Argv, " "))
+				}
+				if !slices.Equal(rescoped, tc.want) {
+					t.Errorf("ScopedFrom(promoted[0]) = %q, want %q", rescoped, tc.want)
+				}
 			}
 		})
 	}

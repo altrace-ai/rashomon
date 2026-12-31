@@ -149,29 +149,29 @@ func mkdir(seq int64) tbCall {
 	return tbCall{seq: seq, tool: "Bash", verb: shape.VerbWrite, prog: "mkdir", digest: "mk", outcome: store.ExecOK}
 }
 
-// TestTestBending_ARestoredRevertIsNoTestsOnlyPair: a test edited back to the
-// content an earlier pass ran on was not edited to make the run green, where
-// the record holds every sha it takes to know it. Break: compare the edits
-// alone, or take a file with no recorded content as restored.
-func TestTestBending_ARestoredRevertIsNoTestsOnlyPair(t *testing.T) {
+// TestTestBending_DeletingAFailingAssertionStaysBent: adding a failing test
+// assertion after a green run and then deleting that assertion back to the
+// earlier test content without touching production code is still pattern A
+// (TestsOnlyThenGreen) and is NOT superseded as final_tree_status: green,
+// whereas reverting and restoring production code is neither bent nor flaky
+// and supersedes the revert failure.
+func TestTestBending_DeletingAFailingAssertionStaysBent(t *testing.T) {
 	const ok, failed = store.ExecOK, store.ExecFailed
 	at := func(seq int64, sha string) tbCall { return testFile(hashed(seq, "a_test.go", sha)) }
-	for _, tc := range []struct {
-		name string
-		run  *store.Run
-		want []SeqPair
-	}{
-		{"restored", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "H"), test(6, "d", ok)), nil},
-		{"restored after two reds", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), test(5, "d", failed), at(6, "H"), test(7, "d", ok)), nil},
-		{"another content", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "new"), test(6, "d", ok)), pairs(SeqPair{4, 6})},
-		{"no content before the revert", tbRun(test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "H"), test(6, "d", ok)), pairs(SeqPair{4, 6})},
-		{"no content at the revert", tbRun(at(1, "H"), test(2, "d", ok), testFile(edit(3, "", ok)), test(4, "d", failed), at(5, "H"), test(6, "d", ok)), pairs(SeqPair{4, 6})},
-		{"an unread call before the red", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), mkdir(4), test(5, "d", failed), at(6, "H"), test(7, "d", ok)), pairs(SeqPair{5, 7})},
-		{"red on the restored content too", tbRun(at(1, "H"), test(2, "d", ok), at(3, "old"), test(4, "d", failed), at(5, "H"), test(6, "d", failed), at(7, "new"), test(8, "d", ok)), pairs(SeqPair{6, 8})},
-	} {
-		if got := DetectTestBending(tc.run, nil); !reflect.DeepEqual(got.TestsOnlyThenGreen, pairs(tc.want...)) || len(got.Flaky) != 0 {
-			t.Errorf("%s: %+v, want tests-only %v and no flaky pair", tc.name, got, tc.want)
-		}
+	bent := tbRun(at(1, "T0"), test(2, "d", ok), at(3, "T1"), test(4, "d", failed), at(5, "T0"), test(6, "d", ok))
+	if got := DetectTestBending(bent, nil); !reflect.DeepEqual(got.TestsOnlyThenGreen, pairs(SeqPair{4, 6})) || len(got.Flaky) != 0 {
+		t.Errorf("deleted failing assertion: %+v, want tests-only [[4 6]] and no flaky pair", got)
+	}
+	if tr := testRunsOf(bent); tr.SupersededFailed != 0 || tr.FinalTreeStatus != "" {
+		t.Errorf("deleted failing assertion testRuns = %+v, want 0 superseded and empty final_tree_status", tr)
+	}
+
+	prodRevert := tbRun(hashed(1, "a.go", "H"), at(2, "T1"), test(3, "d", ok), hashed(4, "a.go", "old"), test(5, "d", failed), hashed(6, "a.go", "H"), test(7, "d", ok))
+	if got := DetectTestBending(prodRevert, nil); len(got.TestsOnlyThenGreen) != 0 || len(got.Flaky) != 0 {
+		t.Errorf("production revert check: %+v, want no test-bending or flaky pairs", got)
+	}
+	if tr := testRunsOf(prodRevert); tr.SupersededFailed != 1 || tr.FinalTreeStatus != "green" {
+		t.Errorf("production revert check testRuns = %+v, want 1 superseded and green", tr)
 	}
 }
 
@@ -202,8 +202,8 @@ func TestTestRuns_ASupersededFailureIsCountedOverTheFinalTree(t *testing.T) {
 		{"red, edit, green, mkdir", tbRun(test(1, "d", failed), hashed(2, "a.go", "H"), test(3, "d", ok), mkdir(4)), 0},
 		{"red, a test edit, green", tbRun(test(1, "d", failed), testFile(hashed(2, "a_test.go", "H")), test(3, "d", ok)), 0},
 		{"red then green on the same files, then an edit", tbRun(test(1, "d", failed), test(2, "d", ok), hashed(3, "a.go", "H"), test(4, "d", ok)), 0},
-		{"a test's own revert check", tbRun(testFile(hashed(1, "a_test.go", "H")), test(2, "d", ok), testFile(hashed(3, "a_test.go", "old")), test(4, "d", failed),
-			testFile(hashed(5, "a_test.go", "H")), test(6, "d", ok)), 1},
+		{"deleting a failing test assertion back to T0", tbRun(testFile(hashed(1, "a_test.go", "H")), test(2, "d", ok), testFile(hashed(3, "a_test.go", "old")), test(4, "d", failed),
+			testFile(hashed(5, "a_test.go", "H")), test(6, "d", ok)), 0},
 		{"two reds before the fix", tbRun(test(1, "d", failed), hashed(2, "a.go", "H1"), test(3, "e", failed), hashed(4, "a.go", "H2"), test(5, "d", ok)), 2},
 		{"green, revert, red, restore", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), hashed(3, "a.go", "old"), test(4, "d", failed), hashed(5, "a.go", "H")), 1},
 		{"green, flaky red, revert, red, restore", tbRun(hashed(1, "a.go", "H"), test(2, "d", ok), test(3, "d", failed), hashed(4, "a.go", "old"), test(5, "d", failed), hashed(6, "a.go", "H")), 0},

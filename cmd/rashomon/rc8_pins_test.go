@@ -146,6 +146,43 @@ func TestInferred_APassIsItsOwnEcosystems(t *testing.T) {
 	}
 }
 
+// TestInferred_TwoForeignEcosystemsKeepBothRows: under a root pom.xml with
+// web/package.json (Declared: true) and python/pyspark/tests/test_foo.py,
+// editing both web/a.ts and python/pyspark/foo.py promotes web/package.json to
+// inferred:test AND keeps inferred:test:python beside it, so running either
+// ecosystem's tests alone leaves the other ecosystem's gate ungreen and
+// required (and npm test does not yield to python3 -m unittest).
+func TestInferred_TwoForeignEcosystemsKeepBothRows(t *testing.T) {
+	for _, tc := range []struct {
+		cmd, out       string
+		wantJS, wantPy verify.State
+	}{
+		{"cd web && npm test", "Test Suites: 1 passed, 1 total\nTests:       1 passed, 1 total\n", verify.Green, verify.Unknown},
+		{"python3 -m unittest", "Ran 3 tests in 0.010s\n\nOK\n", verify.Absent, verify.Green},
+	} {
+		x := newVR(t)
+		x.file("pom.xml", "<project/>\n")
+		x.file("web/package.json", `{"scripts":{"test":"jest"}}`+"\n")
+		x.file("python/pyspark/tests/test_foo.py", "import unittest\n")
+		x.edit("s", filepath.Join(x.cwd, "web", "a.ts"))
+		x.edit("s", filepath.Join(x.cwd, "python", "pyspark", "foo.py"))
+		x.bash("s", tc.cmd, tc.out)
+		v, line := x.stop("s")
+		x.show("s", v, line)
+		js := rc8Gate(t, v, verify.InferredGateID)
+		py := rc8Gate(t, v, verify.InferredGateID+":python")
+		if js.State != tc.wantJS || !js.Required {
+			t.Errorf("%s: inferred:test = %+v, want %s and required", tc.cmd, js, tc.wantJS)
+		}
+		if py.State != tc.wantPy || !py.Required {
+			t.Errorf("%s: inferred:test:python = %+v, want %s and required", tc.cmd, py, tc.wantPy)
+		}
+		if v.Snap.RecordGreen {
+			t.Errorf("%s: record_green is true with only one of two touched ecosystems tested", tc.cmd)
+		}
+	}
+}
+
 // TestRC8_TheStopKeepsItsReadings: the live Stop's checkpoint keeps the
 // readings a replay rebuilds its line from (card RC-8), and they decode
 // back: the row it printed, the inferred command as a keyed digest with its
