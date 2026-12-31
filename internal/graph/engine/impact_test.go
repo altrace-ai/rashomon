@@ -705,3 +705,81 @@ func TestImpact_ANameIsOneNodeOrRefused(t *testing.T) {
 		t.Errorf("twelve of one name = %v", err)
 	}
 }
+
+// TestImpact_AProtoTypeChecksCrossLanguageConsumerCoverage (PF-PL11): a type
+// declared in a .proto file is known to have zero or N users only where every
+// file in the repository belongs to .proto or to a language the wire pass scans
+// for .proto type references (.py, .go, .java, .scala, .kt) without WireCut or
+// unindexed edits; an unscanned consumer language (.ts, .rs) is reported unread
+// while .proto itself never is.
+func TestImpact_AProtoTypeChecksCrossLanguageConsumerCoverage(t *testing.T) {
+	protoUses := append(impactUses(), lang.Uses{
+		Extractor: "proto-reader", Lang: "proto", Suffixes: []string{".proto"},
+		Carried: graph.Carried{graph.Imports, graph.References},
+	})
+	makeBase := func(t *testing.T, wireTypes string, extraFile, extraExtractor, extraLang string) (*impactGraph, graph.ID) {
+		b := newImpactGraph(t)
+		pFile := graph.FileID("api/user.proto")
+		attrs := map[string]string{"lang": "proto"}
+		if wireTypes != "" {
+			attrs["wire_types"] = wireTypes
+		}
+		b.s.AssertNode(graph.Node{ID: pFile, Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: b.rev,
+			Prov: graph.Prov{Extractor: "proto-reader"}, Attrs: attrs})
+		msg := graph.SymID("proto", "api", "type", "user.User")
+		b.s.AssertNode(graph.Node{ID: msg, Kind: "sym", Tier: graph.Algorithmic, Conf: 0.9, Rev: b.rev,
+			Prov: graph.Prov{Extractor: "proto-reader"}, Attrs: map[string]string{"name": "User", "symkind": "type"}})
+		b.edge(pFile, graph.Declares, msg, graph.Algorithmic)
+		for _, f := range []struct{ path, lang string }{
+			{"svc/server.go", "go"},
+			{"app/client.py", "py"},
+			{"jvm/Handler.scala", "scala"},
+		} {
+			fid := graph.FileID(f.path)
+			b.s.AssertNode(graph.Node{ID: fid, Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: b.rev,
+				Prov: graph.Prov{Extractor: "calls"}, Attrs: map[string]string{"lang": f.lang}})
+		}
+		if extraFile != "" {
+			b.s.AssertNode(graph.Node{ID: graph.FileID(extraFile), Kind: "file", Tier: graph.Algorithmic, Conf: 0.9, Rev: b.rev,
+				Prov: graph.Prov{Extractor: extraExtractor}, Attrs: map[string]string{"lang": extraLang}})
+		}
+		return b, msg
+	}
+
+	t.Run("proto plus Go/Python/JVM has 0 gaps", func(t *testing.T) {
+		b, msg := makeBase(t, "read", "", "", "")
+		got, err := Impact(b.s, b.h, b.rev, string(msg), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.FanIn.InclusiveKnown || got.FanIn.Inclusive != 0 || len(got.Gaps) != 0 {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want known 0 with 0 gaps", got.FanIn, got.Gaps)
+		}
+	})
+
+	t.Run("proto plus TypeScript reports .ts unread and not .proto", func(t *testing.T) {
+		// Even when TS uses an extractor ("types") carrying intra-TS References,
+		// cross-language proto references in .ts are unread.
+		b, msg := makeBase(t, "read", "web/app.ts", "types", "ts")
+		got, err := Impact(b.s, b.h, b.rev, string(msg), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.FanIn.InclusiveKnown || len(got.Gaps) != 1 || got.Gaps[0].Why != Unread ||
+			got.Gaps[0].Pred != graph.References || !slices.Equal(got.Gaps[0].Named, []string{"web/app.ts"}) {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want unknown FanIn and only web/app.ts unread for references", got.FanIn, got.Gaps)
+		}
+	})
+
+	t.Run("WireCut marks consumer files unread", func(t *testing.T) {
+		b, msg := makeBase(t, "read", "", "", "")
+		b.h.LeftOut, b.h.LeftOutDirs = 1, []graph.LeftDir{{Path: ".", Why: graph.WireCut}}
+		got, err := Impact(b.s, b.h, b.rev, string(msg), ImpactOptions{Uses: protoUses, Bound: Bound{Depth: 3, Nodes: 50}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.FanIn.InclusiveKnown || len(got.Gaps) == 0 {
+			t.Errorf("FanIn = %+v, Gaps = %+v; want unknown FanIn under WireCut", got.FanIn, got.Gaps)
+		}
+	})
+}

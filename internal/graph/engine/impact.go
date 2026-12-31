@@ -353,25 +353,37 @@ type need struct {
 	pred graph.Pred
 }
 
-// want is a need, and whether each contract it is of is a remote method's whose
-// users a pass of its own read the files for, whatever the reader of each file
-// states (lang.RemoteCallsRead).
+// want is a need, and whether a cross-language wire pass read the files for it:
+// wired for a remote method's contract (lang.RemoteCallsRead), crossSchema and
+// protoTypes for a cross-language schema's declared types (lang.ProtoTypesRead).
 type want struct {
 	need
-	wired bool
+	wired       bool
+	crossSchema bool
+	protoTypes  bool
 }
 
 // needs is what a count of id's dependents rests on: the calls of its
-// language where it is called, its references where it is not, its subtypes
-// where it is a type of a language whose reader reads them, and the users of
-// what it provides in every language.
+// language where it is called, its references where it is not (across every
+// language when id is a cross-language schema type), its subtypes where it is a
+// type of a language whose reader reads them, and the users of what it provides
+// in every language.
 func (w *blastWalk) needs(id graph.ID) []want {
 	if p := userPred(id); p != "" {
-		return []want{{need{"", p}, w.wired(id)}}
+		return []want{{need: need{"", p}, wired: w.wired(id)}}
 	}
 	var out []need
+	var extras []want
 	if of, _, _, ok := symbolParts(id); ok {
-		out = append(out, need{of, w.usedBy(id)})
+		pred := w.usedBy(id)
+		out = append(out, need{of, pred})
+		if lang.IsCrossLanguageSchema(of) && pred == graph.References {
+			extras = append(extras, want{
+				need:        need{"", graph.References},
+				crossSchema: true,
+				protoTypes:  w.protoTypesWired(id),
+			})
+		}
 		if n, _ := w.g.Node(id, w.rev); n.Attrs["symkind"] == "class" || n.Attrs["symkind"] == "type" {
 			for _, p := range []graph.Pred{graph.Inherits, graph.Implements} {
 				if w.cover.supers[need{of, p}] {
@@ -387,11 +399,16 @@ func (w *blastWalk) needs(id graph.ID) []want {
 			unwired[userPred(e.Dst)] = true
 		}
 	}
-	all := make([]want, len(out))
-	for i, n := range out {
-		all[i] = want{n, n.lang == "" && !unwired[n.pred]}
+	all := make([]want, 0, len(out)+len(extras))
+	for _, n := range out {
+		all = append(all, want{need: n, wired: n.lang == "" && !unwired[n.pred]})
 	}
-	return all
+	return append(all, extras...)
+}
+
+func (w *blastWalk) protoTypesWired(id graph.ID) bool {
+	n, ok := w.g.Node(declaring(w.g, w.rev, id), w.rev)
+	return ok && lang.ProtoTypesRead(w.cover.h, n)
 }
 
 func (w *blastWalk) wired(contract graph.ID) bool {
@@ -440,8 +457,12 @@ func (w *blastWalk) reach(start graph.ID, bound Bound, proven bool) (found []gra
 	return found, needs, cut
 }
 
-// fanOut is the symbols id calls, which its own file's reading decides.
+// fanOut is the symbols id calls, which its own file's reading decides. A
+// cross-language schema declaration holds no executable body and calls nothing.
 func (w *blastWalk) fanOut(id graph.ID) figure.Figure {
+	if lang.IsCrossLanguageSchema(symbolLang(id)) {
+		return figure.Figure{ProvenKnown: true, InclusiveKnown: true}
+	}
 	calls := map[graph.ID]bool{}
 	for _, e := range w.g.Out(id, w.rev, graph.Calls, graph.MayCall) {
 		if e.Dst != id && e.Tier != graph.Inferred && !w.stale(e) {

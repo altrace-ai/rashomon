@@ -394,8 +394,8 @@ func TestLANGREG1_AGoEditIsByteEqual(t *testing.T) {
 // printed name, which the line is composed from and never holds as a
 // constant.
 const (
-	lrSaySwift  = "rashomon: no reader here for .swift files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)."
-	lrSaySH     = "rashomon: no reader here for .sh files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin)."
+	lrSaySwift  = "rashomon: no reader here for .swift files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, Protocol Buffers)."
+	lrSaySH     = "rashomon: no reader here for .sh files, so edits to them carry no unit, caller or conflict facts this session (readers here: Go, Python, TypeScript/JavaScript, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, Protocol Buffers)."
 	lrSayPy     = "rashomon: the index here holds no Python records written by this version of the Python reader, so edits to .py files carry no unit, caller or conflict facts until rashomon graph index runs."
 	lrSayUnread = "rashomon: <file> was not read (<reason>), so edits to <ext> files carry no unit, caller or conflict facts this session."
 )

@@ -62,6 +62,7 @@ type coverage struct {
 // node's attribute of that name, "" for none.
 type coveredFile struct {
 	path     string
+	lang     string
 	carried  graph.Carried
 	whole    graph.Carried
 	proves   bool
@@ -101,6 +102,27 @@ func (f coveredFile) missing(pred graph.Pred) Cause {
 	return Unread
 }
 
+func (f coveredFile) missingWant(n want) Cause {
+	if n.crossSchema {
+		switch {
+		case f.refused:
+			return Refused
+		case lang.IsCrossLanguageSchema(f.lang):
+			return f.missing(n.pred)
+		case f.edited:
+			return Edited
+		case n.protoTypes && lang.ReadsProtoTypes(f.path):
+			return ""
+		default:
+			return Unread
+		}
+	}
+	if why := f.missing(n.pred); why != "" && !(why == Unread && n.wired && lang.ReadsRemoteCalls(f.path)) {
+		return why
+	}
+	return ""
+}
+
 // coverOf is the coverage of g at rev under header h, by what uses states
 // of each file's extractor. A file whose node names no language, as an older
 // reader wrote it, is of that of the first symbol it declares.
@@ -131,7 +153,7 @@ func coverOf(g graph.View, h graph.Header, rev graph.Rev, uses []lang.Uses) cove
 		if !ok {
 			u = stated[useKey{n.Prov.Extractor, ""}]
 		}
-		f := coveredFile{path: p, carried: u.Carried, whole: u.Whole, proves: u.Proves, refused: refused[p], boundary: n.Attrs["boundary"]}
+		f := coveredFile{path: p, lang: fileLang, carried: u.Carried, whole: u.Whole, proves: u.Proves, refused: refused[p], boundary: n.Attrs["boundary"]}
 		if n.Rev.Kind == graph.RevKindOverlay {
 			f.carried, f.edited, f.refused = u.Edited, true, false
 		}
@@ -186,7 +208,7 @@ func (c coverage) gapsOf(n want) ([]Gap, bool) {
 		}
 		read++
 		proves = proves && f.proves
-		if why := f.missing(n.pred); why != "" && !(why == Unread && n.wired && lang.ReadsRemoteCalls(f.path)) {
+		if why := f.missingWant(n); why != "" {
 			missing[why] = append(missing[why], f.path)
 		}
 		for _, why := range f.boundaries(n.pred) {
@@ -198,7 +220,7 @@ func (c coverage) gapsOf(n want) ([]Gap, bool) {
 		for _, d := range c.h.LeftOutDirs {
 			if strings.HasPrefix(d.Path, "../") {
 				missing[Apart] = append(missing[Apart], d.Path)
-			} else if d.Why == graph.WireCut && jointPred(n.pred) {
+			} else if d.Why == graph.WireCut && (jointPred(n.pred) || n.crossSchema) {
 				missing[Unread] = append(missing[Unread], d.Path)
 			}
 		}

@@ -66,6 +66,25 @@ func RemoteCallsRead(h graph.Header, n graph.Node) bool {
 // language.
 func ReadsRemoteCalls(rel string) bool { return wiregraph.ReadsRPC(rel) }
 
+// IsCrossLanguageSchema reports whether langKey is a schema language whose
+// declared types are referenced across languages via the wire pass.
+func IsCrossLanguageSchema(langKey string) bool { return langKey == "proto" }
+
+// ProtoTypesRead reports whether the wire pass read the repository's files
+// for references to the types declared in protoFile without being cut short.
+func ProtoTypesRead(h graph.Header, protoFile graph.Node) bool {
+	for _, d := range h.LeftOutDirs {
+		if d.Why == graph.WireCut {
+			return false
+		}
+	}
+	return protoFile.Attrs["wire_types"] == "read" || CurrentProducer("contracts", h.Producers["contracts"])
+}
+
+// ReadsProtoTypes reports whether the wire pass reads the file at rel for
+// references to types a .proto file declares.
+func ReadsProtoTypes(rel string) bool { return wiregraph.ReadsProtoTypes(rel) }
+
 // ProducersCurrent reports a header that names at least one producer, and
 // none but current ones.
 func ProducersCurrent(producers map[string]string) bool {

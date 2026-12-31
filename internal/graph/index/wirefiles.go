@@ -1,6 +1,7 @@
 package index
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -68,6 +69,17 @@ func wireFiles(s *graph.Store, root string, rev graph.Rev, w walked) ([]graph.Le
 	}
 	if cut {
 		return []graph.LeftDir{{Path: ".", Why: graph.WireCut}}, nil
+	}
+	for _, n := range s.Nodes(rev) {
+		if rel, ok := strings.CutPrefix(string(n.ID), "file:"); ok && lang.IsCrossLanguageSchema(n.Attrs["lang"]) && !out(rel) {
+			attrs := maps.Clone(n.Attrs)
+			if attrs == nil {
+				attrs = map[string]string{}
+			}
+			attrs["wire_types"] = "read"
+			n.Attrs = attrs
+			s.AssertNode(n)
+		}
 	}
 	return nil, nil
 }
