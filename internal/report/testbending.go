@@ -1,6 +1,9 @@
 package report
 
 import (
+	"cmp"
+	"maps"
+	"path"
 	"slices"
 	"sort"
 
@@ -331,8 +334,16 @@ type TestRuns struct {
 	// where Masked is null.
 	ReadFromSummary *ReadOutcomes `json:"read_from_summary"`
 	ReadFromPrinted *ReadOutcomes `json:"read_from_printed"`
+	// SupersededFailed counts the failed runs a later word of the same runner
+	// stands over, and FinalTreeStatus is then "green" (supersede). Both are
+	// absent where any failed run stands, and where none was recorded.
+	SupersededFailed int    `json:"superseded_failed,omitempty"`
+	FinalTreeStatus  string `json:"final_tree_status,omitempty"`
 	TestBending
 }
+
+// finalTreeGreen is TestRuns.FinalTreeStatus's one word.
+const finalTreeGreen = "green"
 
 // ReadOutcomes counts masked test runs by an outcome read from their output:
 // those it said passed, those it said failed.
@@ -367,6 +378,15 @@ func (t *TestRuns) totals() (ok, failed int, summary, printed ReadOutcomes) {
 // One schema 3 declaration is enough, since from it on the class was being
 // written; a session that spans an upgrade is counted from the upgrade.
 func buildTestRuns(run *store.Run, executed map[string][]store.Execution, denied map[string]bool, tb TestBending) *TestRuns {
+	out := countTestRuns(run, executed, denied, tb)
+	if out != nil {
+		out.supersede(run, executed, denied)
+	}
+	return out
+}
+
+// countTestRuns is buildTestRuns' counts alone.
+func countTestRuns(run *store.Run, executed map[string][]store.Execution, denied map[string]bool, tb TestBending) *TestRuns {
 	if run == nil || !measuresTests(run) {
 		return nil
 	}
@@ -419,6 +439,138 @@ func buildTestRuns(run *store.Run, executed map[string][]store.Execution, denied
 		}
 	}
 	return out
+}
+
+// treeSeen is the files as a run's record has them at one call: the sha of
+// each file whose last write recorded one, and how many calls so far may have
+// changed a file the record holds no content for. Two calls with one treeSeen
+// had the same files, as far as the session's own calls go.
+type treeSeen struct {
+	shas   map[string]string
+	unread int
+}
+
+func (t treeSeen) same(o treeSeen) bool { return t.unread == o.unread && maps.Equal(t.shas, o.shas) }
+
+// familyRun is one test run with a result: what it saw, and whether it failed.
+type familyRun struct {
+	seen   treeSeen
+	failed bool
+}
+
+// supersede sets SupersededFailed and FinalTreeStatus where every failed run
+// is answered: a run of its family (runFamily) passed on the files as the
+// session left them, and it failed on others. So a red step before its fix
+// counts, and so does a revert made to see a test fail and then undone, which
+// ends on the pass's own content; a run that failed on the very files the pass
+// ran on is a flaky one, and then nothing is claimed for the session. Nor is
+// it where a call's declaration was lost, or a call after the last pass may
+// have changed a file (treeSeen): a `git commit` whose landed files were not
+// read is such a call. The pass is one of the same runner, not of the same
+// tests: it may have run fewer than the failed run did.
+func (t *TestRuns) supersede(run *store.Run, executed map[string][]store.Execution, denied map[string]bool) {
+	if _, failed, _, _ := t.totals(); failed == 0 || t.Undeclared > 0 {
+		return
+	}
+	sorted := slices.Clone(run.Declarations)
+	slices.SortStableFunc(sorted, func(a, b store.Declaration) int { return cmp.Compare(a.Seq, b.Seq) })
+	now := treeSeen{shas: map[string]string{}}
+	families := map[string][]familyRun{}
+	for _, d := range sorted {
+		if testOutcome(d, executed, denied) == LinkOutcomeDenied {
+			continue
+		}
+		rec := outcomeRecord(executed[d.ToolUseID])
+		ran := false
+		// This call's outcome, by the rules the counts are made by.
+		if one := countTestRuns(&store.Run{Declarations: []store.Declaration{d}, ReadKept: run.ReadKept}, executed, denied, TestBending{}); one != nil {
+			ok, failed, _, _ := one.totals()
+			if ran = ok+failed > 0; ran {
+				f := runFamily(d, rec)
+				if f == "" && failed > 0 {
+					return
+				}
+				families[f] = append(families[f], familyRun{seen: treeSeen{maps.Clone(now.shas), now.unread}, failed: failed > 0})
+			}
+		}
+		if mayEdit(d) && (!ran || d.Shape.MayWrite) {
+			now.wrote(d, rec)
+		}
+	}
+	n := 0
+	for _, runs := range families {
+		failed, passed := 0, false
+		for _, r := range runs {
+			switch {
+			case !r.failed:
+				passed = passed || r.seen.same(now)
+			case r.seen.same(now):
+				return
+			default:
+				failed++
+			}
+		}
+		if failed > 0 && !passed {
+			return
+		}
+		n += failed
+	}
+	if n > 0 {
+		t.SupersededFailed, t.FinalTreeStatus = n, finalTreeGreen
+	}
+}
+
+// wrote records what d, a call that may edit, did to the files: the sha of
+// each file its record says it left, or one more change nobody read.
+func (t *treeSeen) wrote(d store.Declaration, rec *store.Execution) {
+	switch {
+	case rec == nil:
+	case d.ToolName == "Bash" && rec.LandedComplete != nil && *rec.LandedComplete &&
+		!slices.ContainsFunc(rec.Landed, func(w store.LandedWrite) bool { return w.ContentSHA256 == nil }):
+		for _, w := range rec.Landed {
+			t.shas[placedPath(w.Path, d.Project)] = *w.ContentSHA256
+		}
+		return
+	case d.ToolName != "Bash" && d.FilePath != nil && rec.ContentSHA256 != nil && rec.Outcome == store.ExecOK:
+		dir := d.CWD
+		if dir == nil {
+			dir = d.Project
+		}
+		t.shas[placedPath(*d.FilePath, dir)] = *rec.ContentSHA256
+		return
+	}
+	t.unread++
+}
+
+// placedPath is p under dir where p is relative and dir is known.
+func placedPath(p string, dir *string) string {
+	if path.IsAbs(p) || dir == nil {
+		return path.Clean(p)
+	}
+	return path.Join(*dir, p)
+}
+
+// runFamily is the runner a test run was of and where it ran, "" where the
+// record says neither: the gate tables' word for its runner, so pytest and
+// python3 -m pytest are one, else its program.
+func runFamily(d store.Declaration, rec *store.Execution) string {
+	name := d.Shape.RunnerName
+	if rec != nil && rec.RunnerName != nil {
+		name = rec.RunnerName
+	}
+	word := ""
+	switch {
+	case name != nil:
+		word = gateout.ProgramFor(*name, *name)
+	case rec != nil && rec.GateOutput != nil && gateout.Runner(rec.GateOutput.Parser):
+		word = rec.GateOutput.Parser
+	case d.Shape.Program != nil:
+		word = *d.Shape.Program
+	}
+	if word == "" || d.CWDDigest == "" {
+		return ""
+	}
+	return word + "\x00" + d.CWDDigest
 }
 
 // countWrapped counts d in out where it is a wrapped run (TestRuns.Wrapped):

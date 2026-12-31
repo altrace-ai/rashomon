@@ -404,6 +404,82 @@ func TestDG1i_DeclaredGateWatchedRedThenGreen(t *testing.T) {
 	}
 }
 
+// useScoped names gates beside every inferred gate for the test.
+func useScoped(t *testing.T, gates ...ScopedGate) {
+	t.Helper()
+	was := scopedGates
+	t.Cleanup(func() { scopedGates = was })
+	UseScopedGates(func(string, []string, *InferredGate) []ScopedGate { return gates })
+}
+
+// TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed: mvn test, never run, beside
+// an edit of a Python file alone is Absent with an empty run and no write
+// since: that edit owes it nothing. Control: a Scala edit owes it one. Break:
+// count every relevant write in absentState.
+func TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed(t *testing.T) {
+	useLangTools(t)
+	useScoped(t)
+	for _, tc := range []struct {
+		path   string
+		reason Reason
+		writes int
+	}{
+		{"python/pyspark/foo.py", EmptyRun, 0},
+		{"core/src/main/scala/A.scala", NeverRunAfterWrite, 1},
+	} {
+		r := runOf(t, edit(1, tc.path))
+		ranIn(r, "/repo", "")
+		v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml", Declared: true})
+		g, ok := gateNamed(v.Snap.Gates, InferredGateID)
+		if !ok || g.State != Absent || g.Reason != tc.reason || g.WritesSinceGreen != tc.writes {
+			t.Errorf("%s: row %+v (found %v), want absent %s with %d writes", tc.path, g, ok, tc.reason, tc.writes)
+		}
+	}
+}
+
+// TestInferred_EachTouchedEcosystemHasItsRow: a Scala and a Python edit under
+// mvn test and a scoped Python gate make two rows, each owed its own write and
+// required, the primary under the id it always had. Break: key both rows by
+// InferredGateID, or judge the primary alone.
+func TestInferred_EachTouchedEcosystemHasItsRow(t *testing.T) {
+	useLangTools(t)
+	useScoped(t, ScopedGate{Ecosystem: "python", Rels: []string{"python/pyspark/foo.py"},
+		InferredGate: InferredGate{Argv: []string{"python3", "-m", "unittest"}, From: "python/pyspark/test_foo.py", Pending: true}})
+	r := runOf(t, edit(1, "core/A.scala"), edit(2, "python/pyspark/foo.py"))
+	ranIn(r, "/repo", "")
+	if got := TouchedRels(r, "/repo", 10); len(got) != 2 {
+		t.Errorf("TouchedRels = %q, want both files", got)
+	}
+	v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml", Declared: true})
+	for _, id := range []string{InferredGateID, InferredGateID + ":python"} {
+		g, ok := gateNamed(v.Snap.Gates, id)
+		if !ok || !IsInferredGateID(id) || g.State != Absent || g.WritesSinceGreen != 1 || !g.Required {
+			t.Errorf("%s: row %+v (found %v), want absent, required, owed one write", id, g, ok)
+		}
+	}
+	if len(v.Snap.Gates) != 2 || IsInferredGateID("inferred:tests") || IsInferredGateID("spec:unit") {
+		t.Errorf("rows %+v, want the two inferred ones", v.Snap.Gates)
+	}
+}
+
+// TestInferred_AScopedDelegateYieldsToItsOwnRunner: npm test, inferred for a
+// TypeScript edit and never run, yields to a green jest and not to a green go
+// test, which tests no TypeScript. Break: drop rels from nativeGreen.
+func TestInferred_AScopedDelegateYieldsToItsOwnRunner(t *testing.T) {
+	useLangTools(t)
+	useScoped(t, ScopedGate{Ecosystem: "js", Rels: []string{"web/a.ts"},
+		InferredGate: InferredGate{Argv: []string{"npm", "test"}, From: "package.json", Declared: true}})
+	for line, required := range map[string]bool{"npx jest": false, "go test ./...": true} {
+		r := runOf(t, edit(1, "web/a.ts"), gateCall(2, "own", store.ExecOK))
+		named(t, r, 2, line)
+		ranIn(r, "/repo", "")
+		v := giStop(r, nil, &InferredGate{Argv: []string{"mvn", "test"}, From: "pom.xml", Declared: true})
+		if g, ok := gateNamed(v.Snap.Gates, InferredGateID+":js"); !ok || g.Required != required {
+			t.Errorf("%s: row %+v (found %v), want required %v", line, g, ok, required)
+		}
+	}
+}
+
 // TestDG1h_EvaluateWithoutKeyDeclaresNothing: with no install key no
 // declared line can be digested as the hook digested the run, so Evaluate,
 // whose signature is frozen, and a nil key elsewhere declare no gate; the

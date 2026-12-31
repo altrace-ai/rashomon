@@ -50,6 +50,7 @@ var runnerListPins = map[int]string{
 	37: "e14eea22acc3131eb4c9714dc89792b9bb219755fc048ad1be979398803c011a", // RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "e14eea22acc3131eb4c9714dc89792b9bb219755fc048ad1be979398803c011a", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "e14eea22acc3131eb4c9714dc89792b9bb219755fc048ad1be979398803c011a", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "8b00bf407a446de435cc4b548b8d3b00432bafb9329a1819b7fffe214d4f97f0", // RulesVersion 40 names sbt's test and build runs (sbt test, sbt), and sbt among the launcher rows
 }
 
 // runnerListsDigest digests testCommands, then buildCommands: each row's
@@ -120,6 +121,7 @@ var writeTablePins = map[int]string{
 	37: "bafb7701719dee2131c292e76ae529de3862156210b7d6d6db7c75bccb25baaa", // RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets, which the write-target pin holds; the in-place tables are unchanged and it repeats the digest of version 36
 	38: "bafb7701719dee2131c292e76ae529de3862156210b7d6d6db7c75bccb25baaa", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "bafb7701719dee2131c292e76ae529de3862156210b7d6d6db7c75bccb25baaa", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "bafb7701719dee2131c292e76ae529de3862156210b7d6d6db7c75bccb25baaa", // RulesVersion 40 reads a line's own program variables and names sbt's runs; it repeats the digest of version 39
 }
 
 // writeTablesDigest digests inPlaceEditors (each editor in sorted order, then
@@ -200,6 +202,7 @@ var matcherPins = map[int]string{
 	37: "9ef648606b81bbbd79bb1cbfafbcd502d52be9a89aa64ababb65e4b425d26fa0", // RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "9ef648606b81bbbd79bb1cbfafbcd502d52be9a89aa64ababb65e4b425d26fa0", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it, which no line of the corpus holds; it repeats the digest of version 37
 	39: "9ef648606b81bbbd79bb1cbfafbcd502d52be9a89aa64ababb65e4b425d26fa0", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "9ef648606b81bbbd79bb1cbfafbcd502d52be9a89aa64ababb65e4b425d26fa0", // RulesVersion 40 reads a line's own program variables and names sbt's runs, which no corpus line holds; it repeats the digest of version 39
 }
 
 // matcherCorpus is the lines matcherPins digests, a frozen copy: the lines
@@ -324,6 +327,7 @@ var flagTablePins = map[int]string{
 	37: "71aa76ac7aac833e1f1dbf3213ff7b68c10a7c847eb0e1a99caf01d4ffe67e4b", // RulesVersion 37 adds mix test's row to gateout's table (mix), with no word of mix's in notARun or verdictFlags, and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "71aa76ac7aac833e1f1dbf3213ff7b68c10a7c847eb0e1a99caf01d4ffe67e4b", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it (refusesRun), with no word of it in a flag table; it repeats the digest of version 37
 	39: "71aa76ac7aac833e1f1dbf3213ff7b68c10a7c847eb0e1a99caf01d4ffe67e4b", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "71aa76ac7aac833e1f1dbf3213ff7b68c10a7c847eb0e1a99caf01d4ffe67e4b", // RulesVersion 40 reads a line's own program variables and names sbt's runs; it repeats the digest of version 39
 }
 
 // flagTablesDigest digests notARun (each runner in sorted order, then its
@@ -429,6 +433,7 @@ var writeTargetPins = map[int]string{
 	37: "c8995becd34c7fa281bfd7bbfd89898aa8a3201d2915b2e30814b5c55289b781", // RulesVersion 37 names each source in the directory cp, mv and install's -t gives, alone or ending a cluster, where it named the directory as the one file written; leaves a recursive copy incomplete; reads the value of install's -m, -o and -g as no operand; and names zsh's target of `>! file` beside bash's, incomplete where the stage reads its operands by their place; the corpus gains four -t rows, cp -r src dst, install a b -m 755 and four `>!` rows
 	38: "c8995becd34c7fa281bfd7bbfd89898aa8a3201d2915b2e30814b5c55289b781", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "c8995becd34c7fa281bfd7bbfd89898aa8a3201d2915b2e30814b5c55289b781", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "c8995becd34c7fa281bfd7bbfd89898aa8a3201d2915b2e30814b5c55289b781", // RulesVersion 40 reads a line's own program variables, which no corpus line holds; it repeats the digest of version 39
 }
 
 // writeTargetCorpus is the lines writeTargetPins digests, a frozen copy of the
@@ -523,6 +528,7 @@ var maskedStagePins = map[int]string{
 	37: "0a1f0da24fa3a09fcf11622524c130234015e595a0652d269af0480928c50f0c", // RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; no runner name or masking stage moves, so it repeats the digest of version 36
 	38: "0a1f0da24fa3a09fcf11622524c130234015e595a0652d269af0480928c50f0c", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it, which no line of the corpus holds; it repeats the digest of version 37
 	39: "0a1f0da24fa3a09fcf11622524c130234015e595a0652d269af0480928c50f0c", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "0a1f0da24fa3a09fcf11622524c130234015e595a0652d269af0480928c50f0c", // RulesVersion 40 reads a line's own program variables and names sbt's runs; it repeats the digest of version 39
 }
 
 // maskedStageCorpus is the lines maskedStagePins digests, a frozen copy of the

@@ -195,6 +195,49 @@ func unwrapIn(word func(k int) (string, bool), i int, prog string, end int) (at 
 	return i, prog, false
 }
 
+// handsOn is unwrapAt for the four programs that run the command written after
+// them in this directory and end with its status (rules version 40): `env
+// [--]`, `command [--]`, `nohup` and `nice [-n N]`. Any option or env
+// assignment refuses: `env NAME=value` stays unread words for OtherRun (card
+// FR-31), env's -i and -u take variables away, its -C moves and its -S splits
+// a word into a command, and command's -v and -V only look a name up.
+//
+// Asked by the runner's matcher alone (runnerMatch). runnerPrefix is held word
+// for word to the launch rule's prefixIn, and a script behind env is no launch;
+// and the readers of unwrapped name a stage by the wrapper: `env X=1 touch
+// a.go` names no file it wrote, and `env HUSKY=0 git push` is env's own skip.
+func handsOn(toks []token, i int, prog string, end int) (at int, name string, ok bool) {
+	k := i + 1
+	next := func() string {
+		if k < end && !toks[k].nlBefore && literalWord(toks, k) {
+			return toks[k].text
+		}
+		return ""
+	}
+	switch prog {
+	case "env", "command":
+		if next() == "--" {
+			k++
+		}
+	case "nice":
+		if next() == "-n" {
+			k++
+			if n := strings.TrimPrefix(next(), "-"); n == "" || !allDigits(n) {
+				return i, prog, false
+			}
+			k++
+		}
+	case "nohup":
+	default:
+		return i, prog, false
+	}
+	w := next()
+	if strings.HasPrefix(w, "-") || !plainWord(w) {
+		return i, prog, false
+	}
+	return k, path.Base(w), true
+}
+
 // unwrapped is unwrapAt taken as far as it goes, at most maxUnwrap times:
 // the token and the name of the program the launchers at toks[i] run, or i
 // and prog themselves where there is none.

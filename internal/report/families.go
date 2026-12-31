@@ -2,6 +2,8 @@ package report
 
 import (
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -31,18 +33,22 @@ func families() map[string]string {
 		familiesOnce.v = map[string]string{
 			"curl": "curl", "wget": "curl",
 
-			"python3": "python", "python": "python", "pip": "python", "pip3": "python",
+			"python3": "python", "python": "python", "pip": "python", "pip3": "python", "ruff": "python", "mypy": "python",
 			"uv": "python", "poetry": "python", "pytest": "python",
 
 			"node": "node", "npm": "node", "npx": "node", "yarn": "node",
 			"pnpm": "node", "bun": "node",
 
-			"go": "go",
+			"go": "go", "cargo": "cargo", "mvn": "jvm", "mvnw": "jvm", "gradle": "jvm", "gradlew": "jvm", "sbt": "jvm",
 
 			"git": "git",
 			"gh":  "gh",
 
 			"aws": "aws", "kubectl": "kubectl", "helm": "helm", "brew": "brew",
+		}
+		// python3.8 to python3.15, the names a pinned interpreter is run by.
+		for minor := 8; minor <= 15; minor++ {
+			familiesOnce.v["python3."+strconv.Itoa(minor)] = familiesOnce.v["uv"]
 		}
 	})
 	return familiesOnce.v
@@ -80,6 +86,12 @@ type FamilyCoverage struct {
 // per-declaration rule buildDestinations applies, and for the same reason: a
 // later declaration of a name a project once forgot is real, current usage
 // and must still count.
+//
+// A call whose line ran a runner of another family than its program's counts
+// for that family too, by the runner's first word: `cat <<EOF ...` and then
+// `python3 -m unittest` exercised python, though its program is cat. The hosts
+// the line named go to its program's family where it has one, since the record
+// does not say which command named them.
 func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int64) bool) FamilyCoverage {
 	fc := FamilyCoverage{
 		Families:     []Family{},
@@ -95,13 +107,11 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 		calls    int
 	}
 	seen := map[string]*acc{}
-	for _, d := range run.Declarations {
-		if d.Shape.Program == nil {
-			continue
-		}
-		name, ok := families()[*d.Shape.Program]
+	// credit counts one call for program's family, nil where it has none.
+	credit := func(program string) *acc {
+		name, ok := families()[program]
 		if !ok {
-			continue
+			return nil
 		}
 		a := seen[name]
 		if a == nil {
@@ -109,7 +119,25 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 			seen[name] = a
 		}
 		a.calls++
-		a.programs[*d.Shape.Program] = true
+		a.programs[program] = true
+		return a
+	}
+	runners := runnerPrograms(run)
+	for _, d := range run.Declarations {
+		var a *acc
+		program := ""
+		if d.Shape.Program != nil {
+			program = *d.Shape.Program
+			a = credit(program)
+		}
+		if r := runners[d.ToolUseID]; families()[r] != families()[program] {
+			if b := credit(r); a == nil {
+				a = b
+			}
+		}
+		if a == nil {
+			continue
+		}
 		for _, h := range d.Hosts {
 			if forgotten(h, d.RecordedAtMS) {
 				continue
@@ -151,6 +179,20 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 		fc.Families = append(fc.Families, f)
 	}
 	return fc
+}
+
+// runnerPrograms is the first word of the runner each call's line ran, by
+// ToolUseID, from the call's last execution that names one: python3 for
+// `python3 -m unittest`. A runner's name is a row of the binary's own lists,
+// never a word of the command.
+func runnerPrograms(run *store.Run) map[string]string {
+	out := map[string]string{}
+	for i := range run.Executions {
+		if x := &run.Executions[i]; x.RunnerName != nil && x.ToolUseID != "" {
+			out[x.ToolUseID], _, _ = strings.Cut(*x.RunnerName, " ")
+		}
+	}
+	return out
 }
 
 func sortedKeys(m map[string]bool) []string {

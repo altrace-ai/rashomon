@@ -368,6 +368,15 @@ func tables() []table {
 			// mix test: ExUnit's count line for each app of the project (mix.go).
 			{program: "mix", perUnit: true, tally: compile(mixTally), fail: compile(mixFail),
 				empty: compile(mixZero, mixNone), sig: compile(mixTime, mixSeed)},
+			// sbt test: a result for each project of the build (perUnit). ScalaTest
+			// says "All tests passed." and sbt itself a total for every framework,
+			// "Passed: Total 5, Failed 0, Errors 0, Passed 5", or "Failed: Total"
+			// and "Error: Total" on [error]; the build's own last line names
+			// sbt.TestsFailedException. The lines are from memory, not recorded.
+			{program: "sbt", perUnit: true, empty: compile(`^\[info\] No tests were executed\.$`, `^\[info\] No tests to run for `),
+				pass: compile(`^\[info\] All tests passed\.$`, `^\[info\] Passed: Total \d+, Failed 0, Errors 0, Passed [1-9]\d*`),
+				fail: compile(`^\[error\] Failed: Total \d+, Failed [1-9]\d*`, `^\[error\] (Failed|Error): Total \d+, Failed \d+, Errors [1-9]\d*`, `^\[error\] .*sbt\.TestsFailedException`),
+				sig:  compile(`^\[info\] All tests passed\.$`, `^\[(info|error)\] (Passed|Failed|Error): Total \d+, Failed \d+, Errors \d+, Passed \d+`, `^\[error\] .*sbt\.TestsFailedException`)},
 			{program: "make", delegate: true, fail: compile(`^make(\[\d+\])?: \*\*\*`)},
 			{program: "npm", delegate: true, fail: compile(`^npm (ERR!|error)`, `ELIFECYCLE`)},
 			// bun is two rows. bun test runs bun's own runner, whose summary counts

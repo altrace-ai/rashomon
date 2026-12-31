@@ -467,30 +467,25 @@ func FileMatchesRunner(runnerName, rel string) bool {
 // FileMatchesRunnerAt extends FileMatchesRunner with root-aware cgo/assembly
 // package detection so .c/.h/.s files inside a Go/cgo directory are compatible
 // with go test while standalone C/C++ files remain foreign.
+//
+// A runner no row of runnerFileFamily names (make test, bazel test, a script)
+// may run anything, so every file is its. A build manifest is its own
+// ecosystem's alone, whatever its extension: pom.xml is no neutral XML file to
+// pytest, nor pyproject.toml a neutral TOML file to mvn test.
 func FileMatchesRunnerAt(root, runnerName, rel string) bool {
-	family, _ := runnerOf(strings.Fields(runnerName))
-	if family == "" {
+	family, specific := runnerFileFamily(runnerName)
+	if !specific {
 		return true
+	}
+	if eco := manifestEcosystem(rel); eco != "" {
+		return eco == family
 	}
 	ext := strings.ToLower(path.Ext(rel))
-	if isNeutralNonCodeExt(ext) {
+	if isNeutralNonCodeExt(ext) || ecosystemOfExt(ext) == family {
 		return true
 	}
-	switch family {
-	case famGo:
-		if ext == ".go" {
-			return true
-		}
-		if root != "" && isGoNativeHelperExt(ext) {
-			return isGoNativePartnerDir(root, rel, ext == ".s")
-		}
-		return false
-	case famPytest:
-		return oneOf(ext, ".py .pyi .pyx .pxd")
-	case famCargo:
-		return ext == ".rs"
-	case famNpm, famPnpm, famYarn, famJest, famVitest:
-		return oneOf(ext, ".ts .tsx .mts .cts .js .jsx .mjs .cjs .vue .svelte")
+	if family == ecoGo && root != "" && isGoNativeHelperExt(ext) {
+		return isGoNativePartnerDir(root, rel, ext == ".s")
 	}
 	return false
 }

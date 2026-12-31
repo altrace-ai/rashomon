@@ -38,12 +38,37 @@ func owedGate(v verify.StopView, inf *verify.InferredGate) recap.Owed {
 	if inf == nil || !inf.Declared && !inf.Learned || v.Turn.Writes == 0 || name == "" {
 		return recap.Owed{}
 	}
+	return owedRow(v, verify.InferredGateID, name, inf.From)
+}
+
+// owedRow is the note for v's row id, absent or stale after a write it
+// counts, under name and the file from; the zero Owed where the row is not so.
+func owedRow(v verify.StopView, id, name, from string) recap.Owed {
 	for _, g := range v.Snap.Gates {
-		if g.Gate == verify.InferredGateID && (g.State == verify.Absent || g.State == verify.Stale) && g.WritesSinceGreen > 0 {
-			return recap.Owed{Seq: v.Snap.Point.Seq, Stale: g.State == verify.Stale, Gate: name, From: inf.From}
+		if g.Gate == id && (g.State == verify.Absent || g.State == verify.Stale) && g.WritesSinceGreen > 0 {
+			return recap.Owed{Seq: v.Snap.Point.Seq, Stale: g.State == verify.Stale, Gate: name, From: from}
 		}
 	}
 	return recap.Owed{}
+}
+
+// owedScoped is o, or where it names no gate the first of scoped, the turn's
+// ScopedGates (nameScoped), that is owed as owedGate's is, with o's packages.
+func owedScoped(o recap.Owed, v verify.StopView, scoped []verify.ScopedGate) recap.Owed {
+	if o.Gate != "" || v.Turn.Writes == 0 {
+		return o
+	}
+	for _, s := range scoped {
+		name := v.Programs[s.ID()]
+		if !s.Declared && !s.Learned || name == "" {
+			continue
+		}
+		if row := owedRow(v, s.ID(), name, s.From); row.Gate != "" {
+			row.Packages = o.Packages
+			return row
+		}
+	}
+	return o
 }
 
 // inferredName is the inferred test gate's name for a note to the model, read

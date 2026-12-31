@@ -624,6 +624,9 @@ func writeTestRuns(b *bytes.Buffer, t *TestRuns, sessionID string) {
 		masked = fmt.Sprintf(", %d whose line did not return the test run's exit status, so neither", *t.Masked-read)
 	}
 	fmt.Fprintf(b, "  test runs: %d (%d ok, %d failed%s)\n", t.Runs, ok, failed, masked)
+	if t.SupersededFailed > 0 {
+		fmt.Fprintf(b, "    final tree test status: %s (%d earlier failed run(s) superseded)\n", t.FinalTreeStatus, t.SupersededFailed)
+	}
 	if read > 0 {
 		wrapped := ""
 		if t.Wrapped > 0 {

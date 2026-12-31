@@ -1,11 +1,14 @@
 package gateinfer
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 // project writes files, a map of slash paths to contents, under a new root;
@@ -97,6 +100,50 @@ func TestGI1_EachEcosystemItsOwnTestCommand(t *testing.T) {
 			}
 			if !ok || strings.Join(got.Argv, " ") != tc.argv || got.From != tc.from {
 				t.Errorf("Infer = %q from %q (ok %v), want %q from %q", got.Argv, got.From, ok, tc.argv, tc.from)
+			}
+		})
+	}
+}
+
+// TestInferForTouched_EachTouchedEcosystemItsGate: a root manifest names one
+// ecosystem's command, and the files a session wrote name the ones it owes:
+// Spark's root pom.xml beside python/ gives Python's for a Python edit, both
+// for a Scala and a Python one. One ecosystem, nothing touched, a docs file
+// and a generic delegate keep Infer's own, with no ecosystem said. Break:
+// return Infer's alone.
+func TestInferForTouched_EachTouchedEcosystemItsGate(t *testing.T) {
+	names := lang.TestNames{Manifests: []string{"setup.py"}, Files: []string{"conftest.py", "test_*.py", "*_test.py"},
+		Argv: []string{"python3", "-m", "pytest"}}
+	const scala, py = "core/src/main/scala/A.scala", "python/pyspark/foo.py"
+	spark := map[string]string{"pom.xml": "<project/>\n", scala: "", py: "", "python/pyspark/tests/test_foo.py": "import unittest\n"}
+	and := func(p, body string) map[string]string {
+		m := maps.Clone(spark)
+		m[p] = body
+		return m
+	}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		rels  []string
+		want  []string // ecosystem|dir|argv
+	}{
+		{"python alone", spark, []string{py}, []string{"python||python3 -m unittest"}},
+		{"scala and python", spark, []string{py, scala}, []string{"jvm||mvn test", "python||python3 -m unittest"}},
+		{"python configured below the root", and("python/pytest.ini", "[pytest]\n"), []string{py}, []string{"python|python|pytest"}},
+		{"scala alone", spark, []string{scala}, []string{"||mvn test"}},
+		{"nothing touched", spark, nil, []string{"||mvn test"}},
+		{"docs alone", spark, []string{"docs/a.md"}, []string{"||mvn test"}},
+		{"make test covers both", and("Makefile", "test:\n\tmvn test\n"), []string{py, scala}, []string{"||make test"}},
+		{"sbt", map[string]string{"build.sbt": "name := \"a\"\n", scala: ""}, []string{scala}, []string{"||sbt test"}},
+		{"a touched ecosystem with no tests", map[string]string{"pom.xml": "<project/>\n", py: ""}, []string{py}, []string{"||mvn test"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, in := range InferForTouched(project(t, tc.files), tc.rels, names) {
+				got = append(got, in.Ecosystem+"|"+in.Dir+"|"+strings.Join(in.Argv, " "))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("InferForTouched = %q, want %q", got, tc.want)
 			}
 		})
 	}

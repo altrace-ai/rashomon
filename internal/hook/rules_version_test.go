@@ -8,7 +8,92 @@ import (
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
+
+// TestV40_AScratchScriptsFailureIsNotTheRuns (rules version 40): a run that
+// passed, then a script written to /tmp that fails on purpose, on a call that
+// ended 0. Where the scratch files are all the line touches past the run, the
+// run's own summary is kept, and where they are not the read states no
+// outcome; a run that failed, a runner with a result for each package and a
+// failed call stay failures. The payload's cwd is /tmp/project. Break: read
+// the first summary without asking what stands past the run.
+func TestV40_AScratchScriptsFailureIsNotTheRuns(t *testing.T) {
+	const (
+		ok     = "Ran 110 tests in 12.345s\n\nOK\n"
+		failed = "Ran 4 tests in 0.010s\n\nFAILED (failures=4)\n"
+		run    = "PY=/usr/local/bin/python3\n$PY -m ruff format a.py\n$PY -m unittest foo 2>&1 | tail -4\n"
+		body   = " <<'EOF'\nimport unittest\nEOF\n"
+	)
+	scratch := run + "cat > /tmp/old_check.py" + body + "$PY /tmp/old_check.py"
+	for _, c := range []struct {
+		name, cmd, stdout, stderr, kind, parser string
+	}{
+		{"scratch", scratch, ok + failed, "", "summary_pass", "unittest"},
+		{"the run failed", scratch, failed + ok, "", "summary_fail", "unittest"},
+		{"only the run, failing", scratch, failed, "", "summary_fail", "unittest"},
+		{"a script of the project", run + "cat > /tmp/project/x.py" + body + "$PY /tmp/project/x.py", ok + failed, "", "no_summary", "unittest"},
+		{"a relative script", run + "$PY tests/old.py", ok + failed, "", "no_summary", "unittest"},
+		{"a line on stderr", scratch, ok + failed, "x\n", "no_summary", "unittest"},
+		{"packages of one run", "go test ./... | tail -4\ncat > /tmp/x.py" + body + "python3 /tmp/x.py", "ok  \tm/a\t0.004s\nFAIL\tm/b\t0.004s\n", "", "summary_fail", "go"},
+	} {
+		x := go1Post(t, "PostToolUse", c.cmd, streams(c.stdout, c.stderr))
+		if x.GateOutput == nil || x.GateOutput.Kind != c.kind || x.GateOutput.Parser != c.parser {
+			t.Errorf("%s: gate_output %+v, want %s by %s", c.name, x.GateOutput, c.kind, c.parser)
+		}
+	}
+	if x := go1Post(t, "PostToolUseFailure", scratch, map[string]any{"error": "Exit code 1\n" + ok + failed}); x.GateOutput == nil || x.GateOutput.Kind != "summary_fail" {
+		t.Errorf("a failed call: gate_output %+v, want summary_fail", x.GateOutput)
+	}
+
+	// No runner on the line: a scratch script's failure is kept for no run, and
+	// one of the project's is.
+	for file, kept := range map[string]bool{"/tmp/x.py": false, "/tmp/project/x.py": true} {
+		x := go1Post(t, "PostToolUse", "cat > "+file+body+"python3 "+file, streams(failed, ""))
+		if (x.GateOutput != nil) != kept {
+			t.Errorf("%s: gate_output %+v, want one kept: %v", file, x.GateOutput, kept)
+		}
+	}
+}
+
+// TestV40_AMovedTreeTakesTheLeadBack: a pass read past a later failure is no
+// word on a tree the call moved.
+func TestV40_AMovedTreeTakesTheLeadBack(t *testing.T) {
+	moved, same := store.CallStateMoved, store.CallStateSame
+	for state, want := range map[*string]string{&moved: "no_summary", &same: "summary_pass", nil: "summary_pass"} {
+		var rec store.Execution
+		rec.CallState, rec.GateCounts = state, &store.GateCounts{Passed: 1}
+		rec.GateOutput = &store.GateOutput{Kind: "summary_pass", Parser: "unittest"}
+		if settleLead(&rec); rec.GateOutput.Kind != want || (rec.GateCounts == nil) != (want == "no_summary") {
+			t.Errorf("%s: counts %v, want %s", rec.GateOutput.Kind, rec.GateCounts, want)
+		}
+	}
+}
+
+// TestV40_ScratchFile: a scratch file is under a temporary folder and outside
+// the project, which may stand in one itself.
+func TestV40_ScratchFile(t *testing.T) {
+	for _, c := range []struct {
+		file, cwd string
+		want      bool
+	}{
+		{"/tmp/x.py", "/Users/a/app", true},
+		{"/private/tmp/x.py", "/Users/a/app", true},
+		{"/tmp/x.py", "/tmp/app", true},
+		{"/tmp/x.py", "/private/tmp/app", true},
+		{"/tmp/app/x.py", "/tmp/app/sub", false},
+		{"/private/tmp/app/x.py", "/tmp/app", false},
+		{"/tmp/x.py", "/tmp", false},
+		{"/tmp/../Users/a/app/x.py", "/Users/a/app", false},
+		{"/tmpx/x.py", "/Users/a/app", false},
+		{"x.py", "/Users/a/app", false},
+		{"/tmp/x.py", "", false},
+	} {
+		if got := scratchFile(c.file, c.cwd); got != c.want {
+			t.Errorf("scratchFile(%q, %q) = %v, want %v", c.file, c.cwd, got, c.want)
+		}
+	}
+}
 
 // locationPins is, per shape.RulesVersion, the sha256 of the cwd digests the
 // hook records for the pairs of locationCorpus (locationDigest). cwd_digest is
@@ -51,6 +136,7 @@ var locationPins = map[int]string{
 	37: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 40 reads a line's own program variables and names sbt's runs; it repeats the digest of version 39
 }
 
 // locationCorpus is the (line, payload cwd) pairs locationPins digests, a

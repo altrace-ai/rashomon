@@ -187,6 +187,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 			c.inferredDeclared = inf.Declared
 		}
 	}
+	dgs = append(dgs, scopedDeclared(inf, key, snap.ProjectRoot, at, c)...)
 	if len(dgs) > 0 || len(pending) > 0 {
 		cands := lineRuns(run, picked)
 		if len(pending) > 0 {
@@ -225,7 +226,7 @@ func evaluate(run *store.Run, idx *ProjectIndex, sp *spec.Compiled, key []byte, 
 		retractPrior(&snap)
 	}
 	evaluateLearnedScopes(snap.Gates, runs, key, snap.ProjectRoot, at, c)
-	c.gates = dgs
+	c.gates = platformGates(dgs)
 	snap.Integrity = integrity(run, picked, writes, 0, at, pt.StoreRoot)
 	auditRuns := runs
 	if len(c.declRuns) > 0 {

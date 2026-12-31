@@ -22,6 +22,7 @@
 package shape
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -319,7 +320,7 @@ func deriveLine(toolName string, toolInput json.RawMessage, key []byte, written 
 		isShell bool
 	)
 	if s.VerbClass == VerbExecute {
-		cmd, isShell = commandField(toolInput)
+		cmd, isShell = commandText(toolInput)
 	}
 	if !isShell {
 		s.Digest = canonicalDigest(key, toolName, toolInput)
@@ -329,7 +330,10 @@ func deriveLine(toolName string, toolInput json.RawMessage, key []byte, written 
 	// A shell tool digests its command line and nothing else. Claude Code
 	// attaches a free-text description to a Bash call, so a digest over the
 	// whole input would move whenever the wording did and would group nothing.
+	// It is of the line as written; every reading below is of the line with its
+	// own program variables read (resolveLine).
 	s.Digest = digest(key, toolName, cmd)
+	cmd = resolveLine(cmd)
 
 	shaped, err := tokenizeShape(cmd)
 	toks := make([]string, len(shaped))
@@ -359,9 +363,12 @@ func deriveLine(toolName string, toolInput json.RawMessage, key []byte, written 
 	// read to its end, may write: nobody saw what it runs.
 	s.MayWrite = true
 	if i, ok := keptProgram(pshaped, uncertain, ctl); ok {
+		kept := path.Base(pshaped[i].text)
+		reading.py = keptPython(cmd, kept, true)
+		s.Program = &kept
+	}
+	if i, ok := firstProgram(pshaped, uncertain, ctl); ok {
 		prog := path.Base(pshaped[i].text)
-		reading.py = keptPython(cmd, prog, true)
-		s.Program = &prog
 		s.MayWrite = perr != nil || mayWrite(pshaped, i)
 		if perr == nil {
 			if w, ok := pythonBodyWrites(reading, pshaped, i); ok {
@@ -442,10 +449,18 @@ func dropLeadingAssignments(toks []string) []string {
 	return toks
 }
 
-// commandField reports the `command` string of a tool input, which is the only
-// field any tool is read for. A tool input that is not an object, or has no
-// string `command`, simply has no command line.
+// commandField is the line every reader of this package reads: commandText,
+// with each command-position variable the line itself assigned a known program
+// read as that program (resolveLine, rules version 40).
 func commandField(raw json.RawMessage) (string, bool) {
+	line, ok := commandText(raw)
+	return resolveLine(line), ok
+}
+
+// commandText reports the `command` string of a tool input as written, which
+// is the only field any tool is read for. A tool input that is not an object,
+// or has no string `command`, simply has no command line.
+func commandText(raw json.RawMessage) (string, bool) {
 	s, ok := inputField(raw, "command")
 	if !ok {
 		return "", false
@@ -530,6 +545,9 @@ func canonical(raw json.RawMessage, w hash.Hash) bool {
 	if len(raw) == 0 {
 		return false
 	}
+	if canonicalFlatObject(raw, w) {
+		return true
+	}
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
 		return false
@@ -538,6 +556,139 @@ func canonical(raw json.RawMessage, w hash.Hash) bool {
 	e.value(v)
 	e.flush()
 	return true
+}
+
+// fieldSpan is one member of a flat object: the bytes of its key and of its
+// value, each as written, quotes included.
+type fieldSpan struct{ key, val []byte }
+
+// canonicalFlatObject writes to w what canonical would for raw, and decodes
+// nothing, where raw is one object of one to eight members whose keys and
+// strings hold no byte canonEncoder.str rewrites, and whose other values are
+// true, false, null or an integer of at most fifteen digits. The canonical
+// bytes of those are the bytes received, so the object is its members in key
+// order. False, with nothing written, for any other input, two members of one
+// key and invalid JSON among them, which the caller then decodes.
+func canonicalFlatObject(raw []byte, w hash.Hash) bool {
+	var fields [8]fieldSpan
+	n, i := 0, jsonBlank(raw, 0)
+	if i >= len(raw) || raw[i] != '{' {
+		return false
+	}
+	for more := true; more; {
+		f, end := flatField(raw, jsonBlank(raw, i+1))
+		if end < 0 || n == len(fields) {
+			return false
+		}
+		at := n
+		for ; at > 0; at-- {
+			// Without the closing quote, which sorts above a space and a !.
+			c := bytes.Compare(fields[at-1].key[:len(fields[at-1].key)-1], f.key[:len(f.key)-1])
+			if c == 0 {
+				return false
+			}
+			if c < 0 {
+				break
+			}
+			fields[at] = fields[at-1]
+		}
+		fields[at] = f
+		n++
+		if i = jsonBlank(raw, end); i >= len(raw) || raw[i] != ',' && raw[i] != '}' {
+			return false
+		}
+		more = raw[i] == ','
+	}
+	if jsonBlank(raw, i+1) != len(raw) {
+		return false
+	}
+	punct := []byte("{,:}")
+	for k := range fields[:n] {
+		if k == 0 {
+			w.Write(punct[:1])
+		} else {
+			w.Write(punct[1:2])
+		}
+		w.Write(fields[k].key)
+		w.Write(punct[2:3])
+		w.Write(fields[k].val)
+	}
+	w.Write(punct[3:])
+	return true
+}
+
+// flatField reads the member `"key": value` at raw[i] for canonicalFlatObject
+// and the index past it, -1 where it is not one that function copies.
+func flatField(raw []byte, i int) (f fieldSpan, end int) {
+	end = plainString(raw, i)
+	if end < 0 {
+		return f, -1
+	}
+	f.key = raw[i:end]
+	if i = jsonBlank(raw, end); i >= len(raw) || raw[i] != ':' {
+		return f, -1
+	}
+	i = jsonBlank(raw, i+1)
+	if end = plainScalar(raw, i); end >= 0 {
+		f.val = raw[i:end]
+	}
+	return f, end
+}
+
+// jsonBlank is the index of the first byte of raw from i on that is not JSON's
+// white space.
+func jsonBlank(raw []byte, i int) int {
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+// plainString is the index past the JSON string at raw[i], -1 where none
+// starts there, it does not close, or it holds a byte whose canonical form is
+// not itself: a backslash, a control byte, <, >, &, or any byte past ASCII,
+// which may be invalid UTF-8 or one of the two separators canonEncoder escapes.
+func plainString(raw []byte, i int) int {
+	if i >= len(raw) || raw[i] != '"' {
+		return -1
+	}
+	for i++; i < len(raw); i++ {
+		switch c := raw[i]; {
+		case c == '"':
+			return i + 1
+		case c < 0x20, c >= 0x80, c == '\\', c == '<', c == '>', c == '&':
+			return -1
+		}
+	}
+	return -1
+}
+
+// plainScalar is plainString for any value whose canonical form is itself: a
+// plain string, true, false, null, or an integer with no leading zero and at
+// most fifteen digits, which a float64 holds exactly. A -0, a fraction and an
+// exponent are formatted anew by canonEncoder.float, so they are not plain.
+func plainScalar(raw []byte, i int) int {
+	if i >= len(raw) || raw[i] == '"' {
+		return plainString(raw, i)
+	}
+	for _, w := range [...]string{"true", "false", "null"} {
+		if len(raw)-i >= len(w) && string(raw[i:i+len(w)]) == w {
+			return i + len(w)
+		}
+	}
+	from := i
+	if raw[i] == '-' {
+		from++
+	}
+	end := from
+	for end < len(raw) && raw[end] >= '0' && raw[end] <= '9' {
+		end++
+	}
+	if end == from || end-from > 15 || raw[from] == '0' && end-i > 1 ||
+		end < len(raw) && (raw[end] == '.' || raw[end] == 'e' || raw[end] == 'E') {
+		return -1
+	}
+	return end
 }
 
 // canonicalDigest is the digest of a non-shell tool input: the HMAC of the

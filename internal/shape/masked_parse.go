@@ -282,8 +282,8 @@ func (p *lineParser) redirections() bool {
 // next line, or the end. A group inside a word -- $( ), <( ), backticks --
 // is read past to its close. False where the end cannot be told: a group
 // that never closes or whose depth the tokens do not show, an empty `()`
-// (a function), a ${ the word does not close, or a redirection with no
-// target.
+// (a function), a ${ neither its word nor the words after it close (splitBrace),
+// or a redirection with no target.
 func (p *lineParser) simpleEnd(s int) (int, bool) {
 	toks := p.toks
 	var open []byte
@@ -293,7 +293,10 @@ func (p *lineParser) simpleEnd(s int) (int, bool) {
 			return j, true
 		}
 		if openBrace(t) {
-			return 0, false
+			if j = splitBrace(toks, j); j < 0 || len(open) > 0 {
+				return 0, false
+			}
+			continue
 		}
 		if len(open) > 0 {
 			if unknownDepth(toks, j, false) {

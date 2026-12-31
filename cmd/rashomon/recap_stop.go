@@ -146,6 +146,11 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	projectDir, managedDir := specDirs()
 	sp := hook.DiscoverSpec(p.CWD, projectDir, managedDir, hook.TrustRoot(run, st.Root(), seq))
 	in.Inferred = inferredGateFrom(key, sp, idx, read)
+	var rels []string // the files the session wrote, which say whose tests are owed
+	if in.Inferred != nil {
+		rels = verify.TouchedRels(run, key, seq)
+		in.Inferred = inferredFor(in.Inferred, key, rels)
+	}
 	clearPassed(in.Inferred, st.Root(), key)
 	// Read before clearBeside: a gate read from the names of the project's
 	// files with no pass recorded. Its first pass writes the passed file
@@ -155,6 +160,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	in.Conflicts = conflictsSeen(run, seq)
 	in.UnitOf = stopUnitOf(key)
 	v := verify.EvaluateStop(run, idx, sp, pt, now, in)
+	scoped := nameScoped(&v, key, rels, in.Inferred, in.Key)
 	v.Unbound = unboundSpecs(run, &v.Snap, sp, st.Root(), seq)
 	v.Untrusted = untrustedGates(run, sp, st.Root(), seq)
 	// The steer lines are already read; no ledger opens at Stop (learn.Open
@@ -193,6 +199,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 		stops: event == install.EventStop, summary: summaryOn(st.Root(), key), speaks: event == install.EventStop || pending,
 		notice: notice, marker: marker, stands: stands, owed: owedNote(v, in.Inferred),
 		sp: sp, key: key, named: in.Inferred != nil && in.Inferred.Declared}
+	t.owed = owedScoped(t.owed, v, scoped)
 	if t.speaks && t.summary {
 		t.open = openAtStop(st, run, v.Snap.Gates, seq, key)
 	}

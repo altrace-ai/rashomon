@@ -141,12 +141,26 @@ func pastDirectoryChange(toks []token, i int, uncertain bool) (int, bool) {
 
 // keptProgram is the index in toks, a line's tokenizeProgram tokens, of the
 // program the record keeps for the line (Shape.Program): its first program
-// (programToken) moved past a leading cd or pushd (pastDirectoryChange). ok
+// (programToken) moved past a leading cd or pushd (pastDirectoryChange), and
+// then past the setup stages in front of it (pastLeadingSetup). ok
 // is false where none is named, and on a line holding a control byte (ctl,
 // controlByte), which names none. The one search, for deriveCut and for
 // keptPython, so a line on which a Python file launches is one whose record
 // names python.
 func keptProgram(toks []token, uncertain, ctl bool) (int, bool) {
+	i, ok := firstProgram(toks, uncertain, ctl)
+	if !ok {
+		return 0, false
+	}
+	return pastLeadingSetup(toks, i, uncertain)
+}
+
+// firstProgram is keptProgram before pastLeadingSetup: the program the verb
+// class and may_write are read from. `true && go test ./...` keeps go as its
+// program and stays execute, since the class asks whether the whole line is
+// the runner's (TestLeadingOptionsOneMatcher's accepted gap), and its later
+// stages are classed as any line's are.
+func firstProgram(toks []token, uncertain, ctl bool) (int, bool) {
 	if ctl {
 		return 0, false
 	}
@@ -155,6 +169,45 @@ func keptProgram(toks []token, uncertain, ctl bool) (int, bool) {
 		return 0, false
 	}
 	return pastDirectoryChange(toks, i, uncertain)
+}
+
+// pastLeadingSetup moves the program from a stage that only sets the shell up
+// (setupProgram), ended by a newline, a `;` or an `&&`, to the command after
+// it: `export PYTHONPATH=$PWD/python`, and python3 -m unittest on the next
+// line, runs python3 (rules version 40). As with cd, a command after it that
+// cannot be told leaves the line with no program, and one that stands last is
+// the line's own.
+//
+// A cd past such a stage is not stepped over: the runner behind it is in a
+// directory the leading fold does not read (leadingFold, RES-10), and naming
+// it would say more than the location does. A loop, as directoryChanges is,
+// each step reading on from where the last one ended.
+func pastLeadingSetup(toks []token, i int, uncertain bool) (int, bool) {
+	for toks[i].quotedAt < 0 && setupProgram(toks[i].text) {
+		sep, next, ok := commandSpan(toks, i, uncertain)
+		switch {
+		case !ok:
+			return 0, false
+		case next >= len(toks), sep >= 0 && toks[sep].text != "&&" && toks[sep].text != ";":
+			return i, true
+		}
+		k, ok := programToken(toks[next:], uncertain)
+		if !ok {
+			return 0, false
+		}
+		i = next + k
+	}
+	return i, true
+}
+
+// setupProgram reports a builtin that declares, clears or does nothing: a
+// stage of it is no answer to what a line ran.
+func setupProgram(w string) bool {
+	switch w {
+	case "unset", "true", ":":
+		return true
+	}
+	return isEnvExportBuiltin(w)
 }
 
 // directoryChanges steps from the command whose program is toks[i] over each
@@ -363,12 +416,43 @@ func definesFunctions(toks []token, i int, uncertain bool) bool {
 // or -1 when a newline or the end of the line does; ok is false where
 // definesFunctions names nothing.
 func commandEnd(toks []token, i int, uncertain bool) (sep int, ok bool) {
+	var stop int
+	return commandScan(toks, i, uncertain, &stop)
+}
+
+// commandSpan is commandEnd, and next, the index of the first token past the
+// command and its separator: the next line's where a newline ends it, and
+// len(toks) where the line does.
+func commandSpan(toks []token, i int, uncertain bool) (sep, next int, ok bool) {
+	sep, ok = commandScan(toks, i, uncertain, &next)
+	if ok && sep >= 0 {
+		next = sep + 1
+	}
+	return sep, next, ok
+}
+
+// commandScan is commandEnd's scan. stop is left at the token it ended on, the
+// first of the next line where a newline ends the command, and len(toks)
+// where the line does.
+func commandScan(toks []token, i int, uncertain bool, stop *int) (sep int, ok bool) {
 	var (
 		open    []byte // the groups around the token, innermost last: '(' or '`'
 		heredoc bool   // a here-document was passed: its body starts at the next newline
 	)
 	for j := i + 1; j < len(toks); j++ {
 		t := toks[j]
+		*stop = j
+		switch {
+		case len(open) > 0:
+			// A newline inside a group ends nothing.
+		case t.nlBefore:
+			return -1, true
+		case openBrace(t):
+			if end := splitBrace(toks, j); end >= 0 {
+				j = end
+				continue
+			}
+		}
 		if openBrace(t) {
 			return 0, false
 		}
@@ -380,8 +464,6 @@ func commandEnd(toks []token, i int, uncertain bool) (sep int, ok bool) {
 			continue
 		}
 		switch {
-		case t.nlBefore:
-			return -1, true
 		case t.ticks%2 == 1:
 			open = append(open, '`')
 		case !t.meta:
@@ -406,10 +488,33 @@ func commandEnd(toks []token, i int, uncertain bool) (sep int, ok bool) {
 			return j, true
 		}
 	}
+	*stop = len(toks)
 	if len(open) > 0 || uncertain {
 		return 0, false
 	}
 	return -1, true
+}
+
+// splitBrace is the token that closes the ${ the word toks[j] leaves open
+// (openBrace), -1 where it is not one of the words after it on the same line:
+// `${=F:-a.py b.py}`, zsh's split expansion with a default of two words, is
+// one expansion this tokenizer cut at the blank. An operator before the close,
+// another expansion or a backtick may hide where it ends, and `${ cmd; }`
+// holds a command, so none of those is read (rules version 40).
+func splitBrace(toks []token, j int) int {
+	if strings.HasSuffix(toks[j].text, "${") {
+		return -1
+	}
+	for k := j + 1; k < len(toks); k++ {
+		t := toks[k]
+		if t.meta || t.nlBefore || t.opaque || t.ticks > 0 || strings.Contains(t.text, "{") {
+			return -1
+		}
+		if strings.HasSuffix(t.text, "}") {
+			return k
+		}
+	}
+	return -1
 }
 
 // unknownDepth reports a token inside a group from which the group's depth

@@ -187,11 +187,12 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 		projectDir, managedDir := specDirs()
 		r.Spec = hook.DiscoverSpec(root, projectDir, managedDir, hook.TrustRoot(run, st.Root(), pt.Seq))
 	}
+	rels := verify.TouchedRels(run, root, pt.Seq)
 	if r.Kept {
-		in.Inferred, r.Moved = keptInferred(root, r.Spec, in.Key, cp.Stop.Inferred)
+		in.Inferred, r.Moved = keptInferred(root, r.Spec, in.Key, cp.Stop.Inferred, rels...)
 	}
 	if root != "" && (!r.Kept || r.Moved) {
-		inf, named := replayInferred(root, r.Spec, idx, in.Required)
+		inf, named := replayInferred(root, r.Spec, idx, in.Required, rels...)
 		in.Inferred = inf
 		if in.Required == nil {
 			// A checkpoint fixes what its Stop judged (replayInferred): a
@@ -211,11 +212,12 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 		}
 	}
 	r.View = verify.EvaluateStop(run, idx, r.Spec, pt, now, in)
+	nameScoped(&r.View, root, rels, in.Inferred, in.Key)
 	if r.Kept {
 		// The replay reads no index where a checkpoint is read; the no-gate
 		// sentence reads whether the Stop's held an entry (recap.StateSentence).
 		r.View.Indexed = cp.Stop.Indexed
-		r.Moved = r.Moved || !sameSpec(cp, r.View.Snap.Spec) || r.View.Unpinned()
+		r.Moved = r.Moved || !sameSpec(cp, r.View.Snap.Spec) || r.View.Unpinned() || !sameScoped(cp, &r.View.Snap)
 	}
 	r.Turn = windowForPoint(run, in.PromptID, pt, r.View.Snap.ProjectRoot)
 	return r, nil
@@ -228,12 +230,13 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 // not, where none is read now, or where the Stop kept no digest (no key): the
 // command is not shown to be the Stop's, and the caller reads it as
 // replayInferred does. The Stop's From and Declared are not kept; Declared
-// reads only on the platform rows, which a kept replay does not build.
-func keptInferred(root string, sp *spec.Compiled, key []byte, pin *verify.InferredPin) (g *verify.InferredGate, moved bool) {
+// reads only on the platform rows, which a kept replay does not build. rels is
+// the files the session wrote, as the Stop named its gate by (inferredFor).
+func keptInferred(root string, sp *spec.Compiled, key []byte, pin *verify.InferredPin, rels ...string) (g *verify.InferredGate, moved bool) {
 	if pin == nil {
 		return nil, false
 	}
-	g = inferredGate(root, sp, nil)
+	g = inferredFor(inferredGate(root, sp, nil), root, rels)
 	if g == nil || pin.Argv == "" || verify.InferredDigest(key, g) != pin.Argv {
 		return nil, true
 	}

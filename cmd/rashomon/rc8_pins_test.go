@@ -4,12 +4,107 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/report/gather"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
+
+// rc8Gate is v's row id.
+func rc8Gate(t *testing.T, v verify.StopView, id string) verify.GateState {
+	t.Helper()
+	for _, g := range v.Snap.Gates {
+		if g.Gate == id {
+			return g
+		}
+	}
+	t.Fatalf("no row %s among %+v", id, v.Snap.Gates)
+	return verify.GateState{}
+}
+
+// TestRC8_ARevertCheckAndRestoreIsGreen: the fix passes, the session puts the
+// old code back to see the test fail, and restores the fix. The Stop reads the
+// passing run's own files, so its row is green, and a replay from the
+// checkpoint reads the same row though the file has moved since. The flaky
+// history, a red on the fix itself before the same revert and restore, stays
+// red at both. Break: drop the restore from stateOf, or its anti-flake clause.
+func TestRC8_ARevertCheckAndRestoreIsGreen(t *testing.T) {
+	for _, flaky := range []bool{false, true} {
+		vrHistories(t, func(t *testing.T, h vrHistory) {
+			x := vrArranged(t, h)
+			core := filepath.Join(x.cwd, "app", "core.py")
+			write := func(body string) { x.file("app/core.py", body); x.edit("s", core) }
+			write("x = 2\n")
+			x.bash("s", vrHomeCmd, vrPass)
+			if flaky {
+				x.bashFail("s", vrHomeCmd, vrFail)
+			}
+			write("x = 1\n")
+			x.bashFail("s", vrHomeCmd, vrFail)
+			write("x = 2\n")
+			v, line := x.stop("s")
+			x.show("s", v, line)
+			want := verify.Green
+			if flaky {
+				want = verify.Red
+			}
+			g := rc8Gate(t, v, verify.InferredGateID)
+			if g.State != want || !flaky && g.WritesSinceGreen != 0 {
+				t.Fatalf("flaky %v: row %s %s with %d writes since, want %s", flaky, g.State, g.Reason, g.WritesSinceGreen, want)
+			}
+			x.file("app/core.py", "x = 3\n")
+			r, err := replay(x.st, "s", nil, true, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rc8Gate(t, r.View, verify.InferredGateID); got.State != want || r.Moved {
+				t.Errorf("flaky %v: the replay reads %s %s, moved %v, want %s as the Stop read it", flaky, got.State, got.Reason, r.Moved, want)
+			}
+		})
+	}
+}
+
+// TestInferred_ASparkSessionOwesWhatItTouched: a root pom.xml beside python/.
+// A Python edit alone names the Python tests in mvn test's place, which, read
+// from file names alone, make no row until they pass once (card PYGATE1); a
+// Scala edit beside it owes both, the Python one under its own id, and a replay
+// finds the same rows again.
+func TestInferred_ASparkSessionOwesWhatItTouched(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		x := newVR(t)
+		x.file("pom.xml", "<project/>\n")
+		x.file("python/pyspark/tests/test_foo.py", "import unittest\n")
+		x.edit("s", filepath.Join(x.cwd, "python", "pyspark", "foo.py"))
+		if both {
+			x.edit("s", filepath.Join(x.cwd, "core", "A.scala"))
+		}
+		v, line := x.stop("s")
+		x.show("s", v, line)
+		ids := map[string]string{}
+		if !both && (!strings.Contains(line, "python3 -m unittest not run") || strings.Contains(line, "mvn")) {
+			t.Errorf("a Python edit alone: the line names other tests than Python's:\n%s", line)
+		}
+		if both {
+			ids = map[string]string{verify.InferredGateID: "mvn", verify.InferredGateID + ":python": "unittest"}
+		}
+		r, err := replay(x.st, "s", nil, true, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v.Snap.Gates) != len(ids) || len(r.View.Snap.Gates) != len(ids) || r.Moved {
+			t.Errorf("both %v: %d rows, %d replayed, moved %v, want %d", both, len(v.Snap.Gates), len(r.View.Snap.Gates), r.Moved, len(ids))
+		}
+		for id, name := range ids {
+			g := rc8Gate(t, v, id)
+			if g.State != verify.Absent || g.WritesSinceGreen != 1 || !strings.Contains(v.Programs[id], name) {
+				t.Errorf("both %v: %s is %s with %d writes, named %q, want absent, 1, %s", both, id, g.State, g.WritesSinceGreen, v.Programs[id], name)
+			}
+			rc8Gate(t, r.View, id)
+		}
+	}
+}
 
 // TestRC8_TheStopKeepsItsReadings: the live Stop's checkpoint keeps the
 // readings a replay rebuilds its line from (card RC-8), and they decode

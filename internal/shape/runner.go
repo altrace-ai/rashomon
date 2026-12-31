@@ -54,6 +54,7 @@ var testCommands = [][]string{
 	{"rake", "test"}, {"composer", "test"}, {"mix", "test"}, {"bazel", "test"},
 
 	{"pest"}, {"php", "artisan", "test"}, {"swift", "test"}, {"node", "--test"}, {"pnpm", "run", "test"}, {"yarn", "run", "test"}, {"bun", "run", "test"},
+	{"sbt", "test"},
 }
 
 // The rows of testCommands that a table names by place (verdictFlags), each
@@ -187,7 +188,8 @@ func runnerRow(toks []token, i int, prog string, end int, list [][]string) (row 
 // words start, and whole, the row read from the line's every word as the tool
 // reads them (buildToolRuns), not found at its front. The command's own
 // words are matched first; where no row is theirs, the program a launcher
-// runs is (unwrapAt): `uv run --with pytest pytest tests` is pytest's row,
+// runs is (unwrapAt), or the one env, command, nohup or nice does (handsOn):
+// `uv run --with pytest pytest tests` is pytest's row,
 // with tests its argument. A row matched directly keeps its name, so `uv run
 // pytest` is still that row. A refusal of the direct row is final: `uv run
 // pytest --collect-only` is no run however it is unwrapped.
@@ -199,7 +201,9 @@ func runnerMatch(toks []token, i int, prog string, end int, list [][]string) (ro
 		}
 		at, name, ok := unwrapAt(toks, i, prog, end)
 		if !ok {
-			break
+			if at, name, ok = handsOn(toks, i, prog, end); !ok {
+				break
+			}
 		}
 		i, prog = at, name
 	}
@@ -210,8 +214,10 @@ func runnerMatch(toks []token, i int, prog string, end int, list [][]string) (ro
 // list: the row, where its arguments start, whether a hiding flag stands on
 // it, refused, a row matched and refused by notARun, and whole, the row
 // matched by a reading of every word rather than at the front (buildToolRuns,
-// tscTypecheck).
+// sbtRuns, tscTypecheck). A versioned interpreter is read as its rows spell it
+// (versionedPython).
 func rowOf(toks []token, i int, prog string, end int, list [][]string) (row, args int, hides, refused, whole bool) {
+	prog = versionedPython(prog)
 next:
 	for n, c := range list {
 		if c[0] != prog {
@@ -228,7 +234,7 @@ next:
 				// then an argument, read below for refusals and hiding
 				// flags as any row's are.
 				if whole = buildToolRuns(toks, i, prog, end, c); !whole {
-					if whole = tscTypecheck(toks, from, end, c); !whole {
+					if whole = sbtRuns(toks, i, end, c) || tscTypecheck(toks, from, end, c); !whole {
 						continue next
 					}
 				}
@@ -260,6 +266,55 @@ next:
 	}
 	return -1, end, false, false, false
 }
+
+// sbtRuns is buildToolRuns for sbt's test row (rules version 40; rowOf asks
+// only where the row's words are not at the front). Each word after the
+// program is an option or a command of sbt's own, which a quoted word holds
+// with its arguments, and more than one where a `;` stands in it: `sbt
+// sql/test`, `sbt "core/testOnly org.apache.spark.FooSuite"`, `sbt "clean;
+// test"`. It runs the tests where a command is the task test, testOnly or
+// testQuick, alone or as a project's or a configuration's (`core/Test/test`,
+// `core/it:test`). The options that take no value of their own word are read
+// (-D, -J, -X and the ones that change what is printed), and any other leaves
+// the line unread, as does a `~` command, which watches, and a word the shell
+// expands: the under-claim.
+func sbtRuns(toks []token, i, end int, c []string) bool {
+	if c[0] != "sbt" || len(c) != 2 {
+		return false
+	}
+	runs := false
+	for _, k := range argWords(toks, i+1, end) {
+		t := toks[k]
+		if t.meta || t.nlBefore || t.opaque || t.ticks > 0 || runsOn(toks, k) || strings.ContainsAny(t.text, "$`") {
+			return false
+		}
+		if strings.HasPrefix(t.text, "-") {
+			if len(t.text) > 2 && strings.IndexByte("DJX", t.text[1]) >= 0 || onExact(t.text, sbtSwitches[:]) {
+				continue
+			}
+			return false
+		}
+		for rest, more := t.text, true; more; {
+			var one string
+			one, rest, more = strings.Cut(rest, ";")
+			one = strings.TrimSpace(one)
+			if strings.HasPrefix(one, "~") {
+				return false
+			}
+			task, _, _ := strings.Cut(one, " ")
+			switch task[strings.LastIndexAny(task, "/:")+1:] {
+			case "test", "testOnly", "testQuick":
+				runs = true
+			}
+		}
+	}
+	return runs
+}
+
+// sbtSwitches are the options of sbt's launcher that change neither what runs
+// nor where.
+var sbtSwitches = [...]string{"-batch", "--batch", "-no-colors", "--no-colors", "-v", "--verbose", "-q", "--quiet",
+	"-d", "--debug", "-client", "--client", "-timings", "--timings"}
 
 // rowAt reports whether row c's words after its program are the tokens from
 // toks[from] on, each a plain word of the command, which ends before

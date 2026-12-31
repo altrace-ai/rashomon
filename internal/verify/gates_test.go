@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -733,6 +734,74 @@ func BenchmarkGateStates(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		gateStates(runs, writes, unnamed, nil, at, nil)
+	}
+}
+
+// TestRC8_ARestoredTreeKeepsItsGreen: fix (A), green, revert (B), red, restore
+// (A) leaves the files the green ran on, and the red ran on others, so the
+// green stands: Green, ok, no write since, a met pin, and the same row on a
+// replay that reads that pin and no file. Each other row lacks one part of the
+// proof and is not Green; a red on the green's own content (a flaky one) stays
+// Red whatever is edited and restored after it. Break: drop any clause of
+// contentBoundRestored.
+func TestRC8_ARestoredTreeKeepsItsGreen(t *testing.T) {
+	const a = "pkg/a.go"
+	at := func(sha string) map[TreeKey]*string { return map[TreeKey]*string{{Path: a}: &sha} }
+	restore := []call{hashedEdit(1, a, shaA), greenRun(2), hashedEdit(3, a, shaB), redRun(4), hashedEdit(5, a, shaA)}
+	with := func(more ...call) []call { return append(slices.Clone(restore), more...) }
+	for _, tc := range []struct {
+		name  string
+		calls []call
+		tree  map[TreeKey]*string
+		want  State // "" for any but Green
+	}{
+		{"reverted, red, restored", restore, at(shaA), Green},
+		{"two reds, each on other content", []call{hashedEdit(1, a, shaA), greenRun(2), hashedEdit(3, a, shaB), redRun(4),
+			hashedEdit(5, a, shaC), redRun(6), hashedEdit(7, a, shaA)}, at(shaA), Green},
+		{"a docs file written after", with(edit(6, "README.md")), at(shaA), Green},
+		{"flaky: red on the green's content, then red on other", []call{hashedEdit(1, a, shaA), greenRun(2), redRun(3),
+			hashedEdit(4, a, shaB), redRun(5), hashedEdit(6, a, shaA)}, at(shaA), Red},
+		{"flaky: red again once restored", with(redRun(6)), at(shaA), Red},
+		{"never restored", restore[:4], at(shaB), Red},
+		{"restored by the record, moved on disk", restore, at(shaC), ""},
+		{"no reading of the tree", restore, nil, ""},
+		{"an unnamed write after the green", with(unnamedWrite(6)), at(shaA), ""},
+		{"a new file after the green", with(hashedEdit(6, "pkg/b.go", shaB)),
+			map[TreeKey]*string{{Path: a}: &shaA, {Path: "pkg/b.go"}: &shaB}, ""},
+		{"no sha before the green", []call{edit(1, a), greenRun(2), hashedEdit(3, a, shaB), redRun(4), hashedEdit(5, a, shaA)}, at(shaA), ""},
+		{"no sha for what the red ran on", []call{hashedEdit(1, a, shaA), greenRun(2), edit(3, a), redRun(4), hashedEdit(5, a, shaA)}, at(shaA), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runOf(t, tc.calls...)
+			snap, g, _ := treeAt(t, r, tc.tree)
+			if tc.want != Green {
+				if g.State == Green || tc.want != "" && g.State != tc.want {
+					t.Fatalf("row %s %s, want %q and never green", g.State, g.Reason, tc.want)
+				}
+				return
+			}
+			wantState(t, g, Green, OK)
+			if g.WritesSinceGreen != 0 || seqOr0(g.LastGreen) != 3 {
+				t.Errorf("WritesSinceGreen %d LastGreen %d, want 0 and 3", g.WritesSinceGreen, seqOr0(g.LastGreen))
+			}
+			cp := Cut(snap, time.Time{})
+			pins := PinsOf(&cp)
+			if len(pins) != 1 {
+				t.Fatalf("pins %+v, want the green's one", pins)
+			}
+			for k, p := range pins {
+				if k.Seq != 3 || p.Bound != boundMet.word() {
+					t.Errorf("pin %+v at %+v, want met at the green's seq 3", p, k)
+				}
+			}
+			again, _ := stopLedger(r, Point{Kind: PointStop, Seq: 100, SessionID: "s1", Pins: pins})
+			wantState(t, one(t, again.Gates), Green, OK)
+			// A replay whose checkpoint kept no pin has no proof of the files.
+			bare, _ := stopLedger(r, Point{Kind: PointStop, Seq: 100, SessionID: "s1", Pins: map[PinKey]TreePin{}})
+			if one(t, bare.Gates).State == Green {
+				t.Error("a replay with no pin for the green reads Green")
+			}
+		})
 	}
 }
 
