@@ -1,6 +1,7 @@
 {
   "units": [
     {"path": ".", "mod_root": ".", "modules": [], "lang": "go"},
+    {"path": "bench/ab10", "mod_root": "bench/ab10", "modules": [], "lang": "go"},
     {"path": "pgraph", "mod_root": "pgraph", "modules": [], "lang": "go"},
     {"path": "packages/npm-rashomon", "mod_root": "packages/npm-rashomon", "modules": [], "lang": "ts"}
   ],

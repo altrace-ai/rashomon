@@ -270,7 +270,7 @@ func directiveHeard(env hook.SteerEnv, agentID string) bool {
 	can := steer.CapsFor(string(steer.EventPostToolUse), steer.Client{Version: version, Source: source,
 		MirrorInBand: env.MirrorInBand, Subagent: agentID != "",
 		ClaudeHarness: env.HarnessID == string(harness.ClaudeCode) || env.HarnessID == string(harness.ClaudeCodePresumed)})
-	v := steer.Violation{RuleID: "session-directive", Source: "directive", Certainty: steer.CertHeuristic,
+	v := steer.Violation{RuleID: "session-directive", Source: steer.SourceDirective, Certainty: steer.CertHeuristic,
 		Severity: steer.SevAdvisory, Trusted: true, AgentID: agentID}
 	return steer.DecideIntervention(v, steer.StagePostTool, can) == steer.ActionAdvisoryNudge
 }

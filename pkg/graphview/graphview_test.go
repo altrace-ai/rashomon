@@ -515,15 +515,14 @@ func TestIDsAndPaths(t *testing.T) {
 	}
 }
 
-// TestWordsAreInternalGraphs pins the words internal/graph still spells for
-// itself. Inherits and Implements are not in its vocabulary yet.
+// TestWordsAreInternalGraphs pins the words internal/graph spells for itself.
 func TestWordsAreInternalGraphs(t *testing.T) {
 	if graphview.IgnoreLines != graph.IgnoreLines {
 		t.Errorf("IgnoreLines is %q, and internal/graph writes %q", graphview.IgnoreLines, graph.IgnoreLines)
 	}
 	for _, p := range []graphview.Pred{graphview.Contains, graphview.Declares, graphview.Imports, graphview.Calls, graphview.MayCall,
-		graphview.References, graphview.Reads, graphview.Writes, graphview.Exposes, graphview.Consumes, graphview.Publishes,
-		graphview.Subscribes, graphview.Migrates, graphview.Crosses, graphview.ResolvesTo} {
+		graphview.References, graphview.Inherits, graphview.Implements, graphview.Reads, graphview.Writes, graphview.Exposes, graphview.Consumes,
+		graphview.Publishes, graphview.Subscribes, graphview.Migrates, graphview.Crosses, graphview.ResolvesTo} {
 		if !graph.IsPredicate(graph.Pred(p)) {
 			t.Errorf("%q is no predicate of internal/graph", p)
 		}

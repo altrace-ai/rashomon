@@ -242,7 +242,7 @@ func wanted(p Pred, preds []Pred) bool {
 // liveNodes is the version of each node asserted at rev, in the order of
 // their ids.
 func (s *Store) liveNodes(at Rev) []*storedNode {
-	var live []*storedNode
+	live := make([]*storedNode, 0, s.nodeCount)
 	for slot := range s.nodeCount {
 		if v := s.latestNode(slot, at); v != nil && s.nodeMetas[v.meta].Status != Retracted {
 			live = append(live, v)

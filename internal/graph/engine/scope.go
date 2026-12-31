@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -147,8 +148,12 @@ type Fields struct {
 // language. Summary is the sig, value, text, cols and doc attributes, so a
 // symbol's doc sentence meets the prompt at the summary's weight (W-M1.5).
 func FieldsOf(n graph.Node) Fields {
+	return fieldsOfLookup(n.ID, func(k string) string { return n.Attrs[k] })
+}
+
+func fieldsOfLookup(rawID graph.ID, attr func(string) string) Fields {
 	var f Fields
-	id := string(n.ID)
+	id := string(rawID)
 	kind, rest, _ := strings.Cut(id, ":")
 	switch kind {
 	case "sym":
@@ -172,11 +177,17 @@ func FieldsOf(n graph.Node) Fields {
 	case "tbl":
 		f.Name = Tokens(rest)
 	default:
-		f.Name = Tokens(n.Attrs["title"])
+		if attr != nil {
+			f.Name = Tokens(attr("title"))
+		}
 		f.Path = Tokens(rest)
 	}
-	for _, k := range []string{"sig", "value", "text", "cols", "doc"} {
-		f.Summary = append(f.Summary, Tokens(n.Attrs[k])...)
+	if attr != nil {
+		for _, k := range [5]string{"sig", "value", "text", "cols", "doc"} {
+			if v := attr(k); v != "" {
+				f.Summary = append(f.Summary, Tokens(v)...)
+			}
+		}
 	}
 	return f
 }
@@ -185,33 +196,33 @@ func FieldsOf(n graph.Node) Fields {
 // distinct prompt tokens hitting each field, over 1+ln(1+|node tokens|),
 // so a long summary does not win by volume.
 func Score(prompt []string, f Fields, weight func(string) float64) (float64, []string) {
-	hits := map[string]bool{}
+	n := len(f.Name) + len(f.Summary) + len(f.Path)
+	if n == 0 || len(prompt) == 0 {
+		return 0, nil
+	}
+	var hits []string
 	score := 0.0
 	count := func(field []string, w float64) {
-		seen := map[string]bool{}
-		for _, t := range field {
-			seen[t] = true
+		if len(field) == 0 {
+			return
 		}
 		for _, p := range prompt {
-			if seen[p] {
+			if slices.Contains(field, p) {
 				score += w * weight(p)
-				hits[p] = true
+				if !slices.Contains(hits, p) {
+					hits = append(hits, p)
+				}
 			}
 		}
 	}
 	count(f.Name, WeightName)
 	count(f.Summary, WeightSummary)
 	count(f.Path, WeightPath)
-	n := len(f.Name) + len(f.Summary) + len(f.Path)
-	if n == 0 || score == 0 {
+	if score == 0 {
 		return 0, nil
 	}
-	out := make([]string, 0, len(hits))
-	for h := range hits {
-		out = append(out, h)
-	}
-	sort.Strings(out)
-	return score / (1 + math.Log(1+float64(n))), out
+	sort.Strings(hits)
+	return score / (1 + math.Log(1+float64(n))), hits
 }
 
 // ScopeRow is one scored node, kept for the explanation whether or not it
@@ -299,9 +310,8 @@ func scan(g graph.Reader, rev graph.Rev) corpus {
 		}
 		return pool[start:len(pool):len(pool)]
 	}
-	seen := map[string]int{}
-	mark := 0
-	add := func(n graph.Node) {
+	nodeSeen := make(map[string]struct{}, 32)
+	addLookup := func(n graph.Node, attr func(string) string) {
 		if n.Kind == "unit" {
 			c.addUnit(unitPath(n.ID), n.ID)
 			return
@@ -315,7 +325,7 @@ func scan(g graph.Reader, rev graph.Rev) corpus {
 		if _, _, foreign := graph.SplitGlobal(n.ID); foreign {
 			return // another repository's code is reached through what it joins, never by its words
 		}
-		f := FieldsOf(n)
+		f := fieldsOfLookup(n.ID, attr)
 		f.Name, f.Summary, f.Path = pack(f.Name), pack(f.Summary), pack(f.Path)
 		c.index[n.ID] = len(c.nodes)
 		u, uid := unitOf(g, rev, n)
@@ -331,33 +341,62 @@ func scan(g graph.Reader, rev graph.Rev) corpus {
 		c.nodes = append(c.nodes, corpusNode{ID: n.ID, Kind: n.Kind})
 		c.fields, c.units, c.unitIDs = append(c.fields, f), append(c.units, u), append(c.unitIDs, uid)
 		c.exact(n)
-		mark++
+		clear(nodeSeen)
 		for _, field := range [2][]string{f.Name, f.Path} {
 			for _, t := range field {
-				if seen[t] != mark {
-					seen[t] = mark
+				if _, dup := nodeSeen[t]; !dup {
+					nodeSeen[t] = struct{}{}
 					c.nameDF[t]++
 					c.df[t]++
 				}
 			}
 		}
 		for _, t := range f.Summary {
-			if seen[t] != mark {
-				seen[t] = mark
+			if _, dup := nodeSeen[t]; !dup {
+				nodeSeen[t] = struct{}{}
 				c.df[t]++
 			}
 		}
 	}
+	if eachLookup, ok := g.(nodeLookupScanner); ok {
+		c.preSize(eachLookup, rev)
+		eachLookup.ForEachNodeLookup(rev, addLookup)
+		return c
+	}
 	if each, ok := g.(interface {
 		ForEachNode(graph.Rev, func(graph.Node))
 	}); ok {
-		each.ForEachNode(rev, add)
+		each.ForEachNode(rev, func(n graph.Node) {
+			addLookup(n, func(k string) string { return n.Attrs[k] })
+		})
 		return c
 	}
 	for _, n := range g.Nodes(rev) {
-		add(n)
+		addLookup(n, func(k string) string { return n.Attrs[k] })
 	}
 	return c
+}
+
+type nodeLookupScanner interface {
+	ForEachNodeLookup(graph.Rev, func(graph.Node, func(string) string))
+}
+
+func (c *corpus) preSize(s nodeLookupScanner, rev graph.Rev) {
+	codeCount := 0
+	s.ForEachNodeLookup(rev, func(n graph.Node, _ func(string) string) {
+		if n.Kind != "unit" && n.Kind != "mod" && !IsKnowledge(n.Kind) && !graph.IsSessionKind(n.Kind) {
+			if _, _, foreign := graph.SplitGlobal(n.ID); !foreign {
+				codeCount++
+			}
+		}
+	})
+	if codeCount > 0 {
+		c.nodes = make([]corpusNode, 0, codeCount)
+		c.fields = make([]Fields, 0, codeCount)
+		c.units = make([]string, 0, codeCount)
+		c.unitIDs = make([]graph.ID, 0, codeCount)
+		c.index = make(map[graph.ID]int, codeCount)
+	}
 }
 
 // exact enters n in the exact-name indexes: a file by its path, its base
@@ -398,6 +437,14 @@ func unitOf(g Reader, rev graph.Rev, n graph.Node) (string, graph.ID) {
 			return parts[2], graph.UnitID(parts[1], parts[2])
 		}
 	case strings.HasPrefix(s, "file:"):
+		if fi, ok := g.(interface {
+			FirstInSrc(graph.ID, graph.Rev, graph.Pred) (graph.ID, bool)
+		}); ok {
+			if src, ok := fi.FirstInSrc(n.ID, rev, graph.Contains); ok {
+				return unitPath(src), src
+			}
+			return "", ""
+		}
 		for _, e := range g.In(n.ID, rev, graph.Contains) {
 			return unitPath(e.Src), e.Src
 		}

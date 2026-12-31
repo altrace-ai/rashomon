@@ -1,5 +1,7 @@
 package graph
 
+import "slices"
+
 const (
 	attrChunkBytes   = 64 << 10
 	attrInternMaxLen = 80
@@ -25,6 +27,120 @@ func (s *Store) Seal() {
 		s.attrBuf = nil
 	}
 	s.attrShort = nil
+	s.attrKeys = slices.Clip(s.attrKeys)
+	s.attrSpans = slices.Clip(s.attrSpans)
+	s.attrChunks = slices.Clip(s.attrChunks)
+}
+
+func (s *Store) attrValAt(off, pairs uint32, want string) string {
+	if pairs == 0 {
+		return ""
+	}
+	keys := s.attrKeys[off : off+pairs]
+	spans := s.attrSpans[off : off+pairs]
+	for i, k := range keys {
+		if s.attrKeyNames[k] != want {
+			continue
+		}
+		span := spans[i]
+		length := uint32(span & 0x3ffffff)
+		if length == 0 {
+			return ""
+		}
+		chunk := uint32(span >> 42)
+		start := uint32((span >> 26) & 0xffff)
+		if chunkStr := s.attrChunks[chunk]; chunkStr != "" {
+			return chunkStr[start : start+length]
+		}
+		return string(s.attrBuf[start : start+length])
+	}
+	return ""
+}
+
+// ForEachNodeLookup visits every node asserted at rev in ID order without
+// allocating an Attrs map per node; attr looks up an attribute value directly
+// from the store's packed attribute slabs.
+func (s *Store) ForEachNodeLookup(at Rev, fn func(n Node, attr func(string) string)) {
+	var cur storedNode
+	lookup := func(key string) string { return s.attrValAt(cur.attrOff, cur.attrPairs, key) }
+	for _, v := range s.liveNodes(at) {
+		cur = *v
+		fn(s.peekNodeNoAttrs(cur), lookup)
+	}
+}
+
+// FirstInSrc returns the alphabetically smallest Src among live incoming edges
+// of pred into id at rev without unpacking or allocating an Edge slice.
+func (s *Store) FirstInSrc(id ID, at Rev, pred Pred) (ID, bool) {
+	want, ok := s.predAt[pred]
+	if !ok {
+		return "", false
+	}
+	var best ID
+	found := false
+	for cur := s.linksOf(id).headIn; cur != 0; {
+		slot := cur - 1
+		first := s.edgeAt(slot)
+		cur = first.nextIn
+		if first.meta < 0 || first.pred != want || !s.edgeLiveAtRev(slot, at) {
+			continue
+		}
+		src := s.nodeAt(first.src).ID
+		if !found || src < best {
+			best, found = src, true
+		}
+	}
+	return best, found
+}
+
+func (s *Store) edgeLiveAtRev(slot int32, at Rev) bool {
+	var best *storedEdge
+	first, more := s.edgeAt(slot), s.edgeMore[slot]
+	for i := -1; i < len(more); i++ {
+		v := first
+		if i >= 0 {
+			v = &more[i]
+		}
+		if v.meta < 0 {
+			continue
+		}
+		rev := s.edgeMetas[v.meta].Rev
+		if !at.Admits(rev) || best != nil && later(s.edgeMetas[best.meta].Rev, rev) {
+			continue
+		}
+		best = v
+	}
+	return best != nil && s.edgeMetas[best.meta].Status != Retracted
+}
+
+// ForEachNodeLookup is Store.ForEachNodeLookup over visible versions.
+func (r FilteredReader) ForEachNodeLookup(at Rev, fn func(n Node, attr func(string) string)) {
+	if r.plain() {
+		if lk, ok := r.Store.(interface {
+			ForEachNodeLookup(Rev, func(Node, func(string) string))
+		}); ok {
+			lk.ForEachNodeLookup(at, fn)
+			return
+		}
+	}
+	r.ForEachNode(at, func(n Node) {
+		fn(n, func(k string) string { return n.Attrs[k] })
+	})
+}
+
+// FirstInSrc returns the smallest Src among visible incoming edges of pred into id.
+func (r FilteredReader) FirstInSrc(id ID, at Rev, pred Pred) (ID, bool) {
+	if r.plain() {
+		if fi, ok := r.Store.(interface {
+			FirstInSrc(ID, Rev, Pred) (ID, bool)
+		}); ok {
+			return fi.FirstInSrc(id, at, pred)
+		}
+	}
+	for _, e := range r.In(id, at, pred) {
+		return e.Src, true
+	}
+	return "", false
 }
 
 func (s *Store) attrKeyOf(k string) uint16 {

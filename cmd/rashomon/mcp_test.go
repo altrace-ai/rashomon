@@ -427,7 +427,7 @@ func TestMCP_ImpactOfLinesIsOfTheSymbolsThere(t *testing.T) {
 	rev := graph.RevCommit(gh.Rev.Commit)
 	gs.AssertEdge(graph.Edge{
 		Src:  graph.SymID("py", "frames", "class", "frames._arrow.ArrowFrame"),
-		Pred: graph.Pred("inherits"),
+		Pred: graph.Inherits,
 		Dst:  graph.SymID("py", "frames", "class", "frames.conversion.Frame"),
 		Rev:  rev,
 	})

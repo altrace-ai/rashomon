@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/settings"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -185,6 +187,16 @@ func sideLoadedInvocation(st *store.Store, sessionID, phase string, probeFresh b
 		!priorInstalledCoverage(st, sessionID)
 }
 
+var (
+	covEntryOnce sync.Once
+	covEntryKeys *jsonscan.KeySet
+)
+
+func coverageEntryKeySet() *jsonscan.KeySet {
+	covEntryOnce.Do(func() { covEntryKeys = jsonscan.NewKeySet("hook_entry") })
+	return covEntryKeys
+}
+
 // priorInstalledCoverage reports whether sessionID's coverage log already holds
 // an entry from a settings file or plugin, or cannot be read: a session that
 // started with a file or plugin entry and later lost it is never read as one
@@ -211,11 +223,12 @@ func priorInstalledCoverage(st *store.Store, sessionID string) bool {
 				!bytes.Contains(line, []byte(store.EntryPresentPlugin)) {
 			continue
 		}
-		var row struct {
-			HookEntry string `json:"hook_entry"`
+		var out [1]jsonscan.Span
+		if jsonscan.Top(line, coverageEntryKeySet(), out[:]) != nil {
+			continue
 		}
-		if json.Unmarshal(line, &row) == nil &&
-			(row.HookEntry == store.EntryPresentSettings || row.HookEntry == store.EntryPresentPlugin) {
+		if entry, err := jsonscan.DecodeString(line, out[0]); err == nil &&
+			(entry == store.EntryPresentSettings || entry == store.EntryPresentPlugin) {
 			return true
 		}
 	}

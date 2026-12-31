@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path"
 	"path/filepath"
@@ -249,6 +250,11 @@ func otherLandedUnits(st *store.Store, p *hook.Post, gated bool) []landedUnit {
 		return nil
 	}
 	hdr, root, onDisk, ok := sessionIndexHeader(st.Root(), call.Session, call.Cwd)
+	coldLazy := false
+	if !ok {
+		hdr, root, ok = coldPromptedHeader(st, call.Session, call.Cwd)
+		coldLazy = ok
+	}
 	if !ok {
 		return nil
 	}
@@ -265,8 +271,10 @@ func otherLandedUnits(st *store.Store, p *hook.Post, gated bool) []landedUnit {
 		if !ok {
 			continue
 		}
-		if _, un := reg.Unindexed(root, rel, hdr.Producers); un {
-			continue
+		if !coldLazy {
+			if _, un := reg.Unindexed(root, rel, hdr.Producers); un {
+				continue
+			}
 		}
 		r, ok, err := reg.Claim(root, rel)
 		if err != nil || !ok {
@@ -324,6 +332,48 @@ func consentReaches(storeRoot string, from int) bool {
 // tree cwd is in.
 func sessionIndexHeader(storeRoot, session, cwd string) (hdr graph.Header, root string, onDisk, ok bool) {
 	return index.DefaultProvider().SessionHeader(storeRoot, session, cwd)
+}
+
+// coldPromptedHeader is the header and git root of a cold checkout (no saved
+// index at or above cwd) in a session opened by a typed user prompt whose prose
+// named no file (briefsPrompt), so no Turn-1 index head was written at prompt
+// time and the turn's first landed edit reads its unit brief on demand.
+func coldPromptedHeader(st *store.Store, session, cwd string) (graph.Header, string, bool) {
+	if st == nil || cwd == "" || session == "" || graph.FindIndex(cwd) != "" || !typedPrompted(st, session) {
+		return graph.Header{}, "", false
+	}
+	root, ok := gitRootOf(cwd)
+	if !ok {
+		return graph.Header{}, "", false
+	}
+	gitDir, _, ok := baseline.GitDirs(root)
+	if !ok {
+		return graph.Header{}, "", false
+	}
+	if fi, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil || !fi.Mode().IsRegular() {
+		return graph.Header{}, "", false
+	}
+	repo, _, err := baseline.RepoIDErr(root)
+	if err != nil {
+		return graph.Header{}, "", false
+	}
+	commit, err := headCommit(root)
+	if err != nil || commit == "" {
+		return graph.Header{}, "", false
+	}
+	return graph.Header{Repo: repo, Rev: graph.HeaderRev{Commit: commit}}, root, true
+}
+
+func typedPrompted(st *store.Store, session string) bool {
+	found := false
+	_, err := st.EachRecordOfKind(session, store.TypePrompt, func(raw []byte) bool {
+		if bytes.Contains(raw, []byte(`"typed_presumed"`)) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return err == nil && found
 }
 
 // relUnderRoot is written, a path a call's input names, as a slash path

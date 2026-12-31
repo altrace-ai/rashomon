@@ -684,6 +684,34 @@ jobs:
           done
           test "$n" -ge 5
 
+  # bench/ab10/ is a standalone stdlib module (bench/ab10/go.mod) so root
+  # `./...` stops at its boundary (TestMOD1).
+  bench-ab10:
+    name: bench-ab10
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "1"
+    defaults:
+      run:
+        working-directory: bench/ab10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        with:
+          go-version: "1.27.5"  # See the note in the test job.
+          cache: false
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
       - name: Networkless namespace loader test
         run: |
           if unshare -rn true 2>/dev/null; then

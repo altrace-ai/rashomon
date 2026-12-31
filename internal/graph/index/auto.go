@@ -55,7 +55,7 @@ const (
 	// an in-memory index or large Turn-1 brief is built, so idle spans are
 	// reused in place instead of mapping fresh arenas over Condition 4's
 	// 24.0 MiB single-process RSS ceiling.
-	autoMemoryLimit = 10 << 20
+	autoMemoryLimit = 7 << 20
 )
 
 // BuildAutoInMemory builds root's code and sibling-workspace graph purely in

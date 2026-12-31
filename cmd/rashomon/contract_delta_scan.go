@@ -126,7 +126,7 @@ func populateSitesFromView(root string, v graph.View, rev graph.Rev, editedRel s
 
 func viewCallerSites(v graph.View, rev graph.Rev, d engine.ContractDelta, editedRel string, editedFiles map[string]bool) []engine.CallerSite {
 	in := v.In(d.SubjectID, rev, graph.Calls, graph.MayCall, graph.Consumes, graph.Subscribes, graph.Reads, graph.References,
-		graph.Pred("inherits"), graph.Pred("implements"))
+		graph.Inherits, graph.Implements)
 	var sites []engine.CallerSite
 	seen := map[string]bool{}
 	for _, e := range in {
@@ -449,7 +449,7 @@ func skipDeltaCallerFile(file, editedRel string) bool {
 func isContractPred(p graph.Pred) bool {
 	switch p {
 	case graph.Calls, graph.MayCall, graph.Consumes, graph.Subscribes, graph.Reads, graph.References,
-		graph.Pred("inherits"), graph.Pred("implements"):
+		graph.Inherits, graph.Implements:
 		return true
 	}
 	return false

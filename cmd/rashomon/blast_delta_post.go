@@ -2,18 +2,19 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"io/fs"
 	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
+	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
@@ -157,25 +158,48 @@ func blastDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]steer.F
 	return nil, handled
 }
 
+var (
+	blastReadOnce sync.Once
+	blastReadKeys *jsonscan.KeySet
+)
+
+func blastReadInputKeys() *jsonscan.KeySet {
+	blastReadOnce.Do(func() { blastReadKeys = jsonscan.NewKeySet("file_path", "offset", "limit") })
+	return blastReadKeys
+}
+
+func scanOptInt(buf []byte, s jsonscan.Span) (int, bool) {
+	if !s.Present() || s.Kind == jsonscan.Null {
+		return 0, true
+	}
+	if s.Kind != jsonscan.Number {
+		return 0, false
+	}
+	n, err := strconv.Atoi(string(s.Raw(buf)))
+	return n, err == nil
+}
+
 // blastTargetOf is the call's file and lines, false for a call of another tool,
 // a file under no index, and a test file, which nothing is said of.
 func blastTargetOf(st *store.Store, p *hook.Post, cf hook.CallFacts) (blastTarget, bool) {
 	var t blastTarget
 	switch cf.Tool {
 	case "Read":
-		var in struct {
-			Path   string `json:"file_path"`
-			Offset int    `json:"offset"`
-			Limit  int    `json:"limit"`
-		}
-		if json.Unmarshal(cf.Input, &in) != nil || in.Path == "" {
+		var sp [3]jsonscan.Span
+		if jsonscan.Top(cf.Input, blastReadInputKeys(), sp[:]) != nil {
 			return t, false
 		}
-		abs := in.Path
+		inPath, err := jsonscan.DecodeString(cf.Input, sp[0])
+		inOffset, ok1 := scanOptInt(cf.Input, sp[1])
+		inLimit, ok2 := scanOptInt(cf.Input, sp[2])
+		if err != nil || inPath == "" || !ok1 || !ok2 {
+			return t, false
+		}
+		abs := inPath
 		if !filepath.IsAbs(abs) {
 			abs = filepath.Join(cf.Cwd, abs)
 		}
-		abs, err := filepath.EvalSymlinks(abs)
+		abs, err = filepath.EvalSymlinks(abs)
 		if err != nil {
 			return t, false
 		}
@@ -189,10 +213,10 @@ func blastTargetOf(st *store.Store, p *hook.Post, cf hook.CallFacts) (blastTarge
 		}
 		t.root, t.rel, t.seq = root, filepath.ToSlash(rel), cf.Seq
 		t.scopeV5 = hook.PromptRecordScope(st) == store.RecordScopeV5
-		if in.Offset > 0 || in.Limit > 0 {
-			from, to := max(1, in.Offset), math.MaxInt
-			if in.Limit > 0 && in.Limit < math.MaxInt-from {
-				to = from + in.Limit - 1
+		if inOffset > 0 || inLimit > 0 {
+			from, to := max(1, inOffset), math.MaxInt
+			if inLimit > 0 && inLimit < math.MaxInt-from {
+				to = from + inLimit - 1
 			}
 			t.ranges = []lineRange{{from, to}}
 		}
@@ -311,7 +335,7 @@ func (b *blastJoinState) dependents(id graph.ID) (prod []blastSite, tests []stri
 	atKey := map[siteKey]int{}
 	hasPos := map[string]bool{}
 	sym := shortID(id)
-	for _, e := range b.v.In(id, b.rev, graph.Calls, graph.Pred("inherits"), graph.Pred("implements"), graph.References, graph.MayCall) {
+	for _, e := range b.v.In(id, b.rev, graph.Calls, graph.Inherits, graph.Implements, graph.References, graph.MayCall) {
 		file := declaringFileInView(b.v, b.rev, e.Src)
 		if skipDeltaCallerFile(file, b.rel) {
 			continue

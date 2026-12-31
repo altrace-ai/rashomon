@@ -325,7 +325,7 @@ func (v impactView) dependents(b *strings.Builder, syms, imported []graph.ID, ou
 
 // inheritors lists who inherits from or implements any of syms, where any does.
 func (v impactView) inheritors(b *strings.Builder, syms []graph.ID, keep func(graph.ID) bool) {
-	subs := append(v.sources(syms, graph.Pred("inherits"), keep), v.sources(syms, graph.Pred("implements"), keep)...)
+	subs := append(v.sources(syms, graph.Inherits, keep), v.sources(syms, graph.Implements, keep)...)
 	if slices.Sort(subs); len(subs) > 0 {
 		v.list(b, "inherited or implemented by", "", slices.Compact(subs))
 	}
@@ -336,7 +336,7 @@ func (v impactView) inheritors(b *strings.Builder, syms []graph.ID, keep func(gr
 // lists before it said so.
 func (v impactView) summary(b *strings.Builder, syms, also []graph.ID, outside func(graph.ID) bool) {
 	all := slices.Clone(also)
-	for _, pred := range []graph.Pred{graph.Calls, graph.MayCall, graph.Pred("inherits"), graph.Pred("implements"), graph.References} {
+	for _, pred := range []graph.Pred{graph.Calls, graph.MayCall, graph.Inherits, graph.Implements, graph.References} {
 		all = append(all, v.sources(syms, pred, outside)...)
 	}
 	var prod, tests []string

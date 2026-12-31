@@ -270,5 +270,5 @@ func (w *srcRecords) done(f *srcFile) {
 			w.put(*rec.Edge)
 		}
 	}
-	f.decls, f.dirs, f.contracts = nil, nil, nil
+	f.decls, f.dirs, f.contracts, f.specs = nil, nil, nil, nil
 }
