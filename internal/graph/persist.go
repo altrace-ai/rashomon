@@ -12,14 +12,15 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/rootio"
+	"github.com/altrace-ai/rashomon/v2/pkg/graphview"
 )
 
 // Schema is the store file's format this package writes and reads.
 // SchemaRidx is written in graph.jsonl when the JSONL records exceed
 // MaxGraphFileBytes, turning graph.jsonl into a header-only pointer to graph.ridx.
 const (
-	Schema     = 1
-	SchemaRidx = 2
+	Schema     = graphview.SchemaV1
+	SchemaRidx = graphview.SchemaRidx
 )
 
 // Header is the store file's first line (PLAN B6); one Record per line
@@ -96,7 +97,7 @@ type LeftDir struct {
 // read: a pass over the files that join two languages stopped at a bound, so
 // the index holds what it found and may lack more. A count of who uses a table
 // or a contract is then the least there are.
-const WireCut = "holds more than one pass reads of the files that name tables, remote methods and bridges to other languages: some were not read"
+const WireCut = graphview.WireCut
 
 // Refusals is the error a resolver's Extract returns, or what that error
 // is to errors.As, beside the records of every file it read, when it
@@ -120,16 +121,16 @@ var ErrNoGraph = errors.New("graph: no index at " + GraphFile + "; run rashomon 
 // GraphFile is where a repository's JSONL index lives, under its root.
 // RidxFile is the companion memory-mapped binary CSR index beside it.
 const (
-	GraphFile = ".rashomon/graph.jsonl"
-	RidxFile  = ".rashomon/graph.ridx"
+	GraphFile = graphview.GraphFile
+	RidxFile  = graphview.RidxFile
 )
 
 // MaxGraphFileBytes caps GraphFile: 64 MiB. Above it, SaveFile writes a
 // schema-2 header-only GraphFile pointing to RidxFile.
 // MaxRidxFileBytes caps RidxFile: 256 MiB.
 const (
-	MaxGraphFileBytes = 64 << 20
-	MaxRidxFileBytes  = 256 << 20
+	MaxGraphFileBytes = graphview.MaxGraphFileBytes
+	MaxRidxFileBytes  = graphview.MaxRidxFileBytes
 )
 
 var ridxWriteCap int64 = MaxRidxFileBytes

@@ -3,49 +3,54 @@ package graph
 import (
 	"encoding/binary"
 	"errors"
+
+	"github.com/altrace-ai/rashomon/v2/pkg/graphview"
 )
 
-// Binary format constants for .rashomon/graph.ridx.
+// Binary format constants for .rashomon/graph.ridx, defined in pkg/graphview,
+// which other programs read the file with.
 // Every section and multi-byte column is little-endian and 8-byte aligned.
 const (
-	ridxMagic                    = "RIDX\x00\x01"
-	ridxVersion           uint16 = 1
-	ridxHeaderSize               = 128
-	ridxSecEntrySize             = 24
-	ridxAbsentMeta               = ^uint32(0)
-	ridxNilEvidence              = ^uint32(0)
+	ridxMagic           = graphview.RidxMagic
+	ridxVersion         = graphview.RidxVersion
+	ridxHeaderSize      = graphview.RidxHeaderSize
+	ridxSecEntrySize    = graphview.RidxSecEntrySize
+	ridxAbsentMeta      = graphview.RidxAbsentMeta
+	ridxNilEvidence     = graphview.RidxNilEvidence
+	ridxMaxIDCacheCount = graphview.RidxMaxIDCacheCount
+	ridxMaxCount        = graphview.RidxMaxCount
+	ridxMaxMetaStr      = graphview.RidxMaxMetaStr
+	ridxMaxMetaEv       = graphview.RidxMaxMetaEv
+	ridxMaxIDBytes      = graphview.RidxMaxIDBytes
+	ridxMaxEvTotal      = graphview.RidxMaxEvTotal
+	ridxMaxSecCount     = graphview.RidxMaxSecCount
+	ridxNodeMetaSize    = graphview.RidxNodeMetaSize
+	ridxEdgeMetaSize    = graphview.RidxEdgeMetaSize
+)
+
+// What this package alone reads: the stratum classifier's version in the
+// header's flags, and how many metadata rows its reader decodes ahead.
+const (
 	ridxFlagStratumMask   uint32 = 0xFF
 	ridxMaxMetaCacheCount uint32 = 4096
-	ridxMaxIDCacheCount   uint32 = 65536
-	ridxMaxCount          uint32 = 1 << 28
-	ridxMaxMetaStr        uint32 = 4096
-	ridxMaxMetaEv         uint32 = 64
-	ridxMaxIDBytes        uint32 = 16 << 10
-	ridxMaxEvTotal        uint64 = 1 << 20
-	ridxMaxSecCount       uint32 = 32
 )
 
 // Section kinds stored in the .ridx section table.
 const (
-	secIDs       uint32 = 1
-	secNodes     uint32 = 2
-	secStratum   uint32 = 3
-	secOutCSR    uint32 = 4
-	secInCSR     uint32 = 5
-	secPreds     uint32 = 6
-	secNodeMeta  uint32 = 7
-	secEdgeMeta  uint32 = 8
-	secAttrPairs uint32 = 9
-	secEvidence  uint32 = 10
-	secStrings   uint32 = 11
-	secXor8      uint32 = 12
-	secCHD       uint32 = 13
-	secHeader    uint32 = 14
-)
-
-const (
-	ridxNodeMetaSize = 40
-	ridxEdgeMetaSize = 32
+	secIDs       = graphview.SecIDs
+	secNodes     = graphview.SecNodes
+	secStratum   = graphview.SecStratum
+	secOutCSR    = graphview.SecOutCSR
+	secInCSR     = graphview.SecInCSR
+	secPreds     = graphview.SecPreds
+	secNodeMeta  = graphview.SecNodeMeta
+	secEdgeMeta  = graphview.SecEdgeMeta
+	secAttrPairs = graphview.SecAttrPairs
+	secEvidence  = graphview.SecEvidence
+	secStrings   = graphview.SecStrings
+	secXor8      = graphview.SecXor8
+	secCHD       = graphview.SecCHD
+	secHeader    = graphview.SecHeader
 )
 
 var (

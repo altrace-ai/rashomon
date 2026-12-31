@@ -12,8 +12,6 @@ package receipt
 
 import (
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -22,19 +20,17 @@ import (
 	"slices"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	pkgreceipt "github.com/altrace-ai/rashomon/v2/pkg/receipt"
 )
 
 // TrailerKey is the trailer's key in the commit message.
-const TrailerKey = "Rashomon-Receipt"
+const TrailerKey = pkgreceipt.TrailerKey
 
 // NotesRef is where the record goes, one note per commit.
-const NotesRef = "refs/notes/rashomon"
+const NotesRef = pkgreceipt.NotesRef
 
 // Digest is "sha256:" and the lowercase hex of b's SHA-256.
-func Digest(b []byte) string {
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
+func Digest(b []byte) string { return pkgreceipt.Digest(b) }
 
 // Trailer is the commit message line that names record by its digest.
 func Trailer(record []byte) string {
