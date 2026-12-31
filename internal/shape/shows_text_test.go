@@ -226,7 +226,7 @@ var showsTextPins = map[int]string{
 	37: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
-	40: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 40 reads a line's own program variables and names sbt's runs; it repeats the digest of version 39
+	40: "4fb51ee22a73f45b3514d51fd66684022b09bb66cc9f3496b7986194a4e47b8d", // RulesVersion 40 reads a command named by a variable the line sets, steps past a leading export, and names sbt's runs; it repeats the digest of version 39
 }
 
 func showsTextDigest() string {

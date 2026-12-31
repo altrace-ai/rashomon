@@ -2,7 +2,6 @@ package wiregraph
 
 import (
 	"errors"
-	"path"
 	"path/filepath"
 	"strconv"
 
@@ -139,38 +138,6 @@ const (
 // ErrScanCut is a contract scan a bound stopped: the records with it are right
 // and are not all there are.
 var ErrScanCut = errors.New("wiregraph: contract scan stopped at a bound")
-
-// walkWire is walk for the files keep reports, whatever their dialect.
-func walkWire(dir string, keep func(rel string) bool) (files []string, cut bool) {
-	var into func(rel string, depth int)
-	into = func(rel string, depth int) {
-		es := entries(filepath.Join(dir, filepath.FromSlash(rel)))
-		for _, e := range es {
-			if rel != "" && e.Name() == ".git" {
-				return
-			}
-		}
-		cut = cut || len(es) == maxEntries
-		for _, e := range es {
-			at := path.Join(rel, e.Name())
-			switch {
-			case len(files) >= maxFiles:
-				cut = true
-				return
-			case e.Type().IsRegular() && keep(at):
-				files = append(files, at)
-			case e.IsDir() && !skippedDir(e.Name()):
-				if depth >= maxDepth {
-					cut = true
-					continue
-				}
-				into(at, depth+1)
-			}
-		}
-	}
-	into("", 0)
-	return files, cut
-}
 
 // wireReader reads the files of one scan under one bound of bytes.
 type wireReader struct {

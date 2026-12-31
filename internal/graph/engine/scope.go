@@ -116,7 +116,9 @@ func stem(w string) string {
 			}
 		}
 	}
-	if len(w) > 4 && (strings.HasSuffix(w, "y") || strings.HasSuffix(w, "e")) {
+	if len(w) > 6 && strings.HasSuffix(w, "ction") {
+		w = w[:len(w)-3]
+	} else if len(w) > 4 && (strings.HasSuffix(w, "y") || strings.HasSuffix(w, "e")) {
 		w = w[:len(w)-1]
 	}
 	if stopWords.get()[w] {
@@ -194,30 +196,30 @@ func fieldsOfLookup(rawID graph.ID, attr func(string) string) Fields {
 
 // Score is the prompt tokens' score against fields: the weighted count of
 // distinct prompt tokens hitting each field, over 1+ln(1+|node tokens|),
-// so a long summary does not win by volume.
+// so a long summary does not win by volume. A name of more than two words
+// gives less for each: one word of a long name says little of what is meant.
 func Score(prompt []string, f Fields, weight func(string) float64) (float64, []string) {
 	n := len(f.Name) + len(f.Summary) + len(f.Path)
 	if n == 0 || len(prompt) == 0 {
 		return 0, nil
 	}
 	var hits []string
-	score := 0.0
-	count := func(field []string, w float64) {
-		if len(field) == 0 {
-			return
-		}
+	count := func(field []string, w float64) (part float64) {
 		for _, p := range prompt {
 			if slices.Contains(field, p) {
-				score += w * weight(p)
+				part += w * weight(p)
 				if !slices.Contains(hits, p) {
 					hits = append(hits, p)
 				}
 			}
 		}
+		return part
 	}
-	count(f.Name, WeightName)
-	count(f.Summary, WeightSummary)
-	count(f.Path, WeightPath)
+	name := count(f.Name, WeightName)
+	if extra := len(f.Name) - 2; extra > 0 {
+		name /= 1 + 0.5*math.Log(1+float64(extra))
+	}
+	score := name + count(f.Summary, WeightSummary) + count(f.Path, WeightPath)
 	if score == 0 {
 		return 0, nil
 	}

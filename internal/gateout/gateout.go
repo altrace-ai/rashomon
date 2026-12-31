@@ -156,7 +156,7 @@ func unreadBudget() store.GateOutput {
 // apart, gate_output and gate_counts (store.Execution), since record scope v5
 // alone keeps the counts (STORE-SCHEMA11).
 //
-// Lead is set by ClassifyWithin alone, on a summary_fail of a runner that
+// Lead is set by ClassifyWithin and ClassifyStatedWithin, on a summary_fail of a runner that
 // prints one summary for a run, where the output holds more than one and the
 // first is a pass (summaryBlocks): that first one's read. The words above are
 // still the whole output's, and a failing summary in it still decides them.

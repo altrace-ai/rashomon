@@ -17,16 +17,27 @@ import (
 type SQLStatement struct {
 	Text string
 	Line int
+	// Bodies is what each dollar-quoted string of the statement holds, which
+	// Text has blank, at the 1-based line of the file it starts on.
+	Bodies []SQLBody
+}
+
+// SQLBody is the inside of one dollar-quoted string.
+type SQLBody struct {
+	Text string
+	Line int
 }
 
 // SQLStatements is the statements of src, a .sql file. A semicolon in quotes,
 // in a comment or in a dollar-quoted string ends none, and the inside of every
 // dollar-quoted string, as the body of a function is, is blank but for its line
-// ends. A quote or a comment that does not close runs to the end.
+// ends, and is among the statement's Bodies. A quote or a comment that does not
+// close runs to the end.
 func SQLStatements(src string) []SQLStatement {
 	src = strings.TrimPrefix(src, "\xef\xbb\xbf")
 	b := []byte(src)
 	var cuts []int
+	var bodies [][2]int
 	for j := 0; j < len(src); {
 		switch c := src[j]; {
 		case c == ';':
@@ -47,6 +58,11 @@ func SQLStatements(src string) []SQLStatement {
 			}
 			from := j + len(tag)
 			j = after(src, from, tag)
+			to := j
+			if j-len(tag) >= from && strings.HasSuffix(src[:j], tag) {
+				to = j - len(tag)
+			}
+			bodies = append(bodies, [2]int{from, to})
 			for k := from; k < j; k++ {
 				if b[k] != '\n' {
 					b[k] = ' '
@@ -59,8 +75,17 @@ func SQLStatements(src string) []SQLStatement {
 	text, at, line := string(b), 0, 1
 	out := make([]SQLStatement, 0, len(cuts)+1)
 	for _, k := range append(cuts, len(src)) {
+		var held []SQLBody
+		from, on := at, line // the lines are counted on from the body before
+		for len(bodies) > 0 && bodies[0][0] <= k {
+			body := bodies[0]
+			bodies = bodies[1:]
+			on += strings.Count(text[from:body[0]], "\n")
+			from = body[0]
+			held = append(held, SQLBody{Text: src[body[0]:body[1]], Line: on})
+		}
 		if strings.TrimSpace(text[at:k]) != "" {
-			out = append(out, SQLStatement{Text: text[at:k], Line: line})
+			out = append(out, SQLStatement{Text: text[at:k], Line: line, Bodies: held})
 		}
 		line += strings.Count(text[at:k], "\n")
 		at = k
@@ -96,20 +121,22 @@ func nameByte(c byte) bool {
 	return c == '_' || c >= 0x80 || '0' <= c && c <= '9' || 'a' <= c|0x20 && c|0x20 <= 'z'
 }
 
+// IsSQLFile reports whether rel is a file of SQL statements.
+func IsSQLFile(rel string) bool { return dialectOf(rel) == sql }
+
 // EachSQLFile calls read with the slash path and the bytes of every .sql file
 // under root, in the order of the walk every reader of this package takes: it
-// enters no directory a tool wrote, and passes over a file longer than maxFile
-// or that it cannot read. Its error is that root is not there, or, after every
-// file listed was read, that the walk's bounds cut the list short.
+// enters no directory a tool wrote, and passes over a file longer than
+// maxSQLFile or that it cannot read. The walk's bound on files counts .sql
+// files alone, so no number of others takes the place of one. Its error is that
+// root is not there, or, after every file listed was read, that the walk's
+// bounds cut the list short.
 func EachSQLFile(root string, read func(rel string, src []byte)) error {
 	if _, err := os.Stat(root); err != nil {
 		return err
 	}
-	files, cut := walk(root)
+	files, cut := walkKept(root, IsSQLFile)
 	for _, rel := range files {
-		if dialectOf(rel) != sql {
-			continue
-		}
 		if b, ok := load(root, rel); ok {
 			read(rel, b)
 		}

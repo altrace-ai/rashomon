@@ -70,6 +70,7 @@ func TestSSA_ReferenceIsTheProgram(t *testing.T) {
 		"export PY=/usr/bin/python3 && $PY -m unittest foo",
 		"PY=pypy3; $PY -m unittest foo",
 		"PY=python3\n$PY \\\n  -m unittest foo",
+		"PY=python3\n${PY} -m unittest foo\ncat > /tmp/x.md <<'E'\nx\nE",
 	} {
 		s := deriveBash(cmd)
 		if str(s.RunnerName) != "python3 -m unittest" || str(s.RunnerDigest) != str(want.RunnerDigest) {

@@ -189,10 +189,10 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 	}
 	rels := verify.TouchedRels(run, root, pt.Seq)
 	if r.Kept {
-		in.Inferred, r.Moved = keptInferred(root, r.Spec, in.Key, cp.Stop.Inferred, rels...)
+		in.Inferred, r.Moved = keptInferred(run, root, r.Spec, in.Key, cp.Stop.Inferred, rels...)
 	}
 	if root != "" && (!r.Kept || r.Moved) {
-		inf, named := replayInferred(root, r.Spec, idx, in.Required, rels...)
+		inf, named := replayInferred(run, root, r.Spec, idx, in.Required, rels...)
 		in.Inferred = inf
 		eco := "" // the passed file's, read for a gate named from file names alone
 		if named {
@@ -235,12 +235,13 @@ func replayPoint(st *store.Store, sessionID string, platform func(string, []stri
 // command is not shown to be the Stop's, and the caller reads it as
 // replayInferred does. The Stop's From and Declared are not kept; Declared
 // reads only on the platform rows, which a kept replay does not build. rels is
-// the files the session wrote, as the Stop named its gate by (inferredFor).
-func keptInferred(root string, sp *spec.Compiled, key []byte, pin *verify.InferredPin, rels ...string) (g *verify.InferredGate, moved bool) {
+// the files the session wrote, as the Stop named its gate by (inferredFor,
+// then refinePolyglotInferredGate over run).
+func keptInferred(run *store.Run, root string, sp *spec.Compiled, key []byte, pin *verify.InferredPin, rels ...string) (g *verify.InferredGate, moved bool) {
 	if pin == nil {
 		return nil, false
 	}
-	g = inferredFor(inferredGate(root, sp, nil), root, rels)
+	g = refinePolyglotInferredGate(root, run, inferredFor(inferredGate(root, sp, nil), root, rels))
 	if g == nil || pin.Argv == "" || verify.InferredDigest(key, g) != pin.Argv {
 		return nil, true
 	}

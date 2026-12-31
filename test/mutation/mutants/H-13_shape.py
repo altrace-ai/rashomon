@@ -61,20 +61,20 @@ m("H-13 a directory is named by its last component", "internal/shape/program.go"
 m("H-13 a control byte in the line is read past", "internal/shape/shape.go",
   "\t\tif c := cmd[i]; c < 0x20 && c != '\\t' && c != '\\n' || c == 0x7f {", "\t\tif c := cmd[i]; c == '\\r' {", PROG)
 m("H-13 the function-definition scan stops at a redirection", "internal/shape/program.go",
-  "\t\tcase isRedirect(t.text):\n\t\t\tend := operatorEnd(toks, j)\n",
-  "\t\tcase isRedirect(t.text):\n\t\t\tif true {\n\t\t\t\treturn -1, true\n\t\t\t}\n\t\t\tend := operatorEnd(toks, j)\n", PROG)
+  "\t\tcase isRedirect(t.text):\n\t\t\tlast := operatorEnd(toks, j)\n",
+  "\t\tcase isRedirect(t.text):\n\t\t\tif true {\n\t\t\t\treturn -1, j, true\n\t\t\t}\n\t\t\tlast := operatorEnd(toks, j)\n", PROG)
 m("H-13 the function-definition scan reads &> as the background separator", "internal/shape/program.go",
   "\t\tcase t.text == \"&\" && j+1 < len(toks)", "\t\tcase false && t.text == \"&\" && j+1 < len(toks)", PROG)
 m("H-13 the function-definition scan stops at a paren that does not close at once", "internal/shape/program.go",
-  "\t\t\tif j+1 < len(toks) && toks[j+1].meta && toks[j+1].text == \")\" {\n\t\t\t\treturn 0, false\n\t\t\t}\n",
-  "\t\t\tif j+1 < len(toks) && toks[j+1].meta && toks[j+1].text == \")\" {\n\t\t\t\treturn 0, false\n\t\t\t}\n\t\t\treturn -1, true\n", PROG)
+  "\t\t\tif j+1 < len(toks) && toks[j+1].meta && toks[j+1].text == \")\" {\n\t\t\t\treturn 0, 0, false\n\t\t\t}\n",
+  "\t\t\tif j+1 < len(toks) && toks[j+1].meta && toks[j+1].text == \")\" {\n\t\t\t\treturn 0, 0, false\n\t\t\t}\n\t\t\treturn -1, j, true\n", PROG)
 m("H-13 the function-definition scan runs on past a newline", "internal/shape/program.go",
-  "\t\tcase t.nlBefore:\n\t\t\treturn -1, true\n", "\t\tcase false && t.nlBefore:\n\t\t\treturn -1, true\n", "TestProgramIsAProgram")
+  "\t\tcase t.nlBefore:\n\t\t\treturn -1, j, true\n", "\t\tcase false && t.nlBefore:\n\t\t\treturn -1, j, true\n", "TestProgramIsAProgram")
 SEPS = ["\";\"", "\"&&\"", "\"||\"", "\"|\"", "\"&\""]
-_seps = "\t\tcase " + " || ".join("t.text == " + x for x in SEPS) + ":\n\t\t\treturn j, true"
+_seps = "\t\tcase " + " || ".join("t.text == " + x for x in SEPS) + ":\n\t\t\treturn j, j, true"
 for _drop in SEPS:
     m("H-13 the function-definition scan reads on past " + _drop.strip('"'), "internal/shape/program.go",
-      _seps, "\t\tcase " + " || ".join("t.text == " + x for x in SEPS if x != _drop) + ":\n\t\t\treturn j, true", PROG)
+      _seps, "\t\tcase " + " || ".join("t.text == " + x for x in SEPS if x != _drop) + ":\n\t\t\treturn j, j, true", PROG)
 m("H-13 the function-definition scan does not skip a paren group", "internal/shape/program.go",
   "\t\t\t}\n\t\t\topen = append(open, '(')\n", "\t\t\t}\n", PROG)
 m("H-13 the function-definition scan does not skip backticks", "internal/shape/program.go",
@@ -86,11 +86,11 @@ m("H-13 a paren group never closes", "internal/shape/program.go",
 m("H-13 backticks never close", "internal/shape/program.go",
   "\tcase t.ticks%2 == 1 && top == '`':\n\t\treturn open[:len(open)-1]\n", "\tcase false:\n\t\treturn open[:len(open)-1]\n", PROG)
 m("H-13 a group that never closes is read as closed", "internal/shape/program.go",
-  "\tif len(open) > 0 || uncertain {\n\t\treturn 0, false\n\t}", "\tif uncertain {\n\t\treturn 0, false\n\t}", PROG)
+  "\tif len(open) > 0 || uncertain {\n\t\treturn 0, 0, false\n\t}", "\tif uncertain {\n\t\treturn 0, 0, false\n\t}", PROG)
 m("H-13 the function-definition scan reads past where the lexer's reading stopped", "internal/shape/program.go",
-  "\tif len(open) > 0 || uncertain {\n\t\treturn 0, false\n\t}", "\tif len(open) > 0 {\n\t\treturn 0, false\n\t}", PROG)
+  "\tif len(open) > 0 || uncertain {\n\t\treturn 0, 0, false\n\t}", "\tif len(open) > 0 {\n\t\treturn 0, 0, false\n\t}", PROG)
 m("H-13 a ${ the word does not close is read past", "internal/shape/program.go",
-  "\t\tif openBrace(t) {\n\t\t\treturn 0, false\n\t\t}", "\t\tif false && openBrace(t) {\n\t\t\treturn 0, false\n\t\t}", PROG)
+  "\t\tif openBrace(t) {\n\t\t\treturn 0, 0, false\n\t\t}", "\t\tif false && openBrace(t) {\n\t\t\treturn 0, 0, false\n\t\t}", PROG)
 m("H-13 a closed ${ } is taken for an open one", "internal/shape/program.go",
   "strings.Count(t.text[k:], \"{\") > strings.Count(t.text[k:], \"}\")",
   "strings.Count(t.text[k:], \"{\") >= strings.Count(t.text[k:], \"}\")", "TestProgramIsAProgram")
@@ -218,7 +218,7 @@ m("H-13 an expansion in arithmetic is read as parens", C,
   "\t\t\tdollarAt = i\n\t\t\tend := r.dollarOpens(i, dollars, nest+1)\n\t\t\tif end < 0 {\n\t\t\t\treturn -1\n\t\t\t}\n\t\t\ti = end",
   "\t\t\tdollarAt = i\n\t\t\tend := i\n\t\t\tif end < 0 {\n\t\t\t\treturn -1\n\t\t\t}\n\t\t\ti = end", TPROG)
 m("H-13 the function-definition scan reads past a redirect with no target", "internal/shape/program.go",
-  "\t\t\tif noTarget(toks, end) {", "\t\t\tif false && noTarget(toks, end) {", PROG)
+  "\t\t\tif noTarget(toks, last) {", "\t\t\tif false && noTarget(toks, last) {", PROG)
 m("H-13 the program search reads past a redirect with no target", "internal/shape/words.go",
   "\tif noTarget(toks, i) {\n\t\treturn 0, false\n\t}\n", "\tif false && noTarget(toks, i) {\n\t\treturn 0, false\n\t}\n", PROG)
 m("H-13 a redirect takes its target from the next line", "internal/shape/words.go",

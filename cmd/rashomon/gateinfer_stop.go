@@ -7,6 +7,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
+	"github.com/altrace-ai/rashomon/v2/internal/store"
 	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
@@ -197,9 +198,9 @@ func sameScoped(cp *verify.Checkpoint, snap *verify.Snapshot) bool {
 // of the project's files (Pending as inferredGate set it, before the
 // checkpoint's word clears it), which the ledger's line reads (F-614-3 (b)).
 // rels is the files the session wrote, which name the gate as the Stop's did
-// (inferredFor).
-func replayInferred(root string, sp *spec.Compiled, idx *verify.ProjectIndex, required map[string]bool, rels ...string) (g *verify.InferredGate, named bool) {
-	g = inferredFor(inferredGate(root, sp, idx), root, rels)
+// (inferredFor, then refinePolyglotInferredGate over run).
+func replayInferred(run *store.Run, root string, sp *spec.Compiled, idx *verify.ProjectIndex, required map[string]bool, rels ...string) (g *verify.InferredGate, named bool) {
+	g = refinePolyglotInferredGate(root, run, inferredFor(inferredGate(root, sp, idx), root, rels))
 	if g == nil || required == nil {
 		return g, g != nil && g.Pending
 	}

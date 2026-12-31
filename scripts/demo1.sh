@@ -234,6 +234,7 @@ finish() {
 }
 
 setup_watch() {
+  cd "$T" || exit 1
   rm -rf "$T/home" "$T/config" "$T/user" "$T/proj"
   mkdir -p "$T/home" "$T/config" "$T/user" "$T/proj"
   "$bin" watch --yes >"$T/screen.log" 2>&1 || { echo "demo1: watch --yes failed:" >&2; cat "$T/screen.log" >&2; exit 1; }

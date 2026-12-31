@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/engine"
 )
 
 // wiredFiles is one repository of each pair of files no one language's reader
@@ -145,6 +147,70 @@ func TestBuild_AnInterfaceFileWithAUnitIsJoinedToItsUsers(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWireAuto_APromptsIndexJoinsCodeAndSQL: the index a prompt builds holds
+// what a migration, an interface file and a schema say, joined to the code that
+// names the same table, method or function; a name is resolved from what a
+// person types; and one whose deadline came first says a pass was cut short.
+// Break: take wireAuto out of indexAutoBounded, or let it say nothing of what it
+// did not read.
+func TestWireAuto_APromptsIndexJoinsCodeAndSQL(t *testing.T) {
+	files := wiredFiles()
+	files["web/package.json"] = `{"name":"web"}`
+	files["web/a.ts"] = "export async function list(supabase) {\n  await supabase.from('orders').select('*');\n  return supabase.rpc('sum_orders');\n}\n"
+	files["db/fn.sql"] = "CREATE FUNCTION public.sum_orders() RETURNS int AS $$ SELECT count(*) FROM \"public\".\"orders\" $$ LANGUAGE sql;\n"
+	files["prisma/schema.prisma"] = "model Account {\n  id Int @id\n  @@map(\"accounts\")\n}\n"
+	files[ConfigFile] = strings.Replace(files[ConfigFile], `{"units":[`, `{"units":[{"path":"web","lang":"ts"},`, 1)
+	root := wireRoot(t, files)
+	r, err := BuildAutoInMemory(root, "c1", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := graph.RevCommit("c1")
+	const sum = graph.ID("contract:rpc:?:sum_orders")
+	list := graph.SymID("ts", "web", "func", "a.list")
+	for _, e := range []struct {
+		src  graph.ID
+		pred graph.Pred
+		dst  graph.ID
+	}{
+		{"file:db/up.sql", graph.Migrates, "tbl:orders"}, {"file:db/fn.sql", graph.Reads, "tbl:orders"}, {list, graph.Reads, "tbl:orders"},
+		{"file:db/fn.sql", graph.Exposes, sum}, {list, graph.Consumes, sum},
+		{"file:app/client.py", graph.Consumes, chargeRPC}, {"file:prisma/schema.prisma", graph.Declares, "tbl:accounts"},
+	} {
+		if _, ok := r.Store.Edge(e.src, e.pred, e.dst, rev); !ok {
+			t.Errorf("no edge %s %s %s", e.src, e.pred, e.dst)
+		}
+	}
+	if n, _ := r.Store.Node(sum, rev); n.Status != graph.Asserted || n.Attrs["ckind"] != "rpc" {
+		t.Errorf("the function's contract = %+v; want it asserted, of ckind rpc", n)
+	}
+	if n, _ := r.Store.Node(chargeRPC, rev); n.Attrs["ckind"] != "rpc" {
+		t.Errorf("the method's contract = %+v; want ckind rpc", n)
+	}
+	for _, id := range []graph.ID{"tbl:hidden", "tbl:vendored"} {
+		if _, ok := r.Store.Node(id, rev); ok {
+			t.Errorf("the index holds %s, of a directory left out", id)
+		}
+	}
+	for name, want := range map[string]graph.ID{
+		"acme.Billing/Charge": chargeRPC, "Billing/Charge": chargeRPC, "sum_orders": sum, "public.sum_orders": sum,
+		"orders": "tbl:orders", "public.orders": "tbl:orders",
+	} {
+		if got, err := engine.Impact(r.Store, r.Header, rev, name, engine.ImpactOptions{}); err != nil || got.Target != want {
+			t.Errorf("Impact(%q) is of %s, %v; want %s", name, got.Target, err, want)
+		}
+	}
+	cut := func(left []graph.LeftDir) bool {
+		return slices.ContainsFunc(left, func(d graph.LeftDir) bool { return d.Path == "." && d.Why == graph.WireCut })
+	}
+	if cut(r.Left) {
+		t.Errorf("a whole build says it was cut: %+v", r.Left)
+	}
+	if left := wireAuto(graph.NewStore(), root, rev, walked{}, []string{"db/up.sql"}, time.Now().Add(-time.Second)); !cut(left) {
+		t.Errorf("past its deadline: %+v; want a pass cut short", left)
 	}
 }
 

@@ -107,9 +107,9 @@ func emitClasses(classes []classDef, unit, mod string, file graph.ID, rev graph.
 	return recs
 }
 
-// inheritEdges is an inherits edge from each class file s declares to each of
-// its bases that table t holds, with the line the class is declared on and the
-// base's place in the list. A base is resolved as the method order resolves it
+// inheritEdges is a references and an inherits edge from each class file s
+// declares to each of its bases that table t holds, with the line the class is
+// declared on and, on the second, the base's place in the list. A base is resolved as the method order resolves it
 // (table.base), so the two never differ. One class's base is one edge, whichever
 // branch of an if names it, and a class is no base of itself. Extract alone
 // writes them: an edit's table holds the edited file and no other, so it could
@@ -134,9 +134,12 @@ func inheritEdges(s scanned, t *table, rev graph.Rev, conf float64, algo graph.P
 				continue
 			}
 			seen[ends] = true
-			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: ends[0], Pred: graph.Inherits, Dst: ends[1],
+			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: ends[0], Pred: graph.References, Dst: ends[1],
 				Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo,
-				Attrs: map[string]string{"line": strconv.Itoa(cd.line), "ord": strconv.Itoa(ord)}}})
+				Attrs: map[string]string{"line": strconv.Itoa(cd.line)}}},
+				graph.Record{Edge: &graph.Edge{Src: ends[0], Pred: graph.Inherits, Dst: ends[1],
+					Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo,
+					Attrs: map[string]string{"line": strconv.Itoa(cd.line), "ord": strconv.Itoa(ord)}}})
 		}
 	}
 	return recs

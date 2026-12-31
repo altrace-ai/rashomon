@@ -224,6 +224,9 @@ func (r *reader) typeRust(x extent, end int, scope string, trait bool) int {
 	} else {
 		x.last = r.through(x.name, end) - 1
 	}
+	if trait {
+		r.basesTraitRust(within(scope, name), x.name+1, open, end)
+	}
 	r.add("type", scope, name, x, params{}, true)
 	if trait && open >= 0 {
 		r.itemsRust(open+1, x.last, r.under(scope, name, x.name), true)
@@ -253,6 +256,7 @@ func (r *reader) implRust(i, end int, scope string) int {
 		k = r.past(k)
 	}
 	if name != "" {
+		r.basesImplRust(within(scope, name), i+1, open)
 		r.itemsRust(open+1, r.t[open].pair, r.under(scope, name, i), true)
 	}
 	return r.t[open].pair + 1

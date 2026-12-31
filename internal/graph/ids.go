@@ -151,6 +151,33 @@ func splitContract(id ID) (ckind, scope, canonical string, ok bool) {
 	return ckind, skind + ":" + sname, canonical, true
 }
 
+// defaultSchema is the schema a table named with none is in.
+const defaultSchema = "public."
+
 // TableID is a database table's node id: tbl:<schema.name> as the code
-// spells it.
-func TableID(name string) ID { return ID("tbl:" + name) }
+// spells it, but for the default schema, which one file spells and another
+// leaves out: public.orders and orders are one table. Only a name that is that
+// schema and one part more is cut, in any case of the schema's letters.
+func TableID(name string) ID { return ID("tbl:" + lessDefaultSchema(name)) }
+
+// CanonicalTargetID normalizes a node id so a table target written with the
+// default schema (tbl:public.orders) meets the table's own id (tbl:orders).
+func CanonicalTargetID(id ID) ID {
+	if tbl, ok := strings.CutPrefix(string(id), "tbl:"); ok {
+		return TableID(tbl)
+	}
+	return id
+}
+
+// RPCID is the contract of a database function by its name, the default
+// schema left out as a table's is (TableID). Neither the file that makes the
+// function nor a caller says which database serves it, so its scope is
+// UnknownScope and the two ends meet at one node.
+func RPCID(name string) ID { return ContractID("rpc", UnknownScope, lessDefaultSchema(name)) }
+
+func lessDefaultSchema(name string) string {
+	if n := len(defaultSchema); len(name) > n && strings.EqualFold(name[:n], defaultSchema) && !strings.Contains(name[n:], ".") {
+		return name[n:]
+	}
+	return name
+}

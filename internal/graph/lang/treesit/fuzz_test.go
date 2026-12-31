@@ -161,6 +161,7 @@ func FuzzScanAgreesWithCalls(f *testing.F) {
 		{".h", bom + "int f(void);\n"},
 		{".rb", "end\n"},
 		{".cc", "import a\n@app.get('/x')"},
+		{".kts", " 'a'\nclass A\n  def f(a) : g(a)\n  def g(a); f(/#{\x7f}/)"},
 	} {
 		f.Add(suffixAt(s[0]), s[1])
 	}

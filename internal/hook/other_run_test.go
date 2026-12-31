@@ -10,11 +10,14 @@ import (
 // runner's failing summary, at either event, and its counts with it. A pass,
 // an empty run, an output no runner signed, a line that only shows text, a
 // background call, a log whose run is longer than the call, the trace of an
-// interruption, a call past the budget and another tool keep nothing. Break:
-// keep any other read, or read any of those.
+// interruption, a call past the budget and another tool keep nothing. A line
+// that ended 0 is read as any other: what it ran may have dropped the run's
+// status. Break: keep any other read, read any of those, or leave a success
+// unread.
 func TestFR31_ACallInAnyWordsKeepsOnlyAFailingSummary(t *testing.T) {
 	const (
-		cmd    = "env CI=1 go test ./..."
+		plain  = "env CI=1 go test ./..."
+		cmd    = plain + " | tail -40"
 		goPass = "ok  \tm\t0.004s\n"
 		goFail = "--- FAIL: TestA (0.00s)\nFAIL\nFAIL\tm\t0.004s\nFAIL\n"
 	)
@@ -24,12 +27,15 @@ func TestFR31_ACallInAnyWordsKeepsOnlyAFailingSummary(t *testing.T) {
 	with := func(m map[string]any, key string, v any) map[string]any { m[key] = v; return m }
 
 	wantGateOutput(t, go1Post(t, "PostToolUse", cmd, streams(goFail, "")), "summary_fail", "go", "")
-	wantGateOutput(t, go1Post(t, FailureEvent, cmd, fail(goFail, false)), "summary_fail", "go", "")
+	for _, line := range []string{plain, "git commit -m done"} {
+		wantGateOutput(t, go1Post(t, "PostToolUse", line, streams(goFail, "")), "summary_fail", "go", "")
+	}
+	wantGateOutput(t, go1Post(t, FailureEvent, plain, fail(goFail, false)), "summary_fail", "go", "")
 	// cargo and jest print to stderr, which is read where stdout gives nothing.
-	wantGateOutput(t, go1Post(t, "PostToolUse", "env CI=1 npx jest", streams("", "Tests:       1 failed, 3 total\n")), "summary_fail", "jest", "")
+	wantGateOutput(t, go1Post(t, "PostToolUse", "env CI=1 npx jest; echo done", streams("", "Tests:       1 failed, 3 total\n")), "summary_fail", "jest", "")
 	wantGateOutput(t, go1Post(t, "PostToolUse", cmd, with(streams(goFail, ""), "duration_ms", 900)), "summary_fail", "go", "")
 	// dotnet test's failing line holds Failed and neither FAIL nor fail.
-	wantGateOutput(t, go1Post(t, "PostToolUse", "env CI=1 dotnet test", streams("Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 31 ms - Api.Tests.dll (net8.0)\n", "")), "summary_fail", "dotnet", "")
+	wantGateOutput(t, go1Post(t, "PostToolUse", "env CI=1 dotnet test || true", streams("Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 31 ms - Api.Tests.dll (net8.0)\n", "")), "summary_fail", "dotnet", "")
 	// An interrupted call that printed a failing test's own line did fail.
 	wantGateOutput(t, go1Post(t, FailureEvent, cmd, fail(goFail, true)), "summary_fail", "go", "")
 

@@ -75,7 +75,7 @@ func scopedDeclared(inf *InferredGate, key []byte, root string, at int64, c *cla
 	for _, s := range scopedGates(root, rels, inf) {
 		s.Learned = inf.Learned
 		if g, _, ok := inferredGate(&s.InferredGate, key, root); ok {
-			g.id, g.rels, g.convention = s.ID(), s.Rels, !s.Declared
+			g.id, g.rels, g.convention, g.projectWide = s.ID(), s.Rels, !s.Declared, false
 			out = append(out, g)
 		}
 	}
@@ -146,30 +146,29 @@ type declaredGate struct {
 	required, pending, delegate    bool
 	runners, words, written, lines map[string]bool
 	location, program              string
-	dir, from, runnerName          string
+	dir, runnerName                string
 	primaryArgv                    []string
 	// rels and convention are a ScopedGate's: the files it stands for, and
 	// that the project does not name its command itself.
 	rels       []string
 	convention bool
-	// projectWide marks an inferred gate read from the project's CI or root
-	// Makefile (projectWideFrom), which stands for the whole project rather
-	// than one ecosystem's files (countsOwed).
+	// projectWide marks a gate that checks the whole repository, so an edit in
+	// any language owes it (absentState): one of the spec's ci_commands, or an
+	// inferred one read from the project's CI or root Makefile
+	// (projectWideFrom). A ScopedGate stands for its ecosystem's files alone.
 	projectWide bool
-}
-
-func projectWideFrom(from string) bool {
-	return strings.HasPrefix(from, ".github/workflows/") || from == ".gitlab-ci.yml" || from == "Makefile"
+	from        string // the file an inferred gate was read from
 }
 
 // countsOwed reports a gate whose unrun row counts only the writes it is owed
 // (owesGate): a command read from an ecosystem's manifest or convention, or a
-// ScopedGate's, stands for its ecosystem's files alone. A gate a spec
-// declares, and the test command the project's CI or root Makefile names, stand
-// for the whole project.
-func (g *declaredGate) countsOwed() bool {
-	return g.source == SourceInferred && (!g.projectWide || g.id != InferredGateID)
-}
+// ScopedGate's, stands for its ecosystem's files alone. A gate a spec declares
+// counts every write but one its runner cannot build or load (foreignTo).
+func (g *declaredGate) countsOwed() bool { return g.source == SourceInferred && !g.projectWide }
+
+// projectWideFrom reports the file at from, relative to the project's root, as
+// one that names a test command for the whole project.
+func projectWideFrom(from string) bool { return ClassOf(from) == ClassCI || from == "Makefile" }
 
 // addWords puts now, the runner digest of one of the gate's lines, in words,
 // and was, the same line's digest with every word kept as it was written
@@ -222,6 +221,7 @@ func declaredGates(sp *spec.Compiled, key []byte, root string) []declaredGate {
 			lines: map[string]bool{}, dir: d.Gate.Dir}
 		if strings.HasPrefix(d.ID, "ci:") {
 			g.source = sourceCICommands
+			g.projectWide = true
 		}
 		if root != "" {
 			g.location = shape.CWDDigest(key, filepath.Join(root, d.Gate.Dir))
@@ -300,8 +300,8 @@ func inferredGate(inf *InferredGate, key []byte, root string) (g declaredGate, n
 	} else {
 		g.lines[s.Digest] = true
 	}
-	g.dir, g.from, g.primaryArgv, g.runnerName = inf.Dir, inf.From, inf.Argv, nameOf(s.RunnerName)
-	g.projectWide = inf.Declared && projectWideFrom(inf.From)
+	g.dir, g.primaryArgv, g.runnerName = inf.Dir, inf.Argv, nameOf(s.RunnerName)
+	g.from, g.projectWide = inf.From, inf.Declared && projectWideFrom(inf.From)
 	return g, g.runnerName, true
 }
 
@@ -728,18 +728,23 @@ func upToLast(fr []gateRun, s *GateState) []gateRun {
 }
 
 // absentState is a declared gate's row with no run at the point (G8):
-// Absent, never_run_after_write where a relevant named write root covers and
-// the gate is owed is at or before at, every one counted as after a green that
-// never was, else empty_run. Every such write is owed, but for a gate that
-// stands for one ecosystem's files (countsOwed), which is owed those alone
-// (owesGate: a Python edit owes a root pom.xml's mvn test nothing).
+// Absent, never_run_after_write where a relevant named write root covers is
+// at or before at, every one counted as after a green that never was, else
+// empty_run. A write the gate's runner cannot build or load is no write of its
+// (foreignTo), and a gate that stands for one ecosystem's files alone
+// (countsOwed) is owed those alone (owesGate, the filter stateOf puts on the
+// writes around a run): a Python edit owes a root pom.xml's mvn test nothing,
+// inferred or declared. A projectWide gate is asked of no language.
 func absentState(dg *declaredGate, writes []write, unnamed []int64, root string, at int64) GateState {
+	runner := dg.runnerName
+	if dg.projectWide {
+		runner = ""
+	}
 	var counted []write
 	for _, w := range writes {
-		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) {
-			if !dg.countsOwed() || owesGate(&w, dg.kind, dg.runnerName, root) {
-				counted = append(counted, w)
-			}
+		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) &&
+			(!dg.countsOwed() || owesGate(&w, dg.kind, runner, root)) && !foreignTo(dg.kind, runner, *w.Path) {
+			counted = append(counted, w)
 		}
 	}
 	g := GateState{State: Absent, Reason: EmptyRun, WritesSinceGreen: len(counted), LastWrite: lastWrite(counted), root: root}
@@ -754,6 +759,14 @@ func absentState(dg *declaredGate, writes []write, unnamed []int64, root string,
 		}
 	}
 	return g
+}
+
+// foreignTo reports a file a test gate's runner neither compiles nor loads by
+// its build tool's own rules (ScopeTools.ForeignToRunner), where the scope tools
+// hold no family for the runner and so match every file to it
+// (FileMatchesRunner).
+func foreignTo(kind, runner, file string) bool {
+	return kind == kindTest && scopeTools.ForeignToRunner != nil && scopeTools.ForeignToRunner(runner, file)
 }
 
 // withDeclared is gates, the learned rows at the point, with each declared

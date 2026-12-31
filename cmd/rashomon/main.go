@@ -269,7 +269,7 @@ func cmdHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if st == nil {
 			return nil
 		}
-		if standsDown(args, st, stderr) {
+		if standsDown(args, st, stderr, install.EventPreToolUse) {
 			return nil
 		}
 
@@ -383,24 +383,6 @@ const standDownLine = "rashomon: entry belongs to another install; standing down
 // because hook stderr reaches Claude Code's debug log.
 const flushLostLine = "rashomon: records may not be durable"
 
-// standsDown reports whether this invocation was installed by another install,
-// in which case it must write nothing at all.
-//
-// Two installs' entries can sit in one settings.json -- neither watch nor
-// detach touches the other's -- and Claude Code runs both of them with one
-// environment. Both therefore resolve the same store, and without this check
-// every tool call is recorded twice. An invocation that names no install is
-// from a command line written before this was read, and is handled as it
-// always was.
-func standsDown(args []string, st *store.Store, stderr io.Writer) bool {
-	id := installArg(args)
-	if id == "" || id == st.InstallID() {
-		return false
-	}
-	fmt.Fprintln(stderr, standDownLine)
-	return true
-}
-
 // openForHook opens the store for a hook-invoked path. It prints a fixed
 // string and returns nil on failure: there is nowhere to record that recording
 // failed, and the absence of any record for the session is the signal.
@@ -488,7 +470,14 @@ func checkPaused(args []string, stdin io.Reader, phase string, stderr io.Writer)
 	if err != nil {
 		return true
 	}
-	if standsDown(args, st, stderr) {
+	var events []string // a probe's are in its words
+	switch phase {
+	case store.PhaseCall:
+		events = []string{install.EventPreToolUse}
+	case store.PhasePost:
+		events = []string{install.EventPostToolUse, install.EventPostToolUseFailure}
+	}
+	if standsDown(args, st, stderr, events...) {
 		return true
 	}
 	hook.RecordPaused(stdin, phase, reason, st, time.Now)

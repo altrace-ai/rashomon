@@ -41,6 +41,43 @@ func TestSQLStatements_EndAtTheirSemicolon(t *testing.T) {
 	}
 }
 
+// TestSQLStatements_KeepTheirBodies: a dollar-quoted string's inside is its
+// statement's, whole and at its line, one that does not close included.
+func TestSQLStatements_KeepTheirBodies(t *testing.T) {
+	var got []string
+	for _, s := range SQLStatements("a;\nf $$\nx;$$ g $t$y$t$;\nh $$z") {
+		for _, b := range s.Bodies {
+			got = append(got, fmt.Sprintf("%d>%d:%q", s.Line, b.Line, b.Text))
+		}
+	}
+	if g, want := strings.Join(got, " "), `1>2:"\nx;" 1>3:"y" 3>4:"z"`; g != want {
+		t.Errorf("got %s, want %s", g, want)
+	}
+}
+
+// TestWalk_SourceTakesNoPlaceOfAWireFile: past its bound on source files a walk
+// still lists the files that declare a wire, and says it was cut; a walk for
+// .sql alone counts no other. Break: count both kinds as one.
+func TestWalk_SourceTakesNoPlaceOfAWireFile(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"a/1.go", "a/2.go", "a/3.go", "a/4.go", "z/a.sql", "z/b.proto", "z/schema.prisma"} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, cut := walkWithin(root, 3, func(rel string) bool { return readable(rel) || IsSchemaFile(rel) })
+	if g, want := strings.Join(files, " "), "a/1.go a/2.go a/3.go z/a.sql z/b.proto z/schema.prisma"; !cut || g != want {
+		t.Errorf("walked %s, cut %v; want %s, cut", g, cut, want)
+	}
+	if files, cut := walkWithin(root, 3, IsSQLFile); cut || len(files) != 1 {
+		t.Errorf("the .sql files are %v, cut %v; want one, and not cut", files, cut)
+	}
+}
+
 // TestSQLFiles_ATreeIsWalked: every .sql file of a tree is read but one a tool
 // installed, one too long and one of another kind. Break: read them all.
 func TestSQLFiles_ATreeIsWalked(t *testing.T) {
@@ -50,7 +87,7 @@ func TestSQLFiles_ATreeIsWalked(t *testing.T) {
 		"B.SQL":              "b",
 		"node_modules/c.sql": "c",
 		"d.py":               "d",
-		"long.sql":           strings.Repeat("\n", maxFile+1),
+		"long.sql":           strings.Repeat("\n", maxSQLFile+1),
 	} {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

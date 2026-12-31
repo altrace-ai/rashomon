@@ -277,13 +277,14 @@ const (
 // PYTEST_ADDOPTS= does for pytest, since its value may hold a -run or a -short:
 // no table word and no corpus line moves, so it repeats each digest of version
 // 37; version 39 adds the environment variables that narrow another runner's
-// tests; version 40 reads a command-position $NAME the line itself assigned a
-// known program as that program (resolveLine), names a line's program past its
-// leading export, unset and true stages (pastLeadingSetup), reads a
-// python3.12's rows as python3's (versionedPython) and a runner behind env,
-// command, nohup and nice as the runner (handsOn), reads past a ${ } a blank
-// cut in two (splitBrace), and names sbt's test and build runs, with a row of
-// sbt's own in gateout's table --
+// tests; version 40 reads a command that is one variable the line gave a
+// literal as that literal, and as the table's own word where a table here holds
+// the program (resolveCommands), names a line's program past its leading
+// export, unset and true stages (pastSetup), reads a python3.12's rows as
+// python3's (versionedPython) and a runner behind env, command, nohup and nice
+// as the runner (handsOn), reads past a ${ } a blank cut in two (splitBrace),
+// and names sbt's test and build runs, with a row of sbt's own in gateout's
+// table --
 // and add the new pins to the tests that hold one (rules_version_test.go here,
 // in report and in hook): a table's pin fails when the table changes without
 // a bump, the matcher pin when a field moves on one of its corpus lines

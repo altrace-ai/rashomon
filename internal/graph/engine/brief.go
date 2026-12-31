@@ -160,7 +160,7 @@ func Build(g graph.Reader, rev graph.Rev, prompt string, opt Options) Brief {
 	nb := Traverse(g, b.walkFrom(pinned), Depth, rev)
 	b.Neighborhood = len(nb.Distance)
 	b.Candidates = Rank(g, nb, b.Rows, outside, opt.RankWeights)
-	related, decisions := Select(g, rev, b.Candidates)
+	related, decisions := selectLines(g, rev, b.Candidates, stemTables(g, rev, req))
 	byID := map[graph.ID]Candidate{}
 	for _, c := range b.Candidates {
 		byID[c.ID] = c

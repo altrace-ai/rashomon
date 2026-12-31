@@ -417,7 +417,8 @@ func useScoped(t *testing.T, gates ...ScopedGate) {
 // pom.xml, never run, beside an edit of a Python file alone is Absent with an
 // empty run and no write since: that edit owes it nothing. Control: a Scala
 // edit owes it one, and so does the Python edit where the project's CI names
-// the command, or a spec declares it: those stand for the whole project.
+// the command: that stands for the whole project. A gate a spec declares counts
+// every write but one its runner cannot build (foreignTo).
 // Break: count every relevant write in absentState, or filter every gate's.
 func TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed(t *testing.T) {
 	useLangTools(t)
@@ -435,7 +436,8 @@ func TestInferred_AnUnrunGateCountsOnlyWhatItIsOwed(t *testing.T) {
 		{"core/src/main/scala/A.scala", "pom.xml", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
 		{py, ".github/workflows/ci.yml", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
 		{py, "Makefile", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
-		{py, "", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
+		{py, "", []string{"mvn", "test"}, EmptyRun, 0},
+		{"ui/app.ts", "", []string{"mvn", "test"}, NeverRunAfterWrite, 1},
 	} {
 		r := runOf(t, edit(1, tc.path))
 		ranIn(r, "/repo", "")

@@ -14,11 +14,11 @@ m("H-30 denials are counted as results again", "internal/report/transcript.go",
   "TestH30")
 # The line's own denial kind (2.1.280), and 2.1.354's refusals of a command it
 # cannot check, whose words a command that ran may have printed.
-KIND = "b.IsError && line.DenialKind != \"\" || isDenial(b.IsError, text)"
+KIND = "b.IsError && (line.DenialKind != \"\" || metaDenied[b.ToolUseID] != \"\") || isDenial(b.IsError, text)"
 m("H-30 the line's denial kind is not read", "internal/report/transcript.go",
-  KIND, "false && line.DenialKind != \"\" || isDenial(b.IsError, text)", "TestTranscript_TheDenialKind")
+  KIND, "b.IsError && metaDenied[b.ToolUseID] != \"\" || isDenial(b.IsError, text)", "TestTranscript_TheDenialKind")
 m("H-30 a denial kind needs no error", "internal/report/transcript.go",
-  KIND, "line.DenialKind != \"\" || isDenial(b.IsError, text)", "TestTranscript_TheDenialKind")
+  KIND, "line.DenialKind != \"\" || metaDenied[b.ToolUseID] != \"\" || isDenial(b.IsError, text)", "TestTranscript_TheDenialKind")
 for line in ("This Bash command contains multiple operations. The following part",
              "This command changes directory before running a version-control command",
              "Parser skipped input between top-level statements"):

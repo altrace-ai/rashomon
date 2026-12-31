@@ -1,6 +1,7 @@
 package treesit
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -15,8 +16,9 @@ import (
 
 // SuperRef is one type the header of another names: the name, with those it is
 // reached through, as the file spells it, and the line it stands on. Sub and
-// Kind are the qualified name and the kind of the type whose header it is, and
-// Implements is whether the word its list follows is implements.
+// Kind are the qualified name and the kind of the type whose header it is, Kind
+// "" where the header is not the declaration's own (inherit.go), and Implements
+// is whether the word its list follows is implements.
 type SuperRef struct {
 	Sub, Kind, Raw string
 	Line           int
@@ -256,30 +258,51 @@ func (x *symIndex) givenTS(m *module, b binding, rest string) (sym, bool) {
 
 // supers writes what each type of s says it is one of, where the names lead to
 // a declaration: in the files of its language, then in those of another it
-// names the types of. What the header says is implemented is, an enumeration's
-// interface and a class TypeScript takes the shape of among it. Where it does
-// not say, a class implements a type that is no class and inherits one that is;
-// what a trait or an interface extends it inherits. Each is written once for
-// the two, at the line of the first.
-func (w *writer) supers(s scanned, x *symIndex) {
+// names the types of. Each is a reference, and for a language whose headers say
+// which (heritageOf) also what it inherits or implements. What the header says
+// is implemented is, an enumeration's interface and a class TypeScript takes the
+// shape of among it. Where it does not say, a class implements a type that is no
+// class and inherits one that is; what a trait or an interface extends it
+// inherits. Each is written once for the two, at the line of the first. seen is
+// the references of s already written (refs).
+func (w *writer) supers(s scanned, x *symIndex, seen map[[2]graph.ID]bool) {
 	m := x.modules[s.at.stem]
-	seen := map[[2]graph.ID]bool{}
+	if m == nil {
+		return
+	}
+	_, told := heritageOf(w.sp.lang)
+	wrote := map[[2]graph.ID]bool{}
 	for _, ref := range s.f.supers {
 		scope := outer(ref.Sub)
-		to, ok := x.superOf(m, scope, ref.Raw)
-		if !ok && w.peers != nil {
-			to, ok = w.peers.x.superOf(m, scope, ref.Raw)
+		var src graph.ID
+		var to sym
+		var ok bool
+		if told {
+			src = w.r.symbol(w.sp, s.at, Decl{Kind: ref.Kind, Qual: ref.Sub})
+			if to, ok = x.superOf(m, scope, ref.Raw); !ok && w.peers != nil {
+				to, ok = w.peers.x.superOf(m, scope, ref.Raw)
+			}
+		} else if sub, declared := x.sym(s.at.stem, ref.Sub, "class", "type"); declared {
+			src = sub.id
+			to, ok = x.baseOf(m, scope, ref.Raw)
 		}
-		src := w.r.symbol(w.sp, s.at, Decl{Kind: ref.Kind, Qual: ref.Sub})
 		key := [2]graph.ID{src, to.id}
-		if !ok || src == to.id || seen[key] {
+		if !ok || src == to.id || wrote[key] {
 			continue
 		}
-		seen[key] = true
+		wrote[key] = true
+		line := map[string]string{"line": strconv.Itoa(ref.Line)}
+		if !seen[key] {
+			seen[key] = true
+			w.edge(src, graph.References, to.id, confCall, line)
+		}
+		if !told {
+			continue
+		}
 		pred := graph.Inherits
 		if ref.Implements || ref.Kind == "class" && to.kind == "type" {
 			pred = graph.Implements
 		}
-		w.edge(src, pred, to.id, confCall, map[string]string{"line": strconv.Itoa(ref.Line)})
+		w.edge(src, pred, to.id, confCall, maps.Clone(line))
 	}
 }

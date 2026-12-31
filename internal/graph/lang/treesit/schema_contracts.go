@@ -2,12 +2,15 @@ package treesit
 
 import (
 	"encoding/json"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/rootio"
 )
 
 // ExtractSchemaContracts is an exported helper for callers indexing standalone
@@ -58,8 +61,71 @@ func schemaContractRecords(fileID graph.ID, ckind, scope, name string, pred grap
 }
 
 func extractPrismaSchema(rel string, content []byte, rev graph.Rev) []graph.Record {
-	fileID := graph.FileID(rel)
 	var out []graph.Record
+	for _, m := range parsePrismaModels(content) {
+		out = append(out, schemaTableRecords(graph.FileID(rel), m.table, m.line, rev)...)
+	}
+	return out
+}
+
+// prismaModel is one model of a Prisma schema, and the table it is of: the one
+// @@map names, or the one of the model's own name.
+type prismaModel struct {
+	name, table string
+	line        int
+}
+
+// prismaModels is the table of each model by the name a client gives it, the
+// model's with its first letter in lower case, of each unit with a schema.
+type prismaModels struct{ units map[string]map[string]string }
+
+// readPrismaModels reads the schema of each of units, and the root's, where the
+// tool looks for one.
+func readPrismaModels(rt *os.Root, units []string) *prismaModels {
+	out := &prismaModels{units: map[string]map[string]string{}}
+	for _, u := range append([]string{"."}, units...) {
+		if out.units[u] != nil {
+			continue
+		}
+		for _, at := range [...]string{"prisma/schema.prisma", "schema.prisma", "src/prisma/schema.prisma", "db/schema.prisma"} {
+			b, err := rootio.ReadRegular(rt, filepath.FromSlash(path.Join(u, at)), maxSourceBytes)
+			if err != nil {
+				continue
+			}
+			tables := map[string]string{}
+			for _, m := range parsePrismaModels(b) {
+				tables[strings.ToLower(m.name[:1])+m.name[1:]] = m.table
+			}
+			out.units[u] = tables
+			break
+		}
+	}
+	return out
+}
+
+// table is the table of the model a client in unit calls name: by the unit's
+// own schema, or, where it has none, by the others', which must agree. read is
+// whether any schema was read.
+func (p *prismaModels) table(unit, name string) (tbl string, read bool) {
+	if own := p.units[unit]; own != nil {
+		return own[name], true
+	}
+	for _, tables := range p.units {
+		t := tables[name]
+		if t != "" && tbl != "" && t != tbl {
+			return "", true
+		}
+		if t != "" {
+			tbl = t
+		}
+	}
+	return tbl, len(p.units) > 0
+}
+
+// parsePrismaModels is the models of a schema, in its order. A model ends at a
+// line that opens with its brace: a default may hold one (@default("{}")).
+func parsePrismaModels(content []byte) []prismaModel {
+	var out []prismaModel
 	modelName, modelLine, mapped := "", 0, ""
 	flush := func() {
 		if modelName == "" {
@@ -70,7 +136,7 @@ func extractPrismaSchema(rel string, content []byte, rev graph.Rev) []graph.Reco
 			tbl = mapped
 		}
 		if isSimpleTable(tbl) {
-			out = append(out, schemaTableRecords(fileID, tbl, modelLine, rev)...)
+			out = append(out, prismaModel{modelName, tbl, modelLine})
 		}
 		modelName, modelLine, mapped = "", 0, ""
 	}
@@ -93,7 +159,7 @@ func extractPrismaSchema(rel string, content []byte, rev graph.Rev) []graph.Reco
 				mapped = q
 			}
 		}
-		if strings.Contains(line, "}") {
+		if strings.HasPrefix(line, "}") {
 			flush()
 		}
 	}

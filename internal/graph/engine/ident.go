@@ -146,8 +146,40 @@ func (c corpus) resolveIdent(w string, at wordAt, toks []string, weights map[str
 		nw.Node, nw.Unit = tied[0], c.units[c.index[tied[0]]]
 		return nw, true
 	}
+	if u, node, ok := c.singleUnitTie(tied, rest, weights); ok {
+		nw.Unit, nw.Node = u, node
+		return nw, true
+	}
 	nw.Why = strconv.Itoa(len(units)) + " units declare it"
 	return nw, true
+}
+
+// singleUnitTie settles an identifier declared multiple times inside one and
+// the same unit (for example, overloaded or mixin methods across sibling
+// classes in one package): the unit is unambiguous, and the best production
+// declaration in that unit is chosen as the anchor node.
+func (c corpus) singleUnitTie(tied []graph.ID, rest []string, weights map[string]float64) (string, graph.ID, bool) {
+	if len(tied) == 0 {
+		return "", "", false
+	}
+	u := c.units[c.index[tied[0]]]
+	for _, id := range tied[1:] {
+		if c.units[c.index[id]] != u {
+			return "", "", false
+		}
+	}
+	weight := func(t string) float64 { return weights[t] }
+	bestID := tied[0]
+	bestRole := nodeRole(c.g, c.rev, bestID)
+	bestScore, _ := Score(rest, c.fields[c.index[bestID]], weight)
+	for _, id := range tied[1:] {
+		r := nodeRole(c.g, c.rev, id)
+		s, _ := Score(rest, c.fields[c.index[id]], weight)
+		if r < bestRole || r == bestRole && (s > bestScore || s == bestScore && id < bestID) {
+			bestID, bestRole, bestScore = id, r, s
+		}
+	}
+	return u, bestID, true
 }
 
 // declarers is how many distinct units declare a symbol named name.
@@ -206,3 +238,22 @@ var callKinds = &lazySet[bool]{f: func() map[string]bool {
 var typeKinds = &lazySet[bool]{f: func() map[string]bool {
 	return map[string]bool{"type": true, "struct": true, "interface": true, "class": true, "enum": true, "trait": true}
 }}
+
+// isQualifiedTypeSym reports whether id is a declared type that can stand on
+// the left of Type.member once unitBySegment has ruled out a unit qualifier.
+// A plain single-word lowercase receiver (such as batch.columns or
+// schema.names) is a variable/field receiver rather than a type name.
+func isQualifiedTypeSym(id graph.ID, left string) bool {
+	if left == "" || (left[0] >= 'a' && left[0] <= 'z' && !strongForm(left)) {
+		return false
+	}
+	parts := strings.SplitN(string(id), ":", 5)
+	if len(parts) < 4 {
+		return false
+	}
+	switch parts[3] {
+	case "type", "class", "struct", "interface", "enum", "trait":
+		return true
+	}
+	return false
+}

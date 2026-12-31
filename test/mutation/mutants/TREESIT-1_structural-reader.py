@@ -69,7 +69,7 @@ m("TREESIT-1 a sentence is a statement", C,
   "\t\tif slices.Contains([]string{\"a\", \"an\", \"the\", \"this\", \"that\", \"your\", \"our\"}, q.Name) {\n"
   "\t\t\tcontinue // a sentence that starts as a statement does\n\t\t}\n", "", "TestScan_NoContractFromAGuess")
 m("TREESIT-1 a doc string is a statement", C,
-  "\"exec\", \"query\") || r.alone(i) {", "\"exec\", \"query\") {", "TestContracts_KeepNoSecret")
+  "\"$executeRawUnsafe\") || r.alone(i) {", "\"$executeRawUnsafe\") {", "TestContracts_KeepNoSecret")
 m("TREESIT-1 a route keeps its query", C,
   "\tif k := strings.IndexAny(path, \"?#\"); k >= 0 {\n\t\tpath = path[:k]\n\t}\n", "", "TestContracts_KeepNoSecret")
 m("TREESIT-1 a base keeps its password", "internal/graph/lang/treesit/address.go",

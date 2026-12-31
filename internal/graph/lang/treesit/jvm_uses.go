@@ -89,7 +89,9 @@ func (p *peersJVM) module(rel string) graph.ID {
 // spec is the whole name of, as m sees it.
 func (x *symIndex) declares(m *module, spec string) (string, bool) {
 	if t, ok := x.typeNamed(m, spec); ok {
-		return t.stem, true
+		if _, ok := x.sym(t.stem, t.qual, "class", "type", "method"); ok || !strings.Contains(t.qual, ".") {
+			return t.stem, true
+		}
 	}
 	s, ok := x.funcOf(m, outer(spec), spec[strings.LastIndexByte(spec, '.')+1:])
 	return s.stem, ok
@@ -122,9 +124,9 @@ func (x *symIndex) holds(m *module, at *around, c *Call) bool {
 	}
 	d, _ := at.inner("class", "type")
 	return slices.ContainsFunc(x.placesJVM(m, d.Qual, name), func(t typeAt) bool {
-		if _, ok := x.sym(t.stem, t.qual, "class"); ok || t.stem != m.at.stem {
+		if _, ok := x.sym(t.stem, t.qual, "class", "type"); ok {
 			return true
 		}
-		return !strings.Contains(t.qual, ".") && x.topOf(m, m.at.pkg, t.qual) == m
+		return !strings.Contains(t.qual, ".") && (t.stem != m.at.stem || x.topOf(m, m.at.pkg, t.qual) == m)
 	})
 }

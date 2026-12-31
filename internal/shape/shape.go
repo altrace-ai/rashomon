@@ -320,7 +320,7 @@ func deriveLine(toolName string, toolInput json.RawMessage, key []byte, written 
 		isShell bool
 	)
 	if s.VerbClass == VerbExecute {
-		cmd, isShell = commandText(toolInput)
+		cmd, isShell = commandField(toolInput)
 	}
 	if !isShell {
 		s.Digest = canonicalDigest(key, toolName, toolInput)
@@ -330,10 +330,7 @@ func deriveLine(toolName string, toolInput json.RawMessage, key []byte, written 
 	// A shell tool digests its command line and nothing else. Claude Code
 	// attaches a free-text description to a Bash call, so a digest over the
 	// whole input would move whenever the wording did and would group nothing.
-	// It is of the line as written; every reading below is of the line with its
-	// own program variables read (resolveLine).
 	s.Digest = digest(key, toolName, cmd)
-	cmd = resolveLine(cmd)
 
 	shaped, err := tokenizeShape(cmd)
 	toks := make([]string, len(shaped))
@@ -365,7 +362,9 @@ func deriveLine(toolName string, toolInput json.RawMessage, key []byte, written 
 	if i, ok := keptProgram(pshaped, uncertain, ctl); ok {
 		kept := path.Base(pshaped[i].text)
 		reading.py = keptPython(cmd, kept, true)
-		s.Program = &kept
+		if !pshaped[i].private {
+			s.Program = &kept
+		}
 	}
 	if i, ok := firstProgram(pshaped, uncertain, ctl); ok {
 		prog := path.Base(pshaped[i].text)
@@ -449,18 +448,10 @@ func dropLeadingAssignments(toks []string) []string {
 	return toks
 }
 
-// commandField is the line every reader of this package reads: commandText,
-// with each command-position variable the line itself assigned a known program
-// read as that program (resolveLine, rules version 40).
+// commandField reports the `command` string of a tool input, which is the only
+// field any tool is read for. A tool input that is not an object, or has no
+// string `command`, simply has no command line.
 func commandField(raw json.RawMessage) (string, bool) {
-	line, ok := commandText(raw)
-	return resolveLine(line), ok
-}
-
-// commandText reports the `command` string of a tool input as written, which
-// is the only field any tool is read for. A tool input that is not an object,
-// or has no string `command`, simply has no command line.
-func commandText(raw json.RawMessage) (string, bool) {
 	s, ok := inputField(raw, "command")
 	if !ok {
 		return "", false

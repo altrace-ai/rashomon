@@ -55,7 +55,8 @@ const (
 //   - coverage_unverified: no post record is verified, or one resolved its
 //     hook entry or its probe to unknown, whatever the others say. A record is
 //     verified only when its State says so and it names no reason, the rule
-//     internal/report's rollup applies.
+//     internal/report's rollup applies. A run whose every call was denied has
+//     no post record, and its start and call records stand in (deniedWhole).
 //   - coverage_absent: the run has no coverage record at all.
 //
 // Cost: one pass over the declarations into a map sized up front, one over
@@ -110,7 +111,8 @@ func recording(run *store.Run, at int64) (Recording, []string) {
 
 // coverageOf is recording's reading of the run's post coverage records:
 // whether one is verified, and whether one resolved its hook entry or its
-// probe to unknown.
+// probe to unknown. A run whose every call was denied before it ran has no
+// post record to read, and is verified by its other records (deniedWhole).
 func coverageOf(run *store.Run) (verified, unknown bool) {
 	for _, c := range run.Coverage {
 		if c.Phase != store.PhasePost {
@@ -119,7 +121,41 @@ func coverageOf(run *store.Run) (verified, unknown bool) {
 		verified = verified || c.State == store.StateVerified && c.Reason == nil
 		unknown = unknown || c.HookEntry == store.EntryUnknown || c.Probe == store.ProbeUnknown
 	}
-	return verified, unknown
+	return verified || deniedWhole(run), unknown
+}
+
+// deniedWhole reports a run none of whose calls went on to run and whose
+// record is whole all the same: no execution and no post coverage record, as
+// PostToolUse does not fire for a call PreToolUse denied; a verified start or
+// call record; no coverage record that is unverified, carries a reason or
+// resolved its entry or its probe to unknown; and a terminal for every
+// declaration, so no call is still open.
+//
+// It is an inference. The hook writes a declaration's terminal whether or not
+// the call goes on to run, and start and call records read the PreToolUse
+// entry (hook.BuildCoverage), so a session whose PostToolUse entry was missing
+// from its first call to its last leaves the same records and reads whole too.
+// One post record of any kind, or one execution, ends the inference.
+func deniedWhole(run *store.Run) bool {
+	if len(run.Executions) > 0 {
+		return false
+	}
+	verified := false
+	for _, c := range run.Coverage {
+		if c.Phase == store.PhasePost || c.State != store.StateVerified || c.Reason != nil ||
+			c.HookEntry == store.EntryUnknown || c.Probe == store.ProbeUnknown {
+			return false
+		}
+		verified = verified || c.Phase == store.PhaseStart || c.Phase == store.PhaseCall
+	}
+	if !verified {
+		return false
+	}
+	closed := make(map[string]bool, len(run.Terminals))
+	for _, t := range run.Terminals {
+		closed[t.ToolUseID] = true
+	}
+	return !slices.ContainsFunc(run.Declarations, func(d store.Declaration) bool { return !closed[d.ToolUseID] })
 }
 
 // CoverageOff reports whether got, recording's notes for an incomplete

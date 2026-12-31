@@ -123,15 +123,6 @@ func isDenial(isError bool, text string) bool {
 		strings.Contains(text, ", so auto mode cannot determine the safety of ")
 }
 
-// isHookDenial reports whether a tool_result is a PreToolUse hook refusing the
-// call (rashomon's own or another hook's). The text opens with the event and
-// the tool, which varies, so it is anchored on the event and confirmed by the
-// clause after the tool.
-func isHookDenial(isError bool, text string) bool {
-	return isError && strings.HasPrefix(text, "PreToolUse:") &&
-		(strings.Contains(text, " hook error: ") || strings.Contains(text, " hook denied"))
-}
-
 // deniedPrefixes are the other openings of a call refused before it ran. The
 // interactive prompt is deniedPrefix above; these are the ones that never
 // reach a human. Matching only the first made every auto-mode or `-p` refusal
@@ -254,10 +245,12 @@ func collectIDsWithHook(r io.Reader, into, results, denied, hookDenied, unhooked
 			Message    struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
+			ToolResultMeta []toolResultMeta `json:"tool_result_meta"`
 		}
 		if json.Unmarshal(sc.Bytes(), &line) != nil || len(line.Message.Content) == 0 {
 			continue
 		}
+		metaDenied := nonExecutedMetaIDs(line.ToolResultMeta)
 		var blocks []struct {
 			Type      string          `json:"type"`
 			ID        string          `json:"id"`
@@ -277,7 +270,7 @@ func collectIDsWithHook(r io.Reader, into, results, denied, hookDenied, unhooked
 				if b.IsError && strings.HasPrefix(text, toolUseErrorTag) {
 					unhooked[b.ToolUseID] = true
 				}
-				if isHookDenial(b.IsError, text) {
+				if isHookDenial(b.IsError, text) || b.IsError && metaDenied[b.ToolUseID] == refusedByHook {
 					if hookDenied != nil {
 						hookDenied[b.ToolUseID] = true
 					} else {
@@ -285,7 +278,7 @@ func collectIDsWithHook(r io.Reader, into, results, denied, hookDenied, unhooked
 					}
 					continue
 				}
-				if b.IsError && line.DenialKind != "" || isDenial(b.IsError, text) {
+				if b.IsError && (line.DenialKind != "" || metaDenied[b.ToolUseID] != "") || isDenial(b.IsError, text) {
 					denied[b.ToolUseID] = true
 					continue
 				}

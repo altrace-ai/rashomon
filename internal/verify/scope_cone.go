@@ -114,7 +114,7 @@ type ScopeTools struct {
 	EdgesWithOverlay                                                func(root string, dirty []string) (base string, edges [][3]string, whole bool)
 	RequiredRunFlags                                                func(root string, rels []string) []string
 	IsRepoWide, IsKnownNarrowed                                     func(runner string, argv []string) bool
-	FileMatchesRunner                                               func(runner, rel string) bool
+	FileMatchesRunner, ForeignToRunner                              func(runner, rel string) bool
 	FileMatchesRunnerAt                                             func(root, runner, rel string) bool
 	DefaultGateArgv                                                 func(runner string) []string
 	CompareWithReqs                                                 func(gateRunner string, gate []string, runner string, run, impacted []string, whole bool, extraReqFlags, foreignUnits []string) TargetVerdict

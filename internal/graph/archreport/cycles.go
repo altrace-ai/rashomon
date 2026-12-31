@@ -357,16 +357,22 @@ func classifyResourceID(raw string) (kind, name string) {
 }
 
 // isScratchTable reports whether a table's name, its schema aside, is one
-// written to try a query out: one letter, a stock prefix and a number, or a
-// stock word. A short name that is a domain's (s3, kv, hr) is not.
+// written to try a query out: one letter, a stock prefix and a number, a stock
+// word, a test's own (testData, test_x), or a word of SQL a query's text was cut
+// at. A short name that is a domain's (s3, kv, hr) is not.
 func isScratchTable(name string) bool {
-	name = strings.ToLower(strings.Trim(lastName(name), "`\"'[]"))
+	name = strings.Trim(lastName(name), "`\"'[]")
+	if rest, ok := strings.CutPrefix(name, "test"); ok && rest != "" && !(rest[0] >= 'a' && rest[0] <= 'z') {
+		return true
+	}
+	name = strings.ToLower(name)
 	if utf8.RuneCountInString(name) == 1 {
 		return true
 	}
 	switch name {
 	case "test", "tests", "test_table", "tmp", "tmp_table", "temp_table", "dummy", "dual",
-		"foo", "bar", "baz", "tbl", "my_table":
+		"foo", "bar", "baz", "tbl", "my_table",
+		"and", "or", "where", "select", "from", "join", "on", "as", "in", "set", "into", "values":
 		return true
 	}
 	switch stem := strings.TrimRight(name, "0123456789"); stem {

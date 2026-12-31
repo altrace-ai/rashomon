@@ -925,8 +925,8 @@ m("TB a ) before the runner closes a group it never opened", "internal/shape/pro
   "\t\tcase t.meta && t.text == \")\" && parens > 0:\n", "\t\tcase t.meta && t.text == \")\":\n",
   "TestS1_CommandEndReadersUnmoved")
 m("TB the paren count moved into commandEnd", "internal/shape/program.go",
-  "\t\tcase t.text == \";\" || t.text == \"&&\" || t.text == \"||\" || t.text == \"|\" || t.text == \"&\":\n\t\t\treturn j, true\n",
-  "\t\tcase t.text == \")\":\n\t\t\treturn 0, false\n\t\tcase t.text == \";\" || t.text == \"&&\" || t.text == \"||\" || t.text == \"|\" || t.text == \"&\":\n\t\t\treturn j, true\n",
+  "\t\tcase t.text == \";\" || t.text == \"&&\" || t.text == \"||\" || t.text == \"|\" || t.text == \"&\":\n\t\t\treturn j, j, true\n",
+  "\t\tcase t.text == \")\":\n\t\t\treturn 0, 0, false\n\t\tcase t.text == \";\" || t.text == \"&&\" || t.text == \"||\" || t.text == \"|\" || t.text == \"&\":\n\t\t\treturn j, j, true\n",
   "TestS1_CommandEndReadersUnmoved")
 m("TB the rules version stays at 6 when wholeCommand counts groups", "internal/shape/masked.go",
   "const RulesVersion = 40\n", "const RulesVersion = 6\n", "TestRulesVersion_Matchers")
@@ -977,13 +977,13 @@ m("TB the rules version stays at 7 when hiding flags and pushd change", "interna
 # S3 (5.15, 5.13): the program stream reads a comment as the list stream does, and the here-document skip
 # stays the list stream's; `make test -C sub` is pinned at the payload's cwd.
 m("TB the program stream joins a comment's backslash-newline", "internal/shape/tokenize.go",
-  "\treturn bounded(lex(joinLines(s, true), true, false))\n", "\treturn bounded(lex(joinLines(s, false), true, false))\n",
+  "\ttoks, err := bounded(lex(joinLines(s, true), true, false))\n", "\ttoks, err := bounded(lex(joinLines(s, false), true, false))\n",
   "TestS3_TK15_|TestS3_TK15b_|TestFoldKeepsRunnerIdentity")
 m("TB the program stream reads no comment", "internal/shape/tokenize.go",
   "\t\tcase l.program && c == '#' && !l.w.started:", "\t\tcase l.docs && c == '#' && !l.w.started:",
   "TestS3_TK15_|TestS3_TK15b_|TestFoldKeepsRunnerIdentity")
 m("TB the program stream skips a here-document's body", "internal/shape/tokenize.go",
-  "\treturn bounded(lex(joinLines(s, true), true, false))\n", "\treturn bounded(lex(joinLines(s, true), true, true))\n",
+  "\ttoks, err := bounded(lex(joinLines(s, true), true, false))\n", "\ttoks, err := bounded(lex(joinLines(s, true), true, true))\n",
   "TestS3_TK15c_")
 m("TB make test -C sub is located in its directory option", "internal/hook/handle.go",
   "\tstart := physicalDir(startDirectory(cwd, dirs))\n",

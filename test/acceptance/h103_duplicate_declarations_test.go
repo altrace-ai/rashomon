@@ -29,30 +29,26 @@ import "testing"
 // one tool_use_id legitimately carries two EXECUTIONS (PostToolUse and
 // PostToolUseFailure), so the invariant is applied to declarations only.
 
-// TestH103_DuplicateDeclarationsAreNamedNotHidden reproduces the exact
-// migration-window scenario H-74 already builds -- watch first, the plugin
-// enabled after, one tool call fired through both origins -- and checks the
-// report names it rather than rendering the doubled session as healthy.
+// TestH103_DuplicateDeclarationsAreNamedNotHidden delivers one tool call twice
+// through a duplicated settings entry -- a plugin's beside it no longer
+// doubles a call, since the settings entry then stands down (H-74) -- and
+// checks the report names it rather than rendering the doubled session as
+// healthy.
 //
 // Break: remove the loop that adds ReasonDuplicateDeclarations in
-// internal/report/report.go's build(), and this session -- the one already
-// reproduced against the real binary -- renders coverage: verified,
-// reasons: none, declarations recorded: 2, exactly the silent inflation this
-// item exists to catch.
+// internal/report/report.go's build(), and this session renders coverage:
+// verified, reasons: none, declarations recorded: 2, exactly the silent
+// inflation this item exists to catch.
 func TestH103_DuplicateDeclarationsAreNamedNotHidden(t *testing.T) {
 	e := newEnv(t)
-	e.watched(testSession) // watch, then the probe -- before the plugin exists
-	fx := newPluginFixture(t, "rashomon@test")
-	fx.installed(t, e)
-	fx.enable(t, e, true)
+	e.watched(testSession)
 
-	// One user-visible tool call, delivered to BOTH configured entries: the
-	// same session and tool_use_id, once through each origin's own command.
-	if res := e.hook(defaultPayload().build(t)); res.exitCode != 0 {
-		t.Fatalf("hook via the settings entry: exit %d, stderr %q", res.exitCode, res.stderr)
-	}
-	if res := e.runBin(fx.bin, defaultPayload().build(t), "hook"); res.exitCode != 0 {
-		t.Fatalf("hook via the plugin entry: exit %d, stderr %q", res.exitCode, res.stderr)
+	// One user-visible tool call, delivered to BOTH copies of the entry: the
+	// same session and tool_use_id each time.
+	for range 2 {
+		if res := e.hook(defaultPayload().build(t)); res.exitCode != 0 {
+			t.Fatalf("hook via the settings entry: exit %d, stderr %q", res.exitCode, res.stderr)
+		}
 	}
 	if res := e.probe("end", testSession); res.exitCode != 0 {
 		t.Fatalf("probe end: exit %d, stderr %q", res.exitCode, res.stderr)

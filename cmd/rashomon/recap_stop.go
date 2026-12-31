@@ -150,7 +150,7 @@ func stopView(st *store.Store, run *store.Run, d *digest.Digest, p recapPayload,
 	base := in.Inferred
 	if in.Inferred != nil {
 		rels = verify.TouchedRels(run, key, seq)
-		in.Inferred = inferredFor(in.Inferred, key, rels)
+		in.Inferred = refinePolyglotInferredGate(key, run, inferredFor(in.Inferred, key, rels))
 	}
 	eco := passedEco(base, in.Inferred)
 	clearPassed(in.Inferred, st.Root(), key, eco)

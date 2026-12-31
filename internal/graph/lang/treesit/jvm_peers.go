@@ -409,7 +409,7 @@ func facadeKotlin(stem string) string {
 // declare keeps the declaration qual of the peer m, the first of its name.
 func (p *peersJVM) declare(m *module, qual, kind string, id graph.ID) {
 	key := m.at.stem + "\x00" + qual
-	if _, ok := p.x.syms[key]; !ok && (kind == "func" || kind == "class" || kind == "method") {
+	if _, ok := p.x.syms[key]; !ok && (kind == "func" || kind == "class" || kind == "method" || kind == "type") {
 		p.x.syms[key] = sym{id, kind, m.at.stem, qual}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -122,15 +123,19 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 		a.programs[program] = true
 		return a
 	}
-	runners := runnerPrograms(run)
-	for _, d := range run.Declarations {
+	runners, parsers := runnerPrograms(run)
+	for i := range run.Declarations {
+		d := &run.Declarations[i]
 		var a *acc
-		program := ""
+		program, r := "", runners[d.ToolUseID]
 		if d.Shape.Program != nil {
 			program = *d.Shape.Program
 			a = credit(program)
 		}
-		if r := runners[d.ToolUseID]; families()[r] != families()[program] {
+		if a == nil && families()[r] == "" {
+			r = wrappedProgram(d, parsers[d.ToolUseID])
+		}
+		if families()[r] != families()[program] {
 			if b := credit(r); a == nil {
 				a = b
 			}
@@ -181,18 +186,42 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 	return fc
 }
 
-// runnerPrograms is the first word of the runner each call's line ran, by
-// ToolUseID, from the call's last execution that names one: python3 for
-// `python3 -m unittest`. A runner's name is a row of the binary's own lists,
-// never a word of the command.
-func runnerPrograms(run *store.Run) map[string]string {
-	out := map[string]string{}
+// runnerPrograms is, by ToolUseID, the first word of the runner each call's
+// line ran, from the call's last execution that names one: python3 for `python3
+// -m unittest`; and the parser whose summary the call's output held. A runner's
+// name and a parser's are rows of the binary's own lists, never a word of the
+// command.
+func runnerPrograms(run *store.Run) (runners, parsers map[string]string) {
+	runners, parsers = map[string]string{}, map[string]string{}
 	for i := range run.Executions {
-		if x := &run.Executions[i]; x.RunnerName != nil && x.ToolUseID != "" {
-			out[x.ToolUseID], _, _ = strings.Cut(*x.RunnerName, " ")
+		x := &run.Executions[i]
+		if x.ToolUseID == "" {
+			continue
+		}
+		if x.RunnerName != nil {
+			runners[x.ToolUseID], _, _ = strings.Cut(*x.RunnerName, " ")
+		}
+		if x.GateOutput != nil && x.GateOutput.Parser != "" {
+			parsers[x.ToolUseID] = x.GateOutput.Parser
 		}
 	}
-	return out
+	return runners, parsers
+}
+
+// wrappedProgram is the program behind a call whose own program and executed
+// runner name no family (`make test`, a script): the runner its declaration
+// names, else the one whose summary its output held, else python3 for a Python
+// file launched. "" for none.
+func wrappedProgram(d *store.Declaration, parser string) string {
+	if d.Shape.RunnerName != nil {
+		if r, _, _ := strings.Cut(*d.Shape.RunnerName, " "); families()[r] != "" {
+			return r
+		}
+	}
+	if families()[parser] != "" {
+		return parser
+	}
+	return lang.TestRunnerProgram(parser, d.Shape.PyLaunch)
 }
 
 func sortedKeys(m map[string]bool) []string {

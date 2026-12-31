@@ -115,6 +115,21 @@ func TestMember_APositiveTwinOfTheUndeclaredMember(t *testing.T) {
 	}
 }
 
+func TestMember_MultiDeclSingleUnitAndLowercasePropertyFilter(t *testing.T) {
+	g := synth(t, []synFile{
+		{"pyspark", "python/pyspark/sql/pandas/group_ops.py", []synSym{{"method", "PandasGroupedOps.applyInArrow", ""}}},
+		{"pyspark", "python/pyspark/sql/pandas/map_ops.py", []synSym{{"method", "PandasMapOps.applyInArrow", ""}}},
+		{"pyspark", "python/pyspark/sql/connect/group_ops.py", []synSym{{"method", "ConnectGroupedOps.applyInArrow", ""}}},
+		{"sqlcore", "sql/core/console.py", []synSym{fn("batch"), fn("columns")}},
+	}, nil, nil)
+
+	prompt := "Add columns support to applyInArrow and validate batch.columns projection."
+	b := Build(g, graph.RevCommit(graphtest.Commit), prompt, Options{IDF: true})
+	if b.Roles.Named.Unit != "pyspark" || b.Roles.Unit != graph.UnitID("py", "pyspark") {
+		t.Fatalf("Named = %+v (Unit=%s), want applyInArrow resolved to single declaring unit pyspark", b.Roles.Named, b.Roles.Unit)
+	}
+}
+
 // (f) The type is in three units and the member in two. The rest of the
 // request's words name one holder's path: that holder is the unit, as
 // resolveIdent settles a bare name declared in several units.

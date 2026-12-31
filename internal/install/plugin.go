@@ -371,6 +371,65 @@ type installedPluginsFile struct {
 	} `json:"plugins"`
 }
 
+// PluginActiveForClaude reports whether an enabled rashomon plugin runs our
+// command on every call of each of events: the question a settings entry asks
+// before it records what the plugin's own entry records beside it. loc is
+// FindPlugin's.
+//
+// It is asked on every hook call of a settings install, so it reads the file
+// that says no first: a machine with no plugin costs one failed open, and one
+// with no rashomon plugin one small read. It is true only on proof, unlike
+// Live: an entry narrowed to some calls (pluginDeclaration's whole), a plugin
+// that declares only some of events, and any file that does not read are
+// false, since the caller stops recording on true. Of several installs, one
+// that runs every event is enough.
+func PluginActiveForClaude(loc settings.Locations, events ...string) bool {
+	if len(events) == 0 {
+		return false
+	}
+	dir, err := settings.ConfigDir()
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "plugins", "installed_plugins.json"))
+	if err != nil || !strings.Contains(string(data), PluginName) {
+		return false
+	}
+	var installed installedPluginsFile
+	if json.Unmarshal(data, &installed) != nil {
+		return false
+	}
+	var enabled map[string]bool
+	for key, records := range installed.Plugins {
+		if name, _, _ := strings.Cut(key, "@"); name != PluginName {
+			continue
+		}
+		if enabled == nil {
+			if enabled, err = enabledPlugins(loc); err != nil {
+				return false
+			}
+		}
+		for _, rec := range records {
+			if rec.InstallPath == "" {
+				continue
+			}
+			on, explicit := enabled[key]
+			if !explicit {
+				on, err = pluginDefaultEnabled(rec.InstallPath)
+				on = on && err == nil
+			}
+			if on && !slices.ContainsFunc(events, func(event string) bool {
+				whole, err := pluginDeclaresEvent(rec.InstallPath, event)
+				return err != nil || !whole
+			}) {
+				return true
+			}
+			break // as FindPlugin, the first record with a path is the key's
+		}
+	}
+	return false
+}
+
 // FindPlugin looks for an installed rashomon plugin without relying on this
 // process being one. loc names the settings layers enabledPlugins is read
 // from; a layer with an empty path is not read, so a caller with no project

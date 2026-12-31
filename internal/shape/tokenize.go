@@ -93,6 +93,9 @@ type token struct {
 	// text's $? or $NAME there is no expansion (PrintedStatus). Beside the
 	// other flags, in their word of padding.
 	litDollar bool
+	// private: the text is a value the line gave a variable, and no word of a
+	// table here (resolveCommands): it is read, and no record names it.
+	private bool
 	// ticks: how many backticks in the word open or close a command
 	// substitution -- unquoted or inside double quotes, and not escaped. An
 	// odd count leaves one open at the word's end. '`' and \` are in the
@@ -236,8 +239,12 @@ func tokenizeShape(s string) ([]token, error) {
 //
 // Where it cannot tell how the shell reads on, it stops with errUncertain
 // rather than guess: see lex.
+//
+// A command that is one variable the line gave a literal is the token of that
+// literal, here and in tokenizeList (resolveCommands, version 40).
 func tokenizeProgram(s string) ([]token, error) {
-	return bounded(lex(joinLines(s, true), true, false))
+	toks, err := bounded(lex(joinLines(s, true), true, false))
+	return resolveCommands(toks, false), err
 }
 
 // tokenizeList is tokenizeProgram for the walks over a line's whole list of
@@ -258,7 +265,8 @@ func tokenizeProgram(s string) ([]token, error) {
 // The program search keeps its own reading, which stops at a here-document
 // instead: what it names is unchanged.
 func tokenizeList(s string) ([]token, error) {
-	return bounded(lex(joinLines(s, true), true, true))
+	toks, err := bounded(lex(joinLines(s, true), true, true))
+	return resolveCommands(toks, true), err
 }
 
 // lex is tokenizeShape and tokenizeProgram; program selects the second's
@@ -340,7 +348,8 @@ type lexer struct {
 	// dollars: how many of them run together up to it.
 	dollarAt int
 	dollars  int
-	// expanded: a token already emitted was opaque.
+	// expanded: a token already emitted was opaque, and no command's name
+	// (namesCommand).
 	expanded bool
 	// pending: for docs, the offsets just past each here-document
 	// operator on the current line, whose bodies begin at its end.
@@ -397,8 +406,9 @@ func (l *lexer) unterminated() error {
 // flush emits the current word, if one was started.
 func (l *lexer) flush() {
 	if w := &l.w; w.started {
-		l.toks = append(l.toks, token{text: w.string(l.s), quotedAt: w.quotedAt, opaque: w.opaque, nlBefore: l.sawNL, glued: w.glued, ticks: w.ticks, litDollar: w.litDollar})
-		l.expanded = l.expanded || w.opaque
+		t := token{text: w.string(l.s), quotedAt: w.quotedAt, opaque: w.opaque, nlBefore: l.sawNL, glued: w.glued, ticks: w.ticks, litDollar: w.litDollar}
+		l.expanded = l.expanded || w.opaque && !namesCommand(l.toks, t)
+		l.toks = append(l.toks, t)
 		l.sawNL, l.gap = false, false
 		w.reset()
 	}

@@ -152,7 +152,7 @@ func TestProto_ReadsEachMethodAndNothingElse(t *testing.T) {
 	}
 	same(t, "nodes", ids, []string{"contract:rpc:?:spark.connect.SparkConnectService/ExecutePlan",
 		"contract:rpc:?:spark.connect.SparkConnectService/AnalyzePlan", "contract:rpc:?:spark.connect.SparkConnectService/AddArtifacts"})
-	wantAttrs := map[string]string{"name": "spark.connect.SparkConnectService/ExecutePlan", "kind": "rpc", "service": "SparkConnectService",
+	wantAttrs := map[string]string{"name": "spark.connect.SparkConnectService/ExecutePlan", "ckind": "rpc", "kind": "rpc", "service": "SparkConnectService",
 		"method": "ExecutePlan", "package": "spark.connect", "req": "ExecutePlanRequest", "resp": "ExecutePlanResponse", "line": "15"}
 	if !reflect.DeepEqual(recs[0].Node.Attrs, wantAttrs) {
 		t.Errorf("attributes %v", recs[0].Node.Attrs)

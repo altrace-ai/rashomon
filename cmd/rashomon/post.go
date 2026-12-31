@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
@@ -14,6 +15,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
@@ -51,7 +53,7 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if st == nil {
 			return nil
 		}
-		if standsDown(args, st, stderr) {
+		if standsDown(args, st, stderr, install.EventPostToolUse, install.EventPostToolUseFailure) {
 			return nil
 		}
 
@@ -83,14 +85,19 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			env.Join = editJoins(st, p, env)
 		}
 		// An approved lesson at its trigger ranks below both (learned-fact's
-		// priority), as at the prompt (learn_deliver.go).
+		// priority), as at the prompt (learn_deliver.go). Its trigger can be a
+		// read, so it is asked of every call.
 		transcript, _ := payloadTranscript(payload)
-		foldPostQueued(st, payload, transcript)
+		if kind == postActs {
+			// The prompts queued behind a call that only read are folded by the
+			// next one that may write, or at the turn's end.
+			foldPostQueued(st, payload, transcript)
+		}
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
 		if kind == postActs {
 			env.Join = append(env.Join, guardrailJoin(st, p, env)...)
 			env.Join = append(env.Join, peerEditJoin(st, p, env, payload)...)
-			env.Join = append(env.Join, directiveJoin(st, p, env)...)
+			env.Join = append(env.Join, directiveJoin(st, p, env, transcript)...)
 		}
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
@@ -110,8 +117,12 @@ const (
 	postSearches
 )
 
-// postKindOf is tool's kind. A tool not named here may have changed something.
+// postKindOf is tool's kind. The names are Claude Code's own and this program's
+// own server's; a tool not named here may have changed something.
 func postKindOf(tool string) postKind {
+	if strings.HasPrefix(tool, "mcp__rashomon__") {
+		return postSearches
+	}
 	switch tool {
 	case "Grep", "Glob", "LS", "ToolSearch", "TodoWrite":
 		return postSearches
@@ -221,9 +232,10 @@ func unitBriefKept(st *store.Store, p *hook.Post) bool {
 }
 
 // directiveJoin tells the agent of a call that goes against what the person
-// asked to stand in this session (directive.ProjectRules). It is advice at the
-// post and blocks nothing: the refusal, where there is one, is PreToolUse's.
-func directiveJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
+// asked to stand in this session (directive.ProjectRules, read to the
+// subcommand by AdviceRules). It is advice at the post and blocks nothing: what
+// a prompt said is never a rule PreToolUse refuses a call by.
+func directiveJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, transcript string) []steer.Finding {
 	if st == nil || p == nil {
 		return nil
 	}
@@ -243,9 +255,15 @@ func directiveJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Fin
 	if call.Command == "" && call.FilePath == "" || p.Unheard(env) || !directiveHeard(env, cf.AgentID) {
 		return nil
 	}
-	rules := directive.ProjectRules(session.LoadFrontier(st, cf.Session).Directives)
+	standing := session.LoadFrontier(st, cf.Session).Directives
+	rules := directive.ProjectRules(standing)
 	if len(rules) == 0 {
 		return nil
+	}
+	if call.Command != "" {
+		cmds, whole := shape.Commands(call.Command)
+		rules, call.Cmds = directive.AdviceRules(rules, standing, transcript, st.Key(), cmds, whole)
+		call.CmdsRead, call.CmdsOK = true, whole
 	}
 	call.Project = baseline.Key(cf.Cwd)
 	at := verify.Point{Seq: cf.Seq, SessionID: cf.Session, StoreRoot: st.Root()}

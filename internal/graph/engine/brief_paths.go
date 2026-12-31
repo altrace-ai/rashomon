@@ -256,10 +256,33 @@ func (b *Brief) walkFrom(pinned []graph.ID) []graph.ID {
 			add(id)
 		}
 	}
+	if b.Roles.Path != "" && !b.Roles.Unnamed {
+		inUnitCap := min(MaxSeeds, len(ids)+MaxSeeds/2)
+		for _, r := range b.Rows {
+			if len(ids) >= inUnitCap || r.Score < SeedFloor {
+				break
+			}
+			if rowInSettledUnit(r.ID, b.Roles.Path) && !slices.Contains(ids, r.ID) {
+				ids = append(ids, r.ID)
+			}
+		}
+	}
 	for _, s := range b.Seeds {
 		add(s.ID)
 	}
 	return ids
+}
+
+func rowInSettledUnit(id graph.ID, unitPath string) bool {
+	s := string(id)
+	if rest, ok := strings.CutPrefix(s, "sym:"); ok {
+		parts := strings.SplitN(rest, ":", 3)
+		return len(parts) >= 2 && parts[1] == unitPath
+	}
+	if rel, ok := strings.CutPrefix(s, "file:"); ok {
+		return unitPath == "." || rel == unitPath || strings.HasPrefix(rel, unitPath+"/")
+	}
+	return false
 }
 
 // keepPinned gives each file the request names a line right after the lines

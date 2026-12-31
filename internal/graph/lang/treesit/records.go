@@ -94,6 +94,7 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 	if sp.calls != nil {
 		x = r.index(sp, kept)
 		w.cpp = r.prepareCpp(sp, kept, x)
+		r.joinTables(rt, kept, x)
 	}
 	w.jvmPeers(kept, x, rt)
 	for _, s := range kept {
@@ -102,7 +103,6 @@ func (r Resolver) Extract(root string, files []string, rev graph.Rev) ([]graph.R
 		w.contracts(s, bases)
 		if x != nil {
 			w.calls(s, x)
-			w.supers(s, x)
 			w.cppEdges(s, x)
 		}
 	}
@@ -128,10 +128,15 @@ func readReason(err error) string {
 // scan reads one file that lies in a unit: whole, for the index, or without
 // its contracts and calls, for an edit, which writes neither.
 func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanned, error) {
-	f, err := scanParts(rel, content, whole, whole)
+	return r.scanFor(sp, rel, content, whole, whole)
+}
+
+// scanFor is scan with its contracts, its calls, both or neither.
+func (r Resolver) scanFor(sp *spec, rel string, content []byte, contracts, calls bool) (scanned, error) {
+	f, err := scanParts(rel, content, contracts, calls)
 	if err != nil && r.Of == "cpp" {
 		if norm, ok := normalizeCppConds(content); ok {
-			if f2, err2 := scanParts(rel, norm, whole, whole); err2 == nil {
+			if f2, err2 := scanParts(rel, norm, contracts, calls); err2 == nil {
 				f, err = f2, nil
 			}
 		}
@@ -158,6 +163,19 @@ func (r Resolver) scan(sp *spec, rel string, content []byte, whole bool) (scanne
 // (graph.NamedOnlyAttr): the index holds it under the file with its body
 // (unifyCpp), which this file does not say, or under this one where none has.
 func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
+	return r.overlay(rel, content, base, seq, false)
+}
+
+// ContractOverlay is Overlay with the contracts and the tables the content
+// names as well (lang.ContractOverlayer), so that two contents of one file show
+// what an edit does to a route, a request or a table. It is for that comparison
+// and never for the graph, whose tables and contracts are the index's: this
+// file alone does not say which table a name of another file is (alone).
+func (r Resolver) ContractOverlay(rel string, content []byte, base graph.Rev, seq int64) ([]graph.Record, error) {
+	return r.overlay(rel, content, base, seq, true)
+}
+
+func (r Resolver) overlay(rel string, content []byte, base graph.Rev, seq int64, contracts bool) ([]graph.Record, error) {
 	sp := specOf(r.Of)
 	if sp == nil || sp.suffix(rel) == "" {
 		return nil, nil
@@ -165,7 +183,7 @@ func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64)
 	if _, ok := unitOf(r.Units, rel); !ok {
 		return nil, nil
 	}
-	s, err := r.scan(sp, rel, content, false)
+	s, err := r.scanFor(sp, rel, content, contracts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +193,13 @@ func (r Resolver) Overlay(rel string, content []byte, base graph.Rev, seq int64)
 	}
 	w := writer{r: r, sp: sp, rev: graph.RevOverlay(base.Commit, seq), conf: confOverlay}
 	w.file(s)
+	if contracts {
+		if r.Of == "ts" {
+			s.f.Contracts = append(s.f.Contracts, fileBasedRoutes(s.at.unit, s.rel, content, s.f.Decls)...)
+		}
+		s.f.Contracts = alone(s.f.Contracts)
+		w.contracts(s, consumerBases([]scanned{s}))
+	}
 	return w.recs, nil
 }
 
