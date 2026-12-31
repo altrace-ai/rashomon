@@ -321,3 +321,92 @@ func TestSessionless_IsUnknownAndCarriesOnlyTheNoSessionIDReason(t *testing.T) {
 		t.Errorf("a list or map is nil: %+v", d.Declarations)
 	}
 }
+
+// TestBuild_PostProofAbsentCoverageIsNotDroppedByFold: in a --settings run
+// whose pre-proof PhaseCall recorded EntryAbsent before PhasePost proved
+// EntryPresentInvocation, a later non-probe EntryAbsent record must survive
+// coverageKey deduplication so digest and report agree the turn is unverified.
+func TestBuild_PostProofAbsentCoverageIsNotDroppedByFold(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid = "sess-inv"
+	prompt := "prompt-1"
+	absent := store.ReasonHookEntryAbsent
+	cov := func(ms int64, phase, state, entry string, reason *string) store.Coverage {
+		return store.Coverage{
+			Type: store.TypeCoverage, SchemaVersion: store.SessionSchemaVersion,
+			RecordedAtMS: ms, SessionID: sid, InstallID: st.InstallID(),
+			Phase: phase, State: state, Reason: reason, HookEntry: entry, Probe: store.ProbeFresh,
+		}
+	}
+	if err := st.AppendDeclaration(store.Declaration{
+		Type: store.TypeDeclaration, SchemaVersion: store.SchemaVersion,
+		RecordedAtMS: 100, SessionID: sid, ToolUseID: "t1", ToolName: "Bash", PromptID: &prompt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendExecution(store.Execution{
+		Type: store.TypeExecution, SchemaVersion: store.SchemaVersion,
+		RecordedAtMS: 110, SessionID: sid, ToolUseID: "t1", ToolName: "Bash", Outcome: store.ExecOK,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []store.Coverage{
+		cov(50, store.PhaseStart, store.StateUnverified, store.EntryAbsent, &absent),
+		cov(100, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+		cov(110, store.PhasePost, store.StateVerified, store.EntryPresentInvocation, nil),
+		cov(150, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+	} {
+		if err := st.AppendCoverage(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := foldRun(st, sid, "", nil, func() bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	foldedDigest := r.digest(st, sid, "", "", time.Now())
+	wholeDigest, err := Build(st, sid, "", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Digest{"foldRun": foldedDigest, "Build": wholeDigest} {
+		if d.Coverage.State != store.StateUnverified || !hasReason(d.Coverage.Reasons, store.ReasonHookEntryAbsent) {
+			t.Errorf("%s post-proof absent coverage: digest coverage = %+v, want unverified with hook_entry_absent", name, d.Coverage)
+		}
+	}
+
+	// Turn 2 after Turn 1's proof: absent -> present_invocation -> absent inside
+	// Turn 2 must also agree between foldRun and Build.
+	p2 := "prompt-2"
+	if err := st.AppendDeclaration(store.Declaration{
+		Type: store.TypeDeclaration, SchemaVersion: store.SchemaVersion,
+		RecordedAtMS: 200, SessionID: sid, ToolUseID: "t2", ToolName: "Bash", PromptID: &p2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []store.Coverage{
+		cov(205, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+		cov(210, store.PhasePost, store.StateVerified, store.EntryPresentInvocation, nil),
+		cov(220, store.PhaseCall, store.StateUnverified, store.EntryAbsent, &absent),
+	} {
+		if err := st.AppendCoverage(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r2, err := foldRun(st, sid, "", nil, func() bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := Build(st, sid, "", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Digest{"foldRun-turn2": r2.digest(st, sid, "", "", time.Now()), "Build-turn2": w2} {
+		if d.Coverage.State != store.StateUnverified || !hasReason(d.Coverage.Reasons, store.ReasonHookEntryAbsent) {
+			t.Errorf("%s turn 2 absent coverage: digest coverage = %+v, want unverified with hook_entry_absent", name, d.Coverage)
+		}
+	}
+}

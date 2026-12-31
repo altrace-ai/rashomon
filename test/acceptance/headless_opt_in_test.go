@@ -215,6 +215,36 @@ func TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered(t *testing.T) {
 			t.Errorf("the report's coverage is %+v, want it unverified and absent at the end", c)
 		}
 	})
+
+	// Unmarked project .claude/settings.json hooks deleted wholesale mid-session
+	// must stay absent rather than flipping to present_invocation.
+	t.Run("unmarked project settings deleted mid-session", func(t *testing.T) {
+		e := newEnv(t)
+		projSettings := filepath.Join(e.cwd, ".claude", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(projSettings), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const unmarked = `{"hooks":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"rashomon hook","timeout":5}]}],"PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"rashomon post","timeout":5}]}]}}`
+		if err := os.WriteFile(projSettings, []byte(unmarked), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if res := e.run(e.sessionPayload("start", testSession), []string{stAgent, "CI=", hlPrint}, "probe", "start"); res.exitCode != 0 {
+			t.Fatalf("probe start: exit %d, stderr %q", res.exitCode, res.stderr)
+		}
+		e.hlSideCall("toolu_1", "Edit", stEdit, "", hlPrint)
+		e.hlEntries("start", "present_settings")
+		if err := os.WriteFile(projSettings, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.hlSideCall("toolu_2", "Edit", stEdit, "", hlPrint)
+		if res := e.run(e.sessionPayload("end", testSession), []string{stAgent, "CI=", hlPrint}, "probe", "end"); res.exitCode != 0 {
+			t.Fatalf("probe end: exit %d, stderr %q", res.exitCode, res.stderr)
+		}
+		e.hlEntries("end", "absent")
+		if c := e.report(testSession).Coverage; c.State != "unverified" || c.HookEntryAtEnd != "absent" {
+			t.Errorf("the report's coverage after deleting unmarked project settings is %+v, want unverified and absent at end", c)
+		}
+	})
 }
 
 // TestHeadless_TheOptInRecordsNoProgramThePersonDeclined: an Agent SDK program

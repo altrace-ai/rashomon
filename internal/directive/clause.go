@@ -177,7 +177,9 @@ func senseOf(c clause) sense {
 	if holds(ws, bounding) {
 		return sense{class: classBounded}
 	}
-	if !question && !negative(ws) {
+	if !question && !negative(ws) && !slices.ContainsFunc(ws, func(w string) bool {
+		return w == "only" || w == "unless" || w == "until" || w == "if" || w == "when"
+	}) {
 		if at, n := find(ws, permitting); at >= 0 && st < 0 && (ws[at] != "ahead" || at > 0 && len(ws[at-1]) == 2 && ws[at-1][0] == 'g' && ws[at-1][1] == 'o') {
 			from := at
 			if ws[at] == "ahead" {
@@ -208,12 +210,12 @@ func senseOf(c clause) sense {
 }
 
 // mayNow reports a clause headed by "you can" or "you may" that gives leave: not
-// "you may not", a limit ("you can only read it"), or a report of what is to be
-// seen ("you can see that it fails").
+// "you may not", a limit ("you can only read it", "you can push unless..."), or
+// a report of what is to be seen ("you can see that it fails").
 func mayNow(ws []string, op int) bool {
 	next := wordAt(ws, op+2)
 	return (hasAt(ws, op, []string{"you", "can"}) || hasAt(ws, op, []string{"you", "may"})) &&
-		next != "no" && next != "not" && next != "only" && !slices.Contains(remindful, next)
+		next != "no" && next != "not" && !slices.Contains(remindful, next)
 }
 
 // addressed is ADDRESSED's test (M1): after at most one opener, a verb that

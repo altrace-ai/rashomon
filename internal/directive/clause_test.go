@@ -118,6 +118,12 @@ func TestCTX1_EachClauseHasOneClass(t *testing.T) {
 		{"you can run it", false, classNone},
 		{"you can see the linter failing", false, classNone},
 		{"you can run git commit now?", false, classNone},
+		{"you can run git push only after I approve", false, classNone},
+		{"you can run git push unless CI fails", false, classNone},
+		{"you can run git push until tomorrow", false, classNone},
+		{"feel free to run git push unless CI fails", false, classNone},
+		{"go ahead and run git push only after I approve", false, classNone},
+		{"you can run git push if CI passes", false, classNone},
 		{"do not touch auth, the tests are fine now", false, classDirective},
 	} {
 		if got := senseOf(clause{c.said, c.rule}).class; got != c.want {

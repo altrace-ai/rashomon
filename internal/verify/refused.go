@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
@@ -48,28 +49,34 @@ func refusedCalls(run *store.Run, picked map[string]*store.Execution) map[string
 // is named, whatever ran between them. A call not named stays one that never
 // ran and nothing says why (unrunSHA), which reads unknown.
 func refusedByPosition(run *store.Run, picked map[string]*store.Execution, refused map[string]bool) map[string]bool {
-	var hits []int64
+	var hits []*store.SpecEvent
 	for i := range run.SpecEvents {
 		h := &run.SpecEvents[i]
 		if h.Reason == store.SpecEventRuleHit && h.Event == string(steer.EventPreToolUse) && h.LandedSeq == 0 && h.Seq != nil {
-			hits = append(hits, *h.Seq)
+			hits = append(hits, h)
 		}
 	}
 	if len(hits) == 0 {
 		return refused
 	}
-	slices.Sort(hits)
+	slices.SortFunc(hits, func(a, b *store.SpecEvent) int { return cmp.Compare(*a.Seq, *b.Seq) })
 	if len(run.PretoolDenied) > 0 {
-		var pdSeqs []int64
+		var pds []*store.PretoolDenied
 		for i := range run.PretoolDenied {
-			if s := run.PretoolDenied[i].Seq; s != nil {
-				pdSeqs = append(pdSeqs, *s)
+			if run.PretoolDenied[i].Seq != nil {
+				pds = append(pds, &run.PretoolDenied[i])
 			}
 		}
-		slices.Sort(pdSeqs)
-		for _, ps := range pdSeqs {
-			if idx := slices.IndexFunc(hits, func(h int64) bool { return h >= ps }); idx >= 0 {
-				hits = slices.Delete(hits, idx, idx+1)
+		slices.SortFunc(pds, func(a, b *store.PretoolDenied) int { return cmp.Compare(*a.Seq, *b.Seq) })
+		for _, pd := range pds {
+			for j := len(hits) - 1; j >= 0; j-- {
+				h := hits[j]
+				if *h.Seq < *pd.Seq &&
+					(pd.RuleID == "" || h.RuleID == "" || pd.RuleID == h.RuleID) &&
+					(pd.SourceDigest == "" || h.SourceDigest == "" || pd.SourceDigest == h.SourceDigest) {
+					hits = slices.Delete(hits, j, j+1)
+					break
+				}
 			}
 		}
 		if len(hits) == 0 {
@@ -88,7 +95,8 @@ func refusedByPosition(run *store.Run, picked map[string]*store.Execution, refus
 		}
 		return false
 	}
-	for _, at := range hits {
+	for _, h := range hits {
+		at := *h.Seq
 		d := declaredBefore(run, at)
 		if d == nil || !open(d) || terminalBefore(run, at) != d.ToolUseID || openBefore(d.Seq) {
 			continue

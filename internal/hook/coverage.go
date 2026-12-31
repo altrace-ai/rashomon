@@ -1,10 +1,16 @@
 package hook
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"path/filepath"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/settings"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
@@ -175,7 +181,45 @@ func sideLoadedInvocation(st *store.Store, sessionID, phase string, probeFresh b
 	}
 	return (phase == store.PhaseStart || fired(install.EventSessionStart)) &&
 		(phase == store.PhaseCall || fired(install.EventPreToolUse)) &&
-		(phase == store.PhasePost || fired(install.EventPostToolUse) || fired(FailureEvent))
+		(phase == store.PhasePost || fired(install.EventPostToolUse) || fired(FailureEvent)) &&
+		!priorInstalledCoverage(st, sessionID)
+}
+
+// priorInstalledCoverage reports whether sessionID's coverage log already holds
+// an entry from a settings file or plugin, or cannot be read: a session that
+// started with a file or plugin entry and later lost it is never read as one
+// passed with --settings.
+func priorInstalledCoverage(st *store.Store, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	const maxCoverageScanBytes = 4 << 20
+	f, err := regfile.OpenCapped(filepath.Join(st.RunDir(sessionID), store.FileCoverage), maxCoverageScanBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 4096), 1<<20)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 ||
+			!bytes.Contains(line, []byte(store.EntryPresentSettings)) &&
+				!bytes.Contains(line, []byte(store.EntryPresentPlugin)) {
+			continue
+		}
+		var row struct {
+			HookEntry string `json:"hook_entry"`
+		}
+		if json.Unmarshal(line, &row) == nil &&
+			(row.HookEntry == store.EntryPresentSettings || row.HookEntry == store.EntryPresentPlugin) {
+			return true
+		}
+	}
+	return sc.Err() != nil
 }
 
 // oursIn reads the settings file at path once: whether it holds our entry for

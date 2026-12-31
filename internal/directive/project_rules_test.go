@@ -502,6 +502,9 @@ func TestC5_LeaveTakesBackTheBan(t *testing.T) {
 		{"it is fine now", false},
 		{"you can run git commit this time", false},
 		{"you can run git commit for now", false},
+		{"you can run git commit only after I approve", false},
+		{"you can run git commit unless CI fails", false},
+		{"you can run git commit until tomorrow", false},
 		{"do not go ahead and run git push", false},
 	} {
 		refs := []session.DirectiveRef{c5Ref(c5Classify(root, other)[0], 1), c5Ref(c5Classify(root, ban)[0], 2)}
@@ -534,5 +537,33 @@ func TestC5_LeaveTakesBackTheBan(t *testing.T) {
 	}
 	if got := forbiddenProgramsOf("do not run gcloud compute instances delete or aws s3 rb"); !slices.Equal(got, []string{"aws s3 rb", "gcloud compute instances delete"}) {
 		t.Errorf("two-step cloud subcommands = %q", got)
+	}
+	pathBan := "never edit internal/charge/charge.go"
+	pathRef := c5Ref(c5Classify(root, pathBan)[0], 1)
+	for _, c := range []struct {
+		leave string
+		want  bool
+	}{
+		{"you can read internal/charge/charge.go", false},
+		{"feel free to inspect internal/charge/charge.go", false},
+		{"you can read internal/charge/charge.go without editing it", false},
+		{"you can read internal/charge/charge.go, not edit it", false},
+		{"you can grep internal/charge/charge.go", false},
+		{"you can edit internal/charge/charge.go", true},
+		{"you can open internal/charge/charge.go and fix it", true},
+		{"internal/charge/charge.go is fine now", true},
+		{"the view in internal/charge/charge.go is fine now", true},
+	} {
+		var took []string
+		for _, it := range c5Classify(root, c.leave, pathRef) {
+			took = append(took, it.ReplacesFactIDs...)
+		}
+		if slices.Contains(took, pathRef.FactID) != c.want {
+			t.Errorf("%q over %q: replaces %v, want %v", c.leave, pathBan, took, c.want)
+		}
+		got := standingOf([]Typed{{Text: pathBan, Line: 1}, {Text: c.leave, Line: 2}})
+		if (len(got) == 0) != c.want {
+			t.Errorf("standing after %q over %q = %+v, want revoked %v", c.leave, pathBan, got, c.want)
+		}
 	}
 }

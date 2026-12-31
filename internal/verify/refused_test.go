@@ -175,22 +175,27 @@ func TestRefused_ACallThatRanBetweenHidesNoOpenOne(t *testing.T) {
 // Break: let any pretool_denied answer for the whole run.
 func TestRefused_ARunAnUpgradeFellInHoldsBothKinds(t *testing.T) {
 	r := unrun(unrun(runOf(t, refusedEdit(1, "a.go"), refusedEdit(2, "b.go")), 1), 2)
-	r.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, r, 1))}
-	r.PretoolDenied = []store.PretoolDenied{*store.NewPretoolDenied("s1", callID(2), "frozen", "spec", "sha256:1", 1)}
+	after2 := afterTerminal(t, r, 2)
+	pd2Seq := after2 + 1
+	pd2 := *store.NewPretoolDenied("s1", callID(2), "frozen", "spec", "sha256:0", 1)
+	pd2.Seq = &pd2Seq
+	r.SpecEvents = []store.SpecEvent{refusalAt(afterTerminal(t, r, 1)), refusalAt(after2)}
+	r.PretoolDenied = []store.PretoolDenied{pd2}
 	if got, want := slices.Sorted(maps.Keys(refusedCalls(r, pickExecutions(r)))), []string{callID(1), callID(2)}; !slices.Equal(got, want) {
 		t.Errorf("refused %q, want %q", got, want)
 	}
 
-	// Paired PretoolDenied + SpecEventRuleHit on call 1 interleaved around
-	// unexecuted call 2 must not double-charge call 1's rule_hit to call 2.
+	// Real pretool_shield order (NewRuleHit first, NewPretoolDenied second:
+	// hit.Seq < pd.Seq) on call 1 interleaved after unexecuted call 2 must
+	// consume call 1's rule_hit and never assign it to call 2.
 	paired := unrun(unrun(runOf(t, refusedEdit(1, "a.go"), refusedEdit(2, "b.go")), 1), 2)
-	after2 := afterTerminal(t, paired, 2)
-	pdSeq := after2
-	pd := *store.NewPretoolDenied("s1", callID(1), "frozen", "spec", "sha256:1", 1)
+	hitSeq := afterTerminal(t, paired, 2)
+	pdSeq := hitSeq + 1
+	pd := *store.NewPretoolDenied("s1", callID(1), "frozen", "spec", "sha256:0", 1)
 	pd.Seq = &pdSeq
+	paired.SpecEvents = []store.SpecEvent{refusalAt(hitSeq)}
 	paired.PretoolDenied = []store.PretoolDenied{pd}
-	paired.SpecEvents = []store.SpecEvent{refusalAt(after2 + 1)}
 	if got, want := slices.Sorted(maps.Keys(refusedCalls(paired, pickExecutions(paired)))), []string{callID(1)}; !slices.Equal(got, want) {
-		t.Errorf("paired interleaved refusal: refused %q, want %q alone", got, want)
+		t.Errorf("paired interleaved refusal (hit.Seq < pd.Seq): refused %q, want %q alone", got, want)
 	}
 }

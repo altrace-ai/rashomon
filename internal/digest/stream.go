@@ -73,10 +73,12 @@ type folder struct {
 	// denied are the hook's refusals of calls not declared before the region.
 	denied []store.PretoolDenied // cap: foldMaxCalls
 
-	early     bool                 // a record came before a declaration of its call, or has none
-	installID bool                 // a kept coverage record names the install
-	ended     bool                 // an end probe was recorded
-	covSeen   map[coverageKey]bool // the facts covs already holds
+	early             bool                 // a record came before a declaration of its call, or has none
+	installID         bool                 // a kept coverage record names the install
+	ended             bool                 // an end probe was recorded
+	sawInvocation     bool                 // a verified present_invocation coverage record was kept
+	sawTurnInvocation bool                 // a verified present_invocation coverage record in the turn was kept
+	covSeen           map[coverageKey]bool // the facts covs already holds
 
 	saved savedFold
 }
@@ -284,9 +286,9 @@ func (f *folder) pretoolDenied(d *store.PretoolDenied) {
 // coverageKey is what report.RollupCoverage can read off a record that is no
 // probe's, and whether the turn's window holds the record.
 type coverageKey struct {
-	state, reason string
-	hasReason     bool
-	inTurn        bool
+	state, hookEntry, reason                     string
+	hasReason                                    bool
+	inTurn, afterInvocation, afterTurnInvocation bool
 }
 
 // coverage keeps a record unless report.RollupCoverage, over the session's or
@@ -297,7 +299,14 @@ func (f *folder) coverage(c *store.Coverage) {
 	if f.covSID == nil {
 		f.covSID = &c.SessionID
 	}
-	key := coverageKey{state: c.State, inTurn: f.known && c.RecordedAtMS >= f.startMS && c.RecordedAtMS < f.endMS}
+	inTurn := f.known && c.RecordedAtMS >= f.startMS && c.RecordedAtMS < f.endMS
+	key := coverageKey{
+		state:               c.State,
+		hookEntry:           c.HookEntry,
+		inTurn:              inTurn,
+		afterInvocation:     f.sawInvocation,
+		afterTurnInvocation: f.sawTurnInvocation,
+	}
 	if c.Reason != nil {
 		key.reason, key.hasReason = *c.Reason, true
 	}
@@ -306,6 +315,10 @@ func (f *folder) coverage(c *store.Coverage) {
 		return
 	}
 	f.covSeen[key] = true
+	if c.State == store.StateVerified && c.HookEntry == store.EntryPresentInvocation && c.Reason == nil {
+		f.sawInvocation = true
+		f.sawTurnInvocation = f.sawTurnInvocation || inTurn
+	}
 	f.installID = f.installID || c.InstallID != ""
 	f.ended = f.ended || c.Phase == store.PhaseEnd
 	f.covs = append(f.covs, *c)

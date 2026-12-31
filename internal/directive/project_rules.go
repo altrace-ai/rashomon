@@ -159,7 +159,7 @@ func (p *prompter) state(said string, sn sense) bool {
 		return false
 	}
 	it := p.item(said, kind, polarity)
-	it.ReplacesFactIDs = p.replaces(it, sn)
+	it.ReplacesFactIDs = p.replaces(said, it, sn)
 	p.items = slices.DeleteFunc(p.items, func(was store.DirectiveItem) bool { return was.FactID == it.FactID })
 	p.items = append(p.items, it)
 	return kind != kindRevoke
@@ -200,8 +200,9 @@ func (p *prompter) factID(saidDigest, kind string) string {
 // that shares when it holds a replacing word. A bare revoke ("forget that",
 // fewer than two terms) takes back what this prompt stated before it and what
 // the last prompt that stated any did, as standing.revokeSince does.
-func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
+func (p *prompter) replaces(said string, it store.DirectiveItem, sn sense) []string {
 	bare := sn.bare()
+	pathOK := !sn.permitting || !readOnlyLeave(said, it.ScopePaths)
 	last := int64(0)
 	for _, d := range p.standing {
 		if d.Status == session.ReqOpen && d.Kind != KindIntent {
@@ -213,7 +214,7 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 		if sn.permitting && d.Polarity != polarityNeg {
 			return
 		}
-		shares := d.SaidDigest == it.SaidDigest || overlap(d.ScopePathDigests, it.ScopePathDigests) || overlapPrograms(d.Programs, it.Programs)
+		shares := d.SaidDigest == it.SaidDigest || pathOK && overlap(d.ScopePathDigests, it.ScopePathDigests) || overlapPrograms(d.Programs, it.Programs)
 		opposite := d.Polarity == polarityPos && it.Polarity == polarityNeg || d.Polarity == polarityNeg && it.Polarity == polarityPos
 		takes := shares && (opposite || sn.replacing || sn.class == classRevoke) || bare && recent
 		if takes && d.FactID != it.FactID && !slices.Contains(out, d.FactID) {
@@ -237,6 +238,42 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 // overlap reports whether a and b hold a string in common.
 func overlap(a, b []string) bool {
 	return slices.ContainsFunc(a, func(s string) bool { return slices.Contains(b, s) })
+}
+
+const (
+	readVerbs  = "read reading inspect inspecting view viewing check checking examine examining look looking open opening browse browsing scan scanning search searching grep grepping reference referencing"
+	writeVerbs = "edit editing modify modifying write writing touch touching change changing update updating delete deleting remove removing create creating patch patching rewrite rewriting refactor refactoring fix fixing rename renaming move moving replace replacing add adding"
+	detWords   = "the a an this that each every"
+)
+
+// readOnlyLeave reports whether said names a read-only inspection ("you can
+// read pkg/a.go") with no non-negated write verb and no mutating command, so
+// leave to read a path does not lift a ban on editing it.
+func readOnlyLeave(said string, paths []string) bool {
+	if len(forbiddenProgramsOf(said)) > 0 {
+		return false
+	}
+	hasRead, prev := false, ""
+	for _, t := range tokensOf(unquoted(said)) {
+		if t.code || strings.ContainsAny(t.text, "/.\\") || slices.Contains(paths, path.Clean(t.text)) {
+			prev = ""
+			continue
+		}
+		ws := wordsOf(t.text)
+		if slices.ContainsFunc(ws, func(w string) bool { return w == "without" || w == "not" || w == "never" }) {
+			break
+		}
+		for _, w := range ws {
+			if hasWord(writeVerbs, w) {
+				return false
+			}
+			if hasWord(readVerbs, w) && !hasWord(detWords, prev) {
+				hasRead = true
+			}
+			prev = w
+		}
+	}
+	return hasRead
 }
 
 // overlapPrograms reports whether a and b name a program in common, one of

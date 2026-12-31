@@ -135,6 +135,8 @@ func TestRollup_ASideLoadedSessionIsSettledByItsProof(t *testing.T) {
 		{"never proved", []store.Coverage{start, call}, []string{absent}, store.EntryAbsent},
 		{"absent after the proof", []store.Coverage{start, proof(store.PhasePost), call}, []string{absent}, store.EntryPresentInvocation},
 		{"another reason before it", []store.Coverage{start, bad(store.PhaseCall, &probe, store.EntryAbsent), proof(store.PhasePost)}, []string{probe}, store.EntryPresentInvocation},
+		{"prior settings entry before proof", []store.Coverage{{Phase: store.PhaseStart, State: store.StateVerified, HookEntry: store.EntryPresentSettings}, call, proof(store.PhasePost)}, []string{absent}, store.EntryPresentSettings},
+		{"prior settings entry directly to proof", []store.Coverage{{Phase: store.PhaseStart, State: store.StateVerified, HookEntry: store.EntryPresentSettings}, proof(store.PhasePost)}, []string{absent}, store.EntryPresentSettings},
 	} {
 		f := RollupCoverage(c.covs)
 		if !slices.Equal(f.Reasons, c.reasons) || f.HookEntryAtStart != c.atStart || !f.StartRecorded {

@@ -104,11 +104,15 @@ func (s *standing) apply(sn sense, d Directive, prompt int) {
 			return
 		}
 		progs := programsOf(d.Said)
+		readOnly := sn.permitting && readOnlyLeave(d.Said, nil)
 		for g := range groups {
 			if sn.permitting && g != groupNeg {
 				continue
 			}
 			s.drop(slices.DeleteFunc(s.sharing(g, sn.terms, 2), func(i int) bool {
+				if readOnly && !readOnlyLeave(s.all[i].d.Said, nil) {
+					return true
+				}
 				own := s.all[i].programs()
 				return len(progs) > 0 && len(own) > 0 && !overlapPrograms(own, progs)
 			}))

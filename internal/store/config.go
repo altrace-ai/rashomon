@@ -240,7 +240,8 @@ func ReadConfig(root string) (Config, error) {
 }
 
 // take moves the keys this build names out of extra and into their fields. A
-// key that holds the wrong kind of value is off and a warning. b, which parses, is walked in its own order, so the last of a key
+// key that holds the wrong kind of value is off and a warning (and a non-object
+// *_projects latches its parent switch off in any key order). b, which parses, is walked in its own order, so the last of a key
 // written twice wins each time. Keys match by strings.EqualFold: a hand's
 // "Steer_User" sets SteerUser, and kept in extra it would be written back
 // beside every later change, so `steer on` would print on over a file whose
@@ -250,6 +251,7 @@ func (c *Config) take(b []byte) error {
 	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
 		return err // the file is null, which sets nothing
 	}
+	var badSummaryProjects, badSteerProjects, badLearnProjects bool
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -265,9 +267,28 @@ func (c *Config) take(b []byte) error {
 			continue
 		}
 		delete(c.extra, k)
-		if err := c.set(configKeys[i], v); err != nil {
+		err = c.set(configKeys[i], v)
+		switch configKeys[i] {
+		case "summary_projects":
+			badSummaryProjects = badSummaryProjects || err != nil && c.SummaryProjects == nil
+		case "steer_projects":
+			badSteerProjects = badSteerProjects || err != nil && c.SteerProjects == nil
+		case "learn_projects":
+			badLearnProjects = badLearnProjects || err != nil && c.LearnProjects == nil
+		}
+		if err != nil {
 			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %v", configKeys[i], err))
 		}
+	}
+	if badSummaryProjects {
+		off := false
+		c.Summary = &off
+	}
+	if badSteerProjects {
+		c.SteerUser = SwitchOff
+	}
+	if badLearnProjects {
+		c.LearnUser = SwitchOff
 	}
 	return nil
 }
@@ -279,22 +300,15 @@ func (c *Config) set(key string, v json.RawMessage) (err error) {
 	case "summary":
 		c.Summary, err = switchBool(v)
 	case "summary_projects":
-		if c.SummaryProjects, err = switchWords(v); err != nil && c.SummaryProjects == nil {
-			off := false
-			c.Summary = &off
-		}
+		c.SummaryProjects, err = switchWords(v)
 	case "steer_user":
 		c.SteerUser, err = switchWord(v)
 	case "steer_projects":
-		if c.SteerProjects, err = switchWords(v); err != nil && c.SteerProjects == nil {
-			c.SteerUser = SwitchOff
-		}
+		c.SteerProjects, err = switchWords(v)
 	case "learn_user":
 		c.LearnUser, err = switchWord(v)
 	case "learn_projects":
-		if c.LearnProjects, err = switchWords(v); err != nil && c.LearnProjects == nil {
-			c.LearnUser = SwitchOff
-		}
+		c.LearnProjects, err = switchWords(v)
 	case "edit_marks":
 		c.EditMarks, err = switchWord(v)
 	case "shield":

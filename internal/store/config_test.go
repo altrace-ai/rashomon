@@ -300,6 +300,21 @@ func TestHeadless_AWrongValueKeepsTheOtherSwitches(t *testing.T) {
 			t.Errorf("%s: after a write %+v, err %v; want no warning, the key off still, the shield on and the later key kept", c.bad, got, err)
 		}
 	}
+	for _, c := range []struct {
+		raw string
+		off func(Config) bool
+	}{
+		{`{"steer_projects":"off","steer_user":"on","shield":"on"}`, Config.SteerOffUser},
+		{`{"learn_projects":"off","learn_user":"on","shield":"on"}`, Config.LearnOffUser},
+		{`{"summary_projects":"off","summary":true,"shield":"on"}`, func(c Config) bool { return !c.SummaryOn() }},
+	} {
+		root := t.TempDir()
+		writeRawConfig(t, root, c.raw)
+		got, err := ReadConfig(root)
+		if err != nil || len(got.Warnings) != 1 || !c.off(got) || !got.ShieldOn() {
+			t.Errorf("%s: got %+v, err %v; want parent clamped off regardless of JSON key order and shield on", c.raw, got, err)
+		}
+	}
 	for _, broken := range []string{`{`, `[]`, `7`} {
 		root := t.TempDir()
 		writeRawConfig(t, root, broken)

@@ -842,11 +842,22 @@ func RollupCoverage(covs []store.Coverage) CoverageFacts {
 	firstInvocation := slices.IndexFunc(covs, func(c store.Coverage) bool {
 		return c.State == store.StateVerified && c.HookEntry == store.EntryPresentInvocation && c.Reason == nil
 	})
+	if slices.ContainsFunc(covs[:max(firstInvocation, 0)], func(c store.Coverage) bool {
+		return c.HookEntry == store.EntryPresentSettings || c.HookEntry == store.EntryPresentPlugin
+	}) {
+		firstInvocation = -1
+	}
 	f := CoverageFacts{HookEntryAtStart: store.EntryUnknown, HookEntryAtEnd: store.EntryUnknown}
 	seen := map[string]bool{}
+	sawInstalled := false
 	for i, c := range covs {
 		if f.InstallID == "" {
 			f.InstallID = c.InstallID
+		}
+		sawInstalled = sawInstalled || c.HookEntry == store.EntryPresentSettings || c.HookEntry == store.EntryPresentPlugin
+		if sawInstalled && c.HookEntry == store.EntryPresentInvocation && !seen[store.ReasonHookEntryAbsent] {
+			seen[store.ReasonHookEntryAbsent] = true
+			f.Reasons = append(f.Reasons, store.ReasonHookEntryAbsent)
 		}
 		settled := i < firstInvocation && c.State == store.StateUnverified && c.HookEntry == store.EntryAbsent &&
 			c.Reason != nil && *c.Reason == store.ReasonHookEntryAbsent
