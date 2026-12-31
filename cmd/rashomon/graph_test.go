@@ -67,13 +67,14 @@ func graphProject(t *testing.T, dir string) {
 // named, and the Stop recap's delivered notes hold its model text; paths
 // print relative to the hook's cwd, here two directories under the index
 // root and in the unit, which the unit line names '.' (W-M1.38: it was
-// refused, and the line dropped). The request names sessions.py, a file
-// of services/auth, so the unit is claimed by name and the brief carries
-// the consumer outside the unit, the purge job, with INC-212's own line
-// (W-M1.40: the shipped rule withholds Task A's unit as written, a claim
-// by word coverage on a unit the request does not name). The explanation
-// is on disk under the store's graph directory. INC-212 is trusted first, as
-// a person's trust step leaves it: an untrusted lesson is not sent.
+// refused, and the line dropped). The request names sessions.py by its path
+// from the index's root, so the brief is read (briefsPrompt), the unit is
+// claimed by name and the brief carries the consumer outside the unit, the
+// purge job, with INC-212's own line (W-M1.40: the shipped rule withholds
+// Task A's unit as written, a claim by word coverage on a unit the request
+// does not name). The explanation is on disk under the store's graph
+// directory. INC-212 is trusted first, as a person's trust step leaves it: an
+// untrusted lesson is not sent.
 func TestGS5_TheGraphBriefRoutesAsAPreflightFinding(t *testing.T) {
 	e := newLessonEnv(t)
 	root := e.cwd
@@ -81,7 +82,7 @@ func TestGS5_TheGraphBriefRoutesAsAPreflightFinding(t *testing.T) {
 	trustIndexed(t, e.root, root)
 	e.cwd = filepath.Join(root, "services", "auth")
 	e.start("s1")
-	out := e.prompt("s1", "p1", "make session expiry in sessions.py respect the org-level timeout override.")
+	out := e.prompt("s1", "p1", "make session expiry in services/auth/auth/sessions.py respect the org-level timeout override.")
 	t.Logf("additionalContext:\n%s", out.context)
 	if !strings.Contains(out.context, "rashomon record: the code this request touches, read from the repository graph at rev ") {
 		t.Fatalf("the prompt's context has no graph brief:\n%s", out.context)
@@ -147,30 +148,39 @@ func TestGS5_TheGraphBriefRoutesAsAPreflightFinding(t *testing.T) {
 }
 
 // TestGS5_TheBriefIsReadForARequestThatNamesNothing (card GRAPH-SLOT1): a
-// request with no path and no identifier in it still gets the graph brief
-// when the unit rule keeps its unit, so the preflight reads the brief
-// before its early return. "auth expiry" is a qualified claim covering its
-// whole phrase (the unit's path covers 'auth', one of its names 'expiry'),
-// which E5 keeps. The request TestGS5_TheGraphBriefRoutesAsAPreflightFinding
-// sends names sessions.py, which passes the early return with or without a
-// brief, so it no longer holds this order (W-M1.40).
+// request that names no file of the project gets no graph brief, though the
+// brief the index holds for its words is not empty (the premise: "auth
+// expiry" is a claim the unit rule keeps, and the symbol is in the graph).
+// One in prose is told nothing at all; one that names a symbol alone is told
+// no code. TestGS5_TheGraphBriefRoutesAsAPreflightFinding names a file and is
+// briefed. Break: read the brief for every typed request, or for one
+// that names anything.
 func TestGS5_TheBriefIsReadForARequestThatNamesNothing(t *testing.T) {
-	const prompt = "make auth expiry respect the org-level timeout override."
-	if intent.Names([]byte(prompt), false) {
-		t.Fatalf("premise: %q names a path or an identifier", prompt)
-	}
-	e := newLessonEnv(t)
-	root := e.cwd
-	graphProject(t, root)
-	e.cwd = filepath.Join(root, "services", "auth")
-	e.start("s1")
-	out := e.prompt("s1", "p1", prompt)
-	t.Logf("additionalContext:\n%s", out.context)
-	if !strings.Contains(out.context, "rashomon record: the code this request touches, read from the repository graph at rev ") {
-		t.Fatalf("a request that names nothing, on a unit the rule keeps, has no graph brief:\n%s", out.context)
-	}
-	if !strings.Contains(out.context, "\nunit '.' ") {
-		t.Errorf("the brief has no unit line for services/auth:\n%s", out.context)
+	const brief = "rashomon record: the code this request touches"
+	for _, c := range []struct {
+		name, prompt string
+		named        bool
+	}{
+		{"prose", "make auth expiry respect the org-level timeout override.", false},
+		{"a symbol", "make auth expiry in validate_session() respect the org-level timeout override.", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if intent.Names([]byte(c.prompt), false) != c.named {
+				t.Fatalf("premise: intent.Names(%q) = %v", c.prompt, !c.named)
+			}
+			e := newLessonEnv(t)
+			root := e.cwd
+			graphProject(t, root)
+			e.cwd = filepath.Join(root, "services", "auth")
+			if gb, ok := graphBrief("", e.cwd, "s1", "p1", []byte(c.prompt)); !ok || !strings.Contains(gb.Text(), brief) {
+				t.Fatalf("premise: the index holds no brief for these words (%v)", ok)
+			}
+			e.start("s1")
+			out := e.prompt("s1", "p1", c.prompt)
+			if strings.Contains(out.context, brief) || !c.named && out.context != "" {
+				t.Errorf("a request that names no file was told:\n%s", out.context)
+			}
+		})
 	}
 }
 

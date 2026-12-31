@@ -1,7 +1,7 @@
 # GS-1 .. GS-6: the graph brief through the typed channel (GRAPH-SLOT1). A
 # line is a slot value the checks screen, the record form holds digests and
-# counts, the brief is a task-preflight finding routed before the prompt's
-# early return with paths from the hook's cwd, the learn loop reads the
+# counts, the brief is a task-preflight finding, routed only for a prompt that
+# names a file, with paths from the hook's cwd, the learn loop reads the
 # knowledge it named, and a lesson's own words never seed it. Each break
 # below is one of those promises undone.
 S = "internal/steer/render/slot/graph.go"
@@ -23,14 +23,11 @@ m("GS-3 the slot's lessons are recorded under another key", "internal/steer/slot
 m("GS-4 the delivered set skips the graph lines", "internal/learn/deliver.go",
   "\t\t\tids = append(ids, graphKnowledge(b, sp[dkSlots])...)\n", "", "TestGS4_")
 P = "cmd/rashomon/preflight.go"
-GB = "\tgb, graphed := indexBrief{}, false\n\tif !p.framed {\n\t\t// The knowledge bindings are read as the spec's are (preflightSpec):\n\t\t// under the store root only while the session has not written there\n\t\t// by the run's last seq (hook.TrustRoot, D203); else none, and every\n\t\t// row is held in the second form (ruling 61).\n\t\ttrust := func() (*hook.KnowBindings, bool) {\n\t\t\tif st == nil {\n\t\t\t\treturn nil, true\n\t\t\t}\n\t\t\treturn hook.KnowBindingsAt(hook.TrustRoot(run, st.Root(), run.LastSeq()))\n\t\t}\n\t\tgb, graphed = graphBriefWith(storeRoot, p.CWD, p.SessionID, p.PromptID, p.Prompt, p.PromptCut, specOf, scoped.get, trust)\n\t\tp.indexOverCap = gb.OverCap\n\t\tp.knowHeld, p.knowChanged, p.knowRepo, p.knowWrote = gb.Held, gb.Changed, gb.KnowRepo, gb.Unbound\n\t}\n"
-# EARLY is the early exit with its standing-note decision (standsFirst); %s is
-# the condition's last term.
-EARLY = "\tstanding := false\n\tif !named && !proj.lessons.Any() && !done && p.owed.Seq <= 0 && !briefed%s {\n\t\tif !standsFirst(st, run, p, proj, specOf) {\n\t\t\treturn steer.Output{}, steer.Client{}\n\t\t}\n\t\tstanding = true\n\t}\n"
-m("GS-5 the brief is read after the early return", P,
-  GB + EARLY % " && !graphed",
-  EARLY % "" + GB,
-  "TestGS5_")
+m("GS-5 a request in prose is briefed", P,
+  "\t\tcase briefsPrompt(p, proj, idxRoot, named || p.framed, specOf):\n", "\t\tcase true:\n", "TestGS5_")
+m("GS-5 a request that names a symbol alone is briefed", P,
+  "\tif namesRepoPath(p.Prompt, p.PromptCut, root, p.CWD) {\n",
+  "\tif root != \"\" {\n", "TestGS5_")
 m("GS-5 the graph finding is not routed", P,
   "\tif graphNote {\n\t\tfound = append(found, graphFound)\n",
   "\tif false && graphNote {\n\t\tfound = append(found, graphFound)\n", "TestGS5_")

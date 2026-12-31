@@ -58,11 +58,17 @@ func mcpTools() []map[string]any {
 	}
 	return []map[string]any{
 		tool(steer.ToolBrief, "Project brief", "What this project declares: its instruction files, manifests, test command, rules file and "+
-			"whether the person trusted it, each line naming the file it was read from. With a prompt, also what the repository index holds for that task.",
-			nil, map[string]any{"prompt": str("The task in the person's words. Optional.")}),
-		tool(steer.ToolImpact, "Who depends on this", "Who calls a symbol, or who calls into and imports a file or package, from the repository "+
-			"index. Certain callers and possible ones are listed apart, and the answer says when the index is older than the code.",
-			[]string{"target"}, map[string]any{"target": str("A path, or a symbol's name such as Parse or Store.Open.")}),
+			"whether the person trusted it, each line naming the file it was read from. With a prompt that names a file or directory, also what the "+
+			"repository index holds for that task; a prompt that names none is not guessed at.",
+			nil, map[string]any{"prompt": str("The task in the person's words, with the paths it is about. Optional.")}),
+		tool(steer.ToolImpact, "Who depends on this", "Before changing a symbol, a file or lines of one: who calls it, inherits from it or imports it, "+
+			"from the repository index, then the files that depend on it, production and test files apart. Certain callers and possible ones are "+
+			"listed apart, and the answer says when the index is older than the code.",
+			[]string{"target"}, map[string]any{"target": str("A path, or a symbol's name such as Parse or Store.Open."),
+				"start_line": map[string]any{"type": "integer", "minimum": 1,
+					"description": "With a file as target: the first line asked about, so the answer is of the symbols declared from it on. Optional."},
+				"end_line": map[string]any{"type": "integer", "minimum": 1,
+					"description": "With a file as target: the last line asked about. Optional."}}),
 		tool(steer.ToolConflicts, "Rules a plan meets", "Which of the project's path, boundary and decision rules a plan meets, before any edit. "+
 			"Rules about commands are not read here. Give plan or paths, not both.",
 			nil, map[string]any{
@@ -219,7 +225,12 @@ func (m *mcpServer) brief(raw json.RawMessage) (mcpAnswer, error) {
 	if strings.TrimSpace(in.Prompt) == "" {
 		return mcpAnswer{text: text, dir: abs}, nil
 	}
-	ib, berr := m.taskBriefAt(abs, in.Prompt)
+	// A task that names no file of the project is not matched to code by its
+	// words, as at the prompt (briefsPrompt): no index is opened for it.
+	ib, berr := indexBrief{}, errEmptyBrief
+	if namesRepoPath([]byte(in.Prompt), false, root, abs) {
+		ib, berr = m.taskBriefAt(abs, in.Prompt)
+	}
 	var badIdx errBadSavedIndex
 	switch {
 	case berr == nil:

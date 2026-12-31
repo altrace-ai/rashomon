@@ -1,6 +1,6 @@
 # CE-1: channel evidence (card CHANNEL-EVIDENCE1, D226). At Stop each delivered
 # note is looked for in the transcript as the text of a hook_additional_context
-# attachment and labelled seen, absent or unreadable; two consecutive absent readings, at two Stops, on a
+# attachment and labelled seen, absent or unreadable; three consecutive absent readings, at three Stops, on a
 # version the floor trusts shadow that event for the next session through an
 # O_EXCL marker, which a probe's removal or a newer Claude Code clears. Each
 # break removes one rule and names the test that holds it.
@@ -86,14 +86,15 @@ m("CE-1 a last record at the note's own instant has caught up", S, "s.last.Befor
   "TestCE1f_ALaggingTranscriptIsUnreadable")
 m("CE-1 another session's transcript is read", S, "\t\ts.mismatch = true\n", "", "TestCE1f_AnotherSessionsTranscriptIsUnreadable")
 m("CE-1 an attachment from before the note shows it", S, "!at.Before(n.At) && ", "", "TestCE1f_AnAttachmentBeforeTheNoteIsNotSeen")
-m("CE-1 one absent reading writes the marker", E, "out[i].AbsentStreak >= evidenceAbsents", "out[i].AbsentStreak >= 1", "TestCE1f_TwoAbsentsWriteTheMarker")
+m("CE-1 one absent reading writes the marker", E, "out[i].AbsentStreak >= evidenceAbsents", "out[i].AbsentStreak >= 1", "TestCE1f_ThreeAbsentsWriteTheMarker")
+m("CE-1 two absent readings write the marker", E, "const evidenceAbsents = 3", "const evidenceAbsents = 2", "TestCE1f_ThreeAbsentsWriteTheMarker")
 m("CE-1 a seen reading does not restart the count", E, "\t\t\tout[textOf(b, f[nkEvent])] = 0\n", "", "TestCE1f_AbsentThenSeenWritesNone")
 m("CE-1 an unreadable reading restarts the count", E, "\t\tcase EvidenceAbsent:\n\t\t\tout[textOf(b, f[nkEvent])] = int(",
   "\t\tcase EvidenceUnreadable:\n\t\t\tout[textOf(b, f[nkEvent])] = 0\n\t\tcase EvidenceAbsent:\n\t\t\tout[textOf(b, f[nkEvent])] = int(",
   "TestCE1f_AnUnreadableBetweenAbsentsKeepsTheCount")
 m("CE-1 a seen note of the event in the same Stop is not a reset", E, "if out[i].Evidence != EvidenceAbsent || seen[n.event] {",
   "if out[i].Evidence != EvidenceAbsent {", "TestCE1f_ASeenNoteInTheSameStopClearsTheCount")
-m("CE-1 a first absent reading writes the marker through the binary", E, "streak[n.event] = prior[n.event] + 1", "streak[n.event] = 2 + 0*prior[n.event]",
+m("CE-1 a first absent reading writes the marker through the binary", E, "streak[n.event] = prior[n.event] + 1", "streak[n.event] = 3 + 0*prior[n.event]",
   "TestH118_AbsentNoteShadowsItsEventNextSession")
 m("CE-1 a lagging transcript is judged through the binary", S, "if s.last.IsZero() || s.last.Before(newest.Add(evidenceSlack)) {",
   "if s.last.IsZero() {", "TestH118_ALaggingTranscriptIsUnreadable")

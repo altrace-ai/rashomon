@@ -154,12 +154,15 @@ func AppendFailures() int64 { return appendFailures.Load() }
 // returns the notice's marker for a later call. It never flushes: the caller
 // flushes before it prints a non-empty Output (REC-34's group commit).
 //
-// The Client it decides for is clientOf's.
+// The Client it decides for is clientOf's. Its ClaudeHarness is kept on
+// ctx.Client, so the caller that marshals the Output with ctx.Client reads the
+// rows as the decision did.
 func route(ctx *Context, findings []Finding) Output {
 	if quiet(ctx, findings) {
 		return Output{}
 	}
 	c := clientOf(ctx)
+	ctx.Client.ClaudeHarness = c.ClaudeHarness
 	mint := ctx.NewID
 	if mint == nil {
 		mint = newID
@@ -204,16 +207,30 @@ func quiet(ctx *Context, findings []Finding) bool {
 
 // clientOf is the Client route decides for. Its Subagent is read from
 // either source, the Client or a non-empty AgentID: one fact with two
-// sources, and the stricter wins. Where the event's mirror is verified for
-// it, its EvidenceAbsent is the session's (evidenceShadow).
+// sources, and the stricter wins. Its ClaudeHarness is the Client's or the
+// detected harness's. Where the event's mirror is verified for it, its
+// EvidenceAbsent is the session's (evidenceShadow). It changes nothing in ctx,
+// since Probe reads through it too.
 func clientOf(ctx *Context) Client {
 	c := ctx.Client
 	c.Subagent = c.Subagent || ctx.AgentID != ""
+	c.ClaudeHarness = c.ClaudeHarness || claudeHarness(ctx.HarnessID)
 	table := mirrorVerifiedOn()
 	if verified(outputKeys()[string(ctx.Event)], string(ctx.Event), c, table) {
 		c.EvidenceAbsent = evidenceShadow(ctx, c, table)
 	}
 	return c
+}
+
+// claudeHarness reports a harness id that is Claude Code's, named or presumed:
+// harness.ClaudeCode's and harness.ClaudeCodePresumed's values, which a test
+// checks against that package, and the same two written with dashes.
+func claudeHarness(id string) bool {
+	switch id {
+	case "claude_code", "claude_code_presumed", "claude-code", "claude-code-presumed":
+		return true
+	}
+	return false
 }
 
 // Probe reports whether Route would print for findings now, and changes

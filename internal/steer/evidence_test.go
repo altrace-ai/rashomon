@@ -184,34 +184,32 @@ func appendLine(t *testing.T, ctx *Context, l *Line) {
 	}
 }
 
-// absentTwice delivers a note, reads it absent at one Stop, delivers a second,
-// and reads that absent at a later Stop, the two readings that write the
-// marker. The first reading must not have written it.
-func absentTwice(t *testing.T, ctx *Context) {
+// absentThrice delivers a note and reads it absent at each of three Stops, the
+// readings that write the marker. Neither of the first two may have written it.
+func absentThrice(t *testing.T, ctx *Context) {
 	t.Helper()
 	path := writeTranscript(t, userLine, attachmentLine(t, "hook_additional_context", []string{"another note"}))
-	deliver(t, ctx, "a")
-	if got := CheckEvidence(ctx.Store, ctx.SessionID, path, evNow(ctx), bigLimits(evNow(ctx))); len(got) != 1 || got[0].Evidence != EvidenceAbsent || got[0].AbsentStreak != 1 {
-		t.Fatalf("first Stop: CheckEvidence = %+v, want absent, streak 1", got)
-	}
-	if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); ok {
-		t.Fatal("one absent reading wrote the marker")
-	}
-	deliver(t, ctx, "b")
-	if got := CheckEvidence(ctx.Store, ctx.SessionID, path, evNow(ctx), bigLimits(evNow(ctx))); len(got) != 1 || got[0].Evidence != EvidenceAbsent || got[0].AbsentStreak != 2 {
-		t.Fatalf("second Stop: CheckEvidence = %+v, want absent, streak 2", got)
+	for i, key := range []string{"a", "b", "c"} {
+		if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); ok {
+			t.Fatalf("%d absent readings wrote the marker", i)
+		}
+		deliver(t, ctx, key)
+		got := CheckEvidence(ctx.Store, ctx.SessionID, path, evNow(ctx), bigLimits(evNow(ctx)))
+		if len(got) != 1 || got[0].Evidence != EvidenceAbsent || got[0].AbsentStreak != i+1 {
+			t.Fatalf("Stop %d: CheckEvidence = %+v, want absent, streak %d", i+1, got, i+1)
+		}
 	}
 }
 
 // TestCE1b_AbsentShadowsNextSessionOnce: a note absent from the transcript at
-// two Stops on a version the floor trusts writes the event's marker with that
+// three Stops on a version the floor trusts writes the event's marker with that
 // version.
 // The next session's note on that event is shadowed with unverified_channel,
 // and its one notice line gives the reason; its second prints nothing. A
 // different event is not shadowed.
 func TestCE1b_AbsentShadowsNextSessionOnce(t *testing.T) {
 	ctx := routerContext(t)
-	absentTwice(t, ctx)
+	absentThrice(t, ctx)
 	if v, ok := ctx.Store.ChannelEvidence("PostToolUse"); !ok || v != "2.1.280" {
 		t.Fatalf("marker = (%q, %v), want (2.1.280, true)", v, ok)
 	}
@@ -262,7 +260,7 @@ func TestCE1b_OnlyATrustedVersionShadows(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := routerContext(t)
-			for _, id := range []string{"n1", "n2"} {
+			for _, id := range []string{"n1", "n2", "n3"} {
 				l := Line{Type: LineType, V: LineVersion, ID: id, AtUnixMS: ctx.NowUnixMS, SessionID: ctx.SessionID, State: LineStateDelivered,
 					ModelText: "rashomon record: a note", Event: tc.event, ClientVersion: tc.version, VerifiedFloor: tc.floor, Excluded: tc.excluded}
 				appendLine(t, ctx, &l)
@@ -307,7 +305,7 @@ func TestCE1b_AnUnreadableTranscriptChangesNoState(t *testing.T) {
 func TestCE1c_ProbePassAndNewerVersionClear(t *testing.T) {
 	shadow := func(t *testing.T) *Context {
 		ctx := routerContext(t)
-		absentTwice(t, ctx)
+		absentThrice(t, ctx)
 		if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); !ok {
 			t.Fatal("no marker")
 		}
@@ -511,13 +509,14 @@ func TestCE1f_ALaggingTranscriptIsUnreadable(t *testing.T) {
 	}
 }
 
-// TestCE1f_TwoAbsentsWriteTheMarker: the first absent reading records absent
-// with streak 1 and writes nothing; a second at a later Stop writes it.
-func TestCE1f_TwoAbsentsWriteTheMarker(t *testing.T) {
+// TestCE1f_ThreeAbsentsWriteTheMarker: the first two absent readings record
+// absent with streaks 1 and 2 and write nothing; a third at a later Stop
+// writes the marker.
+func TestCE1f_ThreeAbsentsWriteTheMarker(t *testing.T) {
 	ctx := routerContext(t)
-	absentTwice(t, ctx)
+	absentThrice(t, ctx)
 	if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); !ok {
-		t.Error("two absent readings wrote no marker")
+		t.Error("three absent readings wrote no marker")
 	}
 	raw, _, _ := ctx.Store.ReadSteer(ctx.SessionID)
 	var streaks []int
@@ -527,13 +526,14 @@ func TestCE1f_TwoAbsentsWriteTheMarker(t *testing.T) {
 			streaks = append(streaks, l.AbsentStreak)
 		}
 	}
-	if len(streaks) != 2 || streaks[0] != 1 || streaks[1] != 2 {
-		t.Errorf("absent_streak on the log = %v, want [1 2]", streaks)
+	if len(streaks) != 3 || streaks[0] != 1 || streaks[1] != 2 || streaks[2] != 3 {
+		t.Errorf("absent_streak on the log = %v, want [1 2 3]", streaks)
 	}
 }
 
 // TestCE1f_AnUnreadableBetweenAbsentsKeepsTheCount: an unreadable reading
-// changes nothing, so absent, unreadable, absent writes the marker.
+// changes nothing, so absent, unreadable, absent, absent writes the marker,
+// and at its last reading only.
 func TestCE1f_AnUnreadableBetweenAbsentsKeepsTheCount(t *testing.T) {
 	ctx := routerContext(t)
 	read := func(key, path string) []EvidenceLine {
@@ -546,6 +546,10 @@ func TestCE1f_AnUnreadableBetweenAbsentsKeepsTheCount(t *testing.T) {
 		t.Fatalf("got %+v, want unreadable", got)
 	}
 	read("c", absent)
+	if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); ok {
+		t.Error("an unreadable counted as an absent")
+	}
+	read("d", absent)
 	if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); !ok {
 		t.Error("an unreadable between two absents reset the count")
 	}
@@ -556,9 +560,11 @@ func TestCE1f_AnUnreadableBetweenAbsentsKeepsTheCount(t *testing.T) {
 func TestCE1f_AbsentThenSeenWritesNone(t *testing.T) {
 	ctx := routerContext(t)
 	absent := writeTranscript(t, userLine, attachmentLine(t, "hook_additional_context", []string{"another note"}))
-	deliver(t, ctx, "a")
-	if got := CheckEvidence(ctx.Store, ctx.SessionID, absent, evNow(ctx), bigLimits(evNow(ctx))); len(got) != 1 || got[0].Evidence != EvidenceAbsent {
-		t.Fatalf("got %+v, want absent", got)
+	for _, key := range []string{"a", "a2"} {
+		deliver(t, ctx, key)
+		if got := CheckEvidence(ctx.Store, ctx.SessionID, absent, evNow(ctx), bigLimits(evNow(ctx))); len(got) != 1 || got[0].Evidence != EvidenceAbsent {
+			t.Fatalf("got %+v, want absent", got)
+		}
 	}
 	note := deliver(t, ctx, "b")
 	seen := writeTranscript(t, userLine, attachmentLine(t, "hook_additional_context", []string{note}))
@@ -570,7 +576,7 @@ func TestCE1f_AbsentThenSeenWritesNone(t *testing.T) {
 		t.Fatalf("after a seen: %+v, want absent with streak 1", got)
 	}
 	if _, ok := ctx.Store.ChannelEvidence("PostToolUse"); ok {
-		t.Error("absent, seen, absent wrote the marker")
+		t.Error("absent, absent, seen, absent wrote the marker")
 	}
 }
 
@@ -621,13 +627,15 @@ func TestCE1f_AnotherSessionsTranscriptIsUnreadable(t *testing.T) {
 
 // TestCE1f_ASeenNoteInTheSameStopClearsTheCount: a Stop that reads one note of
 // an event seen and another absent has shown the channel working, so it is no
-// absent reading of the event: after an absent Stop, a mixed one writes no
+// absent reading of the event: after two absent Stops, a mixed one writes no
 // marker.
 func TestCE1f_ASeenNoteInTheSameStopClearsTheCount(t *testing.T) {
 	ctx := routerContext(t)
 	absent := writeTranscript(t, userLine, attachmentLine(t, "hook_additional_context", []string{"another note"}))
-	deliver(t, ctx, "a")
-	CheckEvidence(ctx.Store, ctx.SessionID, absent, evNow(ctx), bigLimits(evNow(ctx)))
+	for _, key := range []string{"a", "a2"} {
+		deliver(t, ctx, key)
+		CheckEvidence(ctx.Store, ctx.SessionID, absent, evNow(ctx), bigLimits(evNow(ctx)))
+	}
 	seenNote := deliver(t, ctx, "b") // at 07:33:20
 	ctx.NowUnixMS += 10_000
 	deliver(t, ctx, "c") // at 07:33:30; the notes share their first line, so only the time tells them apart
@@ -656,7 +664,7 @@ func TestCE1f_ASeenNoteInTheSameStopClearsTheCount(t *testing.T) {
 
 // TestW94_ACallersNoteNeverReadsAbsent: a note delivered by name and recorded
 // in its record form does not hold the text the agent got on its steer line.
-// Two Stops reading the transcript judge nothing: no evidence line, and no
+// Three Stops reading the transcript judge nothing: no evidence line, and no
 // marker, which would shadow every later session's notes on a channel that
 // works. Break: judge a line that carries record_form.
 func TestW94_ACallersNoteNeverReadsAbsent(t *testing.T) {
@@ -672,7 +680,7 @@ func TestW94_ACallersNoteNeverReadsAbsent(t *testing.T) {
 		t.Errorf("the line's record_form is %v over %q, want true over %q", l.RecordForm, l.ModelText, f.Record.Text())
 	}
 	transcript := writeTranscript(t, userLine, attachmentLine(t, "hook_additional_context", []string{f.Message.Text()}))
-	for stop := 1; stop <= 2; stop++ {
+	for stop := 1; stop <= evidenceAbsents; stop++ {
 		now := evNow(ctx).Add(time.Duration(stop) * time.Hour)
 		if got := CheckEvidence(ctx.Store, ctx.SessionID, transcript, now, bigLimits(now)); len(got) != 0 {
 			t.Errorf("Stop %d judged the record-form note: %+v", stop, got)

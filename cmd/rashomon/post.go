@@ -3,13 +3,24 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/altrace-ai/rashomon/v2/internal/baseline"
+	"github.com/altrace-ai/rashomon/v2/internal/directive"
+	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/session"
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
+	"github.com/altrace-ai/rashomon/v2/internal/shape"
+	"github.com/altrace-ai/rashomon/v2/internal/spec"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
+	"github.com/altrace-ai/rashomon/v2/internal/steer/pattern"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
+	"github.com/altrace-ai/rashomon/v2/internal/verify"
 )
 
 // cmdPost handles one PostToolUse invocation, under the same rule as hook: it
@@ -63,31 +74,81 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return nil
 		}
 		env := steerEnv(id, time.Now(), st.Root())
-		var cdFound, ubFound []steer.Finding
-		var cdSuppress bool
-		if !p.IsInertEdit() {
-			cdFound, cdSuppress = contractDeltaJoin(st, p, env)
-			if !cdSuppress {
-				ubFound = unitBriefJoin(st, p, env)
-			}
-			if len(ubFound) > 0 {
-				cdFound = nil
-			}
+		call, _ := p.Call()
+		kind := postKindOf(call.Tool)
+		switch kind {
+		case postReads:
+			env.Join, _ = blastDeltaJoin(st, p, env)
+		case postActs:
+			env.Join = editJoins(st, p, env)
 		}
-		// Contract delta and conflict outrank unit brief by priority (card m2-seam1 D6).
-		env.Join = append(append(cdFound, conflictJoin(st, p, env)...), ubFound...)
 		// An approved lesson at its trigger ranks below both (learned-fact's
 		// priority), as at the prompt (learn_deliver.go).
 		transcript, _ := payloadTranscript(payload)
 		foldPostQueued(st, payload, transcript)
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
-		env.Join = append(env.Join, guardrailJoin(st, p, env)...)
-		env.Join = append(env.Join, peerEditJoin(st, p, env, payload)...)
+		if kind == postActs {
+			env.Join = append(env.Join, guardrailJoin(st, p, env)...)
+			env.Join = append(env.Join, peerEditJoin(st, p, env, payload)...)
+			env.Join = append(env.Join, directiveJoin(st, p, env)...)
+		}
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
 		}
 		return nil
 	})
+}
+
+// postKind is what a tool's post is asked: nothing of the project for a search,
+// what depends on the lines for a read, and every check for a call that may have
+// changed something.
+type postKind uint8
+
+const (
+	postActs postKind = iota
+	postReads
+	postSearches
+)
+
+// postKindOf is tool's kind. A tool not named here may have changed something.
+func postKindOf(tool string) postKind {
+	switch tool {
+	case "Grep", "Glob", "LS", "ToolSearch", "TodoWrite":
+		return postSearches
+	case "Read":
+		return postReads
+	}
+	return postActs
+}
+
+// editJoins is what a call that may have changed code is told of it. A breaking
+// change of a contract is told alone. Else the unit's brief is said where the
+// session keeps one, and where it keeps none the dependents of the symbol
+// edited are (blastDeltaJoin); with neither, unitBriefJoin reads the unit or
+// counts its miss. Contract delta and conflict outrank unit brief by priority
+// (card m2-seam1 D6).
+func editJoins(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
+	var cdFound, about []steer.Finding
+	if !p.IsInertEdit() {
+		var breaking, told bool
+		if cdFound, breaking = contractDeltaJoin(st, p, env); !breaking {
+			kept := unitBriefKept(st, p)
+			if kept {
+				if about = unitBriefJoin(st, p, env); len(about) > 0 {
+					cdFound = nil
+				}
+			}
+			if len(about) == 0 {
+				about, told = blastDeltaJoin(st, p, env)
+				if !told && !kept {
+					if about = unitBriefJoin(st, p, env); len(about) > 0 {
+						cdFound = nil
+					}
+				}
+			}
+		}
+	}
+	return append(append(cdFound, conflictJoin(st, p, env)...), about...)
 }
 
 // foldPostQueued is foldQueuedDirectives after a tool call of the main
@@ -116,4 +177,100 @@ func payloadTranscript(payload *hookio.Payload) (string, bool) {
 	}
 	s, err := payload.Str(hookio.TranscriptPath)
 	return s, err == nil && s != ""
+}
+
+// openPostView opens the index under root for a post's few lookups: the binary
+// index, and where the repository has none, the records of a small one. An
+// index of another shape is not read at a post.
+func openPostView(root string) (graph.View, graph.Header, bool) {
+	path := filepath.Join(root, filepath.FromSlash(graph.GraphFile))
+	hdr, err := graph.ReadIndexHeader(path)
+	if err != nil || hdr.Rev.Commit == "" {
+		return nil, hdr, false
+	}
+	if hdr.Ridx != "" || hdr.Schema == graph.SchemaRidx {
+		rv, ok := openRidxOf(root, hdr)
+		if !ok {
+			return nil, hdr, false
+		}
+		return rv, hdr, true
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Size() > blastRecordsMax {
+		return nil, hdr, false
+	}
+	s, hdr, err := graph.LoadFile(root)
+	if err != nil {
+		return nil, hdr, false
+	}
+	return s, hdr, true
+}
+
+// unitBriefKept reports whether the session keeps a brief of the unit the call
+// landed in.
+func unitBriefKept(st *store.Store, p *hook.Post) bool {
+	e, ok := p.LandedGoEdit()
+	if !ok || st == nil {
+		return false
+	}
+	unit, ok := e.Unit()
+	if !ok {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(graph.UnitBriefDir(st.Root(), e.Session), graph.UnitBriefFileName(e.Root, unit)))
+	return err == nil
+}
+
+// directiveJoin tells the agent of a call that goes against what the person
+// asked to stand in this session (directive.ProjectRules). It is advice at the
+// post and blocks nothing: the refusal, where there is one, is PreToolUse's.
+func directiveJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
+	if st == nil || p == nil {
+		return nil
+	}
+	cf, ok := p.Call()
+	if !ok || cf.Failed || cf.Interrupted || cf.Session == "" {
+		return nil
+	}
+	call := verify.RuleCall{Seq: cf.Seq, ToolName: cf.Tool, CWD: cf.Cwd, ToolUseID: cf.ToolUseID}
+	switch cf.Tool {
+	case "Bash":
+		call.Command, _ = shape.CommandLine(cf.Tool, cf.Input, store.MaxCommandBytes)
+	case "Edit", "MultiEdit", "Write", "NotebookEdit":
+		if name := shape.DeclaredPath(cf.Tool, cf.Input); name != nil {
+			call.FilePath = *name
+		}
+	}
+	if call.Command == "" && call.FilePath == "" || p.Unheard(env) || !directiveHeard(env, cf.AgentID) {
+		return nil
+	}
+	rules := directive.ProjectRules(session.LoadFrontier(st, cf.Session).Directives)
+	if len(rules) == 0 {
+		return nil
+	}
+	call.Project = baseline.Key(cf.Cwd)
+	at := verify.Point{Seq: cf.Seq, SessionID: cf.Session, StoreRoot: st.Root()}
+	if cf.AgentID != "" {
+		at.AgentID = &cf.AgentID
+	}
+	view := verify.RulesAtCall(&spec.Compiled{Trust: spec.Builtin, Rules: rules}, call, at, string(steer.EventPostToolUse))
+	var out []steer.Finding
+	for _, f := range view.Findings {
+		if f.Pattern == pattern.PlatformRule || f.Pattern == pattern.Integrity {
+			f.MaxLevel, f.StopForm = steer.LevelNudge, steer.StopFormNone
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// directiveHeard reports whether the policy sends a standing directive's note at
+// this post, over the channels the client carries there.
+func directiveHeard(env hook.SteerEnv, agentID string) bool {
+	version, source := steer.ClientVersion(env.AIAgent)
+	can := steer.CapsFor(string(steer.EventPostToolUse), steer.Client{Version: version, Source: source,
+		MirrorInBand: env.MirrorInBand, Subagent: agentID != "",
+		ClaudeHarness: env.HarnessID == string(harness.ClaudeCode) || env.HarnessID == string(harness.ClaudeCodePresumed)})
+	v := steer.Violation{RuleID: "session-directive", Source: "directive", Certainty: steer.CertHeuristic,
+		Severity: steer.SevAdvisory, Trusted: true, AgentID: agentID}
+	return steer.DecideIntervention(v, steer.StagePostTool, can) == steer.ActionAdvisoryNudge
 }

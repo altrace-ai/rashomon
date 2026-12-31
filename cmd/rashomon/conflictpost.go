@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -264,7 +267,8 @@ func hasIdent(text, ident string) bool {
 // cheapest first: the overlay
 // writer's own gate and group (Post.LandedOverlay: no second gate and no
 // second parse), the session's conflict base for the index (one small read;
-// none is a miss and nothing is checked, never an index load), the base at
+// where its prompt left none it is cut here once, lazyConflictBase, and else
+// none is a miss and nothing is checked), the base at
 // the group's commit (a base at another commit says nothing of this tree),
 // and the file in a rule's scope (engine.ConflictBase.InScope; out of scope
 // raises nothing and records nothing). Then the edit's conflicts, the
@@ -280,7 +284,11 @@ func overlayConflicts(st *store.Store, p *hook.Post, env hook.SteerEnv, facts *[
 	if !ok {
 		return nil
 	}
-	cb, ok := readConflictBase(conflictBasePath(st.Root(), e.Session, e.Root))
+	at := conflictBasePath(st.Root(), e.Session, e.Root)
+	cb, ok := readConflictBase(at)
+	if !ok && lazyConflictBase(st, e, at) {
+		cb, ok = readConflictBase(at)
+	}
 	if !ok || cb.Commit != e.Group.Commit || e.Group.File != graph.FileID(e.Rel) {
 		return nil
 	}
@@ -314,6 +322,58 @@ func overlayConflicts(st *store.Store, p *hook.Post, env hook.SteerEnv, facts *[
 		return nil
 	}
 	return conflictFindings(st, e, cb.Repo, cb.Commit, live, rows)
+}
+
+// lazyConflictBase writes the session's conflict base at path where its prompt
+// left none: a prompt that names no file reads no index (briefsPrompt), and the
+// turn's first edit is still checked. It reports whether a base may be there
+// now. Anything standing at path, a named pipe say, is the miss it was, and is
+// not touched. The checks run cheapest first, and a session no prompt opened,
+// or a project with no trusted rule a base is cut for, reads no index. A
+// knowledge row alone does not ask for one: writeConflictBase cuts none for it,
+// so every edit would read the index again.
+func lazyConflictBase(st *store.Store, e hook.LandedGoEdit, path string) bool {
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if !e.ScopeV5 || !store.SessionContentMarker(st.Root()) || !prompted(st, e.Session) {
+		return false
+	}
+	run, err := st.ReadRunConsistent(e.Session, hook.SteerReadBudget)
+	if err != nil {
+		return false
+	}
+	projectDir, managedDir := specDirs()
+	sp := hook.DiscoverSpecAt(e.Cwd, baseline.Key(e.Cwd), projectDir, managedDir, hook.TrustRoot(run, st.Root(), e.Seq))
+	if sp == nil || !slices.ContainsFunc(sp.Rules, func(d spec.DeclaredRule) bool {
+		k := spec.RuleKind(d.Rule.Kind)
+		return d.Source != spec.SourceImplied && (k == spec.Boundary || k == spec.ProtectPath || k == spec.Decision) &&
+			spec.RuleTrust(sp.TrustOf(d.Source))
+	}) {
+		return false
+	}
+	v, hdr, ok := openPostView(e.Root)
+	if !ok {
+		return false
+	}
+	defer graph.CloseView(v) //nolint:errcheck // read only
+	if hdr.Rev.Commit != e.Group.Commit {
+		return false
+	}
+	writeConflictBase(st.Root(), e.Session, e.Root, hdr.Repo, v, graph.RevCommit(hdr.Rev.Commit), func() *spec.Compiled { return sp }, nil, true)
+	if graph.ViewErr(v) != nil {
+		_ = os.Remove(path) // cut from an index that stopped reading
+		return false
+	}
+	return true
+}
+
+// prompted reports whether the session's record holds a prompt
+// (recordUserPrompt).
+func prompted(st *store.Store, session string) bool {
+	found := false
+	_, err := st.EachRecordOfKind(session, store.TypePrompt, func([]byte) bool { found = true; return false })
+	return err == nil && found
 }
 
 // conflictCheckRow is c as its record row holds it: at record scope v5 the

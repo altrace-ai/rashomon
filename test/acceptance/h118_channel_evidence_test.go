@@ -18,8 +18,8 @@ import (
 // release that stopped forwarding additionalContext would be trusted until a
 // probe failed on it. At Stop, rashomon reads the transcript's end for each
 // delivered note, as the text of a hook_additional_context attachment, labels
-// it seen, absent or unreadable on the steer log, and, for one absent on a
-// trusted version, shadows that event for the next session with a line that
+// it seen, absent or unreadable on the steer log, and, for one absent at three
+// Stops in a row on a trusted version, shadows that event for the next session with a line that
 // says why. Break: skip the Stop's read and a channel that dropped its notes
 // stays trusted for ever.
 //
@@ -79,9 +79,10 @@ func (e *env) ceNote(session string) string {
 }
 
 // dupNote appends a copy of session's delivered note to its steer log under
-// a new id: a second note of the event for a second Stop to judge, which the
-// router would not deliver in the same session within the test's minutes.
-func (e *env) dupNote(session string) {
+// a new id, the hex digit repeated: another note of the event for a later Stop
+// to judge, which the router would not deliver in the same session within the
+// test's minutes.
+func (e *env) dupNote(session, digit string) {
 	e.t.Helper()
 	path := filepath.Join(e.home, "runs", session, "steer.ndjson")
 	b, err := os.ReadFile(path)
@@ -96,7 +97,7 @@ func (e *env) dupNote(session string) {
 		if m == nil {
 			e.t.Fatalf("no id in %s", l)
 		}
-		dup := strings.Replace(l, m[0], `"id":"`+strings.Repeat("f", len(m[1]))+`"`, 1)
+		dup := strings.Replace(l, m[0], `"id":"`+strings.Repeat(digit, len(m[1]))+`"`, 1)
 		if err := os.WriteFile(path, []byte(string(b)+dup), 0o600); err != nil {
 			e.t.Fatal(err)
 		}
@@ -209,7 +210,7 @@ func (e *env) markerPath(event string) string {
 }
 
 // TestH118_AbsentNoteShadowsItsEventNextSession drives the whole loop through
-// the binary: a delivered note, a Stop over a transcript that lacks it, the
+// the binary: a delivered note, three Stops over a transcript that lacks it, the
 // marker, and the next session's call, which prints the notice with the
 // reason and no note.
 func TestH118_AbsentNoteShadowsItsEventNextSession(t *testing.T) {
@@ -229,15 +230,18 @@ func TestH118_AbsentNoteShadowsItsEventNextSession(t *testing.T) {
 	if ev[0].str("steer_id") != note.str("id") {
 		t.Errorf("the evidence names %q, want the note %q", ev[0].str("steer_id"), note.str("id"))
 	}
-	// One absent reading is not enough: the marker waits for a second Stop.
-	if _, err := os.Stat(e.markerPath("PostToolUseFailure")); err == nil {
-		t.Fatal("one absent reading wrote the marker")
-	}
-	e.dupNote(testSession)
-	e.ageNotes(testSession, 60_000)
-	e.ceStop(testSession, e.ceTranscript("some other hook's context"))
-	if ev := e.evidenceLines(testSession); len(ev) != 2 || ev[1].str("evidence") != "absent" {
-		t.Fatalf("evidence lines after the second Stop = %v, want two absent", ev)
+	// One absent reading is not enough, nor are two: the marker waits for a
+	// third Stop.
+	for i, digit := range []string{"f", "e"} {
+		if _, err := os.Stat(e.markerPath("PostToolUseFailure")); err == nil {
+			t.Fatalf("%d absent readings wrote the marker", i+1)
+		}
+		e.dupNote(testSession, digit)
+		e.ageNotes(testSession, 60_000)
+		e.ceStop(testSession, e.ceTranscript("some other hook's context"))
+		if ev := e.evidenceLines(testSession); len(ev) != i+2 || ev[i+1].str("evidence") != "absent" {
+			t.Fatalf("evidence lines after Stop %d = %v, want %d absent", i+2, ev, i+2)
+		}
 	}
 	b, err := os.ReadFile(e.markerPath("PostToolUseFailure"))
 	if err != nil || string(b) != "2.1.304\n" {

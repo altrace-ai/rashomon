@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/altrace-ai/rashomon/v2/internal/harness"
 )
 
 // verifiedClient is the client P-TRU-1 passed on (PRD PF-ST4): Claude Code
@@ -620,6 +622,96 @@ func TestVG1p_AnExcludedVersionAtTheFloorSaysExcluded(t *testing.T) {
 		if got := shutBy(outputKeys()[e], e, at(tc.v), table); got != tc.want {
 			t.Errorf("shutBy(%s) = %d, want %d", tc.v, got, tc.want)
 		}
+	}
+}
+
+// TestVG1r_ClaudeHarnessFailsOpenOnAnUnreadVersion: on a client whose harness
+// was detected as Claude Code, a version that could not be read opens a row
+// that has a floor, on the main agent and on a subagent's call, unless a
+// transcript showed the event's notes lost. It opens no closed row and no
+// surface without a mirror, and a version that was read is held to the floors
+// and exclusions as on any client. Without the flag every unread version stays
+// shut, under the reason it had.
+func TestVG1r_ClaudeHarnessFailsOpenOnAnUnreadVersion(t *testing.T) {
+	table := map[channelKey]channelBasis{
+		{event: string(EventPostToolUse)}: {floor: "2.1.280", excluded: []string{"2.1.400"}},
+		{event: string(EventStop)}:        {floor: "2.1.354"},
+	}
+	type client struct {
+		version                       string
+		subagent, noMirror, lostNotes bool
+	}
+	for _, tc := range []struct {
+		name          string
+		event         Event
+		c             client
+		claude, other shutReason // with ClaudeHarness, and without
+	}{
+		{"no version", EventPostToolUse, client{}, channelOpen, shutUnknownVersion},
+		{"a malformed version", EventPostToolUse, client{version: "2.1.x"}, channelOpen, shutUnknownVersion},
+		{"one component", EventPostToolUse, client{version: "9"}, channelOpen, shutUnknownVersion},
+		{"a Stop, no version", EventStop, client{}, channelOpen, shutUnknownVersion},
+		{"a subagent, no version", EventPostToolUse, client{subagent: true}, channelOpen, shutSubagent},
+		{"a subagent, malformed", EventPostToolUse, client{version: "2.1.x", subagent: true}, channelOpen, shutSubagent},
+		{"notes lost, no version", EventPostToolUse, client{lostNotes: true}, shutEvidence, shutUnknownVersion},
+		{"notes lost, a subagent, no version", EventPostToolUse, client{subagent: true, lostNotes: true}, shutEvidence, shutSubagent},
+		{"no mirror, no version", EventPostToolUse, client{noMirror: true}, shutNoMirror, shutNoMirror},
+		{"a closed event, no version", EventSubagentStart, client{}, shutEventClosed, shutEventClosed},
+		{"a closed event, a subagent, no version", EventSubagentStart, client{subagent: true}, shutEventClosed, shutSubagent},
+		{"an exempt event", EventUserPromptSubmit, client{noMirror: true}, channelOpen, channelOpen},
+		{"below the floor", EventPostToolUse, client{version: "2.1.279"}, shutBelowFloor, shutBelowFloor},
+		{"on the floor", EventPostToolUse, client{version: "2.1.280"}, channelOpen, channelOpen},
+		{"a subagent below its floor", EventPostToolUse, client{version: "2.1.353", subagent: true}, shutSubagent, shutSubagent},
+		{"a subagent on its floor", EventPostToolUse, client{version: "2.1.354", subagent: true}, channelOpen, channelOpen},
+		{"an excluded version", EventPostToolUse, client{version: "2.1.400"}, shutExcluded, shutExcluded},
+		{"notes lost, a read version", EventPostToolUse, client{version: "2.1.300", lostNotes: true}, shutEvidence, shutEvidence},
+		{"a closed event, a read version", EventSubagentStart, client{version: "99.0.0"}, shutEventClosed, shutEventClosed},
+	} {
+		e := string(tc.event)
+		for claude, want := range map[bool]shutReason{true: tc.claude, false: tc.other} {
+			c := Client{Version: tc.c.version, MirrorInBand: !tc.c.noMirror, Subagent: tc.c.subagent,
+				EvidenceAbsent: tc.c.lostNotes, ClaudeHarness: claude}
+			if got := shutBy(outputKeys()[e], e, c, table); got != want {
+				t.Errorf("%s, ClaudeHarness %v: shutBy = %d, want %d", tc.name, claude, got, want)
+			}
+		}
+	}
+	if ContextAllowed(string(EventPostToolUse), Client{ClaudeHarness: true}) {
+		t.Error("the harness alone, with no verified mirror, opened PostToolUse")
+	}
+}
+
+// TestVG1s_RouteReadsTheHarness: Route delivers on an unread version where the
+// Context's harness is Claude Code's, named or presumed, and leaves the flag on
+// ctx.Client, so the caller's MarshalFor prints what was decided; Probe answers
+// the same and leaves ctx as it was; any other harness is shadowed; and a
+// marker still shadows an unread version.
+func TestVG1s_RouteReadsTheHarness(t *testing.T) {
+	unread := Client{Source: VersionSourceUnknown, MirrorInBand: true}
+	for id, claude := range map[string]bool{
+		string(harness.ClaudeCode): true, string(harness.ClaudeCodePresumed): true,
+		"claude-code": true, "claude-code-presumed": true,
+		string(harness.Cursor): false, string(harness.Codex): false, string(harness.Unknown): false, "": false,
+	} {
+		ctx := routerContext(t)
+		ctx.HarnessID, ctx.Client = id, unread
+		note := []Finding{regressionNote(t, "go test", 5, "a", LevelNudge)}
+		if got := Probe(ctx, note); got != claude || ctx.Client != unread {
+			t.Errorf("harness %q: Probe = %v, client %+v; want %v and the client unchanged", id, got, ctx.Client, claude)
+		}
+		out := Route(ctx, note)
+		if (out.AdditionalContext != "") != claude || ctx.Client.ClaudeHarness != claude {
+			t.Errorf("harness %q: Route = %+v, ClaudeHarness %v; want delivered %v", id, out, ctx.Client.ClaudeHarness, claude)
+		}
+		if b, err := out.MarshalFor(string(ctx.Event), ctx.Client); err != nil || len(b) == 0 {
+			t.Errorf("harness %q: the caller's MarshalFor = (%s, %v), want it printed", id, b, err)
+		}
+	}
+	ctx := routerContext(t)
+	ctx.Client = unread
+	ctx.Store.TakeChannelEvidence(string(EventPostToolUse), "2.1.280")
+	if out := Route(ctx, []Finding{regressionNote(t, "go test", 5, "a", LevelNudge)}); out.AdditionalContext != "" {
+		t.Errorf("an unread version delivered through the marker: %+v", out)
 	}
 }
 

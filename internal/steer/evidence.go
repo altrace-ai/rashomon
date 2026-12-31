@@ -22,12 +22,12 @@ import (
 // The outcome per note is a label, never a score: seen, absent, or
 // unreadable. It goes on the steer log as a line of its own, keyed by the
 // note's id (EvidenceLine), because the log is append-only and a note's line
-// is long since written when the Stop reads the transcript. One absent
-// reading does not shadow: the second, at a later Stop of the session, on a
-// version the event's floor trusts, shadows that event for the sessions that
-// follow (store.TakeChannelEvidence), and a seen reading between them starts
-// the count again. A false shadow costs every session until Claude Code's
-// version changes, so one more Stop of confirmation is cheap. An unreadable
+// is long since written when the Stop reads the transcript. One or two absent
+// readings do not shadow: the third in a row, each at its own Stop of the
+// session, on a version the event's floor trusts, shadows that event for the
+// sessions that follow (store.TakeChannelEvidence), and a seen reading between
+// them starts the count again. A false shadow costs every session until Claude
+// Code's version changes, so two more Stops of confirmation are cheap. An unreadable
 // reading changes nothing, and a transcript that has not caught up with the
 // note, or is another session's, is unreadable.
 
@@ -81,7 +81,7 @@ type EvidenceLine struct {
 
 // evidenceAbsents is how many consecutive absent readings, one per Stop,
 // write an event's marker.
-const evidenceAbsents = 2
+const evidenceAbsents = 3
 
 // CapText is store.SteerLine's one method: an evidence line has no text.
 func (EvidenceLine) CapText() bool { return false }
@@ -105,7 +105,7 @@ var (
 // which this check does not read, so it is not judged. Nor is a note whose
 // line holds its record form (Line.RecordForm): the text the agent got is not
 // on the line, so the transcript of a channel that works would read absent,
-// and two such Stops would shadow the event.
+// and evidenceAbsents such Stops would shadow the event.
 func pendingNotes(lines [][]byte, sessionID string, now time.Time) []evidenceNote {
 	judged := map[string]bool{}
 	var notes []evidenceNote

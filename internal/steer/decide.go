@@ -510,14 +510,20 @@ func pairOff(plans []plan, have counts) {
 	}
 }
 
+// KindContractDelta is the declared-fact class of an edit that changed a
+// contract other code calls: a signature, a removed symbol, a route or a table.
+const KindContractDelta Kind = "contract-delta"
+
 // PassesWindow reports a note a full window does not hold: a pre-push or
-// pre-PR warning, an irreversible external handoff, and a check's third, fifth
+// pre-PR warning, an irreversible external handoff, a check's third, fifth
 // or ninth failure, which comes late in a prompt whose window earlier notes
-// have filled. Each is still told once per key and one per hook batch, and
+// have filled, and a contract delta, which names callers the edit just made
+// left behind. Each is still told once per key and one per hook batch, and
 // counts in the window for the notes after it.
 func PassesWindow(p pattern.ID, kind Kind) bool {
 	return p == pattern.SubtaskGate && (kind == "pr" || kind == "push" || kind == "commit") ||
-		p == pattern.DeclaredFact && kind == KindFailedAgain
+		p == pattern.DeclaredFact && kind == KindFailedAgain ||
+		p == pattern.DeclaredFact && kind == KindContractDelta
 }
 
 // handoffBoundary is PassesWindow for a finding.

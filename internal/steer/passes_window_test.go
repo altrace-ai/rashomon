@@ -21,6 +21,33 @@ func failedAgainNote(t *testing.T, key string, afterSeq int64) Finding {
 		StopForm: StopFormNone, Message: m, AfterSeq: afterSeq}
 }
 
+// contractDeltaNote is an edit's contract change with callers left behind.
+func contractDeltaNote(t *testing.T, key string, afterSeq int64) Finding {
+	t.Helper()
+	m, err := render.New(pattern.DeclaredFact, render.ContractDeltaRecordBinding{Listed: 2, More: 1, Edited: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := pattern.Priority(pattern.DeclaredFact)
+	return Finding{Pattern: pattern.DeclaredFact, Kind: KindContractDelta, Key: key, Priority: p, MaxLevel: LevelNudge,
+		StopForm: StopFormNone, Message: m, AfterSeq: afterSeq}
+}
+
+// TestPassesWindow_AContractDeltaNote: with three notes in the window a plain
+// note is held and a contract delta is told, once per key. Break: drop
+// KindContractDelta from PassesWindow.
+func TestPassesWindow_AContractDeltaNote(t *testing.T) {
+	ctx := routerContext(t)
+	mustPrint(t, ctx, regressionNote(t, "go test", 10, "r1", LevelNudge))
+	mustPrint(t, ctx, staleNote(t, "go test", 11))
+	mustPrint(t, ctx, maskedNote(t, "m1", 12))
+	mustHold(t, ctx, regressionNote(t, "go vet", 13, "r2", LevelNudge), SuppressedByBudgetWindow)
+
+	mustPrint(t, ctx, contractDeltaNote(t, "k1", 14))
+	mustHold(t, ctx, contractDeltaNote(t, "k1", 15), SuppressedByBudgetPattern)
+	mustPrint(t, ctx, contractDeltaNote(t, "k2", 16))
+}
+
 // TestPassesWindow_AFailedAgainNote: with three notes in the window a plain
 // note is held and a check's third failure is told, once per key and one per
 // call. Break: drop KindFailedAgain from PassesWindow, or its case below
@@ -68,6 +95,9 @@ func TestPassesWindow_IsAClosedList(t *testing.T) {
 		{pattern.SubtaskGate, "push", true},
 		{pattern.DeclaredFact, KindFailedAgain, true},
 		{pattern.SubtaskGate, "commit", true},
+		{pattern.DeclaredFact, KindContractDelta, true},
+		{pattern.BlastRadius, KindContractDelta, false},
+		{pattern.BlastRadius, "", false},
 		{pattern.DeclaredFact, KindFailedLoop, false},
 		{pattern.RegressionLocation, KindFailedAgain, false},
 		{pattern.AgentInterference, "", false},

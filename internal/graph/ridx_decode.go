@@ -3,8 +3,77 @@ package graph
 import (
 	"encoding/binary"
 	"math"
+	"os"
 	"slices"
+
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
+
+// OpenRidxLazy is OpenRidx without the upfront caches, for a caller that makes
+// a few point reads (Node, In, Out, StratumOf) and closes: each read decodes
+// what it returns from the mapping. The checks and the errors are OpenRidx's.
+// The intern maps stay empty and are only ever read after the open, so
+// concurrent reads are safe. A scan of the whole graph decodes every repeated
+// string again; OpenRidx is the reader for that.
+func OpenRidxLazy(path string, maxBytes int64) (*RidxReader, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxRidxFileBytes
+	}
+	f, err := regfile.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	r, err := mapRidxLazy(f, maxBytes)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := guardFaultErr(r.initLazy); err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// mapRidxLazy maps f, refusing a file over maxBytes. On an error f is still
+// the caller's to close; on success the reader owns it.
+func mapRidxLazy(f *os.File, maxBytes int64) (*RidxReader, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > maxBytes {
+		return nil, &regfile.OverCapError{Size: fi.Size(), Max: maxBytes}
+	}
+	data, unmap, err := mmapRidxFile(f, fi.Size())
+	if err != nil {
+		return nil, err
+	}
+	return &RidxReader{
+		file: f, unmap: unmap, data: data,
+		strIntern: make(map[uint32]string), evIntern: make(map[uint64][]string),
+	}, nil
+}
+
+// initLazy is init's validation with no cache built after it.
+func (r *RidxReader) initLazy() error {
+	h, err := decodeRidxHeader(r.data)
+	if err != nil {
+		return err
+	}
+	if uint64(len(r.data)) != h.FileSize || h.NodeCount >= ridxMaxCount || h.EdgeCount >= ridxMaxCount {
+		return errRidxCorrupt
+	}
+	r.hdrBin = h
+	secs, err := parseSectionTable(r.data, h)
+	if err != nil {
+		return err
+	}
+	if err := r.bindSections(secs); err != nil {
+		return err
+	}
+	return r.validateTables()
+}
 
 func (r *RidxReader) lookupOrd(key string) (uint32, bool) {
 	if r.hdrBin.NodeCount == 0 || !xor8Contains(r.xorSeed, r.xorBlock, r.xorFps, key) {

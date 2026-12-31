@@ -61,9 +61,12 @@ func TestMCP_AnIndexAboveTheProjectServedIsNotRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A file of the project, which a task has to name for the brief to look for
+	// an index at all.
+	putFiles(t, project, map[string]string{"src/a.go": "package src\n"})
 	ask := map[string]map[string]any{
 		"rashomon_impact":          {"target": "../internal/graph/g.go"},
-		"rashomon_brief":           {"prompt": "change how FooBar works"},
+		"rashomon_brief":           {"prompt": "change how FooBar works for src/a.go"},
 		"rashomon_check_conflicts": {"plan": "edit internal/graph/g.go and call FooBar"},
 	}
 	for tool, args := range ask {
@@ -157,7 +160,7 @@ func TestMCP_AFileSpelledThroughALinkToTheProjectIsFound(t *testing.T) {
 // nothing, and the agent takes a corrupt file for a finding.
 func TestMCP_AnIndexThatDoesNotLoadIsNotAnEmptyOne(t *testing.T) {
 	root := mcpFx(t)
-	ask := map[string]any{"prompt": "change how FooBar works"}
+	ask := map[string]any{"prompt": "change how FooBar works in internal/graph/g.go"}
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(graph.GraphFile)), []byte("not an index\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

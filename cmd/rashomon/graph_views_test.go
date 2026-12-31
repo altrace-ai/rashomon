@@ -334,7 +334,13 @@ func TestGraphEnrich_TheAnswerReachesTheBrief(t *testing.T) {
 		t.Errorf("the lexicon changed to\n%s", now)
 	}
 
-	has(t, e.prompt("s1", "p2", ask).context, "'web/src/store.ts' declares 'purgeSessions'")
+	// The words reach the brief the index gives. The prompt itself, which names
+	// no file, is told nothing they were matched to.
+	gb, _ := graphBrief("", e.cwd, "s1", "p2", []byte(ask))
+	has(t, gb.Text(), "'web/src/store.ts' declares 'purgeSessions'")
+	if out := e.prompt("s1", "p2", ask); strings.Contains(out.context, "purgeSessions") {
+		t.Errorf("a prompt in prose is told a guess:\n%s", out.context)
+	}
 	if out, _, _ = said(t, "graph", "brief", "--prompt", ask); !strings.Contains(out, "lexicon: cleanup -> purg\n") {
 		t.Errorf("graph brief does not say what the lexicon added:\n%s", out)
 	}
