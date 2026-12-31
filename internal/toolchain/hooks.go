@@ -155,6 +155,15 @@ func PreflightConstraint(t *Tree, dir string) string {
 	if t == nil {
 		return ""
 	}
+	prev := t.preflight
+	t.preflight = true
+	defer func() {
+		t.preflight = prev
+		if !prev {
+			t.dirs = nil
+			t.noList = nil
+		}
+	}()
 	dir = path.Clean(dir)
 	near := "."
 	var out []string

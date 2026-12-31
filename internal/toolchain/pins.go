@@ -36,12 +36,13 @@ const (
 // it is good for one hook call and not for a process that outlives an edit. It
 // is not safe for concurrent use.
 type Tree struct {
-	root   string
-	read   map[string][]byte
-	kept   map[string]any
-	dirs   map[string][]string
-	noList map[string]bool
-	hooks  Hooks
+	root      string
+	read      map[string][]byte
+	kept      map[string]any
+	dirs      map[string][]string
+	noList    map[string]bool
+	preflight bool
+	hooks     Hooks
 }
 
 // Tree is what the language package asks of a project.
@@ -124,7 +125,7 @@ func (t *Tree) Read(rel string) ([]byte, bool) {
 	if b, ok := t.read[rel]; ok {
 		return b, b != nil
 	}
-	if !t.mayExist(rel) {
+	if t.preflight && !t.mayExist(rel) {
 		return nil, false
 	}
 	b := t.load(rel)
@@ -154,16 +155,33 @@ func (t *Tree) load(rel string) []byte {
 // List is the names in a directory, sorted, none for one that cannot be read
 // or holds more than maxList.
 func (t *Tree) List(dir string) []string {
-	names, ok := t.dirNames(dir)
-	if !ok || len(names) == 0 {
+	if t.preflight {
+		names, ok := t.dirNames(dir)
+		if !ok || len(names) == 0 {
+			return nil
+		}
+		return slices.Clone(names)
+	}
+	p, ok := t.full(dir)
+	if !ok {
 		return nil
 	}
-	return slices.Clone(names)
+	f, err := regfile.OpenDir(p)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(maxList + 1)
+	if err != nil && err != io.EOF || len(names) > maxList {
+		return nil
+	}
+	slices.Sort(names)
+	return names
 }
 
 // Has reports a regular file at rel, or a link to one.
 func (t *Tree) Has(rel string) bool {
-	if !t.mayExist(rel) {
+	if t.preflight && !t.mayExist(rel) {
 		return false
 	}
 	p, ok := t.full(rel)
