@@ -340,7 +340,7 @@ v4. The size cap does not cover `graph/`: what it holds stays until
 
 ## Status
 
-The latest release is **v2.2.2**, and `main` may be ahead of it. Release `checksums.txt` and `rashomon-plugin.zip` are signed with keyless Sigstore `cosign` (`checksums.txt.bundle`, `rashomon-plugin.zip.bundle`) and release archives carry GitHub Artifact Attestations (`gh attestation verify --owner altrace-ai`), while `install.sh` checks SHA-256 against `checksums.txt` (native macOS notarization and Windows Authenticode signing are not yet applied). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
+The latest release is **v2.3.0**, and `main` may be ahead of it. Release `checksums.txt` and `rashomon-plugin.zip` are signed with keyless Sigstore `cosign` (`checksums.txt.bundle`, `rashomon-plugin.zip.bundle`) and release archives carry GitHub Artifact Attestations (`gh attestation verify --owner altrace-ai`), while `install.sh` checks SHA-256 against `checksums.txt` (native macOS notarization and Windows Authenticode signing are not yet applied). **Windows is not usable yet**: release archives include Windows binaries, but `watch` quotes installed commands for a POSIX shell (use WSL).
 
 ## Contributing & Security
 

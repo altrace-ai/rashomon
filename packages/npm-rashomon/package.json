@@ -1,6 +1,6 @@
 {
   "name": "@altrace/rashomon",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "Zero-network coding agent flight recorder, 10-language blast-radius graph, and AutoSteer engine.",
   "license": "Apache-2.0",
   "publishConfig": {
@@ -27,9 +27,9 @@
     "node": ">=18"
   },
   "optionalDependencies": {
-    "@altrace/rashomon-darwin-arm64": "2.2.2",
-    "@altrace/rashomon-darwin-x64": "2.2.2",
-    "@altrace/rashomon-linux-arm64": "2.2.2",
-    "@altrace/rashomon-linux-x64": "2.2.2"
+    "@altrace/rashomon-darwin-arm64": "2.3.0",
+    "@altrace/rashomon-darwin-x64": "2.3.0",
+    "@altrace/rashomon-linux-arm64": "2.3.0",
+    "@altrace/rashomon-linux-x64": "2.3.0"
   }
 }
