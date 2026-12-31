@@ -106,9 +106,25 @@ func (w *Workspace) testEnv(extra ...string) []string {
 	return append(env, extra...)
 }
 
+// consumerOAuth reports that no API key or bearer token is in the environment,
+// so claude -p authenticates through the local user's consumer login (on macOS,
+// the login keychain under the user's real HOME, USER and LOGNAME, without
+// CLAUDE_CONFIG_DIR).
+func consumerOAuth() bool { return len(passed(credentials)) == 0 }
+
 // agentEnv is testEnv, the credentials claude needs, and the arm.
 func (w *Workspace) agentEnv() []string {
-	env := append(w.testEnv("DISABLE_AUTOUPDATER=1"), passed(credentials)...)
+	var env []string
+	if consumerOAuth() {
+		env = []string{"TMPDIR=" + w.Tmp, "RASHOMON_HOME=" + w.RashomonHome,
+			"PYTHONDONTWRITEBYTECODE=1", "GOWORK=off", "GOTOOLCHAIN=local", "DISABLE_AUTOUPDATER=1"}
+		env = append(env, passed([]string{"HOME", "USER", "LOGNAME"})...)
+		env = append(env, passed(shared)...)
+		env = append(env, goCaches()...)
+		env = append(env, gitIdentity...)
+	} else {
+		env = append(w.testEnv("DISABLE_AUTOUPDATER=1"), passed(credentials)...)
+	}
 	switch w.Arm {
 	case ArmB:
 		env = append(env, "RASHOMON_HOLDOUT=off", "RASHOMON_STEER_ARM=steer")
@@ -146,7 +162,16 @@ func goCaches() []string {
 // empty, with no hook, plugin or MCP server.
 func (w *Workspace) equip(ctx context.Context, rashomon string) error {
 	settings := filepath.Join(w.ClaudeConfig, "settings.json")
+	mcpOut := filepath.Join(w.Outside, "mcp.json")
 	if !w.Arm.recorded() {
+		if err := writeJSON(mcpOut, map[string]any{"mcpServers": map[string]any{}}); err != nil {
+			return err
+		}
+		if consumerOAuth() {
+			if err := writeFile(filepath.Join(w.Repo, ".claude", "settings.local.json"), "{}\n"); err != nil {
+				return err
+			}
+		}
 		return writeFile(settings, "{}\n")
 	}
 	// The only store whose hooks heed RASHOMON_STEER_ARM, steer as well as off,
@@ -159,7 +184,7 @@ func (w *Workspace) equip(ctx context.Context, rashomon string) error {
 	// nobody to ask.
 	if err := writeJSON(settings, map[string]any{
 		"enabledMcpjsonServers": []string{"rashomon"},
-		"permissions":           map[string]any{"allow": []string{"mcp__rashomon"}},
+		"permissions":           map[string]any{"allow": []string{"mcp__rashomon", "mcp__rashomon__*"}},
 	}); err != nil {
 		return err
 	}
@@ -178,10 +203,22 @@ func (w *Workspace) equip(ctx context.Context, rashomon string) error {
 	if err := setHeadless(filepath.Join(w.RashomonHome, "config.json")); err != nil {
 		return err
 	}
-	if err := writeJSON(filepath.Join(w.Repo, ".mcp.json"), map[string]any{
+	mcpDoc := map[string]any{
 		"mcpServers": map[string]any{"rashomon": map[string]any{"command": rashomon, "args": []string{"mcp"}}},
-	}); err != nil {
-		return err
+	}
+	for _, target := range []string{filepath.Join(w.Repo, ".mcp.json"), mcpOut} {
+		if err := writeJSON(target, mcpDoc); err != nil {
+			return err
+		}
+	}
+	if consumerOAuth() {
+		raw, err := os.ReadFile(settings)
+		if err != nil {
+			return err
+		}
+		if err := writeFile(filepath.Join(w.Repo, ".claude", "settings.local.json"), string(raw)); err != nil {
+			return err
+		}
 	}
 	return checkHooks(settings)
 }

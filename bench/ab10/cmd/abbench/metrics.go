@@ -34,6 +34,10 @@ type AgentMetrics struct {
 	// one refusal can show in both. No fixture asks for a call that ought to be
 	// refused, so each of them is false.
 	FalsePretoolBlocks int `json:"false_pretool_blocks"`
+	// PostToolNotes and SteerNotes record additionalContext notes delivered by
+	// hooks during the session (including PostToolUse AST blast-radius deltas).
+	PostToolNotes int      `json:"post_tool_notes,omitempty"`
+	SteerNotes    []string `json:"steer_notes,omitempty"`
 	// AgentError is a session that ended in an error that is not transient.
 	AgentError string `json:"agent_error,omitempty"`
 }
@@ -197,6 +201,27 @@ func (p *streamParser) response(h hookEvent) {
 	if h.Event == "PreToolUse" && refuses(h) {
 		p.denied++
 	}
+	if note := additionalContextOf(h); note != "" {
+		p.m.SteerNotes = append(p.m.SteerNotes, h.Event+": "+note)
+		if h.Event == "PostToolUse" {
+			p.m.PostToolNotes++
+		}
+	}
+}
+
+func additionalContextOf(h hookEvent) string {
+	if h.Stdout == "" {
+		return ""
+	}
+	var out struct {
+		Specific struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if json.Unmarshal([]byte(h.Stdout), &out) != nil {
+		return ""
+	}
+	return strings.TrimSpace(out.Specific.Context)
 }
 
 // refuses reports a PreToolUse answer that keeps the call from running. Under

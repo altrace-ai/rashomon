@@ -2,6 +2,7 @@ import unittest
 
 from mini_spark.arrow.conversion import RecordBatch, project
 from mini_spark.arrow.group_ops import apply_in_groups
+from mini_spark.arrow.map_ops import map_in_arrow
 
 
 def orders():
@@ -23,3 +24,7 @@ class ProjectTest(unittest.TestCase):
     def test_groups_sum_a_projected_column(self):
         got = apply_in_groups(orders(), "shop", lambda b: sum(b.column("total")), ["total"])
         self.assertEqual(got, {"a": 40, "b": 20})
+
+    def test_split_batches_keep_projected_values(self):
+        got = map_in_arrow([orders()], lambda b: b.column("total"), ["total"], max_rows=2)
+        self.assertEqual(got, [[10, 20], [30]])

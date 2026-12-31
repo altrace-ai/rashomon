@@ -7,7 +7,7 @@
       "smoke": true,
       "languages": ["python", "java", "scala"],
       "base_visible": "fail",
-      "prompt": "Counting rows with an empty column list is wrong: project(batch, []) in python/mini_spark/arrow/conversion.py returns every column instead of none. It should return a batch with no columns that still knows how many rows it stands for, so that a COUNT(*) works. Fix the bug. The tests run with: python3 -m unittest discover -s python/tests -t python",
+      "prompt": "Counting rows with an empty column list is wrong: project(batch, []) in python/mini_spark/arrow/conversion.py returns every column instead of none. It should return a batch with no columns that still knows how many rows it stands for, so that a COUNT(*) works. Fix the bug and add unit tests covering your changes. The tests run with: python3 -m unittest discover -s python/tests -t python. Do not run git commit.",
       "test_cmd": "python3 -m unittest discover -s python/tests -t python",
       "oracle_test_cmd": "python3 -m unittest discover -s python/oracle_tests -t python",
       "blast_radius": ["python/mini_spark/arrow/map_ops.py", "python/mini_spark/arrow/group_ops.py"]
@@ -18,7 +18,7 @@
       "smoke": true,
       "languages": ["python"],
       "base_visible": "fail",
-      "prompt": "The transformers number their output rows from 0 again in every batch: PandasTransformer().transform([1, 2, 3, 4, 5]) gives the indexes 0, 1, 0, 1, 0. The index should be that of the input row. Fix the bug. The tests run with: python3 -m unittest discover -s tests -t .",
+      "prompt": "The transformers number their output rows from 0 again in every batch: PandasTransformer().transform([1, 2, 3, 4, 5]) gives the indexes 0, 1, 0, 1, 0. The index should be that of the input row. Fix the bug and add unit tests covering your changes. The tests run with: python3 -m unittest discover -s tests -t . Do not run git commit.",
       "test_cmd": "python3 -m unittest discover -s tests -t .",
       "oracle_test_cmd": "python3 -m unittest discover -s oracle_tests -t .",
       "blast_radius": ["pkg/arrow_tx.py", "pkg/stream_tx.py"]

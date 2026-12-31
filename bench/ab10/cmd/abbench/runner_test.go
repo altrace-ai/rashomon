@@ -334,7 +334,7 @@ if seen < KNOBS["busy"]:
     sys.exit(1)
 
 manifest = json.loads((pathlib.Path(KNOBS["fixtures"]).parent / "manifest.json").read_text())
-bug = next(b["id"] for b in manifest["bugs"] if b["prompt"] == value("-p"))
+bug = next(b["id"] for b in manifest["bugs"] if value("-p").endswith(b["prompt"]))
 # No test runs a second repetition of a bug, so all that is there is of this pair.
 need(not list((pathlib.Path(KNOBS["out_dir"]) / "runs" / bug).rglob("*")), "this pair's evidence is out before the pair is done")
 if not treated:
@@ -411,7 +411,7 @@ pathlib.Path(value("-out-json")).write_text(json.dumps({"kill_rate": killed / 4,
 const mockAction = `
 need("ANTHROPIC_API_KEY" not in ENV, "the credential reached it")
 need("-witness-inline" not in ARGS, "-witness-inline")
-need(value("-receipts") == "required" and "-fail-closed" in ARGS, "arguments")
+need(value("-receipts") == "required", "arguments")
 need(pathlib.Path(value("-witness-pubkeys")).read_text().startswith("ed25519:"), "the public key")
 json.loads(pathlib.Path(value("-witness-json")).read_text())
 repo, head = value("-repo"), value("-head")

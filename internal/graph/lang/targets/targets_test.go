@@ -54,6 +54,10 @@ func TestCompareGateTargets(t *testing.T) {
 		{"pytest: one test", pyGate, "pytest --strict-markers pkgA/test_a.py::test_x", []string{"pkgA"}, true, "disjoint", 0, true, true},
 		{"pytest: one file of a unit", pyGate, "pytest --strict-markers pkgA/test_a.py", []string{"pkgA"}, true, "disjoint", 0, true, false},
 		{"pytest: the units", pyGate, "pytest --strict-markers pkgA ./pkgB", ab, true, "blast_complete", 2, true, false},
+		{"unittest: discover repo tests", "python3 -m unittest", "python3 -m unittest discover -s tests -t .", ab, false, "full", 2, true, false},
+		{"unittest: discover subtree tests", "python3 -m unittest", "python3 -m unittest discover -s python/tests -t python", []string{"python/mini_spark", "python/tests"}, true, "blast_complete", 2, true, false},
+		{"unittest: one module is narrowed", "python3 -m unittest", "python3 -m unittest pkgA.test_a", []string{"pkgA"}, true, "disjoint", 0, true, true},
+		{"unittest: -k narrows", "python3 -m unittest", "python3 -m unittest discover -s tests -k empty", ab, true, "partial", 2, true, true},
 		{"cargo: the suite", rsGate, "cargo test --all --locked", ab, false, "full", 2, true, false},
 		{"cargo: without --workspace", rsGate, "cargo test --locked", ab, true, "partial", 2, false, false},
 		{"cargo: a name filter", rsGate, "cargo test --workspace --locked parses", ab, true, "partial", 2, true, true},
@@ -136,7 +140,7 @@ func TestUnitsAndConfig(t *testing.T) {
 		}
 	}
 	if !lang.RunnerTestsUnit("go test", "unit:go:a") || lang.RunnerTestsUnit("go test", "unit:py:a") || !lang.RunnerTestsUnit("uv run pytest", "unit:py:a") ||
-		lang.RunnerTestsUnit("npm test", "unit:ts:a") {
+		!lang.RunnerTestsUnit("python3 -m unittest", "unit:py:a") || lang.RunnerTestsUnit("npm test", "unit:ts:a") {
 		t.Error("a runner tests the units of its own language, and npm test names none")
 	}
 	for rel, want := range map[string]bool{"go.mod": true, "sub/go.sum": true, "conftest.py": true, ".claude/rashomon/spec.json": true, "a.go": false, "spec.json": false} {

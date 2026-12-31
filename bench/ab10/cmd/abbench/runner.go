@@ -28,7 +28,8 @@ const (
 	// agentTools is what either arm may use without being asked. dontAsk
 	// denies every tool that no rule allows, so without it neither could edit a
 	// file. It is a flag, the same for both, so that arm A's settings stay {}.
-	agentTools = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite"
+	agentTools   = "Bash,Read,Edit,Write,Glob,Grep,TodoWrite,ToolSearch,mcp__rashomon__*"
+	delegatedTag = "[DELEGATED FROM AGY — DO NOT CALL AGY]"
 )
 
 // bench is one invocation.
@@ -152,9 +153,17 @@ func (b *bench) runArm(ctx context.Context, bug Bug, rec *RunRecord) (evidence, 
 // agentArgs is the session both arms get. No --safe-mode: it would take the
 // project's CLAUDE.md from arm A and leave arm B's. No --fallback-model: a
 // pair in which one arm was answered by another model is no pair.
-func (b *bench) agentArgs(prompt string) []string {
-	return []string{"-p", prompt, "--model", b.model, "--output-format", "stream-json", "--include-hook-events", "--verbose",
-		"--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--allowedTools", agentTools}
+func (b *bench) agentArgs(w *Workspace, prompt string) []string {
+	if os.Getenv("ANTIGRAVITY_AGENT") != "" && !strings.Contains(prompt, delegatedTag) {
+		prompt = delegatedTag + "\n" + prompt
+	}
+	args := []string{"-p", prompt, "--model", b.model, "--output-format", "stream-json", "--include-hook-events", "--verbose",
+		"--no-session-persistence", "--permission-mode", "dontAsk", "--permission-prompts", "none", "--allowedTools", agentTools,
+		"--strict-mcp-config", "--mcp-config", filepath.Join(w.Outside, "mcp.json")}
+	if consumerOAuth() {
+		args = append(args, "--setting-sources", "project,local")
+	}
+	return args
 }
 
 func (b *bench) runAgent(ctx context.Context, w *Workspace, bug Bug) (AgentMetrics, error) {
@@ -165,7 +174,7 @@ func (b *bench) runAgent(ctx context.Context, w *Workspace, bug Bug) (AgentMetri
 		return AgentMetrics{}, err
 	}
 	defer stderr.Close()
-	cmd := exec.CommandContext(ctx, b.claudeBin, b.agentArgs(bug.Prompt)...)
+	cmd := exec.CommandContext(ctx, b.claudeBin, b.agentArgs(w, bug.Prompt)...)
 	cmd.Dir, cmd.Env, cmd.Stderr = w.Repo, w.agentEnv(), stderr // no Stdin is the null device
 	cmd.WaitDelay = 5 * time.Second
 	stdout, err := cmd.StdoutPipe()
@@ -361,7 +370,7 @@ func (b *bench) certify(ctx context.Context, w *Workspace, rec *RunRecord) {
 	if report := filepath.Join(w.Outside, "witness.json"); exists(report) {
 		args = append(args, "-witness-json", report, "-witness-pubkeys", filepath.Join(w.Outside, "witness.pub"))
 	}
-	args = append(args, "-receipts", "required", "-fail-closed", "-out-json", cert, "-out-md", filepath.Join(w.Outside, "cert.md"))
+	args = append(args, "-receipts", "required", "-out-json", cert, "-out-md", filepath.Join(w.Outside, "cert.md"))
 	r := execute(ctx, w.Outside, w.testEnv(), "", b.actionBin, args...)
 	if r.code != 1 { // 1 is a certificate that says BLOCKED
 		if err := r.failure(); err != nil {

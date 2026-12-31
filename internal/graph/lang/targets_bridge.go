@@ -17,14 +17,15 @@ import (
 
 // The runner families whose words are read.
 const (
-	famGo     = "go test"
-	famPytest = "pytest"
-	famCargo  = "cargo test"
-	famNpm    = "npm test"
-	famPnpm   = "pnpm test"
-	famYarn   = "yarn test"
-	famJest   = "jest"
-	famVitest = "vitest"
+	famGo       = "go test"
+	famPytest   = "pytest"
+	famUnittest = "python -m unittest"
+	famCargo    = "cargo test"
+	famNpm      = "npm test"
+	famPnpm     = "pnpm test"
+	famYarn     = "yarn test"
+	famJest     = "jest"
+	famVitest   = "vitest"
 )
 
 const (
@@ -46,6 +47,7 @@ type TargetInfo struct {
 	required []string // RequiredFlags as the command wrote them
 	options  []string // every flag as the command wrote it
 	filters  []string // the narrowing words, for one compared with another
+	topDir   string   // unittest discover's -t/--top-level-directory, where given
 }
 
 // TargetVerdict is what a run covers of a gate.
@@ -65,7 +67,9 @@ func runnerOf(argv []string) (string, int) {
 	for _, r := range [...][2]string{
 		{"python3 -m pytest", famPytest}, {"python -m pytest", famPytest}, {"uv run pytest", famPytest},
 		{"poetry run pytest", famPytest}, {"pipenv run pytest", famPytest}, {"pdm run pytest", famPytest},
-		{"pytest", famPytest}, {"go test", famGo}, {"cargo test", famCargo},
+		{"pytest", famPytest},
+		{"python3 -m unittest", famUnittest}, {"python -m unittest", famUnittest},
+		{"go test", famGo}, {"cargo test", famCargo},
 		{"npm run test", famNpm}, {"npm test", famNpm}, {"npm t", famNpm}, {"bun test", famNpm},
 		{"pnpm run test", famPnpm}, {"pnpm test", famPnpm}, {"yarn run test", famYarn}, {"yarn test", famYarn},
 		{"npx jest", famJest}, {"jest", famJest},
@@ -92,6 +96,8 @@ func takesValue(family, f string) bool {
 		return oneOf(f, "-k --keyword -m --markexpr -c --config-file -o --override-ini -p -n -r --tb --color --capture --basetemp --rootdir "+
 			"--confcutdir --maxfail --durations --cov-report --cov-config --junitxml --log-cli-level --ignore "+
 			"--ignore-glob --deselect -W")
+	case famUnittest:
+		return oneOf(f, "-s --start-directory -p --pattern -t --top-level-directory -k")
 	case famCargo:
 		return oneOf(f, "-p --package --manifest-path --target --target-dir --features -j --jobs --profile --bin "+
 			"--test --bench --example --exclude --config -Z --color")
@@ -110,6 +116,8 @@ func narrows(family, f string) bool {
 		return oneOf(f, "-k --keyword -m --markexpr -c --config-file -o --override-ini --lf --last-failed --sw --stepwise --nf --new-first --co "+
 			"--collect-only --setup-only --setup-plan --ignore --ignore-glob --deselect --rootdir") ||
 			!strings.HasPrefix(f, "--") && len(f) > 2 && (f[1] == 'k' || f[1] == 'm') // -kNAME
+	case famUnittest:
+		return f == "-k" || !strings.HasPrefix(f, "--") && len(f) > 2 && f[1] == 'k'
 	case famCargo:
 		return oneOf(f, "--exclude --bin --test --example --bench --lib --bins --tests --examples --benches --doc "+
 			"--no-run --manifest-path")
@@ -207,6 +215,26 @@ func (t *TargetInfo) flag(f, val string, has bool, raw []string) {
 		t.RequiredFlags, t.required = append(t.RequiredFlags, full), append(t.required, raw...)
 	}
 	switch {
+	case t.Runner == famUnittest && oneOf(f, "-p --pattern"):
+		if has && val != "test*.py" && val != "test_*.py" {
+			t.NarrowedFilter, t.filters = true, append(t.filters, full)
+		}
+		t.options = append(t.options, raw...)
+	case t.Runner == famUnittest && oneOf(f, "-t --top-level-directory"):
+		if has && val != "" {
+			t.topDir = cleanUnit(val)
+		}
+		t.options = append(t.options, raw...)
+	case t.Runner == famUnittest && oneOf(f, "-s --start-directory"):
+		if has && val != "" {
+			switch dir := cleanUnit(val); dir {
+			case ".", "tests", "test":
+				t.RepoWide = true
+			default:
+				t.Targets = append(t.Targets, dir)
+			}
+		}
+		t.options = append(t.options, raw...)
 	case t.Runner == famCargo && oneOf(f, "-p --package"),
 		t.Runner != famCargo && oneOf(f, "--project --selectProjects"):
 		t.Targets = append(t.Targets, val)
@@ -241,6 +269,9 @@ func (t *TargetInfo) pastDashes(rest []string) {
 // place reads the words that are no flag as the runner's targets.
 func (t *TargetInfo) place(words []string) {
 	for _, w := range words {
+		if t.Runner == famUnittest && w == "discover" {
+			continue
+		}
 		if t.Runner == famCargo { // a test-name filter
 			t.NarrowedFilter, t.filters = true, append(t.filters, w)
 			continue
@@ -250,6 +281,9 @@ func (t *TargetInfo) place(words []string) {
 			w = w[:at]
 		}
 		w = cleanUnit(w)
+		if t.Runner == famUnittest && (path.Ext(w) == ".py" || strings.Contains(w, ".") && !strings.Contains(w, "/") && w != "." && w != "..") {
+			t.NarrowedFilter, t.filters = true, append(t.filters, w)
+		}
 		if t.Runner == famGo && path.Ext(w) == ".go" {
 			t.NarrowedFilter, t.filters = true, append(t.filters, w)
 		}
@@ -258,6 +292,13 @@ func (t *TargetInfo) place(words []string) {
 			continue
 		}
 		t.Targets = append(t.Targets, w)
+	}
+	if t.Runner == famUnittest && t.topDir != "" && t.topDir != "." {
+		for i, s := range t.Targets {
+			if s == path.Join(t.topDir, "tests") || s == path.Join(t.topDir, "test") {
+				t.Targets[i] = t.topDir
+			}
+		}
 	}
 	switch {
 	case t.Runner == famGo && len(t.Targets) == 0 && !t.RepoWide:
@@ -391,6 +432,8 @@ func (t *TargetInfo) repoTails() [][]string {
 		return [][]string{{repoTree}}
 	case t.Runner == famPytest:
 		return [][]string{nil, {"."}}
+	case t.Runner == famUnittest:
+		return [][]string{nil, {"discover"}, {"discover", "-s", "tests"}, {"discover", "-s", "tests", "-t", "."}, {"discover", "-s", "."}}
 	case t.Runner == famCargo && slices.Contains(t.RequiredFlags, workspaceFlag):
 		return [][]string{{workspaceFlag}, {"--all"}}
 	case t.Runner == famCargo:
@@ -402,6 +445,36 @@ func (t *TargetInfo) repoTails() [][]string {
 // unitTails is the words that name each of units, in the two forms people
 // write and, for a pair, in both orders; nil for a runner that names none.
 func (t *TargetInfo) unitTails(units []string) (tails [][]string) {
+	if t.Runner == famUnittest {
+		if len(units) == 1 {
+			u := cleanUnit(units[0])
+			tails = append(tails, []string{"discover", "-s", u})
+			if top := path.Dir(u); top != "." {
+				tails = append(tails, []string{"discover", "-s", u, "-t", top})
+			}
+			return tails
+		}
+		top := ""
+		for i, raw := range units {
+			u := cleanUnit(raw)
+			dir := u
+			if slash := strings.IndexByte(u, '/'); slash > 0 {
+				dir = u[:slash]
+			}
+			if dir == "." || i > 0 && dir != top {
+				return nil
+			}
+			top = dir
+		}
+		if top != "" {
+			for _, sub := range [...]string{"tests", "test"} {
+				if slices.ContainsFunc(units, func(u string) bool { return cleanUnit(u) == path.Join(top, sub) }) {
+					tails = append(tails, []string{"discover", "-s", path.Join(top, sub), "-t", top})
+				}
+			}
+		}
+		return tails
+	}
 	orders := [][]string{units}
 	if len(units) == 2 {
 		orders = append(orders, []string{units[1], units[0]})
@@ -511,7 +584,7 @@ func unitParts(id string) (of, rel string, ok bool) {
 func RunnerTestsUnit(runnerName, id string) bool {
 	family, _ := runnerOf(strings.Fields(runnerName))
 	of, _, ok := unitParts(id)
-	return ok && (family == famGo && of == "go" || family == famPytest && of == "py" || family == famCargo && of == "rust")
+	return ok && (family == famGo && of == "go" || (family == famPytest || family == famUnittest) && of == "py" || family == famCargo && of == "rust")
 }
 
 // IsGlobalGateConfig reports a file whose edit may move any unit's tests.
