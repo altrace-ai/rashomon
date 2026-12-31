@@ -20,7 +20,6 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/knowledge"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/wiregraph"
 	"github.com/altrace-ai/rashomon/v2/internal/platform"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
@@ -372,7 +371,7 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 				continue
 			}
 			w.unclaimed.see(root, at, e.Type())
-			if wiregraph.IsWireFile(at) && wiregraph.InSource(at) {
+			if lang.WireSource(at) {
 				wire = append(wire, at)
 			}
 			if i, ok := cl.producer(root, at); ok {

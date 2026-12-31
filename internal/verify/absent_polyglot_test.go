@@ -44,6 +44,42 @@ func TestAbsentGate_CountsOnlyTheEditsTheGateIsOwed(t *testing.T) {
 	}
 }
 
+// TestAbsentGate_TheCIsGateIsOwedAnEditInAnyLanguage: the CI runs its command
+// on every change to the repository, so a Go edit owes the pytest a workflow
+// names, inferred or taken from ci_commands; the same command read from
+// pytest.ini, and an edit of a document, owe nothing. Break: ask the runner's
+// language of a gate the CI runs.
+func TestAbsentGate_TheCIsGateIsOwedAnEditInAnyLanguage(t *testing.T) {
+	useLangTools(t)
+	for _, tc := range []struct {
+		from, file string
+		argv       []string
+		owed       bool
+	}{
+		{".github/workflows/ci.yml", "pkg/a.go", []string{"pytest", "-q"}, true},
+		{".gitlab-ci.yml", "pkg/a.go", []string{"pytest"}, true},
+		{".github/workflows/ci.yml", "python/foo.py", []string{"mvn", "test"}, true},
+		{".github/workflows/ci.yml", "docs/a.md", []string{"pytest"}, false},
+		{"pytest.ini", "pkg/a.go", []string{"pytest"}, false},
+	} {
+		g, _, ok := inferredGate(&InferredGate{Argv: tc.argv, From: tc.from, Declared: true}, dgKey, "")
+		if !ok {
+			t.Fatalf("%v is no gate", tc.argv)
+		}
+		path := tc.file
+		got := absentState(&g, []write{{Seq: 1, Path: &path, Class: ClassOf(path)}}, nil, "", 10)
+		if owed := got.Reason == NeverRunAfterWrite; owed != tc.owed {
+			t.Errorf("%v from %s after an edit of %s: %+v, want owed %v", tc.argv, tc.from, tc.file, got, tc.owed)
+		}
+	}
+	ci := dgGate("0", "pytest")
+	ci.ID = "ci:0"
+	snap, _ := dgLedger(runOf(t, edit(1, "pkg/a.go")), dgSpec(spec.Trusted, ci), dgKey, dgPoint(10))
+	if g, ok := gateNamed(snap.Gates, "ci:0"); !ok || g.Reason != NeverRunAfterWrite {
+		t.Errorf("a ci_commands gate after a Go edit: %+v (present %v), want never_run_after_write", g, ok)
+	}
+}
+
 // TestRecording_ARunWhoseEveryCallWasDeniedIsComplete: PostToolUse does not
 // fire for a call PreToolUse denied, so such a run has no execution and no
 // post coverage record, and its start and call records say whether the hooks

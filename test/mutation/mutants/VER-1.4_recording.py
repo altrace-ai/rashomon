@@ -48,8 +48,12 @@ m("VER-1.4 a zero State is verified", R,
   'c.State == store.StateVerified && c.Reason == nil', 'c.State != store.StateUnverified && c.Reason == nil', "TestVER34_")
 m("VER-1.4 a verified record with a reason is verified", R,
   'c.State == store.StateVerified && c.Reason == nil', 'c.State == store.StateVerified', "TestVER34_")
-m("VER-1.4 an unknown probe is ignored", R, ' || c.Probe == store.ProbeUnknown', '', "TestVER34_")
-m("VER-1.4 an unknown hook entry is ignored", R, 'c.HookEntry == store.EntryUnknown || ', '', "TestVER34_")
+m("VER-1.4 an unknown probe is ignored", R,
+  'unknown || c.HookEntry == store.EntryUnknown || c.Probe == store.ProbeUnknown',
+  'unknown || c.HookEntry == store.EntryUnknown', "TestVER34_")
+m("VER-1.4 an unknown hook entry is ignored", R,
+  'unknown || c.HookEntry == store.EntryUnknown || c.Probe == store.ProbeUnknown',
+  'unknown || c.Probe == store.ProbeUnknown', "TestVER34_")
 # unknown is bound on the line above and read only here, so the break binds it
 # to the blank identifier: dropping the term alone leaves it unused, which
 # does not compile.

@@ -17,7 +17,7 @@ m("W10 a route is measured with its query", C, "path := route(r.t[args[0][0]].te
 m("W10 a topic at the cap is none", C, "if len(s) > maxContractBytes {", "if len(s) >= maxContractBytes {", LONG)
 m("W10 a long path is joined for each annotation around it", C, "if len(base) > maxContractBytes || len(path) > maxContractBytes {", "if len(base) > maxContractBytes {", LONG)
 m("W10 the first class's path is lost to its routes", C, "if p := pre.in.at(r.t[i].at); p >= 0 {", "if p := pre.in.at(r.t[i].at); p > 0 {", ARGS)
-m("W10 an edit reads a file's contracts", RC, "scanParts(rel, content, whole, whole)", "scanParts(rel, content, true, whole)", EDIT)
+m("W10 an edit reads a file's contracts", RC, "r.scanFor(sp, rel, content, whole, whole)", "r.scanFor(sp, rel, content, true, whole)", EDIT)
 m("W10 a merged name may have stages", G, "if order == 0 && prevStage == 0 {", "if false && order == 0 && prevStage == 0 {", REFUSE)
 m("W10 a name with stages is refused", G, "if order == 0 && prevStage == 0 {", "if order == 0 {", FORMS)
 m("W10 a name repeated at its stage is in order", G, "ent.stage <= prevStage", "ent.stage < prevStage", REFUSE)

@@ -63,7 +63,8 @@ m("T88 a trace is a runner's read of a wrapper's output", ST,
 # hook: the three places a call's output is read, and the flag that asks for
 # the verdict.
 m("T88 an interrupted call is read for its verdict only where delegated", P,
-  'deadline, p.now, delegate || interrupted)\n', 'deadline, p.now, delegate)\n',
+  'deadline, p.now, delegate || interrupted || program == "unittest")\n',
+  'deadline, p.now, delegate || program == "unittest")\n',
   "TestT88_TheTraceOfAnInterruptIsKeptUnreadAtEverySite")
 m("T88 the call is never read as interrupted", P,
   '\t\tinterrupted := rec.Outcome == store.ExecInterrupted\n', '\t\tinterrupted := false\n',

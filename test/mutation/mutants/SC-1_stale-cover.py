@@ -42,7 +42,7 @@ m("SC-1 a learned family counts an uncovered write", G,
   " || w.Seq > at || !covers(root, &w) {\n", " || w.Seq > at {\n",
   "TestSC1b_|TestSC1c_|TestSC1d_")
 m("SC-1 an absent gate counts an uncovered write", D,
-  "w.Seq <= at && covers(root, &w) {\n", "w.Seq <= at {\n", "TestSC1a_")
+  "w.Seq <= at && covers(root, &w) &&\n", "w.Seq <= at &&\n", "TestSC1a_")
 m("SC-1 the turn counts every write", S,
   "\t\tif !coveredByAny(roots, &w) {\n\t\t\tif pl.placed(&w) {\n", "\t\tif false && !coveredByAny(roots, &w) {\n\t\t\tif pl.placed(&w) {\n", "TestSC1a_")
 m("SC-1 a done claim answers to a gate with nothing to verify", L,

@@ -10,10 +10,10 @@ import (
 // runner's failing summary, at either event, and its counts with it. A pass,
 // an empty run, an output no runner signed, a line that only shows text, a
 // background call, a log whose run is longer than the call, the trace of an
-// interruption, a call past the budget and another tool keep nothing. Neither
-// does a success of a line that hides no status: what ended 0 did not fail,
-// whatever a run inside it printed. Break: keep any other read, or read any of
-// those.
+// interruption, a call past the budget and another tool keep nothing. A line
+// that ended 0 is read as any other: what it ran may have dropped the run's
+// status. Break: keep any other read, read any of those, or leave a success
+// unread.
 func TestFR31_ACallInAnyWordsKeepsOnlyAFailingSummary(t *testing.T) {
 	const (
 		plain  = "env CI=1 go test ./..."
@@ -27,6 +27,9 @@ func TestFR31_ACallInAnyWordsKeepsOnlyAFailingSummary(t *testing.T) {
 	with := func(m map[string]any, key string, v any) map[string]any { m[key] = v; return m }
 
 	wantGateOutput(t, go1Post(t, "PostToolUse", cmd, streams(goFail, "")), "summary_fail", "go", "")
+	for _, line := range []string{plain, "git commit -m done"} {
+		wantGateOutput(t, go1Post(t, "PostToolUse", line, streams(goFail, "")), "summary_fail", "go", "")
+	}
 	wantGateOutput(t, go1Post(t, FailureEvent, plain, fail(goFail, false)), "summary_fail", "go", "")
 	// cargo and jest print to stderr, which is read where stdout gives nothing.
 	wantGateOutput(t, go1Post(t, "PostToolUse", "env CI=1 npx jest; echo done", streams("", "Tests:       1 failed, 3 total\n")), "summary_fail", "jest", "")
@@ -42,8 +45,6 @@ func TestFR31_ACallInAnyWordsKeepsOnlyAFailingSummary(t *testing.T) {
 		name, event, cmd string
 		extra            map[string]any
 	}{
-		{"a failure inside a line that ended 0", "PostToolUse", plain, streams(goFail, "")},
-		{"a failure inside a hook of a commit that ended 0", "PostToolUse", "git commit -m done", streams(goFail, "")},
 		{"a pass", "PostToolUse", cmd, streams(goPass, "")},
 		{"a run of no test", "PostToolUse", cmd, streams("?   \tm\t[no test files]\n", "")},
 		{"a pass beside a line that says error", "PostToolUse", cmd, streams("error: retried\n"+goPass, "")},

@@ -191,6 +191,11 @@ func (Resolver) StatementRecords(root string, rev graph.Rev) ([]graph.Record, er
 	return ScanSQLFiles(root, rev)
 }
 
+// StatementFileRecords is SQLFileRecords for a caller that has read the file.
+func (Resolver) StatementFileRecords(rel string, content []byte, rev graph.Rev) []graph.Record {
+	return SQLFileRecords(rel, content, rev)
+}
+
 // ScanSQLFiles is the records of every .sql file under root that
 // wiregraph.EachSQLFile reads. Where its walk was cut short, the records of
 // the files it did read come with its error.

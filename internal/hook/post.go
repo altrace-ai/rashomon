@@ -648,12 +648,11 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 // a line can cost a pass and never give one. A line that only shows text is
 // not read, since an old log is not a run (shape.ShowsText).
 //
-// Neither is one that ended 0 with nothing on it that can lose a failure
-// (shape.LineExit): the runner that printed FAILED did not end the line, so the
-// failure was one the run expected -- a test that runs a failing suite and
-// checks that it fails -- and a summary kept of it would hold a green call red.
-// status_masked does not answer this: it is "none" for a line that names no
-// runner whether or not a pipe took the status.
+// A line that ended 0 is read all the same: a git hook, a container or a
+// program of the user's may drop the status of the run inside it, and the
+// summary is then all that says it failed (FR31). The one exit 0 that outranks
+// a failing summary is nestedPass's: a python process whose last verdict is
+// unittest's OK.
 //
 // The order is the cost: a scan of the raw bytes, which most calls end at,
 // then the line's words, then the output decoded.
@@ -666,12 +665,12 @@ func (p *Post) readOtherRun(rec *store.Execution, payload *hookio.Payload, pl *P
 	if !gateout.MayHoldFailure(span.Raw(payload.Raw)) || shape.ShowsText(pl.ToolName, pl.ToolInput) {
 		return
 	}
-	if !failure && rec.Outcome == store.ExecOK && shape.LineExit(pl.ToolName, pl.ToolInput).Own {
-		return
-	}
 	out, facts := gateOutputStated(payload, failure, shape.RunnerTest, gateout.Wrapper, deadline, p.now, true)
 	if out.Kind != "summary_fail" || !gateout.Runner(out.Parser) || longerThanCall(facts, pl.DurationMS) ||
 		tracedInterrupt(out, facts, rec.Outcome == store.ExecInterrupted) {
+		return
+	}
+	if nestedPass(rec, pl, &out, facts) {
 		return
 	}
 	rec.GateOutput, rec.GateCounts = &out.GateOutput, out.Counts

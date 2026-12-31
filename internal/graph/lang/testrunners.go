@@ -1,6 +1,9 @@
 package lang
 
-import "strings"
+import (
+	"path"
+	"strings"
+)
 
 // TestRunnerArgv returns the canonical test runner argv for a recognized
 // GateOutput parser or RunnerName, or nil when parser names none.
@@ -119,4 +122,18 @@ func IsKnownProgramSubcommand(prog, sub string) bool {
 		}
 	}
 	return false
+}
+
+// ForeignToRunner reports a file no Maven or Gradle test run compiles or loads
+// by the build tool's own rules: Python, Go or Rust source. JavaScript is not on
+// the list, since such a build commonly runs a frontend's tests, and neither is
+// any language not named here: what is not known to be foreign is the runner's.
+// Every other runner's files are FileMatchesRunner's to tell.
+func ForeignToRunner(runnerName, rel string) bool {
+	switch tool, _, _ := strings.Cut(runnerName, " "); tool {
+	case "mvn", "mvnw", "gradle", "gradlew":
+	default:
+		return false
+	}
+	return oneOf(strings.ToLower(path.Ext(rel)), ".py .pyi .go .rs")
 }

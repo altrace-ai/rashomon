@@ -153,141 +153,174 @@ func variableWord(t token) string {
 	return name
 }
 
+// varWalk is one walk's place in the line: how deep it stands and what came
+// before the command it is in.
+type varWalk struct {
+	*commandVars
+	toks                     []token
+	docs, resolve            bool
+	parens, braces, compound int
+	start                    bool   // the next word is in command position
+	sep                      string // the separator before this command
+}
+
 // walk reads toks as a list of commands and returns the index it stopped at.
 // Without resolve it marks the names the line may set out of its sight; with
 // it, it follows the values and puts them in place.
 func (v *commandVars) walk(toks []token, docs, resolve bool) int {
-	var (
-		parens, braces, compound int
-		start                    = true // the next word is in command position
-		sep                      = ";"  // the separator before this command
-	)
+	w := varWalk{commandVars: v, toks: toks, docs: docs, resolve: resolve, start: true, sep: ";"}
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 		if t.nlBefore && i > 0 && !(toks[i-1].meta && (toks[i-1].text == "&&" || toks[i-1].text == "||" || toks[i-1].text == "|")) {
-			start, sep = true, ";"
+			w.start, w.sep = true, ";"
 			v.endList()
 		}
-		if t.meta {
-			switch {
-			case t.text == "(":
-				if i+1 < len(toks) && toks[i+1].meta && (toks[i+1].text == ")" || toks[i+1].text == "(" && toks[i+1].glued) {
-					return i // a function's body runs later, and (( )) is arithmetic
-				}
-				parens++
-				start = true
-			case t.text == ")":
-				if parens--; parens < 0 {
-					return i
-				}
-				start = false
-			case isRedirect(t.text):
-				if hereDoc(toks, i) && !docs {
-					return i
-				}
-				i = operatorEnd(toks, i)
-				if i+1 < len(toks) && !toks[i+1].meta {
-					i++
-				}
-			case stageSeparator(toks, i):
-				start, sep = true, t.text
-				if sep == "&" {
-					sep = ";" // what follows is a list of its own
-				}
-				if sep == ";" || sep == "||" {
-					v.endList()
-				}
-			}
-			continue
-		}
-		if fdPrefix(toks, i, len(toks)) {
-			continue
-		}
-		top := parens == 0 && braces == 0 && compound == 0
-		if !start {
+		ok := true
+		switch {
+		case t.meta:
+			i, ok = w.operator(i)
+		case fdPrefix(toks, i, len(toks)):
+		case !w.start:
 			if isShellAssignment(t) {
 				v.assigns(t) // an argument, or a word nobody vouches for
 			}
-			continue
-		}
-		if isShellAssignment(t) {
+		case isShellAssignment(t):
 			last := assignmentsEnd(toks, i)
-			good := top && (sep == ";" || sep == "&&") && endsCommand(toks, last)
+			good := w.keeps(last)
 			for ; i < last; i++ {
-				v.assign(toks[i], good, sep == "&&", resolve)
+				v.assign(toks[i], good, w.sep == "&&", resolve)
 			}
 			i--
-			continue
-		}
-		if resolve {
-			if name := variableWord(t); name != "" {
-				if e := v.at(name); e != nil && !e.lost && e.value != "" {
-					toks[i].text, toks[i].quotedAt, toks[i].opaque = e.value, -1, false
-				}
-				start = false
-				continue
-			}
-		}
-		if t.quotedAt >= 0 {
-			start = false
-			continue
-		}
-		switch t.text {
-		case "export", "readonly", "declare", "typeset":
-			last := i + 1
-			for last < len(toks) && !toks[last].meta && !toks[last].nlBefore {
-				last++
-			}
-			good := top && (sep == ";" || sep == "&&") && endsCommand(toks, last)
-			for j := i + 1; j < last; j++ {
-				// An option can make the value another: -n, -i, -u.
-				good = good && (isShellAssignment(toks[j]) || isName(toks[j].text))
-				if w := toks[j].text; strings.HasPrefix(w, "-") && strings.Contains(w, "n") {
-					v.over = true // declare -n: one name stands for another
-				}
-			}
-			for i++; i < last; i++ {
-				if isShellAssignment(toks[i]) {
-					v.assign(toks[i], good, sep == "&&", resolve)
-				}
-			}
-			i--
-			start = false
-		case "{":
-			braces++
-		case "}":
-			braces--
-			start = false
-		case "if":
-			compound++
-		case "while", "until":
-			compound++
-			v.loops = true
-		case "for", "select":
-			compound++
-			start, v.loops = false, true
-		case "fi", "done":
-			compound--
-			start = false
-		case "then", "else", "elif", "do", "!", "time", "command", "builtin":
-		case "timeout":
-			// The one prefix with an operand the runner search steps over.
-			if i+1 < len(toks) && !toks[i+1].meta && !toks[i+1].nlBefore && isDuration(toks[i+1].text) {
-				i++
-				continue
-			}
-			start = false
+		case resolve && w.put(i):
+			w.start = false
+		case t.quotedAt >= 0:
+			w.start = false
 		default:
-			if stopsVars(t.text) {
-				return i
-			}
-			start = false
+			i, ok = w.command(i)
 		}
-		if braces < 0 || compound < 0 {
+		if !ok {
 			return i
 		}
 	}
 	return len(toks)
+}
+
+// keeps reports that an assignment whose command ends before toks[last] gives a
+// value the line keeps: at the top level, certainly run, a command of its own.
+func (w *varWalk) keeps(last int) bool {
+	return w.parens == 0 && w.braces == 0 && w.compound == 0 && (w.sep == ";" || w.sep == "&&") && endsCommand(w.toks, last)
+}
+
+// put writes the value known for the variable toks[i] is, where there is one,
+// and reports whether the word is a variable at all.
+func (w *varWalk) put(i int) bool {
+	name := variableWord(w.toks[i])
+	if name == "" {
+		return false
+	}
+	if e := w.at(name); e != nil && !e.lost && e.value != "" {
+		w.toks[i].text, w.toks[i].quotedAt, w.toks[i].opaque = e.value, -1, false
+	}
+	return true
+}
+
+// operator reads the operator at i and returns the last index it took, or i and
+// false where the walk ends there.
+func (w *varWalk) operator(i int) (int, bool) {
+	toks, t := w.toks, w.toks[i]
+	switch {
+	case t.text == "(":
+		if i+1 < len(toks) && toks[i+1].meta && (toks[i+1].text == ")" || toks[i+1].text == "(" && toks[i+1].glued) {
+			return i, false // a function's body runs later, and (( )) is arithmetic
+		}
+		w.parens++
+		w.start = true
+	case t.text == ")":
+		if w.parens--; w.parens < 0 {
+			return i, false
+		}
+		w.start = false
+	case isRedirect(t.text):
+		if hereDoc(toks, i) && !w.docs {
+			return i, false
+		}
+		i = operatorEnd(toks, i)
+		if i+1 < len(toks) && !toks[i+1].meta {
+			i++
+		}
+	case stageSeparator(toks, i):
+		w.start, w.sep = true, t.text
+		if w.sep == "&" {
+			w.sep = ";" // what follows is a list of its own
+		}
+		if w.sep == ";" || w.sep == "||" {
+			w.endList()
+		}
+	}
+	return i, true
+}
+
+// command reads the bare word at i, in command position, and returns the last
+// index it took, or i and false where the walk ends there.
+func (w *varWalk) command(i int) (int, bool) {
+	toks := w.toks
+	switch toks[i].text {
+	case "export", "readonly", "declare", "typeset":
+		i = w.declares(i)
+		w.start = false
+	case "{":
+		w.braces++
+	case "}":
+		w.braces--
+		w.start = false
+	case "if":
+		w.compound++
+	case "while", "until":
+		w.compound++
+		w.loops = true
+	case "for", "select":
+		w.compound++
+		w.start, w.loops = false, true
+	case "fi", "done":
+		w.compound--
+		w.start = false
+	case "then", "else", "elif", "do", "!", "time", "command", "builtin":
+	case "timeout":
+		// The one prefix with an operand the runner search steps over.
+		if i+1 < len(toks) && !toks[i+1].meta && !toks[i+1].nlBefore && isDuration(toks[i+1].text) {
+			return i + 1, true
+		}
+		w.start = false
+	default:
+		if stopsVars(toks[i].text) {
+			return i, false
+		}
+		w.start = false
+	}
+	return i, w.braces >= 0 && w.compound >= 0
+}
+
+// declares reads the arguments of the export, readonly, declare or typeset at i
+// and returns the index of the last.
+func (w *varWalk) declares(i int) int {
+	toks, last := w.toks, i+1
+	for last < len(toks) && !toks[last].meta && !toks[last].nlBefore {
+		last++
+	}
+	good := w.keeps(last)
+	for _, t := range toks[i+1 : last] {
+		// An option can make the value another: -n, -i, -u.
+		good = good && (isShellAssignment(t) || isName(t.text))
+		if strings.HasPrefix(t.text, "-") && strings.Contains(t.text, "n") {
+			w.over = true // declare -n: one name stands for another
+		}
+	}
+	for _, t := range toks[i+1 : last] {
+		if isShellAssignment(t) {
+			w.assign(t, good, w.sep == "&&", w.resolve)
+		}
+	}
+	return last - 1
 }
 
 // assignmentsEnd is the index past the run of assignments that starts at i.

@@ -1,7 +1,6 @@
 package index
 
 import (
-	"bytes"
 	"errors"
 	"path"
 	"path/filepath"
@@ -11,9 +10,6 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/pylite"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/treesit"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang/wiregraph"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
@@ -73,51 +69,9 @@ func wireAuto(s *graph.Store, root string, rev graph.Rev, w walked, wire []strin
 		}
 		return b
 	}
-	var tables, contracts []graph.Record
-	files := map[string][]byte{} // the interface files, and the sources that may bind a service
-	var services [][]byte
-	for _, rel := range wire {
-		b := read(rel)
-		switch {
-		case b == nil:
-		case wiregraph.IsSQLFile(rel):
-			tables = append(tables, pylite.SQLFileRecords(rel, b, rev)...)
-		case wiregraph.IsSchemaFile(rel):
-			contracts = append(contracts, treesit.ExtractSchemaContracts(rel, b, rev)...)
-		default:
-			for _, m := range wiregraph.ParseProtoRPCs(rel, b) {
-				files[rel] = b
-				if name := []byte(m.Service); !slices.ContainsFunc(services, func(s []byte) bool { return bytes.Equal(s, name) }) {
-					services = append(services, name)
-				}
-			}
-		}
-	}
-	if len(services) > 0 {
-		for _, rel := range slices.Concat(w.files...) {
-			if b := read(rel); slices.ContainsFunc(services, func(name []byte) bool { return bytes.Contains(b, name) }) {
-				files[rel] = b
-			}
-		}
-		at := wiregraph.Rev{Kind: wiregraph.RevKind(rev.Kind), Commit: rev.Commit, Seq: rev.Seq}
-		for _, r := range wiregraph.GRPCRecords(files, at) {
-			contracts = append(contracts, wiredRecord(r, rev))
-		}
-	}
+	tables, contracts := Wire().WireFileRecords(wire, slices.Concat(w.files...), read, rev)
 	writeWired(s, rev, w, tables, contracts, nil)
 	return wireCut(cut || long)
-}
-
-// wiredRecord is a record of package wiregraph, which stands below the graph
-// and has its own, as the graph's at rev.
-func wiredRecord(r wiregraph.Record, rev graph.Rev) graph.Record {
-	if n := r.Node; n != nil {
-		return graph.Record{Node: &graph.Node{ID: graph.ID(n.ID), Kind: n.Kind, Attrs: n.Attrs, Tier: graph.Tier(n.Tier), Conf: n.Conf,
-			Rev: rev, Prov: graph.Prov(n.Prov)}}
-	}
-	e := r.Edge
-	return graph.Record{Edge: &graph.Edge{Src: graph.ID(e.Src), Pred: graph.Pred(e.Pred), Dst: graph.ID(e.Dst), Attrs: e.Attrs,
-		Tier: graph.Tier(e.Tier), Conf: e.Conf, Rev: rev, Prov: graph.Prov(e.Prov)}}
 }
 
 // writeWired writes into s what the passes found, but for what w left out and
