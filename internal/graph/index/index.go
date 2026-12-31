@@ -648,7 +648,7 @@ func declared(c Config, rev graph.Rev) []graph.Record {
 		recs = append(recs, graph.Record{Node: &graph.Node{ID: id, Kind: k.Kind, Tier: graph.Declared, Conf: 1.0, Rev: rev,
 			Attrs: map[string]string{"title": k.Title, "text": k.Text, "clause": k.Clause, "source": k.Source}}})
 		for _, t := range k.AppliesTo {
-			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: id, Pred: graph.AppliesTo, Dst: graph.ID(t), Tier: graph.Declared, Conf: 1.0, Rev: rev}})
+			recs = append(recs, graph.Record{Edge: &graph.Edge{Src: id, Pred: graph.AppliesTo, Dst: graph.CanonicalTargetID(graph.ID(t)), Tier: graph.Declared, Conf: 1.0, Rev: rev}})
 		}
 	}
 	return recs

@@ -51,6 +51,7 @@ var locationPins = map[int]string{
 	37: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 37 adds mix test's row to gateout's table (mix) and names cp -t's sources and zsh's >! target among the write targets; it repeats the digest of version 36
 	38: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "b67bdc7531ebeb98a863c1cdada63a92a2b4eac03964a5bc0754100190807057", // shape.RulesVersion 40 reads a command named by a variable the line sets and steps past export; it repeats the digest of version 39
 }
 
 // locationCorpus is the (line, payload cwd) pairs locationPins digests, a

@@ -16,7 +16,7 @@ m("H-114 the phase refusal goes to stdout", "cmd/rashomon/main.go",
   "\t\tfmt.Fprintln(stderr, \"rashomon: probe expects start, end or subagent\")",
   "\t\tfmt.Fprintln(os.Stdout, \"rashomon: probe expects start, end or subagent\")",
   "TestH114_AnUnknownPhaseSaysSoOnStderrOnly")
-m("H-114 the stand-down line goes to stdout", "cmd/rashomon/main.go",
+m("H-114 the stand-down line goes to stdout", "cmd/rashomon/standdown.go",
   "\tfmt.Fprintln(stderr, standDownLine)",
   "\tfmt.Fprintln(os.Stdout, standDownLine)",
   "TestH114_ProbeThatDoesNotRecordPrintsNothing")

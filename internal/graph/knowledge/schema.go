@@ -378,7 +378,7 @@ func Records(rows []Row, rid string, rev graph.Rev) []graph.Record {
 			if !ok || trid != rid {
 				continue
 			}
-			out = append(out, graph.Record{Edge: &graph.Edge{Src: id, Pred: graph.AppliesTo, Dst: local, Tier: tier, Conf: 1.0, Rev: rev, Prov: prov}})
+			out = append(out, graph.Record{Edge: &graph.Edge{Src: id, Pred: graph.AppliesTo, Dst: graph.CanonicalTargetID(local), Tier: tier, Conf: 1.0, Rev: rev, Prov: prov}})
 		}
 	}
 	return out

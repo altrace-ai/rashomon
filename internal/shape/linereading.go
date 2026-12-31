@@ -107,7 +107,7 @@ func (s *lineSet) read(line string, docs bool) ([]token, error) {
 	toks, err = boundedTo(toks, err, s.left)
 	s.left -= max(len(toks), 1)
 	s.cut = s.cut || err == errTokenBound
-	return toks, err
+	return resolveCommands(toks, docs), err
 }
 
 // cutWithin reports whether a line a shell's -c runs was read only in part, or

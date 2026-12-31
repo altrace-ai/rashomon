@@ -147,6 +147,11 @@ func (p *peersJVM) readUsed(root string, s scanned) {
 			p.readPackages(root, c.Recv, maxSegments)
 		}
 	}
+	for _, b := range s.f.bases {
+		if strings.Contains(b.base, ".") {
+			p.readPackages(root, b.base, maxSegments)
+		}
+	}
 }
 
 // peer is the spec of the peer a file of that name is of, nil for one of no
@@ -402,7 +407,7 @@ func facadeKotlin(stem string) string {
 // declare keeps the declaration qual of the peer m, the first of its name.
 func (p *peersJVM) declare(m *module, qual, kind string, id graph.ID) {
 	key := m.at.stem + "\x00" + qual
-	if _, ok := p.x.syms[key]; !ok && (kind == "func" || kind == "class" || kind == "method") {
+	if _, ok := p.x.syms[key]; !ok && (kind == "func" || kind == "class" || kind == "method" || kind == "type") {
 		p.x.syms[key] = sym{id, kind, m.at.stem, qual}
 	}
 }

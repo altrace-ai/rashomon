@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 )
 
 func computeGodNodes(syms map[graph.ID]*symInfo, commOf map[graph.ID]string, edges []graph.Edge, limit int) []GodNode {
@@ -53,7 +54,10 @@ func computeGodNodes(syms map[graph.ID]*symInfo, commOf map[graph.ID]string, edg
 			continue
 		}
 		si := syms[id]
-		if si == nil {
+		if si == nil || isBoilerplateConstructor(si) {
+			continue
+		}
+		if isTestPath(si.file) && len(d.comms) == 0 && len(d.units) == 0 {
 			continue
 		}
 		out = append(out, GodNode{
@@ -92,6 +96,7 @@ type hubAcc struct {
 	prodComms map[string]bool
 	consComms map[string]bool
 	allComms  map[string]bool
+	hasProd   bool
 }
 
 type bridgeKey struct{ from, to, via, kind string }
@@ -118,6 +123,16 @@ func computeDataHubsAndBridges(
 		return h
 	}
 
+	isProdEndpoint := func(src graph.ID) bool {
+		if rel, ok := files[src]; ok {
+			return !isTestPath(rel)
+		}
+		if si := syms[src]; si != nil && si.file != "" {
+			return !isTestPath(si.file)
+		}
+		return true
+	}
+
 	bridgeCounts := map[bridgeKey]int{}
 	for _, e := range edges {
 		srcComm := commOf[e.Src]
@@ -125,6 +140,7 @@ func computeDataHubsAndBridges(
 		case graph.Exposes, graph.Writes:
 			h := getHub(e.Dst)
 			h.producers[e.Src] = true
+			h.hasProd = h.hasProd || isProdEndpoint(e.Src)
 			if srcComm != "" {
 				h.prodComms[srcComm] = true
 				h.allComms[srcComm] = true
@@ -132,6 +148,7 @@ func computeDataHubsAndBridges(
 		case graph.Consumes, graph.Reads:
 			h := getHub(e.Dst)
 			h.consumers[e.Src] = true
+			h.hasProd = h.hasProd || isProdEndpoint(e.Src)
 			if srcComm != "" {
 				h.consComms[srcComm] = true
 				h.allComms[srcComm] = true
@@ -157,6 +174,9 @@ func computeDataHubsAndBridges(
 func rankDataHubsAndBridges(hubs map[graph.ID]*hubAcc, bridgeCounts map[bridgeKey]int, limit int) ([]DataHub, []Bridge) {
 	var dataHubs []DataHub
 	for id, h := range hubs {
+		if isNoiseTableHub(h) {
+			continue
+		}
 		comms := slices.Sorted(maps.Keys(h.allComms))
 		dataHubs = append(dataHubs, DataHub{
 			ID: string(id), Kind: h.kind, Name: h.name,
@@ -214,6 +234,45 @@ func classifyResourceID(raw string) (kind, name string) {
 		return "contract", rest
 	}
 	return "resource", raw
+}
+
+func isBoilerplateConstructor(si *symInfo) bool {
+	return si.kind == "method" && (si.name == "__init__" || strings.HasSuffix(si.name, ".__init__") || si.name == "<init>" || strings.HasSuffix(si.name, ".<init>"))
+}
+
+func isNoiseTableHub(h *hubAcc) bool {
+	if h.kind != "table" {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(h.name))
+	if len(low) <= 1 || strings.HasPrefix(low, "test") {
+		return true
+	}
+	switch low {
+	case "and", "or", "where", "select", "from", "join", "on", "as", "in", "set", "into", "values", "dual",
+		"tbl", "tmp", "temp", "src", "dst", "foo", "bar", "baz", "dummy":
+		return true
+	}
+	if isLetterDigits(low) {
+		return true
+	}
+	return !h.hasProd
+}
+
+func isLetterDigits(s string) bool {
+	if len(s) < 2 || len(s) > 4 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isTestPath(rel string) bool {
+	return lang.IsTestSourcePath(rel)
 }
 
 // computeCycles runs Tarjan's O(V+E) strongly connected components algorithm

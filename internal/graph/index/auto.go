@@ -50,12 +50,12 @@ const (
 	// autoGCPercent is the collector's setting while an index is built in
 	// memory: a build makes far more garbage than it keeps, and at the
 	// default the heap may grow to twice what is live before any is collected.
-	autoGCPercent = 25
+	autoGCPercent = 20
 	// autoMemoryLimit bounds the Go runtime's heap and scavenger target while
 	// an in-memory index or large Turn-1 brief is built, so idle spans are
 	// reused in place instead of mapping fresh arenas over Condition 4's
 	// 24.0 MiB single-process RSS ceiling.
-	autoMemoryLimit = 10 << 20
+	autoMemoryLimit = 8 << 20
 )
 
 // BuildAutoInMemory builds root's code and sibling-workspace graph purely in
@@ -202,7 +202,7 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, cut aut
 	if err != nil {
 		return Result{}, err
 	}
-	w, err := claimedAuto(root, ps, f.unopened, cut.maxWalk, cut.maxClaimed, deadline)
+	w, wire, err := claimedAuto(root, ps, f.unopened, cut.maxWalk, cut.maxClaimed, deadline)
 	if err != nil {
 		return Result{}, err
 	}
@@ -224,6 +224,7 @@ func indexAutoBounded(m reading, root, commit string, c Config, f found, cut aut
 			return Result{}, err
 		}
 	}
+	w.left = append(w.left, wireAuto(s, root, rev, w, wire, deadline)...)
 	apply(s, declared(c, rev))
 	if rows, err := knowledge.ReadDir(root); err == nil {
 		apply(s, knowledge.Records(rows, rid, rev))
@@ -309,7 +310,8 @@ func (m reading) extractAuto(s *graph.Store, res lang.Resolver, root string, fil
 // claimedAuto is claimed's walk within maxWalk entries, maxClaimed files and
 // deadline. It names what it leaves out by the same rules, the directories an
 // explicit configuration omits (omittedTracker) included, and where it stopped.
-func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxClaimed int, deadline time.Time) (walked, error) {
+// wire is the files it passed that wireAuto reads.
+func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxClaimed int, deadline time.Time) (_ walked, wire []string, _ error) {
 	cl := claimsOf(ps)
 	leavers := append(cl.reg.Leavers(), unopened)
 	w := walked{files: make([][]string, len(ps))}
@@ -369,6 +371,9 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 				continue
 			}
 			w.unclaimed.see(root, at, e.Type())
+			if lang.WireSource(at) {
+				wire = append(wire, at)
+			}
 			if i, ok := cl.producer(root, at); ok {
 				// A file its reader never opens is no file of the index: counted,
 				// it would take the place under the cap of one that is read.
@@ -388,7 +393,7 @@ func claimedAuto(root string, ps []producer, unopened notOpened, maxWalk, maxCla
 		sort.Strings(w.files[i])
 	}
 	slices.SortFunc(w.left, func(a, b graph.LeftDir) int { return strings.Compare(a.Path, b.Path) })
-	return w, nil
+	return w, wire, nil
 }
 
 type autoSibling struct {

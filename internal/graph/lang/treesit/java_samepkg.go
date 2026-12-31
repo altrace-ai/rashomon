@@ -303,11 +303,10 @@ func missedJava(c Call) (typeRef, bool) {
 // files, each from the method or the type around it, or from the file, once
 // for the two, at the line of the first. missed is the types of the calls that
 // ended nowhere.
-func (w *writer) refs(s scanned, x *symIndex, missed []typeRef) {
+func (w *writer) refs(s scanned, x *symIndex, missed []typeRef, seen map[[2]graph.ID]bool) {
 	all := append(slices.Clone(s.f.refs), missed...)
 	slices.SortStableFunc(all, func(a, b typeRef) int { return a.at - b.at })
 	at, m := newAround(s.f.spans), x.modules[s.at.stem]
-	seen := map[[2]graph.ID]bool{}
 	for _, ref := range all {
 		at.to(ref.at)
 		in, _ := at.inner("class", "type")

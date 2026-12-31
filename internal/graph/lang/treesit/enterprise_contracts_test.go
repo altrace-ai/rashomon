@@ -1,6 +1,8 @@
 package treesit
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
@@ -129,7 +131,7 @@ export async function run(prisma: any, db: any, ld: any, producer: any, consumer
 		"subscribes contract:event:?:email-jobs",
 		"schedules contract:job:?:cron:0_*_*_*_*",
 		"migrates tbl:audit_logs",
-		"migrates tbl:public.orders",
+		"migrates tbl:orders", // "public"."orders": the default schema is left out (graph.TableID)
 	}
 	for _, w := range want {
 		if !got[w] {
@@ -162,6 +164,105 @@ export async function run(prisma: any, db: any, ld: any, producer: any, consumer
 	s.ApplyOverlay(graph.FileID("src/service.ts"), []byte(src+"\n"), ov, graph.RevOverlay("C1", 1), r.OverlayCarried())
 	if !s.HasNode(graph.TableID("users")) {
 		t.Error("Overlay retracted shared table node tbl:users")
+	}
+}
+
+// tableEnds is each table or remote procedure edge of recs, less the unit's
+// part of its source.
+func tableEnds(recs []graph.Record) []string {
+	return edges(recs, graph.Reads, graph.Writes, graph.Migrates, graph.References, graph.Consumes)
+}
+
+// TestSupabase: a chain that writes is a write whatever it gives back, a schema
+// is part of the name, and a remote procedure is consumed. from is no table's of
+// an array, a buffer, a bucket or a chain that neither selects nor writes.
+func TestSupabase(t *testing.T) {
+	recs := extract(t, "ts", []string{"."}, map[string]string{"a.ts": `import { createClient } from '@supabase/supabase-js';
+const a = await supabase.from('orders').select<Order>('*').eq('id', 1).maybeSingle();
+const b = await supabase.from<Order>('logs').insert({ x: 1 }).select().single();
+await supabase.schema('auth').from('users').delete().match({ id });
+await createClient(u, k).from('public.carts').upsert(row);
+await supabase.rpc('get_orders', { a: 1 });
+await supabase.schema('api').rpc<Row>('f');
+await supabase.storage.from('avatars').update('p', file);
+Array.from('abc').select();
+Buffer.from('hex').toString();
+Observable.from('stream').pipe(x);
+supabase.from(name).select();
+`})
+	eq(t, "supabase", tableEnds(recs), []string{
+		"file:a.ts consumes contract:rpc:?:api.f", "file:a.ts consumes contract:rpc:?:get_orders",
+		"file:a.ts reads tbl:orders", "file:a.ts writes tbl:auth.users", "file:a.ts writes tbl:carts", "file:a.ts writes tbl:logs",
+	})
+}
+
+// TestPrisma: a client's model is the table its schema maps it to, by whatever
+// name the client is held; a default with braces in it does not end the model,
+// and a call no model answers to is a table's only of a client that says it is
+// Prisma's. Raw queries are read as any SQL is.
+func TestPrisma(t *testing.T) {
+	recs := extract(t, "ts", []string{"."}, map[string]string{
+		"prisma/schema.prisma": "model Order {\n  id Int @id\n  meta Json @default(\"{}\")\n  @@map(\"orders\")\n}\nmodel LineItem {\n  id Int @id\n}\n",
+		"a.ts": "import { PrismaClient } from '@prisma/client';\n" +
+			"prisma.order.findMany();\ndb.order.create({});\nctx.db.lineItem.findUnique({});\nclient.order.count();\nprisma.gone.findFirst();\n" +
+			"await prisma.$queryRaw`SELECT * FROM \"raw_a\" WHERE id = ${id}`;\nawait prisma.$executeRaw`DELETE FROM raw_b`;\nconst q = sql`SELECT 1 FROM raw_c`;\n",
+		"b.ts": "client.messages.create({});\ncache.users.update({});\ndb.widget.create({});\n",
+	})
+	eq(t, "prisma", tableEnds(recs), []string{
+		"file:a.ts reads tbl:LineItem", "file:a.ts reads tbl:gone", "file:a.ts reads tbl:orders", "file:a.ts reads tbl:raw_a", "file:a.ts reads tbl:raw_c",
+		"file:a.ts writes tbl:orders", "file:a.ts writes tbl:raw_b",
+	})
+}
+
+// TestDrizzle_AcrossFiles: a table declared in one file is read and written in
+// another by the name it imports, through a barrel, under another name, as a
+// member of a whole module, and by the relational query's name; and a map's
+// delete of a name the file imports is none.
+func TestDrizzle_AcrossFiles(t *testing.T) {
+	recs := extract(t, "ts", []string{"."}, map[string]string{
+		"src/db/schema.ts": "export const orders: PgTable<A, B> = pgTable('orders', {});\nexport const auth = pgSchema('auth');\n" +
+			"export const users = auth.table('users', {});\nexport const logs = pgSchema('s').table('logs', {});\nconst inner = pgTable('inner_t', {});\nexport { inner as outer };\nexport const key = 'k';\n",
+		"src/db/index.ts": "export * from './schema';\nexport * as schema from './schema';\n",
+		"src/a.ts": "import { orders } from '@/db/schema';\nimport { users as u, outer, key } from './db';\n" +
+			"db.select().from(orders).leftJoin(u, x);\ndb.insert(orders).values({});\ndb.delete(outer);\ncache.delete(key);\ncache.delete(other);\n",
+		"src/b.ts": "import * as all from './db/schema';\nimport { schema } from './db';\ndb.update(all.logs).set({});\ndb.select().from(schema.orders);\n",
+		"src/c.ts": "db.query.orders.findMany({});\ndb.query.nothing.findFirst();\n",
+	})
+	got := slices.DeleteFunc(tableEnds(recs), func(e string) bool { return strings.HasPrefix(e, "file:src/db/schema.ts references ") })
+	eq(t, "drizzle", got, []string{
+		"file:src/a.ts reads tbl:auth.users", "file:src/a.ts reads tbl:orders", "file:src/a.ts writes tbl:inner_t", "file:src/a.ts writes tbl:orders",
+		"file:src/b.ts reads tbl:orders", "file:src/b.ts writes tbl:s.logs", "file:src/c.ts reads tbl:orders",
+	})
+	for _, r := range recs {
+		if r.Node != nil && (strings.HasPrefix(r.Node.Kind, "table-") || strings.Contains(string(r.Node.ID), "table-")) {
+			t.Errorf("a use not yet joined was written: %+v", *r.Node)
+		}
+	}
+}
+
+// TestContractOverlay: the contracts of an edit are written at its revision, so
+// that two of a file differ by the route and the table one of them drops; and
+// Overlay, which the graph takes, still writes none.
+func TestContractOverlay(t *testing.T) {
+	r := Resolver{Of: "ts", Units: []string{"."}}
+	ends := func(src string) []string {
+		recs, err := r.ContractOverlay("a.ts", []byte(src), graph.RevCommit("C1"), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rec := range recs {
+			if rec.Edge != nil && rec.Edge.Rev != graph.RevOverlay("C1", 1) {
+				t.Errorf("an edge at %+v", rec.Edge.Rev)
+			}
+		}
+		return edges(recs, graph.Exposes, graph.Writes)
+	}
+	const was = "app.get('/orders', h);\nsupabase.from('orders').insert({});\nprisma.cart.create({});\ndb.insert(imported);\n"
+	eq(t, "before", ends(was), []string{"file:a.ts exposes contract:http:comp:.:GET:/orders", "file:a.ts writes tbl:cart", "file:a.ts writes tbl:orders"})
+	eq(t, "after", ends("app.get('/carts', h);\n"), []string{"file:a.ts exposes contract:http:comp:.:GET:/carts"})
+	recs, err := r.Overlay("a.ts", []byte(was), graph.RevCommit("C1"), 1)
+	if err != nil || len(edges(recs, graph.Exposes, graph.Writes)) != 0 {
+		t.Errorf("Overlay wrote contracts, or %v", err)
 	}
 }
 

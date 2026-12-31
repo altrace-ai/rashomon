@@ -251,7 +251,7 @@ func (r Resolver) index(sp *spec, files []scanned) *symIndex {
 		}
 		for _, d := range s.all {
 			key := s.at.stem + "\x00" + d.Qual
-			if _, ok := x.syms[key]; !ok && slices.Contains([]string{"func", "class", "method"}, d.Kind) {
+			if _, ok := x.syms[key]; !ok && slices.Contains([]string{"func", "class", "method", "type"}, d.Kind) {
 				x.syms[key] = sym{r.symbol(sp, s.at, d), d.Kind, s.at.stem, d.Qual}
 			}
 			if s.at.pkg != "" && d.Qual == d.Name && (d.Kind == "class" || d.Kind == "type") {
@@ -374,7 +374,9 @@ func (w *writer) calls(s scanned, x *symIndex) {
 		}
 		w.edge(src, graph.Calls, to.id, confCall, attrs)
 	}
+	seenRef := map[[2]graph.ID]bool{}
 	if x.types != nil {
-		w.refs(s, x, missed)
+		w.refs(s, x, missed, seenRef)
 	}
+	w.inherits(s, x, seenRef)
 }

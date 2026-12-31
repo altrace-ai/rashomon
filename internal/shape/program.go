@@ -145,7 +145,8 @@ func pastDirectoryChange(toks []token, i int, uncertain bool) (int, bool) {
 // is false where none is named, and on a line holding a control byte (ctl,
 // controlByte), which names none. The one search, for deriveCut and for
 // keptPython, so a line on which a Python file launches is one whose record
-// names python.
+// names python. Past the cd steps it moves on over the commands that only set
+// the shell up (pastSetup).
 func keptProgram(toks []token, uncertain, ctl bool) (int, bool) {
 	if ctl {
 		return 0, false
@@ -154,7 +155,68 @@ func keptProgram(toks []token, uncertain, ctl bool) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	return pastDirectoryChange(toks, i, uncertain)
+	if i, ok = pastDirectoryChange(toks, i, uncertain); !ok {
+		return 0, false
+	}
+	return pastSetup(toks, i, uncertain)
+}
+
+// pastSetup moves the program from a leading export, unset, local, declare or
+// typeset that `;`, `&&` or a newline ends to the command after it (version
+// 40): `export PYTHONPATH=.; python3 -m unittest x` runs python3, and naming
+// its first word said "export" of every line written so. As for cd, what
+// follows a pipe, `||` or `&` is not simply the next command, and where the
+// command after the step cannot be told neither can the program. A step that
+// ends the line, or its group, is the line's program itself.
+//
+// It is no part of directoryChanges: these commands change no directory, and
+// the folds that are digested as a location (leadingFold, unreadFold) hold cd
+// steps alone. So a cd after a step here is the line's program and is not
+// stepped over: the directory it leads to is recorded nowhere, and a runner
+// named past it would be paired as one of the directory the line began in.
+//
+// Each command is walked once for its end and once for the next one's program,
+// so a line of nothing but these steps costs its length.
+func pastSetup(toks []token, i int, uncertain bool) (int, bool) {
+	for setupWord(toks[i]) {
+		sep, end, ok := commandBreak(toks, i, uncertain)
+		if !ok {
+			return 0, false
+		}
+		for j := i; j < end; j++ {
+			if hereDoc(toks, j) {
+				return i, true // what follows may be the document's text
+			}
+		}
+		next := end // the first token past a newline
+		if sep >= 0 {
+			if toks[sep].text != "&&" && toks[sep].text != ";" {
+				return i, true
+			}
+			next = sep + 1
+		}
+		if next >= len(toks) || bareWord(toks[next], "}") {
+			return i, true
+		}
+		k, ok := programToken(toks[next:], uncertain)
+		if !ok {
+			return 0, false
+		}
+		i = next + k
+	}
+	return i, true
+}
+
+// setupWord reports a command that sets variables and runs nothing.
+func setupWord(t token) bool {
+	if t.meta || t.quotedAt >= 0 {
+		return false
+	}
+	switch t.text {
+	case "export", "unset", "local", "declare", "typeset":
+		return true
+	}
+	return false
 }
 
 // directoryChanges steps from the command whose program is toks[i] over each
@@ -363,6 +425,14 @@ func definesFunctions(toks []token, i int, uncertain bool) bool {
 // or -1 when a newline or the end of the line does; ok is false where
 // definesFunctions names nothing.
 func commandEnd(toks []token, i int, uncertain bool) (sep int, ok bool) {
+	sep, _, ok = commandBreak(toks, i, uncertain)
+	return sep, ok
+}
+
+// commandBreak is commandEnd, and end, the index of the token the scan
+// stopped at: the separator, the first token of the next line where a newline
+// ends the command, or len(toks).
+func commandBreak(toks []token, i int, uncertain bool) (sep, end int, ok bool) {
 	var (
 		open    []byte // the groups around the token, innermost last: '(' or '`'
 		heredoc bool   // a here-document was passed: its body starts at the next newline
@@ -370,24 +440,24 @@ func commandEnd(toks []token, i int, uncertain bool) (sep int, ok bool) {
 	for j := i + 1; j < len(toks); j++ {
 		t := toks[j]
 		if openBrace(t) {
-			return 0, false
+			return 0, 0, false
 		}
 		if len(open) > 0 {
 			if unknownDepth(toks, j, heredoc) {
-				return 0, false
+				return 0, 0, false
 			}
 			open = inGroup(open, t)
 			continue
 		}
 		switch {
 		case t.nlBefore:
-			return -1, true
+			return -1, j, true
 		case t.ticks%2 == 1:
 			open = append(open, '`')
 		case !t.meta:
 		case t.text == "(":
 			if j+1 < len(toks) && toks[j+1].meta && toks[j+1].text == ")" {
-				return 0, false
+				return 0, 0, false
 			}
 			open = append(open, '(')
 		case t.text == "&" && j+1 < len(toks) && toks[j+1].meta && toks[j+1].glued && strings.HasPrefix(toks[j+1].text, ">"):
@@ -395,21 +465,21 @@ func commandEnd(toks []token, i int, uncertain bool) (sep int, ok bool) {
 			j++
 			fallthrough
 		case isRedirect(t.text):
-			end := operatorEnd(toks, j)
-			if noTarget(toks, end) {
+			last := operatorEnd(toks, j)
+			if noTarget(toks, last) {
 				// A syntax error to both shells: nothing on the line runs.
-				return 0, false
+				return 0, 0, false
 			}
 			heredoc = heredoc || hereDoc(toks, j)
-			j = end
+			j = last
 		case t.text == ";" || t.text == "&&" || t.text == "||" || t.text == "|" || t.text == "&":
-			return j, true
+			return j, j, true
 		}
 	}
 	if len(open) > 0 || uncertain {
-		return 0, false
+		return 0, 0, false
 	}
-	return -1, true
+	return -1, len(toks), true
 }
 
 // unknownDepth reports a token inside a group from which the group's depth

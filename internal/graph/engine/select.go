@@ -58,6 +58,12 @@ type Decision struct {
 // line; a table line that only repeats what other lines carry is dropped;
 // units and modules take none.
 func Select(g Reader, rev graph.Rev, cands []Candidate) ([]Line, []Decision) {
+	return selectLines(g, rev, cands, nil)
+}
+
+// selectLines is Select with the lines yields reports put after every other,
+// so that one holds a place only where no other line wants it; nil is none.
+func selectLines(g Reader, rev graph.Rev, cands []Candidate, yields func(graph.ID) bool) ([]Line, []Decision) {
 	groups := map[graph.ID]*Line{}
 	var order []graph.ID
 	var decisions []Decision
@@ -116,6 +122,9 @@ func Select(g Reader, rev graph.Rev, cands []Candidate) ([]Line, []Decision) {
 		return lineBefore(groups[order[i]], groups[order[j]])
 	})
 	order = dropRepeatedHubs(g, rev, groups, order)
+	if yields != nil {
+		sort.SliceStable(order, func(i, j int) bool { return !yields(order[i]) && yields(order[j]) })
+	}
 	// rank is each group's place in order, from 1, read once per candidate
 	// below: a search of order per cut candidate is the product of the two.
 	rank := make(map[graph.ID]int, len(order))

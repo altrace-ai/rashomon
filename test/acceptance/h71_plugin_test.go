@@ -245,20 +245,16 @@ func TestH73_WatchRefusesUnderALivePlugin(t *testing.T) {
 // refusal exists to prevent -- reached here directly, bypassing the CLI
 // refusal by constructing both origins as files rather than by calling watch
 // while the plugin is live, exactly as the spec's own "migration window"
-// tolerates. Two invocations for one Claude-Code-visible tool call is the
-// KNOWN, accepted cost of that window (spelled out in "Duplicate
-// prevention"); dedup on (session_id, tool_use_id) is explicitly the wrong
-// fix, because PostToolUse and PostToolUseFailure legitimately share that id
-// (chains.go:215-217). What this item guards is narrower and does not
-// depend on resolving that ambiguity: EACH invocation still contributes
-// exactly one clean declaration -- neither silently dropped nor written
-// twice by a single call -- so the total is exactly the number of
-// invocations that actually happened, one per origin.
+// tolerates. Claude Code runs both entries for one tool call, and the call is
+// recorded once: the settings entry stands down in silence, since the enabled
+// plugin covers PreToolUse (pluginRecords), and the plugin's entry, which
+// names no install, records. Dedup on (session_id, tool_use_id) is not how:
+// PostToolUse and PostToolUseFailure legitimately share that id
+// (chains.go:215-217).
 //
-// Break: remove the guard (H-73's refusal) so nothing stops watch from
-// running on top of a live plugin, and the resulting session -- both origins
-// now firing on every real tool call -- records twice per call instead of
-// once per invocation.
+// Break: drop pluginRecords from standsDown and the call is recorded twice;
+// or let standsDown take the plugin's invocation for a foreign install's and
+// it is recorded by no one.
 func TestH74_BothOriginsFiringStillRecordCleanly(t *testing.T) {
 	e := newEnv(t)
 	if res := e.watch(); res.exitCode != 0 {
@@ -271,27 +267,22 @@ func TestH74_BothOriginsFiringStillRecordCleanly(t *testing.T) {
 	// One user-visible tool call, as Claude Code would deliver it to BOTH
 	// configured entries: the same session and tool_use_id, once through
 	// each origin's own command line.
-	if res := e.hook(defaultPayload().build(t)); res.exitCode != 0 {
-		t.Fatalf("hook via the settings entry: exit %d, stderr %q", res.exitCode, res.stderr)
+	if res := e.hook(defaultPayload().build(t)); res.exitCode != 0 || res.stdout != "" || res.stderr != "" {
+		t.Fatalf("hook via the settings entry: exit %d, stdout %q, stderr %q, want a silent stand-down", res.exitCode, res.stdout, res.stderr)
+	}
+	if got := len(e.declarations(testSession)); got != 0 {
+		t.Fatalf("the settings entry recorded %d declarations beside a live plugin, want 0", got)
 	}
 	if res := e.runBin(fx.bin, defaultPayload().build(t), "hook"); res.exitCode != 0 {
 		t.Fatalf("hook via the plugin entry: exit %d, stderr %q", res.exitCode, res.stderr)
 	}
 
 	decls := e.declarations(testSession)
-	if len(decls) != 2 {
-		t.Fatalf("got %d declarations for one dual-origin call, want 2 (one per origin, neither dropped nor duplicated): %v",
-			len(decls), decls)
+	if len(decls) != 1 {
+		t.Fatalf("got %d declarations for one dual-origin call, want 1, the plugin's: %v", len(decls), decls)
 	}
-	seen := map[string]bool{}
-	for _, d := range decls {
-		if d.str("tool_use_id") != testToolUseID {
-			t.Errorf("declaration carries tool_use_id %q, want %q", d.str("tool_use_id"), testToolUseID)
-		}
-		seen[d.raw] = true
-	}
-	if len(seen) != 2 {
-		t.Errorf("the two declarations are byte-identical; a real double-write bug would look like this too")
+	if got := decls[0].str("tool_use_id"); got != testToolUseID {
+		t.Errorf("declaration carries tool_use_id %q, want %q", got, testToolUseID)
 	}
 }
 

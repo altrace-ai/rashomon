@@ -2,8 +2,8 @@ m("H-6  watch appends a second entry of ours", "internal/install/install.go", "\
 m("H-6  detach removes every install's entries", "internal/install/install.go",
   "\treturn RemoveIf(doc, func(id string) bool { return id == spec.InstallID }, force)",
   "\treturn RemoveIf(doc, func(string) bool { return true }, force)", "TestH6_")
-m("H-6  another install's entry records into this store", "cmd/rashomon/main.go",
-  "\tif id == \"\" || id == st.InstallID() {", "\tif id == \"\" || true {", "TestH6_ForeignInstallEntryStandsDown")
+m("H-6  another install's entry records into this store", "cmd/rashomon/standdown.go",
+  "\tif id != st.InstallID() {", "\tif false && id != st.InstallID() {", "TestH6_ForeignInstallEntryStandsDown")
 m("H-6  watch does not say another install's entries are present", "cmd/rashomon/watch.go",
   "\tif len(foreign) > 0 {", "\tif false && len(foreign) > 0 {", "TestH6_ForeignInstallEntryStandsDown")
 m("H-6  detach --install ignores the id it was given", "internal/install/install.go",

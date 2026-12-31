@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -115,7 +116,9 @@ func stem(w string) string {
 			}
 		}
 	}
-	if len(w) > 4 && (strings.HasSuffix(w, "y") || strings.HasSuffix(w, "e")) {
+	if len(w) > 6 && strings.HasSuffix(w, "ction") {
+		w = w[:len(w)-3]
+	} else if len(w) > 4 && (strings.HasSuffix(w, "y") || strings.HasSuffix(w, "e")) {
 		w = w[:len(w)-1]
 	}
 	if stopWords.get()[w] {
@@ -175,8 +178,10 @@ func FieldsOf(n graph.Node) Fields {
 		f.Name = Tokens(n.Attrs["title"])
 		f.Path = Tokens(rest)
 	}
-	for _, k := range []string{"sig", "value", "text", "cols", "doc"} {
-		f.Summary = append(f.Summary, Tokens(n.Attrs[k])...)
+	for _, k := range [...]string{"sig", "value", "text", "cols", "doc"} {
+		if v := n.Attrs[k]; v != "" {
+			f.Summary = append(f.Summary, Tokens(v)...)
+		}
 	}
 	return f
 }
@@ -185,31 +190,36 @@ func FieldsOf(n graph.Node) Fields {
 // distinct prompt tokens hitting each field, over 1+ln(1+|node tokens|),
 // so a long summary does not win by volume.
 func Score(prompt []string, f Fields, weight func(string) float64) (float64, []string) {
-	hits := map[string]bool{}
-	score := 0.0
-	count := func(field []string, w float64) {
-		seen := map[string]bool{}
-		for _, t := range field {
-			seen[t] = true
-		}
-		for _, p := range prompt {
-			if seen[p] {
-				score += w * weight(p)
-				hits[p] = true
-			}
-		}
-	}
-	count(f.Name, WeightName)
-	count(f.Summary, WeightSummary)
-	count(f.Path, WeightPath)
 	n := len(f.Name) + len(f.Summary) + len(f.Path)
-	if n == 0 || score == 0 {
+	if n == 0 || len(prompt) == 0 {
 		return 0, nil
 	}
-	out := make([]string, 0, len(hits))
-	for h := range hits {
-		out = append(out, h)
+	var hitBuf [16]string
+	hits := hitBuf[:0]
+	count := func(field []string, w float64) float64 {
+		if len(field) == 0 {
+			return 0
+		}
+		part := 0.0
+		for _, p := range prompt {
+			if slices.Contains(field, p) {
+				part += w * weight(p)
+				if !slices.Contains(hits, p) {
+					hits = append(hits, p)
+				}
+			}
+		}
+		return part
 	}
+	nameScore := count(f.Name, WeightName)
+	if extra := len(f.Name) - 2; extra > 0 && nameScore > 0 {
+		nameScore /= 1 + 0.5*math.Log(1+float64(extra))
+	}
+	score := nameScore + count(f.Summary, WeightSummary) + count(f.Path, WeightPath)
+	if score == 0 {
+		return 0, nil
+	}
+	out := slices.Clone(hits)
 	sort.Strings(out)
 	return score / (1 + math.Log(1+float64(n))), out
 }

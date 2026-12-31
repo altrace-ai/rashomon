@@ -62,6 +62,22 @@ func TestClasses_AReturnAnnotationInThreeQuotesSpansLines(t *testing.T) {
 	}
 }
 
+func TestClasses_BaseClassInheritanceReferences(t *testing.T) {
+	recs, _ := extractFiles(t, classUnits(), map[string]string{
+		"s/base/core.py": "class BaseMixin:\n    pass\n",
+		"r/lib/m.py":     "from base.core import BaseMixin\n\nclass LocalBase:\n    pass\n\nclass Worker(BaseMixin, LocalBase, object):\n    pass\n",
+	})
+	worker := pyrSym("class", "Worker")
+	baseMixin := graph.SymID("py", "s", "class", "base.core.BaseMixin")
+	localBase := pyrSym("class", "LocalBase")
+	if !hasEdge(recs, worker, graph.References, baseMixin) {
+		t.Errorf("missing Worker -> references -> BaseMixin")
+	}
+	if !hasEdge(recs, worker, graph.References, localBase) {
+		t.Errorf("missing Worker -> references -> LocalBase")
+	}
+}
+
 // TestClasses_EachFormOfAStringAnnotationIsRead: f, and the def after it, are
 // read whatever the quotes, the lines or what the string holds, and the body
 // on the header's last line is f's. Break: count a bracket or a colon of the

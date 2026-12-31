@@ -4,6 +4,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
@@ -94,12 +95,20 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 		hosts    map[string]bool
 		calls    int
 	}
+	execProg := map[string]string{}
+	for i := range run.Executions {
+		e := &run.Executions[i]
+		if p := executionFamilyProgram(e); p != "" {
+			execProg[e.ToolUseID] = p
+		}
+	}
 	seen := map[string]*acc{}
 	for _, d := range run.Declarations {
-		if d.Shape.Program == nil {
+		prog := declarationFamilyProgram(&d, execProg[d.ToolUseID])
+		if prog == "" {
 			continue
 		}
-		name, ok := families()[*d.Shape.Program]
+		name, ok := families()[prog]
 		if !ok {
 			continue
 		}
@@ -109,7 +118,7 @@ func buildFamilies(run *store.Run, forgotten func(host string, declaredAtMS int6
 			seen[name] = a
 		}
 		a.calls++
-		a.programs[*d.Shape.Program] = true
+		a.programs[prog] = true
 		for _, h := range d.Hosts {
 			if forgotten(h, d.RecordedAtMS) {
 				continue
@@ -160,4 +169,34 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func declarationFamilyProgram(d *store.Declaration, execFallback string) string {
+	if d.Shape.Program != nil {
+		if _, ok := families()[*d.Shape.Program]; ok {
+			return *d.Shape.Program
+		}
+	}
+	runner := ""
+	if d.Shape.RunnerName != nil {
+		runner = *d.Shape.RunnerName
+	}
+	if p := lang.TestRunnerProgram(runner, d.Shape.PyLaunch); p != "" {
+		return p
+	}
+	return execFallback
+}
+
+func executionFamilyProgram(e *store.Execution) string {
+	if e.RunnerName != nil {
+		if p := lang.TestRunnerProgram(*e.RunnerName, false); p != "" {
+			return p
+		}
+	}
+	if e.GateOutput != nil {
+		if p := lang.TestRunnerProgram(e.GateOutput.Parser, false); p != "" {
+			return p
+		}
+	}
+	return ""
 }

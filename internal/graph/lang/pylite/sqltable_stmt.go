@@ -13,32 +13,34 @@ import (
 // in capitals or all in lower case (sqlIs), so a sentence that starts Select
 // or Update is none. A name is the word right after FROM, JOIN, MERGE's USING
 // or the words that open the verb's target, with only white space between
-// them, and is kept only when tableName holds for it whole. The target is a
+// them, and is kept only when sqlTableName reads it whole. The target is a
 // write, and any other name a read. A FROM right after DISTINCT (IS DISTINCT
 // FROM) or inside a call's parentheses (sqlInCall, as in EXTRACT(YEAR FROM d))
 // is an operator's word and opens no table, and the name of a WITH's query is
 // no table where that query can be read (cteScope).
 func sqlRefs(text string) []tableRef { return sqlRead(text, false) }
 
-// sqlRead is sqlRefs, where sure says the text is SQL and no sentence, so the
-// tests that tell one from the other are passed over.
-func sqlRead(text string, sure bool) []tableRef {
-	out := sqlStatement(text, nil, 0, sure)
+// sqlRead is sqlRefs, where file says the text is a file's SQL and no
+// sentence, so the tests that tell one from the other are passed over, and a
+// name joined to its column list or to a query's closing parenthesis is read.
+func sqlRead(text string, file bool) []tableRef {
+	out := sqlStatement(text, nil, 0, file, file)
 	slices.SortStableFunc(out, func(a, b tableRef) int { return cmp.Compare(a.at, b.at) })
 	at, line := 0, 0 // the lines are counted on from the name before
 	for i := range out {
 		r := &out[i]
 		line += strings.Count(text[at:r.at], "\n")
 		at = r.at
-		r.line, r.last = line, r.at+len(r.name) == len(text)
+		r.line, r.last = line, r.end == len(text)
 	}
 	return out
 }
 
 // sqlStatement is the tables of one statement and of the queries its WITHs
 // name, each by its place in text, in no order. up holds the names of the
-// WITHs around text, depth of them.
-func sqlStatement(text string, up *cteScope, depth int, sure bool) []tableRef {
+// WITHs around text, depth of them. sure says the text is no sentence, as a
+// WITH's query is none, and file that it is a file's (sqlRead).
+func sqlStatement(text string, up *cteScope, depth int, sure, file bool) []tableRef {
 	ws := sqlWords(text)
 	if len(ws) == 0 || depth > maxCTEDepth {
 		return nil
@@ -57,13 +59,14 @@ func sqlStatement(text string, up *cteScope, depth int, sure bool) []tableRef {
 		lead = ctes[0].with == ws[0].at
 		ws = sqlWords(rest)
 	}
-	out, ok := sqlMain(ws, names, sure || lead, lead)
+	out, ok := sqlMain(ws, names, sure || lead, lead, file)
 	if !ok {
 		return nil
 	}
 	for _, c := range ctes {
-		for _, r := range sqlStatement(text[c.from:c.to], &cteScope{up: up, names: own, sees: c.sees}, depth+1, true) {
+		for _, r := range sqlStatement(text[c.from:c.to], &cteScope{up: up, names: own, sees: c.sees}, depth+1, true, file) {
 			r.at += c.from
+			r.end += c.from
 			out = append(out, r)
 		}
 	}
@@ -72,8 +75,8 @@ func sqlStatement(text string, up *cteScope, depth int, sure bool) []tableRef {
 
 // sqlMain is the tables the words of a statement name outside its WITHs, and
 // whether it is a statement (sqlVerb).
-func sqlMain(ws []sqlWord, names *cteScope, sure, lead bool) ([]tableRef, bool) {
-	p, ok := sqlVerb(ws, sure, lead)
+func sqlMain(ws []sqlWord, names *cteScope, sure, lead, file bool) ([]tableRef, bool) {
+	p, ok := sqlVerb(ws, sure, lead, file)
 	if !ok {
 		return nil, false
 	}
@@ -85,17 +88,22 @@ func sqlMain(ws []sqlWord, names *cteScope, sure, lead bool) ([]tableRef, bool) 
 			continue
 		}
 		n := ws[k+1]
-		name := n.text
-		if k == p.target && p.columns {
-			name, _, _ = strings.Cut(name, "(")
+		text, columns := n.text, k == p.target && p.columns
+		if file && !columns {
+			text = strings.TrimRight(text, ")")
 		}
-		if !n.tight || !tableName(name) || names.holds(name) {
+		name, quoted, ok := sqlTableName(text, columns)
+		if !n.tight || !ok || names.holds(name) {
 			continue
+		}
+		end := n.at + len(name)
+		if quoted {
+			end = n.at + len(n.text)
 		}
 		if !sure && (ws[0].lower() || ws[k].lower()) && sqlSentence(ws[k+1:]) {
 			continue
 		}
-		out = append(out, tableRef{name: name, write: k == p.target, migrate: k == p.target && p.migrate, at: n.at})
+		out = append(out, tableRef{name: name, write: k == p.target, migrate: k == p.target && p.migrate, at: n.at, end: end, quoted: quoted})
 	}
 	return out, true
 }
@@ -151,8 +159,9 @@ type sqlPlan struct {
 // a file from disk), INTO and FROM stand right after their verb, something is
 // set after SET, and an ON follows MERGE's USING (merge into main using
 // rebase). After a WITH (lead) a SELECT needs no FROM: the tables may all be
-// the WITH's.
-func sqlVerb(ws []sqlWord, sure, lead bool) (sqlPlan, bool) {
+// the WITH's. An INSERT of a file (file) needs no VALUES set apart from its
+// list, and may have its columns joined to its table's name.
+func sqlVerb(ws []sqlWord, sure, lead, file bool) (sqlPlan, bool) {
 	p := sqlPlan{target: -1, using: -1}
 	if len(ws) == 0 {
 		return p, false
@@ -175,10 +184,10 @@ func sqlVerb(ws []sqlWord, sure, lead bool) (sqlPlan, bool) {
 		return p, !loose(from) || from > 1 && !sqlArticleList(ws)
 	case ws[0].is("INSERT"):
 		into := find(1, "INTO")
-		if into < 0 || (find(into+1, "VALUES") < 0 && find(into+1, "SELECT") < 0) {
+		if into < 0 || !file && find(into+1, "VALUES") < 0 && find(into+1, "SELECT") < 0 {
 			return p, false
 		}
-		p.target = into
+		p.target, p.columns = into, file
 		return p, into == 1 || !loose(into) || ws[1].is("OR") || ws[1].is("IGNORE")
 	case ws[0].is("UPDATE"):
 		set := find(1, "SET")
@@ -215,7 +224,10 @@ func sqlArticleList(ws []sqlWord) bool {
 // TRUNCATE, where TABLE may be left out, but not after a truncate in lower case
 // (truncate output). Unless sure holds, a plain word right after the name must
 // be one that goes on such a statement (sqlGoesOn), or it is a sentence: DROP
-// TABLE failed for x.
+// TABLE failed for x. A view is made, altered and dropped as a table is, and
+// what its query reads is read as any query's; and an index or a policy alters
+// the table it is ON (sqlOnTable). Those three are read where sure holds or the
+// verb is in capitals.
 func sqlTableVerb(ws []sqlWord, sure bool) (sqlPlan, bool) {
 	skip := func(k int, kws ...string) int {
 		for i, kw := range kws {
@@ -242,6 +254,17 @@ func sqlTableVerb(ws []sqlWord, sure bool) (sqlPlan, bool) {
 		return p, false
 	}
 	table := skip(k, "TABLE")
+	if table == k && p.migrate && (sure || !ws[0].lower()) {
+		if on := sqlOnTable(ws, k); on > 0 {
+			p.target, p.columns = on, true
+			return p, sure || strings.Contains(ws[on+1].text, "(") || on+2 < len(ws) && (strings.Contains(ws[on+2].text, "(") ||
+				slices.ContainsFunc([]string{"USING", "FOR", "AS", "TO", "WITH", "RENAME"}, ws[on+2].is))
+		}
+		view := skip(skip(skip(k, "MATERIALIZED"), "RECURSIVE"), "VIEW")
+		if view > k && ws[view-1].is("VIEW") {
+			table = view
+		}
+	}
 	if table == k && (p.migrate || !sure && ws[0].lower()) {
 		return p, false
 	}
@@ -256,6 +279,30 @@ func sqlTableVerb(ws []sqlWord, sure bool) (sqlPlan, bool) {
 		return p, true
 	}
 	return p, sqlGoesOn(ws[0], ws[k+1]) || p.columns && strings.Contains(ws[k].text, "(")
+}
+
+// sqlOnTable is the index of the word right before the table a CREATE INDEX or
+// a statement on a POLICY is ON, its kind at k, and 0 for any other statement.
+// A DROP INDEX names no table.
+func sqlOnTable(ws []sqlWord, k int) int {
+	if k < len(ws) && ws[k].is("UNIQUE") {
+		k++
+	}
+	if k >= len(ws) || !ws[k].is("POLICY") && !(ws[k].is("INDEX") && ws[0].is("CREATE")) {
+		return 0
+	}
+	for k++; k+1 < len(ws); k++ {
+		if !ws[k].is("ON") {
+			continue
+		}
+		if ws[k+1].is("ONLY") {
+			k++
+		}
+		if k+1 < len(ws) {
+			return k
+		}
+	}
+	return 0
 }
 
 // sqlGoesOn reports whether next is a word a statement of verb has right

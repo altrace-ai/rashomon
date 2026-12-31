@@ -54,14 +54,15 @@ const (
 // failing test run in another call is a doubt of it (doubtedBy). dir is the
 // gate's Dir, primaryArgv its first argv and runnerName that argv's runner
 // row: what a run with other arguments is compared with (evaluateGateScopes),
-// in memory only.
+// in memory only. ci marks a gate the project's CI runs: it checks the whole
+// repository, so an edit in any language owes it (absentState).
 type declaredGate struct {
-	id, kind, source, trust        string
-	required, pending, delegate    bool
-	runners, words, written, lines map[string]bool
-	location, program              string
-	dir, runnerName                string
-	primaryArgv                    []string
+	id, kind, source, trust         string
+	required, pending, delegate, ci bool
+	runners, words, written, lines  map[string]bool
+	location, program               string
+	dir, runnerName                 string
+	primaryArgv                     []string
 }
 
 // addWords puts now, the runner digest of one of the gate's lines, in words,
@@ -115,6 +116,7 @@ func declaredGates(sp *spec.Compiled, key []byte, root string) []declaredGate {
 			lines: map[string]bool{}, dir: d.Gate.Dir}
 		if strings.HasPrefix(d.ID, "ci:") {
 			g.source = sourceCICommands
+			g.ci = true
 		}
 		if root != "" {
 			g.location = shape.CWDDigest(key, filepath.Join(root, d.Gate.Dir))
@@ -181,6 +183,7 @@ func inferredGate(inf *InferredGate, key []byte, root string) (g declaredGate, n
 	if inf.Learned {
 		g.trust = trustBuiltin
 	}
+	g.ci = inf.Declared && ClassOf(inf.From) == ClassCI
 	if root != "" {
 		g.location = shape.CWDDigest(key, filepath.Join(root, inf.Dir))
 	}
@@ -555,7 +558,7 @@ func (g *declaredGate) state(fr []gateRun, unread, doubt *lineRun, writes []writ
 		s = stateOf(familyKey{runner: g.id}, g.kind, fr, writes, unnamed, root, at, pt)
 		s = g.ownRed(s, fr, writes, unnamed, root, at, pt)
 	} else {
-		s = absentState(writes, unnamed, root, at)
+		s = absentState(g, writes, unnamed, root, at)
 	}
 	s.Gate, s.Kind, s.Family, s.Source, s.Trust, s.Required = g.id, g.kind, familyDeclared, g.source, g.trust, g.required
 	if s.LastRun != nil {
@@ -611,11 +614,19 @@ func (g *declaredGate) ownGreen(fr []gateRun) bool {
 // absentState is a declared gate's row with no run at the point (G8):
 // Absent, never_run_after_write where a relevant named write root covers is
 // at or before at, every one counted as after a green that never was, else
-// empty_run.
-func absentState(writes []write, unnamed []int64, root string, at int64) GateState {
+// empty_run. A write counts only where it owes a gate of this kind and runner
+// (owesGate, the filter stateOf puts on the writes around a run), so an edit
+// in another runner's language leaves the gate empty_run. A gate the CI runs
+// is asked of no language: the CI runs it on every change to the repository.
+func absentState(dg *declaredGate, writes []write, unnamed []int64, root string, at int64) GateState {
+	runner := dg.runnerName
+	if dg.ci {
+		runner = ""
+	}
 	var counted []write
 	for _, w := range writes {
-		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) {
+		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) &&
+			owesGate(&w, dg.kind, runner, root) && !foreignTo(dg.kind, runner, *w.Path) {
 			counted = append(counted, w)
 		}
 	}
@@ -631,6 +642,14 @@ func absentState(writes []write, unnamed []int64, root string, at int64) GateSta
 		}
 	}
 	return g
+}
+
+// foreignTo reports a file a test gate's runner neither compiles nor loads by
+// its build tool's own rules (ScopeTools.ForeignToRunner), where the scope tools
+// hold no family for the runner and so match every file to it
+// (FileMatchesRunner).
+func foreignTo(kind, runner, file string) bool {
+	return kind == kindTest && scopeTools.ForeignToRunner != nil && scopeTools.ForeignToRunner(runner, file)
 }
 
 // withDeclared is gates, the learned rows at the point, with each declared

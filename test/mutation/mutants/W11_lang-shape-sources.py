@@ -58,8 +58,8 @@ START = "TestW11M14_ANameTextIsPutAfterIsTheStartOfOne"
 m("W11 a local hides only a bare name", PN, 'if head, _, _ := strings.Cut(c.name, "."); head != "self" && head != "cls" {', 'if head := c.name; !strings.Contains(head, ".") {', HIDE)
 m("W11 an import runs on past a semicolon", PS, 'range strings.Split(stmt, ";") {', "range []string{stmt} {", SEMI)
 m("W11 an import binds what is no name", PS, "if !pats().bare.MatchString(attr) || !pats().bare.MatchString(alias) || len(attr)", "if len(attr)", SEMI)
-m("W11 the start of a table's name is a table", SQ, "if r.last && joined(src, next, depth > 0) {", "if false && r.last && joined(src, next, depth > 0) {", START)
-m("W11 a table text is put after is none", SQ, "if r.last && joined(src, next, depth > 0) {", "if joined(src, next, depth > 0) {", START)
+m("W11 the start of a table's name is a table", SQ, "if r.quoted || r.last && joined(src, next, depth > 0) {", "if r.quoted || false && r.last && joined(src, next, depth > 0) {", START)
+m("W11 a table text is put after is none", SQ, "if r.quoted || r.last && joined(src, next, depth > 0) {", "if r.quoted || joined(src, next, depth > 0) {", START)
 m("W11 a string on the next line joins nothing", SQ, "joined(src, next, depth > 0) {", "joined(src, next, depth < 0) {", START)
 m("W11 a name begins after a letter of another script", PS, "pyApart      = `(?:^|[^\\p{L}\\p{M}\\p{Nd}_.])`", "pyApart      = `(?:^|[^A-Za-z0-9_.])`", "TestW11M15_ANameIsWholeInAnyScript")
 

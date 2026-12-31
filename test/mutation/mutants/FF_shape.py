@@ -11,7 +11,8 @@ m("FF a harness-completed input counts as a rewrite", "internal/report/destinati
   "\t\tif d.Shape.Digest == \"\" || slices.Contains(inputCompletedByHarness, d.ToolName) {",
   "\t\tif d.Shape.Digest == \"\" {", "TestRewritten_")
 m("FF the program is cd for every cd-and-command line", "internal/shape/program.go",
-  "\treturn pastDirectoryChange(toks, i, uncertain)\n", "\treturn i, true\n",
+  "\tif i, ok = pastDirectoryChange(toks, i, uncertain); !ok {\n\t\treturn 0, false\n\t}\n\treturn pastSetup(toks, i, uncertain)\n",
+  "\treturn i, true\n",
   "TestProgramLooksPastADirectoryChange|TestProgramIsAProgram")
 m("FF the separator after cd is found without the command-end scan", "internal/shape/program.go",
   "\t\tsep, ok := commandEnd(toks, i, uncertain)\n\t\tif !ok {\n\t\t\treturn after, steps, 0, false\n\t\t}\n",

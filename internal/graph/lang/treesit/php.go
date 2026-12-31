@@ -178,6 +178,7 @@ func (r *reader) typePHP(x extent, end int, class bool) int {
 	if class {
 		kind = "class"
 	}
+	r.basesPHP(name, x.name+1, open)
 	x.last = r.t[open].pair
 	r.add(kind, "", name, x, params{}, true)
 	in := r.under("", name, x.name)

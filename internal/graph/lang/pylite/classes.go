@@ -38,6 +38,48 @@ func emitClasses(classes []classDef, unit, mod string, file graph.ID, rev graph.
 	return recs
 }
 
+// emitClassBases writes a references edge from each declared class to every
+// resolved non-object base class it inherits from across the repository table.
+func emitClassBases(s scanned, x *reach, rev graph.Rev, conf float64, algo graph.Prov) []graph.Record {
+	if x == nil || x.t == nil || len(s.f.classes) == 0 {
+		return nil
+	}
+	seenClass := make(map[string]bool, len(s.f.classes))
+	var recs []graph.Record
+	for _, cd := range s.f.classes {
+		if seenClass[cd.path] {
+			continue
+		}
+		seenClass[cd.path] = true
+		c := x.t.classes[classKey(s.u.Path, s.mod+"."+cd.path)]
+		if c == nil || len(c.bases) == 0 {
+			continue
+		}
+		src := classSymID(c)
+		seenDst := map[graph.ID]bool{src: true}
+		for _, b := range c.bases {
+			if b == "object" {
+				continue
+			}
+			k, ok := x.t.base(c, b)
+			if !ok || x.t.classes[k] == nil {
+				continue
+			}
+			dst := classSymID(x.t.classes[k])
+			if seenDst[dst] {
+				continue
+			}
+			seenDst[dst] = true
+			recs = append(recs, graph.Record{Edge: &graph.Edge{
+				Src: src, Pred: graph.References, Dst: dst,
+				Tier: graph.Algorithmic, Conf: conf, Rev: rev, Prov: algo,
+				Attrs: map[string]string{"line": strconv.Itoa(cd.line)},
+			}})
+		}
+	}
+	return recs
+}
+
 // resolveClassOrMethodCall is what call c reaches when its name is a class of
 // the table, or a class of it and one name more: the class itself, for a
 // constructor call Foo(), Outer.Inner() or mod.Foo(), and for Foo.m() or

@@ -386,7 +386,8 @@ func (r *reader) alone(i int) bool {
 // tables writes the tables the string at i names, where it stands as a
 // value.
 func (r *reader) tables(i int) {
-	if i == 0 || r.t[i-1].kind == str || r.isWord(i-1) && !r.in(i-1, "return", "execute", "exec", "query") || r.alone(i) {
+	if i == 0 || r.t[i-1].kind == str || r.isWord(i-1) && !r.in(i-1, "return", "execute", "exec", "query",
+		"sql", "$queryRaw", "$queryRawUnsafe", "$executeRaw", "$executeRawUnsafe") || r.alone(i) { // the last are tags of a template
 		return
 	}
 	text := r.t[i].text

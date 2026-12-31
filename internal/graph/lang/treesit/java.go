@@ -80,6 +80,7 @@ func (r *reader) typeJava(x extent, end int, scope, kw string) int {
 	if kw == "class" || kw == "record" {
 		kind = "class"
 	}
+	r.basesJava(within(scope, name), x.name+1, open)
 	x.last = r.t[open].pair
 	r.add(kind, scope, name, x, params{}, true)
 	if !r.nest(open) {

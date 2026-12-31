@@ -93,7 +93,7 @@ func TestObsAsyncGoAndSiblings(t *testing.T) {
 	); ok {
 		t.Fatal("offload barrier must stop blocking chain")
 	}
-	if !PartialMigration(5, 3, 2) || PartialMigration(5, 0, 5) {
+	if !PartialMigration(5, 3, 2) || PartialMigration(5, 0, 5) || PartialMigration(26, 24, 2) || !PartialMigration(10, 6, 4) {
 		t.Fatal("PartialMigration threshold mismatch")
 	}
 	if m, f, ok := TelemetryContractBroken(map[string]string{"http_requests_total": "alerts.yml"}, "http_requests_total", "http_server_requests_total"); !ok || m != "http_requests_total" || f != "alerts.yml" {

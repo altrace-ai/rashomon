@@ -38,7 +38,7 @@ Native Windows hook registration is refused cleanly with WSL2 guidance because P
 
 ```bash
 # Stage binaries from a GoReleaser dist/ directory after verifying checksums.txt
-scripts/stage_from_goreleaser.sh /path/to/dist 2.2.1
+scripts/stage_from_goreleaser.sh /path/to/dist 2.2.2
 
 # Test the JS shims without copying multi-MB binaries into this repo
 scripts/test_npx_shim.sh
