@@ -88,7 +88,13 @@ func (r *RidxReader) Out(id ID, at Rev, preds ...Pred) []Edge {
 		}
 		lo := binary.LittleEndian.Uint32(r.outHead[ord*4:])
 		hi := binary.LittleEndian.Uint32(r.outHead[ord*4+4:])
+		if lo > hi || hi > r.hdrBin.EdgeCount {
+			panic(errRidxCorrupt)
+		}
 		for eOrd := lo; eOrd < hi; eOrd++ {
+			if binary.LittleEndian.Uint32(r.edgeSrc[uint64(eOrd)*4:]) != ord || int(r.edgePred[eOrd]) >= len(r.preds) {
+				panic(errRidxCorrupt)
+			}
 			if keep != nil && !keep[r.edgePred[eOrd]] {
 				continue
 			}
@@ -119,8 +125,14 @@ func (r *RidxReader) In(id ID, at Rev, preds ...Pred) []Edge {
 		}
 		lo := binary.LittleEndian.Uint32(r.inHead[ord*4:])
 		hi := binary.LittleEndian.Uint32(r.inHead[ord*4+4:])
+		if lo > hi || hi > r.hdrBin.EdgeCount {
+			panic(errRidxCorrupt)
+		}
 		for idx := lo; idx < hi; idx++ {
 			eOrd := binary.LittleEndian.Uint32(r.inOrd[idx*4:])
+			if eOrd >= r.hdrBin.EdgeCount || binary.LittleEndian.Uint32(r.edgeDst[uint64(eOrd)*4:]) != ord || int(r.edgePred[eOrd]) >= len(r.preds) {
+				panic(errRidxCorrupt)
+			}
 			if keep != nil && !keep[r.edgePred[eOrd]] {
 				continue
 			}

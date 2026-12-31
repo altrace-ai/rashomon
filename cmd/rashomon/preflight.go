@@ -160,6 +160,7 @@ func preflightNote(st *store.Store, run *store.Run, p *pendingPayload, proj prom
 			gb, graphed = graphBriefWith(storeRoot, p.CWD, p.SessionID, p.PromptID, p.Prompt, p.PromptCut, specOf, scoped.get, trust)
 			p.indexOverCap = p.indexOverCap || gb.OverCap
 			p.knowHeld, p.knowChanged, p.knowRepo, p.knowWrote = gb.Held, gb.Changed, gb.KnowRepo, gb.Unbound
+			syncColdNamedMiss(st, run, p, idxRoot, graphed, specOf, scoped.get)
 		}
 	}
 	standing := false
@@ -271,6 +272,12 @@ func briefsPrompt(p *pendingPayload, proj promptProject, idxRoot string, named b
 		return true
 	}
 	return idxPath != "" && indexHoldsNamedBasename(idxRoot, idxPath, p.Prompt)
+}
+
+func syncColdNamedMiss(st *store.Store, run *store.Run, p *pendingPayload, idxRoot string, graphed bool, specOf func() *spec.Compiled, scopeOf func() string) {
+	if !graphed && st != nil && st.Root() != "" && p.SessionID != "" && idxRoot == "" {
+		syncColdTurn1(st, run, p, specOf, scopeOf)
+	}
 }
 
 func dropStaleSessionArtifacts(storeRoot string, p *pendingPayload) {

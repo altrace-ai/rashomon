@@ -10,6 +10,8 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
+const ridxMaxAttrsPerRecord uint32 = 4096
+
 // OpenRidxLazy is OpenRidx without the upfront caches, for a caller that makes
 // a few point reads (Node, In, Out, StratumOf) and closes: each read decodes
 // what it returns from the mapping. The checks and the errors are OpenRidx's.
@@ -132,9 +134,13 @@ func (r *RidxReader) bindSectionsLazy(secs map[uint32][]byte) error {
 	if err := r.bindPredsAndHeader(secs[secPreds], secs[secHeader]); err != nil {
 		return err
 	}
-	if binary.LittleEndian.Uint32(r.outHead[:4]) != 0 || binary.LittleEndian.Uint32(r.outHead[uint64(n)*4:]) != e ||
-		binary.LittleEndian.Uint32(r.inHead[:4]) != 0 || binary.LittleEndian.Uint32(r.inHead[uint64(n)*4:]) != e ||
-		binary.LittleEndian.Uint32(r.nodeAttr[uint64(n)*4:]) > r.apCount ||
+	if err := validateMonotonic(r.outHead, uint64(n)+1, e, true); err != nil {
+		return err
+	}
+	if err := validateMonotonic(r.inHead, uint64(n)+1, e, true); err != nil {
+		return err
+	}
+	if binary.LittleEndian.Uint32(r.nodeAttr[uint64(n)*4:]) > r.apCount ||
 		binary.LittleEndian.Uint32(r.edgeAttr[uint64(e)*4:]) > r.apCount {
 		return errRidxCorrupt
 	}
@@ -154,12 +160,6 @@ func (r *RidxReader) checkedIDBytes(ord uint32) []byte {
 }
 
 func (r *RidxReader) checkedStrAt(idx, maxLen uint32) string {
-	if s, ok := r.strIntern[idx]; ok {
-		if maxLen > 0 && uint32(len(s)) > maxLen {
-			panic(errRidxCorrupt)
-		}
-		return s
-	}
 	if idx >= r.strCount {
 		panic(errRidxCorrupt)
 	}
@@ -168,7 +168,7 @@ func (r *RidxReader) checkedStrAt(idx, maxLen uint32) string {
 	if lo > hi || uint64(hi) > uint64(len(r.strBytes)) || (maxLen > 0 && hi-lo > maxLen) {
 		panic(errRidxCorrupt)
 	}
-	return string(r.strBytes[lo:hi])
+	return r.internedStrAt(idx)
 }
 
 // ForEachIDWithPrefix binary-searches the sorted ID section for prefix in
@@ -409,7 +409,7 @@ func (r *RidxReader) unpackEvidence(evOff, evLen uint32) []string {
 }
 
 func (r *RidxReader) unpackAttrs(lo, hi uint32) map[string]string {
-	if hi < lo || hi > r.apCount {
+	if hi < lo || hi > r.apCount || hi-lo > ridxMaxAttrsPerRecord {
 		panic(errRidxCorrupt)
 	}
 	if hi == lo {

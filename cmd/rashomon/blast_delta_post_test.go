@@ -448,3 +448,41 @@ func TestBlastDelta_ShiftedGoFileUsesLiveASTSpansAndMultiHunkSkipsMiddle(t *test
 		t.Errorf("2-hunk MultiEdit around untouched Middle()/First()/Limit printed %q, want nothing", out)
 	}
 }
+
+// TestBlastDelta_DirectMethodCallerOutranksClassFallbackSites verifies that 4
+// alphabetically earlier class references (a.py..d.py) never evict a method's
+// direct uncertain/edited caller in z.py.
+func TestBlastDelta_DirectMethodCallerOutranksClassFallbackSites(t *testing.T) {
+	s := bdSession(t, store.RecordScopeV5)
+	putFiles(t, s.project, map[string]string{
+		"frames/a.py": "from frames.conversion import Frame\n",
+		"frames/b.py": "from frames.conversion import Frame\n",
+		"frames/c.py": "from frames.conversion import Frame\n",
+		"frames/d.py": "from frames.conversion import Frame\n",
+		"frames/z.py": "def run(f):\n    return f.narrow()\n",
+	})
+	if err := graphIndex([]string{s.project}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	gs, gh, err := graph.LoadFile(s.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := graph.RevCommit(gh.Rev.Commit)
+	// Add a direct MayCall from z.py into Frame.narrow so direct uncertain (z.py)
+	// competes against 4 class references (a.py..d.py).
+	gs.AssertEdge(graph.Edge{
+		Src:   graph.SymID("py", "frames", "func", "frames.z.run"),
+		Pred:  graph.MayCall,
+		Dst:   graph.SymID("py", "frames", "method", "frames.conversion.Frame.narrow"),
+		Attrs: map[string]string{"line": "2"},
+		Rev:   rev,
+	})
+	if err := graph.SaveFile(s.project, gs, gh); err != nil {
+		t.Fatal(err)
+	}
+	got := bdText(t, s.read("toolu_rank", bdFile, 19, 2))
+	if !strings.Contains(got, "'frames/z.py:2'") {
+		t.Fatalf("method blast note evicted direct z.py caller for class refs: %q", got)
+	}
+}

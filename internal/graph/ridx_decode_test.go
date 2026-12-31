@@ -1,6 +1,7 @@
 package graph_test
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -221,5 +222,79 @@ func TestOpenRidxLazy_AllocatesLessUpFront(t *testing.T) {
 	t.Logf("five opens allocate: eager %d bytes, lazy %d bytes", eager, lazy)
 	if lazy*2 >= eager {
 		t.Errorf("the lazy open allocated %d bytes, the eager one %d; want under half", lazy, eager)
+	}
+}
+
+// TestOpenRidxLazy_RefusesNonMonotonicCSRAndOversizedAttrSpan verifies that
+// non-monotonic outHead/inHead CSR offsets (lo > hi) are rejected at open
+// rather than silently returning 0 callers, and an oversized per-record attr
+// span (> 4096) faults cleanly under guardRead without OOM allocation.
+func TestOpenRidxLazy_RefusesNonMonotonicCSRAndOversizedAttrSpan(t *testing.T) {
+	path, ids := lazyFixture(t, 5000)
+	orig, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeCount := binary.LittleEndian.Uint32(orig[8:12])
+	edgeCount := binary.LittleEndian.Uint32(orig[12:16])
+	secTableOff := binary.LittleEndian.Uint64(orig[56:64])
+	secCount := binary.LittleEndian.Uint32(orig[64:68])
+	if nodeCount < 4 || edgeCount < 2 {
+		t.Fatalf("premise: fixture too small (nodes=%d edges=%d)", nodeCount, edgeCount)
+	}
+	secOff := func(wantKind uint32) uint64 {
+		for i := uint32(0); i < secCount; i++ {
+			off := secTableOff + uint64(i)*24
+			if binary.LittleEndian.Uint32(orig[off:off+4]) == wantKind {
+				return binary.LittleEndian.Uint64(orig[off+8 : off+16])
+			}
+		}
+		t.Fatalf("section kind %d not found", wantKind)
+		return 0
+	}
+	for _, tc := range []struct {
+		name string
+		kind uint32
+	}{
+		{"outHead lo > hi", 4},
+		{"inHead lo > hi", 5},
+	} {
+		mut := slices.Clone(orig)
+		off := secOff(tc.kind)
+		binary.LittleEndian.PutUint32(mut[off+4:off+8], edgeCount)
+		binary.LittleEndian.PutUint32(mut[off+8:off+12], 0)
+		bad := filepath.Join(t.TempDir(), "nonmono.ridx")
+		if err := os.WriteFile(bad, mut, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := graph.OpenRidxLazy(bad, 0); err == nil {
+			_ = r.Close()
+			t.Errorf("%s: OpenRidxLazy succeeded on non-monotonic CSR", tc.name)
+		}
+	}
+
+	// Oversized hi - lo (> 4096) in secNodes nodeAttr table must fault cleanly.
+	apOff := secOff(9)
+	apCount := binary.LittleEndian.Uint32(orig[apOff : apOff+4])
+	if apCount <= 4096 {
+		t.Fatalf("premise: apCount = %d, want > 4096", apCount)
+	}
+	nodesOff := secOff(2)
+	attrOff := nodesOff + ((uint64(nodeCount)*4 + 7) &^ 7)
+	mut := slices.Clone(orig)
+	binary.LittleEndian.PutUint32(mut[attrOff:attrOff+4], 0)
+	binary.LittleEndian.PutUint32(mut[attrOff+4:attrOff+8], apCount)
+	badAttr := filepath.Join(t.TempDir(), "oversize_attr.ridx")
+	if err := os.WriteFile(badAttr, mut, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := graph.OpenRidxLazy(badAttr, 0)
+	if err != nil {
+		t.Fatalf("OpenRidxLazy(oversize_attr): %v", err)
+	}
+	defer r.Close()
+	slices.Sort(ids)
+	if _, ok := r.Node(ids[0], graph.RevCommit(graphtest.Commit)); ok || r.Err() == nil {
+		t.Errorf("oversized attr span returned ok=%v err=%v, want false and non-nil Err()", ok, r.Err())
 	}
 }

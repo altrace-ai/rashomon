@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"io/fs"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
-	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
@@ -63,13 +61,14 @@ type blastSym struct {
 }
 
 // blastSite is one use of a symbol from another file. sure is whether the edge
-// is a call or an inheritance, not a reference or a possible call; sym is the
-// short symbol name to confirm on disk (the enclosing type for class-level sites).
+// is a call or an inheritance, not a reference or a possible call; fallback is
+// whether the site came from the enclosing class rather than the method itself.
 type blastSite struct {
-	file string
-	line int
-	sure bool
-	sym  string
+	file     string
+	line     int
+	sure     bool
+	fallback bool
+	sym      string
 }
 
 // blastJoinState is one post's reads of the index.
@@ -225,76 +224,6 @@ func blastTargetOf(st *store.Store, p *hook.Post, cf hook.CallFacts) (blastTarge
 	return t, true
 }
 
-// symbolSpans is the symbols cur, the file at rel as it reads now, declares,
-// each with its first and last line, in line order. A reader whose overlay
-// omits line/end attributes is parsed from cur's AST first, then falls back to
-// the index; one with no end ends before the next symbol.
-func symbolSpans(v graph.View, rev graph.Rev, r lang.Resolver, rel string, cur []byte) []blastSym {
-	recs, err := lang.ContractOverlay(r, rel, cur, rev, 1)
-	if err != nil {
-		return nil
-	}
-	var goSpans map[string][2]int
-	parsedAST := false
-	var out []blastSym
-	for _, rec := range recs {
-		if rec.Node == nil || rec.Node.Kind != "sym" {
-			continue
-		}
-		kind, name := symName(rec.Node.ID)
-		if kind == "" || kind == "mod" || rec.Node.Attrs["symkind"] == "mod" {
-			continue
-		}
-		s := blastSym{id: rec.Node.ID, name: name, callable: kind == "func" || kind == "method"}
-		s.start, _ = strconv.Atoi(rec.Node.Attrs["line"])
-		s.end, _ = strconv.Atoi(rec.Node.Attrs["end"])
-		if s.start <= 0 || s.end <= 0 {
-			if !parsedAST {
-				goSpans, parsedAST = goDeclSpans(cur), true
-			}
-			if sp, ok := goSpans[name]; ok {
-				if s.start <= 0 {
-					s.start = sp[0]
-				}
-				if s.end <= 0 {
-					s.end = sp[1]
-				}
-			}
-		}
-		if s.start <= 0 {
-			n, ok := v.Node(s.id, rev)
-			if !ok {
-				continue
-			}
-			s.start, _ = strconv.Atoi(n.Attrs["line"])
-			s.end, _ = strconv.Atoi(n.Attrs["end"])
-		}
-		if s.start > 0 {
-			out = append(out, s)
-		}
-	}
-	closeSpans(out, len(bytes.Split(bytes.TrimSuffix(cur, []byte{'\n'}), []byte{'\n'})))
-	return out
-}
-
-// closeSpans puts syms in line order and gives each that has no end the line
-// before the next one starts, the last of them last.
-func closeSpans(syms []blastSym, last int) {
-	slices.SortFunc(syms, func(a, b blastSym) int { return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.id, b.id)) })
-	for i := range syms {
-		if syms[i].end >= syms[i].start {
-			continue
-		}
-		syms[i].end = max(last, syms[i].start)
-		for _, next := range syms[i+1:] {
-			if next.start > syms[i].start {
-				syms[i].end = next.start - 1
-				break
-			}
-		}
-	}
-}
-
 // overlaps reports whether s has a line in from to to.
 func (s blastSym) overlaps(from, to int) bool { return s.start <= to && s.end >= from }
 
@@ -442,7 +371,7 @@ func (b *blastJoinState) uses(s blastSym) (prod []blastSite, tests []string) {
 		} else {
 			for _, site := range ofProd {
 				if !slices.ContainsFunc(prod, func(p blastSite) bool { return p.file == site.file && (p.line == site.line || site.line == 0) }) {
-					site.sure = false // rank enclosing-class fallback sites after direct method sites
+					site.fallback = true // rank enclosing-class fallback sites strictly below direct method sites
 					prod = append(prod, site)
 				}
 			}
@@ -497,7 +426,10 @@ func (b *blastJoinState) finding(t blastTarget, s blastSym, prod []blastSite, te
 	slices.SortStableFunc(prod, func(x, y blastSite) int {
 		rank := func(s blastSite) int {
 			n := 0
-			if !s.sure {
+			switch {
+			case s.fallback:
+				n = 4
+			case !s.sure:
 				n = 2
 			}
 			if edited[s.file] {

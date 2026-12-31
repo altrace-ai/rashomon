@@ -562,18 +562,6 @@ func symName(id graph.ID) (kind, qualified string) {
 	return p[3], p[4]
 }
 
-func rawSymQualified(raw []byte) []byte {
-	rest := raw
-	for range 4 {
-		i := bytes.IndexByte(rest, ':')
-		if i < 0 {
-			return nil
-		}
-		rest = rest[i+1:]
-	}
-	return rest
-}
-
 // unitPath is a unit id's path (graph.UnitID), "" for a node that is none.
 func unitPath(id graph.ID) string {
 	p := strings.SplitN(string(id), ":", 3)
