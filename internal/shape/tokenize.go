@@ -236,8 +236,12 @@ func tokenizeShape(s string) ([]token, error) {
 //
 // Where it cannot tell how the shell reads on, it stops with errUncertain
 // rather than guess: see lex.
+//
+// A command that is one variable the line gave a literal is the token of that
+// literal, here and in tokenizeList (resolveCommands, version 40).
 func tokenizeProgram(s string) ([]token, error) {
-	return bounded(lex(joinLines(s, true), true, false))
+	toks, err := bounded(lex(joinLines(s, true), true, false))
+	return resolveCommands(toks, false), err
 }
 
 // tokenizeList is tokenizeProgram for the walks over a line's whole list of
@@ -258,7 +262,8 @@ func tokenizeProgram(s string) ([]token, error) {
 // The program search keeps its own reading, which stops at a here-document
 // instead: what it names is unchanged.
 func tokenizeList(s string) ([]token, error) {
-	return bounded(lex(joinLines(s, true), true, true))
+	toks, err := bounded(lex(joinLines(s, true), true, true))
+	return resolveCommands(toks, true), err
 }
 
 // lex is tokenizeShape and tokenizeProgram; program selects the second's

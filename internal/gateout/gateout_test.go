@@ -132,6 +132,7 @@ var tablePins = map[int]string{
 	37: "eb21bc02d97732c05fd08af03d209a45fdeb468505a25aa3ac3950ec8e4931ab", // shape.RulesVersion 37 reads mix test's runs by a row of their own (mix), by the count line ExUnit prints for each app, whose excluded and skipped tests are counted off it (tally)
 	38: "eb21bc02d97732c05fd08af03d209a45fdeb468505a25aa3ac3950ec8e4931ab", // shape.RulesVersion 38 names no runner on a go line with GOFLAGS= ahead of it; it repeats the digest of version 37
 	39: "eb21bc02d97732c05fd08af03d209a45fdeb468505a25aa3ac3950ec8e4931ab", // shape.RulesVersion 39 adds cross-runner env narrowers and go.env_narrow; it repeats the digest of version 38
+	40: "eb21bc02d97732c05fd08af03d209a45fdeb468505a25aa3ac3950ec8e4931ab", // shape.RulesVersion 40 reads a command named by a variable the line sets and steps past export; it repeats the digest of version 39
 }
 
 func TestGO10_TablesPinned(t *testing.T) {

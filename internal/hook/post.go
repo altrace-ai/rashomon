@@ -484,8 +484,10 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 		// pass is asked what the hidden status may have cost it, by the
 		// delegate's own rows (below) and by a time limit (after them).
 		hiddenOK := pl.HookEventName != FailureEvent && !rec.Backgrounded && shape.StatusHidden(s.StatusMasked)
-		out, facts := gateOutputStated(payload, failure, kind, program, deadline, p.now, delegate || interrupted)
+		out, facts := gateOutputStated(payload, failure, kind, program, deadline, p.now, delegate || interrupted || program == "unittest")
 		switch {
+		case nestedPass(rec, pl, &out, facts):
+			out = passOf(out.Parser)
 		case delegate && gateout.Runner(out.Parser) && longerThanCall(facts, pl.DurationMS):
 			out = gateout.LongerThanCall(out.Parser)
 		case tracedInterrupt(out, facts, interrupted):
@@ -622,6 +624,8 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 				out = gateout.LongerThanCall(out.Parser)
 			case tracedInterrupt(out, facts, rec.Outcome == store.ExecInterrupted):
 				out = gateout.InterruptTrace(out.Parser)
+			case nestedPass(rec, pl, &out, facts):
+				out = passOf(out.Parser)
 			case !failure && out.Kind == "summary_pass" &&
 				launchPrintedFail(payload, pl.ToolName, pl.ToolInput, deadline, p.now):
 				out = gateout.PassAndPrintedFail(out.Parser)
@@ -644,6 +648,13 @@ func (p *Post) readGateOutput(rec *store.Execution, payload *hookio.Payload, pl 
 // a line can cost a pass and never give one. A line that only shows text is
 // not read, since an old log is not a run (shape.ShowsText).
 //
+// Neither is one that ended 0 with nothing on it that can lose a failure
+// (shape.LineExit): the runner that printed FAILED did not end the line, so the
+// failure was one the run expected -- a test that runs a failing suite and
+// checks that it fails -- and a summary kept of it would hold a green call red.
+// status_masked does not answer this: it is "none" for a line that names no
+// runner whether or not a pipe took the status.
+//
 // The order is the cost: a scan of the raw bytes, which most calls end at,
 // then the line's words, then the output decoded.
 func (p *Post) readOtherRun(rec *store.Execution, payload *hookio.Payload, pl *PostPayload, deadline time.Time) {
@@ -655,12 +666,34 @@ func (p *Post) readOtherRun(rec *store.Execution, payload *hookio.Payload, pl *P
 	if !gateout.MayHoldFailure(span.Raw(payload.Raw)) || shape.ShowsText(pl.ToolName, pl.ToolInput) {
 		return
 	}
+	if !failure && rec.Outcome == store.ExecOK && shape.LineExit(pl.ToolName, pl.ToolInput).Own {
+		return
+	}
 	out, facts := gateOutputStated(payload, failure, shape.RunnerTest, gateout.Wrapper, deadline, p.now, true)
 	if out.Kind != "summary_fail" || !gateout.Runner(out.Parser) || longerThanCall(facts, pl.DurationMS) ||
 		tracedInterrupt(out, facts, rec.Outcome == store.ExecInterrupted) {
 		return
 	}
 	rec.GateOutput, rec.GateCounts = &out.GateOutput, out.Counts
+}
+
+// nestedPass reports a read of a failing summary that is a passing run's: the
+// output's last verdict is unittest's OK, every failing one before it is
+// unittest's too (gateout.Stated.EndsInPass), and the call was one python
+// process, or several joined by &&, that ended 0 with its status the line's own
+// (shape.LineExit). unittest ends 1 where its own suite failed, so the FAILED
+// above was a suite the tests ran on purpose. Two suites run one after the other
+// print the same words, which is why the output alone never says so: on a line
+// that hides a status, behind a shell script or a make target, the read stays
+// failing.
+func nestedPass(rec *store.Execution, pl *PostPayload, out *gateout.Output, facts gateout.Stated) bool {
+	return out.Kind == "summary_fail" && facts.EndsInPass && rec.Outcome == store.ExecOK && !rec.Backgrounded &&
+		pl.HookEventName != FailureEvent && shape.LineExit(pl.ToolName, pl.ToolInput).Python
+}
+
+// passOf is the read of a run parser's row says passed, with no counts.
+func passOf(parser string) gateout.Output {
+	return gateout.Output{GateOutput: store.GateOutput{Kind: "summary_pass", Parser: parser}}
 }
 
 // redRead reports a call whose output read red, the call the steer step

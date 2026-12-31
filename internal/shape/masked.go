@@ -276,7 +276,11 @@ const (
 // 38 names no runner on a go line with GOFLAGS= ahead of it (refusesRun), as
 // PYTEST_ADDOPTS= does for pytest, since its value may hold a -run or a -short:
 // no table word and no corpus line moves, so it repeats each digest of version
-// 37 --
+// 37; version 40 reads a command that is one variable the line gave a literal
+// as that literal (resolveCommands), and names as a line's program the command
+// after a leading export, unset, local, declare or typeset (pastSetup): no
+// table word and no corpus line moves, so it repeats each digest of version
+// 39 --
 // and add the new pins to the tests that hold one (rules_version_test.go here,
 // in report and in hook): a table's pin fails when the table changes without
 // a bump, the matcher pin when a field moves on one of its corpus lines
@@ -289,7 +293,7 @@ const (
 // pins stay as history of what each version decided, and a version that
 // changed no table repeats the digest above it, as versions 3 to 5 do for the
 // runner lists.
-const RulesVersion = 39
+const RulesVersion = 40
 
 // MaskedKinds is the vocabulary of status_masked, for the schema enum test.
 func MaskedKinds() []string {

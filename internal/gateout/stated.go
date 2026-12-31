@@ -192,6 +192,16 @@ type Stated struct {
 	// prints them for a run that was stopped as well (ReasonInterruptTrace).
 	// Set by any text, whichever row read it, and read with the parser.
 	Verdict bool
+	// EndsInPass is set where every failing line the read counted is
+	// unittest's FAILED verdict and a whole passing block of unittest ("Ran 5
+	// tests in 0.1s", then OK) stands after the last of them: a suite that
+	// runs a failing suite on purpose and checks that it fails prints just
+	// that, and it passed. The read's kind stays summary_fail, since two
+	// suites run one after the other (`python -m unittest a; python -m
+	// unittest b`) print the same words and the first of them failed. Only a
+	// caller that knows the output is one process's and that it ended 0 may
+	// take the pass (the post hook's nestedPass).
+	EndsInPass bool
 	// FailUntimed is set where a failing line states no time: pytest's
 	// "Killed" and "Fatal Python error", go's bare FAIL and "[build
 	// failed]", a failing line of a row other than the parser's, and every
@@ -203,6 +213,8 @@ type Stated struct {
 	// FailLeast is the smallest time a failing line of the parser's row
 	// states, among those that state one; 0 where none does.
 	FailLeast int64
+	// otherFail: a failing line was another row's than unittest's (EndsInPass).
+	otherFail bool
 	// rows are the counted lines of each row whose stated lines are read
 	// (statedWords, by slot), folded by the parser once the read is done.
 	rows [len(statedWords)]rowFails
@@ -270,6 +282,9 @@ func (s *Stated) passing(parser string, line []byte) {
 	if s == nil {
 		return
 	}
+	if parser == "unittest" {
+		s.EndsInPass = s.Failing && !s.otherFail
+	}
 	if slot := statedSlot(parser); slot >= 0 {
 		if ms, ok := countedMS(slot, line); ok {
 			s.rows[slot].most = max(s.rows[slot].most, ms)
@@ -283,7 +298,8 @@ func (s *Stated) failing(parser string, line []byte) {
 	if s == nil {
 		return
 	}
-	s.Failing = true
+	s.Failing, s.EndsInPass = true, false
+	s.otherFail = s.otherFail || parser != "unittest"
 	slot := statedSlot(parser)
 	if slot < 0 {
 		s.FailUntimed = true

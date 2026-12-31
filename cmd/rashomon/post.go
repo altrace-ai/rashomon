@@ -3,10 +3,12 @@ package main
 import (
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
+	"github.com/altrace-ai/rashomon/v2/internal/install"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
 	"github.com/altrace-ai/rashomon/v2/internal/steer"
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -40,7 +42,7 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if st == nil {
 			return nil
 		}
-		if standsDown(args, st, stderr) {
+		if standsDown(args, st, stderr, install.EventPostToolUse, install.EventPostToolUseFailure) {
 			return nil
 		}
 
@@ -63,31 +65,58 @@ func cmdPost(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return nil
 		}
 		env := steerEnv(id, time.Now(), st.Root())
-		var cdFound, ubFound []steer.Finding
-		var cdSuppress bool
-		if !p.IsInertEdit() {
-			cdFound, cdSuppress = contractDeltaJoin(st, p, env)
-			if !cdSuppress {
-				ubFound = unitBriefJoin(st, p, env)
+		writes := !readOnlyCall(payload)
+		if writes {
+			var cdFound, ubFound []steer.Finding
+			var cdSuppress bool
+			if !p.IsInertEdit() {
+				cdFound, cdSuppress = contractDeltaJoin(st, p, env)
+				if !cdSuppress {
+					ubFound = unitBriefJoin(st, p, env)
+				}
+				if len(ubFound) > 0 {
+					cdFound = nil
+				}
 			}
-			if len(ubFound) > 0 {
-				cdFound = nil
-			}
+			// Contract delta and conflict outrank unit brief by priority (card m2-seam1 D6).
+			env.Join = append(append(cdFound, conflictJoin(st, p, env)...), ubFound...)
 		}
-		// Contract delta and conflict outrank unit brief by priority (card m2-seam1 D6).
-		env.Join = append(append(cdFound, conflictJoin(st, p, env)...), ubFound...)
 		// An approved lesson at its trigger ranks below both (learned-fact's
-		// priority), as at the prompt (learn_deliver.go).
+		// priority), as at the prompt (learn_deliver.go). Its trigger can be a
+		// read, so it is asked of every call.
 		transcript, _ := payloadTranscript(payload)
-		foldPostQueued(st, payload, transcript)
+		if writes {
+			foldPostQueued(st, payload, transcript)
+		}
 		env.Join = append(env.Join, learnJoin(st, p, env, transcript)...)
-		env.Join = append(env.Join, guardrailJoin(st, p, env)...)
-		env.Join = append(env.Join, peerEditJoin(st, p, env, payload)...)
+		if writes {
+			env.Join = append(env.Join, guardrailJoin(st, p, env)...)
+			env.Join = append(env.Join, peerEditJoin(st, p, env, payload)...)
+		}
 		if b := p.Steer(env); len(b) > 0 {
 			fmt.Fprintln(stdout, string(b))
 		}
 		return nil
 	})
+}
+
+// readOnlyCall reports a call of a tool that writes no file and runs no
+// command, on which the joins that read what a call landed find nothing: the
+// post skips them, and the fold of the prompts queued while the agent worked,
+// which the next call that may write, or the turn's end, makes in its place.
+// The names are Claude Code's own and this program's own server's; a tool not
+// named here, another server's among them, may write. A nil payload is no
+// known tool.
+func readOnlyCall(payload *hookio.Payload) bool {
+	if payload == nil {
+		return false
+	}
+	tool, _ := payload.Str(hookio.ToolName)
+	switch tool {
+	case "Read", "Grep", "Glob", "LS", "ToolSearch":
+		return true
+	}
+	return strings.HasPrefix(tool, "mcp__rashomon__")
 }
 
 // foldPostQueued is foldQueuedDirectives after a tool call of the main

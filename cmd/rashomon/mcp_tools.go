@@ -22,9 +22,15 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
-// mcpInstructions is the server's one paragraph to the agent.
+// mcpInstructions is the server's one paragraph to the agent: what is here and
+// when each tool saves it work. A client may show it while the tools' own
+// descriptions are still to be loaded, so it names the two that go before an
+// edit.
 const mcpInstructions = "Read-only facts about this repository, computed on this machine: what the project declares, " +
-	"who calls or imports a file or symbol, which declared rules a plan meets. Each answer says what it could not see."
+	"who calls or imports a file or symbol, which declared rules a plan meets. " +
+	"Call " + steer.ToolImpact + " before you change a function, class, file, HTTP route or SQL table: one lookup lists its callers and " +
+	"consumers across files, where searching by name takes a Grep for each. " +
+	"Call " + steer.ToolConflicts + " with a plan or its files before the first edit. Each answer says what it could not see."
 
 // mcpNoIndex is what the tools that read the index say without one.
 const mcpNoIndex = "there is no index of this repository, so nothing was looked up; `rashomon graph index` builds one"
@@ -57,19 +63,23 @@ func mcpTools() []map[string]any {
 			"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}}
 	}
 	return []map[string]any{
-		tool(steer.ToolBrief, "Project brief", "What this project declares: its instruction files, manifests, test command, rules file and "+
+		tool(steer.ToolBrief, "Project brief", "Call this at the start of a task in a project you have not read. What this project declares: its instruction files, manifests, test command, rules file and "+
 			"whether the person trusted it, each line naming the file it was read from. With a prompt, also what the repository index holds for that task.",
 			nil, map[string]any{"prompt": str("The task in the person's words. Optional.")}),
-		tool(steer.ToolImpact, "Who depends on this", "Who calls a symbol, or who calls into and imports a file or package, from the repository "+
-			"index. Certain callers and possible ones are listed apart, and the answer says when the index is older than the code.",
+		tool(steer.ToolImpact, "Who depends on this", "Call this before you modify, rename or delete a function, class, file, HTTP route or SQL table, "+
+			"to get its callers and consumers across files in one lookup in place of repeated Grep. Who calls a symbol, or who calls into and imports "+
+			"a file or package, from the repository index. target also takes a SQL table as tbl:<name>, for who reads and writes it, and a route by "+
+			"its contract: id, such as contract:http:comp:api:GET:/users/{}, for who serves and calls it; without the id, name the route's handler. "+
+			"Certain callers and possible ones are listed apart, and the answer says when the index is older than the code.",
 			[]string{"target"}, map[string]any{"target": str("A path, or a symbol's name such as Parse or Store.Open.")}),
-		tool(steer.ToolConflicts, "Rules a plan meets", "Which of the project's path, boundary and decision rules a plan meets, before any edit. "+
+		tool(steer.ToolConflicts, "Rules a plan meets", "Call this once you have a plan or know which files you will change, before the first edit, "+
+			"and again if the plan takes in more files. Which of the project's path, boundary and decision rules a plan meets. "+
 			"Rules about commands are not read here. Give plan or paths, not both.",
 			nil, map[string]any{
 				"plan": str(fmt.Sprintf("The plan's text. The first %d paths and %d symbol names in it are read.", intent.MaxPaths, intent.MaxSymbolNames)),
 				"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": mcpMaxPaths,
 					"description": "The files the plan changes or adds."}}),
-		tool(steer.ToolAudit, "What the person corrected", "Counts of what the person corrected their agent for in their Claude Code sessions on this "+
+		tool(steer.ToolAudit, "What the person corrected", "Call this when the person asks what they correct their agent for. Counts of what the person corrected their agent for in their Claude Code sessions on this "+
 			"machine, every project together: numbers and fixed words, with no path, command or quoted text.",
 			nil, map[string]any{"days": map[string]any{"type": "integer", "minimum": 1,
 				"description": fmt.Sprintf("How many days back. Default %d.", auditDays)}}),

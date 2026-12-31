@@ -555,7 +555,7 @@ func (g *declaredGate) state(fr []gateRun, unread, doubt *lineRun, writes []writ
 		s = stateOf(familyKey{runner: g.id}, g.kind, fr, writes, unnamed, root, at, pt)
 		s = g.ownRed(s, fr, writes, unnamed, root, at, pt)
 	} else {
-		s = absentState(writes, unnamed, root, at)
+		s = absentState(g.kind, g.runnerName, writes, unnamed, root, at)
 	}
 	s.Gate, s.Kind, s.Family, s.Source, s.Trust, s.Required = g.id, g.kind, familyDeclared, g.source, g.trust, g.required
 	if s.LastRun != nil {
@@ -611,11 +611,14 @@ func (g *declaredGate) ownGreen(fr []gateRun) bool {
 // absentState is a declared gate's row with no run at the point (G8):
 // Absent, never_run_after_write where a relevant named write root covers is
 // at or before at, every one counted as after a green that never was, else
-// empty_run.
-func absentState(writes []write, unnamed []int64, root string, at int64) GateState {
+// empty_run. A write counts only where it owes a gate of this kind and runner
+// (owesGate, the filter stateOf puts on the writes around a run), so an edit
+// in another runner's language leaves the gate empty_run.
+func absentState(kind, runnerName string, writes []write, unnamed []int64, root string, at int64) GateState {
 	var counted []write
 	for _, w := range writes {
-		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) {
+		if w.Path != nil && Relevant(w.Class) && w.Seq <= at && covers(root, &w) &&
+			owesGate(&w, kind, runnerName, root) && !foreignToJVM(kind, runnerName, *w.Path) {
 			counted = append(counted, w)
 		}
 	}
@@ -631,6 +634,28 @@ func absentState(writes []write, unnamed []int64, root string, at int64) GateSta
 		}
 	}
 	return g
+}
+
+// foreignToJVM reports a file no Maven or Gradle test run compiles or loads by
+// the build tool's own rules: Python, Go or Rust source under a test gate of
+// one of the two. The scope tools hold no family for either build tool and so
+// match every file to it (FileMatchesRunner). JavaScript is not on the list,
+// since such a build commonly runs a frontend's tests, and neither is any
+// language not named here: what is not known to be foreign owes the gate.
+func foreignToJVM(kind, runnerName, file string) bool {
+	if kind != "test" {
+		return false
+	}
+	switch tool, _, _ := strings.Cut(runnerName, " "); tool {
+	case "mvn", "mvnw", "gradle", "gradlew":
+	default:
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".py", ".pyi", ".go", ".rs":
+		return true
+	}
+	return false
 }
 
 // withDeclared is gates, the learned rows at the point, with each declared
