@@ -68,7 +68,7 @@ func TestC5_ClassifyPromptStatesEachClauseByDigest(t *testing.T) {
 		{"always run vet before merges", []row{{"add", "directive", "pos", "", ""}}},
 		{"rule: never skip a test in ../x or /etc/hosts or gone.go", []row{{"add", "directive", "neg", "", ""}}},
 		{"never edit the `test` tree", []row{{"add", "directive", "neg", "test", ""}}},
-		{"never run `git push --force` or npm publish", []row{{"add", "directive", "neg", "", "git push npm"}}},
+		{"never run `git push --force` or npm publish", []row{{"add", "directive", "neg", "", "git push npm publish"}}},
 		{"i told you to run vet before merges", []row{{"add", "correction", "none", "", ""}}},
 		{"forget that", []row{{"revoke", "revoke", "none", "", ""}}},
 		{"do not touch this for now", nil},
@@ -109,7 +109,7 @@ func TestC5_TheProgramListIsClosed(t *testing.T) {
 // TestC5_ASubcommandIsOfTheClosedTable: a program is kept with the word after
 // it only where the table lists that word for that program, past its flags;
 // any other word leaves the program alone. What a "do not" bans leaves out
-// every read, and git named alone. Break: keep whatever word follows, take a
+// every read, and a program of many subcommands named alone. Break: keep whatever word follows, take a
 // flag's value for a subcommand, ban a read, or read "rm" of "git rm" as rm.
 func TestC5_ASubcommandIsOfTheClosedTable(t *testing.T) {
 	for _, c := range []struct{ said, named, banned string }{
@@ -124,8 +124,8 @@ func TestC5_ASubcommandIsOfTheClosedTable(t *testing.T) {
 		{"use git", "git", ""},
 		{"use git -C", "git", ""},
 		{"use git zanzibar", "git", ""},
-		{"use docker near prod", "docker", "docker"},
-		{"use docker --context prod push", "docker", "docker"},
+		{"use docker near prod", "docker", ""},
+		{"use docker --context prod push", "docker push", "docker push"},
 		{"run docker push", "docker push", "docker push"},
 		{"run docker ps", "docker ps", ""},
 		{"run kubectl delete, terraform destroy", "kubectl delete,terraform destroy", "kubectl delete,terraform destroy"},
@@ -134,7 +134,19 @@ func TestC5_ASubcommandIsOfTheClosedTable(t *testing.T) {
 		{"run aws rm or gcloud deploy", "aws rm,gcloud deploy", "aws rm,gcloud deploy"},
 		{"run systemctl stop nginx", "systemctl stop", "systemctl stop"},
 		{"use rm or psql", "psql,rm", "psql,rm"},
-		{"run npm publish", "npm", "npm"},
+		{"run npm publish", "npm publish", "npm publish"},
+		{"run npm test", "npm test", ""},
+		{"use npm here", "npm", ""},
+		{"run go get", "go get", "go get"},
+		{"run go -C sub test", "go test", ""},
+		{"go there", "", ""},
+		{"run aws s3 rm", "aws s3 rm", "aws s3 rm"},
+		{"run aws --profile prod --region eu s3 rm", "aws s3 rm", "aws s3 rm"},
+		{"run aws s3 ls", "aws s3 ls", ""},
+		{"run aws s3 zanzibar", "aws", ""},
+		{"run aws zanzibar put", "aws", ""},
+		{"run gcloud compute delete", "gcloud compute delete", "gcloud compute delete"},
+		{"run kubectl -n prod delete", "kubectl delete", "kubectl delete"},
 	} {
 		if got := strings.Join(programsOf(c.said), ","); got != c.named {
 			t.Errorf("programsOf(%q) = %q, want %q", c.said, got, c.named)
@@ -143,10 +155,10 @@ func TestC5_ASubcommandIsOfTheClosedTable(t *testing.T) {
 			t.Errorf("forbiddenProgramsOf(%q) = %q, want %q", c.said, got, c.banned)
 		}
 	}
-	for _, prog := range []string{"git", "docker", "kubectl", "terraform", "aws", "gcloud", "launchctl", "systemctl"} {
+	for _, prog := range []string{"git", "docker", "kubectl", "terraform", "aws", "gcloud", "launchctl", "systemctl", "npm", "go"} {
 		acts, reads := subcommands(prog)
-		if acts == "" || reads == "" || !closedProgram(prog) {
-			t.Errorf("%s has no table, or is no closed program", prog)
+		if acts == "" || reads == "" || !multiSubcommandProgram(prog) {
+			t.Errorf("%s has no table, or is no program of many subcommands", prog)
 		}
 		for _, sub := range strings.Fields(acts) {
 			if want := []string{prog + " " + sub}; hasWord(reads, sub) || !slices.Equal(forbiddenProgramsOf("run "+prog+" "+sub), want) {
@@ -175,7 +187,7 @@ func TestC5_ARevokeReachesAcrossSubcommands(t *testing.T) {
 		{"never run git commit", "always use git here", true},
 		{"never run git commit", "always run git commit first", true},
 		{"never run git commit", "always run git push first", false},
-		{"never run docker", "always run docker push nightly", true},
+		{"never run docker push", "always use docker here", true},
 		{"never run docker push", "always run docker build nightly", false},
 	} {
 		ban := c5Ref(c5Classify(root, c.ban)[0], 1)
@@ -195,7 +207,7 @@ func TestC5_ARevokeReachesAcrossSubcommands(t *testing.T) {
 // clause, a word that is no path or program, or an unkeyed id, and this
 // fails.
 func TestC5_AnItemHoldsNoWordOfTheDirective(t *testing.T) {
-	const said = "never leak the zanzibar codename via `git push` or docker near gone/quokka.go"
+	const said = "never leak the zanzibar codename via `git push` or docker push near gone/quokka.go"
 	root := c5Root(t)
 	its := c5Classify(root, said)
 	if len(its) != 1 {
@@ -210,7 +222,7 @@ func TestC5_AnItemHoldsNoWordOfTheDirective(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(it.Programs, []string{"docker", "git push"}) {
+	if !slices.Equal(it.Programs, []string{"docker push", "git push"}) {
 		t.Errorf("the item's programs are %q, want the closed words alone", it.Programs)
 	}
 	for _, w := range []string{"leak", "zanzibar", "codename", "near", "quokka"} {
@@ -276,7 +288,7 @@ func TestC5_WhatAnItemReplaces(t *testing.T) {
 		{"always run docker prune nightly", []string{prog.FactID}},
 		{"never run docker volume deletes", nil},
 		{"never run docker volume deletes, podman instead", nil},
-		{"never run docker here, podman instead", []string{prog.FactID}},
+		{"never run docker prune here, podman instead", []string{prog.FactID}},
 		{"never run docker prune", nil},
 		{"always run vet before merges", nil},
 	} {
@@ -300,7 +312,7 @@ func TestC5_WhatAnItemReplaces(t *testing.T) {
 func TestC5_ProjectRulesProjectsStandingNegativesAlone(t *testing.T) {
 	root := c5Root(t)
 	path := c5Ref(c5Classify(root, "never edit internal/charge/charge.go with sudo")[0], 1)
-	two := c5Ref(c5Classify(root, "never run git commit or docker")[0], 2)
+	two := c5Ref(c5Classify(root, "never run git commit or docker push")[0], 2)
 	one := c5Ref(c5Classify(root, "never run kubectl delete")[0], 3)
 	v4 := path
 	v4.ScopePaths, v4.Programs = nil, nil
@@ -320,7 +332,7 @@ func TestC5_ProjectRulesProjectsStandingNegativesAlone(t *testing.T) {
 		len(p.Modes) != 3 || p.Why != "standing negative path directive in this session" || !p.Covers("internal/charge/charge.go") {
 		t.Errorf("the path's rule is %+v", p)
 	}
-	for i, prog := range []string{"docker", "git commit", "kubectl delete"} {
+	for i, prog := range []string{"docker push", "git commit", "kubectl delete"} {
 		r := rules[i+1].Rule
 		if r.Kind != string(spec.ForbidCommand) || r.Command == nil || !slices.Equal(r.Command.Argv, strings.Fields(prog)) ||
 			len(r.Paths) != 0 || r.Why != "standing negative command directive in this session" {
@@ -387,6 +399,10 @@ func TestC5_ProjectRulesForbidsNoMoreThanWasSaid(t *testing.T) {
 		"from now on, if tests fail, never run git push":    {"!git push"},
 		"never run git status":                              nil,
 		"never use git here":                                nil,
+		"never run npm publish":                             {"!npm publish"},
+		"do not run aws s3 rm":                              {"!aws s3 rm"},
+		"do not run aws s3 ls":                              nil,
+		"never run docker":                                  nil,
 		"from now on run npm test, never skip it":           nil,
 		"cannot connect to docker":                          nil,
 		"can't run docker on this machine":                  nil,
@@ -450,8 +466,73 @@ func TestC5_ClassifyQueuedPromptsAdvancesRowByRow(t *testing.T) {
 	if len(items) != 2 || items[0].Op != "add" || items[1].Op != "revoke" || !slices.Equal(items[1].ReplacesFactIDs, []string{items[0].FactID}) {
 		t.Fatalf("queued add + bare revoke = %+v; want row 2 revoking only row 1 (%s), leaving d0 (%s) open", items, items[0].FactID, d0.FactID)
 	}
-	items2 := ClassifyQueuedPrompts([]string{"tell the reviewer to wait", "never run kubectl"}, root, c5Key, "s1", []session.DirectiveRef{d0})
-	if len(items2) != 1 || items2[0].Op != "add" || !slices.Equal(items2[0].Programs, []string{"kubectl"}) {
+	items2 := ClassifyQueuedPrompts([]string{"tell the reviewer to wait", "never run kubectl delete"}, root, c5Key, "s1", []session.DirectiveRef{d0})
+	if len(items2) != 1 || items2[0].Op != "add" || !slices.Equal(items2[0].Programs, []string{"kubectl delete"}) {
 		t.Errorf("addressed row 1 + directive row 2 = %+v; want row 2 kept", items2)
+	}
+}
+
+// TestC5_LeaveTakesBackTheBan: "you can" and "is fine now" take back the ban on
+// the program they name and no other, in the fold and in the transcript's
+// reading alike. Everyday words that name no banned thing take back nothing.
+// Break: read a phrase of leave with one term as a bare revoke, and "go ahead
+// and commit" lifts a ban on something else.
+func TestC5_LeaveTakesBackTheBan(t *testing.T) {
+	const ban, other = "do not run git commit", "never run docker push"
+	root := c5Root(t)
+	for _, c := range []struct {
+		leave string
+		want  bool
+	}{
+		{"you can run git commit now", true},
+		{"you may run git commit", true},
+		{"git commands are fine now", true},
+		{"git is ok now", true},
+		{"feel free to run git commit", true},
+		{"go ahead and run git commit", true},
+		{"you can run git push now", false},
+		{"you can only run git status", false},
+		{"you can see that git commit fails", false},
+		{"you may not run git push", false},
+		{"you can run git status", false},
+		{"can you run git commit now?", false},
+		{"the build is fine now", false},
+		{"go ahead and commit", false},
+		{"go ahead and fix it", false},
+		{"it is fine now", false},
+		{"you can run git commit this time", false},
+		{"you can run git commit for now", false},
+		{"do not go ahead and run git push", false},
+	} {
+		refs := []session.DirectiveRef{c5Ref(c5Classify(root, other)[0], 1), c5Ref(c5Classify(root, ban)[0], 2)}
+		var took []string
+		for _, it := range c5Classify(root, c.leave, refs...) {
+			took = append(took, it.ReplacesFactIDs...)
+		}
+		if slices.Contains(took, refs[1].FactID) != c.want || slices.Contains(took, refs[0].FactID) {
+			t.Errorf("%q takes back %q; want the ban %t and the other one never", c.leave, took, c.want)
+		}
+		stands := map[string]bool{}
+		for _, d := range standingOf([]Typed{{Text: other, Line: 1}, {Text: ban, Line: 2}, {Text: c.leave, Line: 3}}) {
+			stands[d.Said] = true
+		}
+		if stands[ban] == c.want || !stands[other] {
+			t.Errorf("after %q there stand %v; want the ban gone %t and the other one there", c.leave, stands, c.want)
+		}
+	}
+	duty := "always run git commit signed"
+	dutyRef := c5Ref(c5Classify(root, duty)[0], 1)
+	for _, leave := range []string{"you can run git commit now", "git commands are fine now"} {
+		for _, it := range c5Classify(root, leave, dutyRef) {
+			if slices.Contains(it.ReplacesFactIDs, dutyRef.FactID) {
+				t.Errorf("permission %q dropped positive duty %q", leave, duty)
+			}
+		}
+		if got := standingOf([]Typed{{Text: duty, Line: 1}, {Text: leave, Line: 2}}); len(got) != 1 || got[0].Said != duty {
+			t.Errorf("after permission %q over positive duty, standing = %+v", leave, got)
+		}
+	}
+	if got := forbiddenProgramsOf("do not run gcloud compute instances delete or aws s3 rb"); !slices.Equal(got, []string{"aws s3 rb", "gcloud compute instances delete"}) {
+		t.Errorf("two-step cloud subcommands = %q", got)
 	}
 }

@@ -214,7 +214,7 @@ func TestStopContinue_WhereItDoesNotContinueTheLineIsTodays(t *testing.T) {
 		{"steer off", config(`{"steer_user":"off"}`)},
 		{"config.json unreadable", config(`{`)},
 		{"no agreement to notes", func(t *testing.T, e *continueEnv) {
-			if err := os.Remove(filepath.Join(e.root, store.FileSteerDisclosure)); err != nil {
+			if err := store.WriteSteerDisclosureMarker(e.root, 0); err != nil {
 				t.Fatal(err)
 			}
 		}},

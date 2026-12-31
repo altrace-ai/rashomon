@@ -204,11 +204,18 @@ func TestHeadless_TheVerbsSetAndSayTheSwitches(t *testing.T) {
 		t.Errorf("steer headless with the notes off = %q, want it to say so", out)
 	}
 	lswConfig(t, st.Root(), `{"steer_headless":1}`)
-	if out := stcRun(t, cmdSteer, "headless"); !strings.HasPrefix(out, "steer: off (config.json is unreadable: steer_headless: ") {
-		t.Errorf("steer headless over a bad value = %q, want off and the key", out)
+	if out := stcRun(t, cmdSteer, "headless"); !strings.HasPrefix(out, "steer headless: off (") {
+		t.Errorf("steer headless over a bad value = %q, want off", out)
+	}
+	if err := cmdSteer([]string{"headless", "on"}, io.Discard); err != nil {
+		t.Errorf("steer headless on healing a bad value = %v, want nil", err)
+	}
+	lswConfig(t, st.Root(), `{`)
+	if out := stcRun(t, cmdSteer, "headless"); !strings.HasPrefix(out, "steer: off (config.json is unreadable: ") {
+		t.Errorf("steer headless over broken outer JSON = %q, want off and why", out)
 	}
 	if err := cmdSteer([]string{"headless", "on"}, io.Discard); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
-		t.Errorf("steer headless on over a bad value = %v, want the refusal", err)
+		t.Errorf("steer headless on over broken outer JSON = %v, want the refusal", err)
 	}
 }
 

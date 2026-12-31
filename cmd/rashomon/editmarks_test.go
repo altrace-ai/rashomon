@@ -123,14 +123,25 @@ func TestEditMarks_NoStoreHoldsNoSwitch(t *testing.T) {
 }
 
 // TestEditMarks_AConfigThatDoesNotReadIsOffAndIsNotReplaced: the hooks keep no
-// mark over it, so the state is off with the reason, and on leaves the file.
+// mark over it, so the state is off with the reason, and on leaves the file. A file
+// that parses with a value of the wrong kind reads as off, and on heals it.
 func TestEditMarks_AConfigThatDoesNotReadIsOffAndIsNotReplaced(t *testing.T) {
 	st, _ := stcStore(t)
 	lswConfig(t, st.Root(), `{"edit_marks":true}`)
 	if out := stcRun(t, cmdEditMarks); !strings.HasPrefix(out, "edit-marks: on (") {
 		t.Errorf("a bare edit-marks over an unquoted true = %q, want on", out)
 	}
-	const broken = `{"edit_marks":1}`
+	lswConfig(t, st.Root(), `{"edit_marks":1}`)
+	if out := stcRun(t, cmdEditMarks); !strings.HasPrefix(out, "edit-marks: off (") || strings.Contains(out, "unreadable") {
+		t.Errorf("a bare edit-marks over a number = %q, want off", out)
+	}
+	if out := stcRun(t, cmdEditMarks, "on"); !strings.HasPrefix(out, "edit-marks: on (") {
+		t.Errorf("edit-marks on over a number = %q, want it set", out)
+	}
+	if c, err := store.ReadConfig(st.Root()); err != nil || !c.EditMarksOn() || len(c.Warnings) != 0 {
+		t.Errorf("after edit-marks on the config is %+v, %v; want it healed", c, err)
+	}
+	const broken = `{`
 	lswConfig(t, st.Root(), broken)
 	if out := stcRun(t, cmdEditMarks); !strings.HasPrefix(out, "edit-marks: off (config.json is unreadable: ") {
 		t.Errorf("a bare edit-marks = %q, want off and why", out)

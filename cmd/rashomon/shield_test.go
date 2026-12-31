@@ -94,7 +94,14 @@ func TestShield_NoStoreAndABrokenConfigAreOff(t *testing.T) {
 	if out := stcRun(t, cmdShield); !strings.HasPrefix(out, "shield: on (") {
 		t.Errorf("a bare shield over an unquoted true = %q, want on", out)
 	}
-	const broken = `{"shield":1}`
+	lswConfig(t, st.Root(), `{"shield":1}`)
+	if out := stcRun(t, cmdShield); !strings.HasPrefix(out, "shield: off (") {
+		t.Errorf("a bare shield over a wrong value = %q, want off", out)
+	}
+	if err := cmdShield([]string{"on"}, io.Discard); err != nil {
+		t.Errorf("shield on healing a wrong value = %v, want nil", err)
+	}
+	const broken = `{`
 	lswConfig(t, st.Root(), broken)
 	if out := stcRun(t, cmdShield); !strings.HasPrefix(out, "shield: off (config.json is unreadable: ") {
 		t.Errorf("a bare shield = %q, want off and why", out)

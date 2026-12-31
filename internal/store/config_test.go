@@ -259,28 +259,61 @@ func TestHeadless_AWordSwitchTakesABooleanAndKeepsItsWord(t *testing.T) {
 	}
 }
 
-// TestHeadless_AWrongValueKeepsTheOtherSwitches: a value of the wrong kind is
-// unreadable, the keys around it still read, and a repair does not write the
-// bad one back. Break: return the zero Config, and a shield set on lifts.
+// TestHeadless_AWrongValueKeepsTheOtherSwitches: a value of the wrong kind turns
+// its own switch off and is named in Warnings, the keys around it still read,
+// and a write puts back the off switch and not the bad value. A file that is no
+// JSON object is unreadable and UpdateConfig refuses it. Break: return the zero
+// Config, and a shield set on lifts; or leave the bad key at its default, and a
+// person's half-written "off" reads as on.
 func TestHeadless_AWrongValueKeepsTheOtherSwitches(t *testing.T) {
-	for _, bad := range []string{
-		`"edit_marks":1`, `"steer_user":[]`, `"steer_headless":2`, `"steer_headless":"maybe"`, `"summary":{}`,
-		`"steer_projects":"off"`, `"steer_projects":{"/p":1}`, `"mcp_baselines":{"a":1}`,
+	for _, c := range []struct {
+		bad string
+		off func(Config) bool
+	}{
+		{`"edit_marks":1`, func(c Config) bool { return !c.EditMarksOn() && c.EditMarksSwitchedOff() }},
+		{`"steer_user":[]`, Config.SteerOffUser},
+		{`"learn_user":{}`, Config.LearnOffUser},
+		{`"steer_headless":2`, func(c Config) bool { return !c.SteerHeadlessOn() }},
+		{`"steer_headless":"maybe"`, func(c Config) bool { return !c.SteerHeadlessOn() }},
+		{`"continue_headless":2`, func(c Config) bool { return !c.ContinueHeadlessOn() }},
+		{`"continue_untested":[]`, func(c Config) bool { return !c.ContinueUntestedOn() }},
+		{`"summary":{}`, func(c Config) bool { return !c.SummaryOn() }},
+		{`"steer_projects":"off"`, func(c Config) bool { return c.SteerProjects == nil && c.SteerOffUser() }},
+		{`"learn_projects":"off"`, Config.LearnOffUser},
+		{`"summary_projects":"off"`, func(c Config) bool { return c.SummaryProjects == nil && !c.SummaryOn() }},
+		{`"steer_projects":{"/p":1,"/r":"on"}`, func(c Config) bool { return c.SteerOffFor("/p") && !c.SteerOffFor("/r") }},
+		{`"mcp_baselines":{"a":1,"b":"x"}`, func(c Config) bool { return c.MCPBaselines == nil }},
 	} {
 		root := t.TempDir()
-		writeRawConfig(t, root, `{`+bad+`,"shield":"on","learn_projects":{"/q":false},"later":7}`)
-		c, err := ReadConfig(root)
-		if !errors.Is(err, ErrConfigUnreadable) || !c.ShieldOn() || !c.LearnOffFor("/q") {
-			t.Errorf("%s: %+v, err %v; want unreadable, with the shield on and /q's learner off", bad, c, err)
+		writeRawConfig(t, root, `{`+c.bad+`,"shield":"on","learn_projects":{"/q":false},"later":7}`)
+		got, err := ReadConfig(root)
+		if err != nil || len(got.Warnings) != 1 || !c.off(got) {
+			t.Errorf("%s: %+v, err %v; want it read, the key off and one warning", c.bad, got, err)
+		}
+		if _, later := got.extra["later"]; !got.ShieldOn() || !got.LearnOffFor("/q") || !later {
+			t.Errorf("%s: %+v; want the shield on, /q's learner off and the later key kept", c.bad, got)
+		}
+		if _, err := UpdateConfig(root, func(*Config) {}); err != nil {
+			t.Errorf("%s: UpdateConfig = %v, want it written", c.bad, err)
+		}
+		if got, err := ReadConfig(root); err != nil || len(got.Warnings) != 0 || !c.off(got) || !got.ShieldOn() || len(got.extra) != 1 {
+			t.Errorf("%s: after a write %+v, err %v; want no warning, the key off still, the shield on and the later key kept", c.bad, got, err)
+		}
+	}
+	for _, broken := range []string{`{`, `[]`, `7`} {
+		root := t.TempDir()
+		writeRawConfig(t, root, broken)
+		if _, err := ReadConfig(root); !errors.Is(err, ErrConfigUnreadable) {
+			t.Errorf("%s: ReadConfig = %v, want ErrConfigUnreadable", broken, err)
 		}
 		if _, err := UpdateConfig(root, func(*Config) {}); !errors.Is(err, ErrConfigUnreadable) {
-			t.Errorf("%s: UpdateConfig = %v, want it refused", bad, err)
+			t.Errorf("%s: UpdateConfig = %v, want it refused", broken, err)
 		}
 		if _, err := RepairConfig(root, func(*Config) {}); err != nil {
 			t.Fatal(err)
 		}
-		if c, err := ReadConfig(root); err != nil || !c.ShieldOn() || len(c.extra) != 1 {
-			t.Errorf("%s: after a repair %+v, err %v; want it to read, the shield on and the later key kept", bad, c, err)
+		if _, err := ReadConfig(root); err != nil {
+			t.Errorf("%s: after a repair ReadConfig = %v", broken, err)
 		}
 	}
 }

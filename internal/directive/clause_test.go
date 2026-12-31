@@ -111,6 +111,14 @@ func TestCTX1_EachClauseHasOneClass(t *testing.T) {
 		{"i told you so", false, classNone},
 		{"\"always squash merges\"", false, classNone},
 		{"don\u2019t ever push to main", false, classDirective},
+		{"you can run git commit now", false, classRevoke},
+		{"ok you may edit the schema", false, classRevoke},
+		{"git commands are fine now", false, classRevoke},
+		{"that is fine now", false, classRevoke},
+		{"you can run it", false, classNone},
+		{"you can see the linter failing", false, classNone},
+		{"you can run git commit now?", false, classNone},
+		{"do not touch auth, the tests are fine now", false, classDirective},
 	} {
 		if got := senseOf(clause{c.said, c.rule}).class; got != c.want {
 			t.Errorf("senseOf(%q, rule %v) is class %d, want %d", c.said, c.rule, got, c.want)
@@ -278,6 +286,8 @@ func TestCTX1_WhatStandsAfterEachEffect(t *testing.T) {
 		{"an addressed clause drops the rest of its prompt", []at{{"always run vet before merges. tell them to never push. never force push", 1}}, []Directive{{KindDirective, "always run vet before merges.", 1, 0, 0, 0}}},
 		{"a rule line stands word for word (A10)", []at{{"rule: never push without asking", 1}}, []Directive{{KindDirective, "rule: never push without asking", 1, 0, 0, 0}}},
 		{"forget that removes the rule line before it (A10)", []at{{"rule: never push without asking", 1}, {"forget that", 2}}, nil},
+		{"leave that names nothing is a bare revoke", []at{{"always squash merges", 1}, {"that is fine now", 2}}, nil},
+		{"leave that names one other thing takes back nothing", []at{{"always squash merges", 1}, {"the tests are fine now", 2}}, []Directive{{KindDirective, "always squash merges", 1, 0, 0, 0}}},
 		{"never mind in the next prompt (A3)", []at{{"always squash merges", 1}, {"never mind", 2}}, nil},
 		{"addressed and quoted words are not quoted (A12)", []at{{"tell the reviewer: never merge before CI", 1}, {"\"never merge before CI\"", 2}}, nil},
 	} {

@@ -36,7 +36,9 @@ m("HEADLESS-1 another harness's mirror opens", C, "\tcase harness.Unverified:\n"
 m("HEADLESS-1 an absent continue_headless reads as on", S,
   "return c.ContinueHeadless != nil && *c.ContinueHeadless }", "return c.ContinueHeadless == nil || *c.ContinueHeadless }", STOP)
 m("HEADLESS-1 claude -p's Stop continues with continue_headless off", "cmd/rashomon/stop_continue.go",
-  "id.Surface == harness.SurfaceSDK && !c.ContinueHeadlessOn()", "false && id.Surface == harness.SurfaceSDK && !c.ContinueHeadlessOn()", STOP)
+  '(id.Surface == harness.SurfaceSDK || (id.Surface == harness.SurfaceUnknown && os.Getenv("CI") != "")) && !c.ContinueHeadlessOn()', 'false && (id.Surface == harness.SurfaceSDK || (id.Surface == harness.SurfaceUnknown && os.Getenv("CI") != "")) && !c.ContinueHeadlessOn()', STOP)
+m("HEADLESS-1 a CI run of an unread surface continues with continue_headless off", "cmd/rashomon/stop_continue.go",
+  '(id.Surface == harness.SurfaceUnknown && os.Getenv("CI") != "")', '(id.Surface == harness.SurfaceUnknown && os.Getenv("CI") == "")', STOP)
 
 # The first run.
 m("HEADLESS-1 a first run records over an answer no reader counts", "cmd/rashomon/plugin_consent.go",

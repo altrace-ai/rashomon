@@ -97,6 +97,10 @@ type Config struct {
 	// on|off` writes it.
 	ContinueHeadless *bool `json:"continue_headless,omitempty"`
 
+	// Warnings names each key whose value no switch takes, and why. The key is
+	// read as off and the rest of the file as it stands.
+	Warnings []string `json:"-"`
+
 	extra map[string]json.RawMessage
 }
 
@@ -176,8 +180,9 @@ func (c Config) ContinueHeadlessOn() bool { return c.ContinueHeadless != nil && 
 const WithheldSwitchedOff = "switched_off"
 
 // ErrConfigUnreadable is what a config.json that is there but does not read
-// (it cannot be opened, does not parse, is over its size, or gives a switch a
-// value of the wrong kind) matches under errors.Is. The hook
+// (it cannot be opened, is not a regular file, does not parse or is over its
+// size) matches under errors.Is. One key of the wrong kind is not this: it is
+// read as off and named in Config.Warnings. The hook
 // clamps the notes on it (steer's config_unreadable) and `steer on --repair`
 // is the one writer that replaces such a file.
 var ErrConfigUnreadable = errors.New("config.json is unreadable")
@@ -205,8 +210,9 @@ func ConfigReason(err error) string {
 // hook and every post call this, and most installs have none. A file that is
 // not a regular one, or does not parse, is an error, which the caller
 // decides how to read. A switch takes a word or a JSON boolean (Config.set).
-// One given neither is an error too, and the Config returned beside it holds
-// every other key: a bad edit_marks does not lift a shield set on.
+// One given neither is off, the answer that does less, and is named in
+// Warnings, and every other key reads: a bad edit_marks neither lifts a shield
+// set on nor stops the notes.
 func ReadConfig(root string) (Config, error) {
 	f, err := regfile.Open(filepath.Join(root, FileConfig))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -228,14 +234,13 @@ func ReadConfig(root string) (Config, error) {
 		return Config{}, unreadableConfig{err}
 	}
 	if err := c.take(b); err != nil {
-		return c, unreadableConfig{err}
+		return Config{}, unreadableConfig{err}
 	}
 	return c, nil
 }
 
-// take moves the keys this build names out of extra and into their fields, and
-// returns the first that held the wrong kind of value once every other is
-// read. b, which parses, is walked in its own order, so the last of a key
+// take moves the keys this build names out of extra and into their fields. A
+// key that holds the wrong kind of value is off and a warning. b, which parses, is walked in its own order, so the last of a key
 // written twice wins each time. Keys match by strings.EqualFold: a hand's
 // "Steer_User" sets SteerUser, and kept in extra it would be written back
 // beside every later change, so `steer on` would print on over a file whose
@@ -245,7 +250,6 @@ func (c *Config) take(b []byte) error {
 	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
 		return err // the file is null, which sets nothing
 	}
-	var bad error
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -261,28 +265,36 @@ func (c *Config) take(b []byte) error {
 			continue
 		}
 		delete(c.extra, k)
-		if err := c.set(configKeys[i], v); err != nil && bad == nil {
-			bad = fmt.Errorf("%s: %w", configKeys[i], err)
+		if err := c.set(configKeys[i], v); err != nil {
+			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %v", configKeys[i], err))
 		}
 	}
-	return bad
+	return nil
 }
 
-// set reads one key's value into its field.
+// set reads one key's value into its field, and the value it leaves beside an
+// error is the off one.
 func (c *Config) set(key string, v json.RawMessage) (err error) {
 	switch key {
 	case "summary":
 		c.Summary, err = switchBool(v)
 	case "summary_projects":
-		c.SummaryProjects, err = switchWords(v)
+		if c.SummaryProjects, err = switchWords(v); err != nil && c.SummaryProjects == nil {
+			off := false
+			c.Summary = &off
+		}
 	case "steer_user":
 		c.SteerUser, err = switchWord(v)
 	case "steer_projects":
-		c.SteerProjects, err = switchWords(v)
+		if c.SteerProjects, err = switchWords(v); err != nil && c.SteerProjects == nil {
+			c.SteerUser = SwitchOff
+		}
 	case "learn_user":
 		c.LearnUser, err = switchWord(v)
 	case "learn_projects":
-		c.LearnProjects, err = switchWords(v)
+		if c.LearnProjects, err = switchWords(v); err != nil && c.LearnProjects == nil {
+			c.LearnUser = SwitchOff
+		}
 	case "edit_marks":
 		c.EditMarks, err = switchWord(v)
 	case "shield":
@@ -294,7 +306,10 @@ func (c *Config) set(key string, v json.RawMessage) (err error) {
 	case "continue_headless":
 		c.ContinueHeadless, err = switchBool(v)
 	case "mcp_baselines":
-		err = json.Unmarshal(v, &c.MCPBaselines)
+		c.MCPBaselines = nil
+		if err = json.Unmarshal(v, &c.MCPBaselines); err != nil {
+			c.MCPBaselines = nil // no half of an approval
+		}
 	}
 	return err
 }
@@ -314,13 +329,13 @@ func switchWord(v json.RawMessage) (string, error) {
 	}
 	var s string
 	if json.Unmarshal(v, &s) != nil {
-		return "", errSwitchValue
+		return SwitchOff, errSwitchValue
 	}
 	return s, nil
 }
 
-// switchWords is a switch by project. The projects whose value reads are kept
-// beside the error for one whose value does not.
+// switchWords is a switch by project. A project whose value does not read is
+// off, beside the error.
 func switchWords(v json.RawMessage) (map[string]string, error) {
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(v, &raw) != nil {
@@ -332,7 +347,6 @@ func switchWords(v json.RawMessage) (map[string]string, error) {
 		s, err := switchWord(v)
 		if err != nil {
 			bad = err
-			continue
 		}
 		out[project] = s
 	}
@@ -346,11 +360,11 @@ func switchBool(v json.RawMessage) (*bool, error) {
 	on := strings.EqualFold(s, SwitchOn) || strings.EqualFold(s, "true")
 	switch {
 	case err != nil:
-		return nil, err
+		return &on, err // SwitchOff's word, so false
 	case s == "":
 		return nil, nil
 	case !on && !strings.EqualFold(s, SwitchOff) && !strings.EqualFold(s, "false"):
-		return nil, errSwitchValue
+		return &on, errSwitchValue
 	}
 	return &on, nil
 }

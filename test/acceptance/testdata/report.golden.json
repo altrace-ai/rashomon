@@ -63,6 +63,7 @@
           "results_in_transcript": 1,
           "executed_but_unrecorded": [],
           "denied_by_user": [],
+          "denied_by_hook": [],
           "declared_without_result": [
             "toolu_b"
           ]
@@ -82,6 +83,7 @@
           "results_in_transcript": null,
           "executed_but_unrecorded": null,
           "denied_by_user": null,
+          "denied_by_hook": null,
           "declared_without_result": null
         }
       ],

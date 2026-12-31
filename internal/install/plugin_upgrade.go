@@ -88,6 +88,10 @@ type PluginUpgradeResult struct {
 	// Others is how many other cached copies of the plugin were brought to this
 	// build with it.
 	Others int
+	// Marketplace is the plugin in Claude Code's own copy of the rashomon
+	// marketplace where it was brought to this build too, "" where there is none:
+	// the next install or update from that marketplace copies it.
+	Marketplace string
 }
 
 // UpgradePlugin replaces the installed rashomon plugin's recorder for one
@@ -109,8 +113,9 @@ type PluginUpgradeResult struct {
 // The plugin is the one FindPlugin returns. Every other copy
 // installed_plugins.json lists is then brought to this build the same way; a
 // listed directory that is gone, or that the refusals above would refuse, is
-// passed over, since Claude Code runs nothing from it. An error writing one of
-// those comes back beside the result, for the plugin itself was upgraded.
+// passed over, since Claude Code runs nothing from it. So is the plugin in Claude
+// Code's copy of the rashomon marketplace, where there is one. An error writing
+// one of those comes back beside the result, for the plugin itself was upgraded.
 func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 	goos, goarch, err := upgradePlatform(spec.GOOS, spec.GOARCH)
 	if err != nil {
@@ -168,7 +173,29 @@ func UpgradePlugin(spec PluginUpgradeSpec) (*PluginUpgradeResult, error) {
 		}
 		other.Close() //nolint:errcheck // a directory handle: nothing buffered to lose
 	}
+	mkt := marketplacePlugin()
+	if mkt == "" || mkt == filepath.Clean(p.Root) || slices.Contains(others, mkt) {
+		return res, failed
+	}
+	if copied, missing, err := openPluginRoot(mkt); err == nil {
+		defer copied.Close() //nolint:errcheck // a directory handle: nothing buffered to lose
+		if err := upgradeRoot(copied, missing, bins, spec); err != nil {
+			failed = errors.Join(failed, err)
+		} else {
+			res.Marketplace = mkt
+		}
+	}
 	return res, failed
+}
+
+// marketplacePlugin is where Claude Code keeps the plugin of its copy of the
+// rashomon marketplace, "" where its configuration directory is not known.
+func marketplacePlugin() string {
+	dir, err := settings.ConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "plugins", "marketplaces", PluginName, "plugin")
 }
 
 // pluginFile is one file an upgrade writes, in one of the plugin's directories.

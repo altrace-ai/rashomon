@@ -3,6 +3,7 @@ package hook
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -315,7 +316,19 @@ func TestST_SteerEnvBecomesTheContext(t *testing.T) {
 		{"bypassPermissions", func(p *Post, _ *SteerEnv, _ *verify.SteerView) { p.permissionMode = "bypassPermissions" },
 			func(*steer.Context) {}},
 		{"marker 1", func(_ *Post, env *SteerEnv, _ *verify.SteerView) { *env = withConsent(*env, 1, nil) },
+			func(*steer.Context) {}},
+		{"marker 0", func(_ *Post, env *SteerEnv, _ *verify.SteerView) { *env = withConsent(*env, 0, nil) },
 			func(c *steer.Context) { c.Consent = false }},
+		{"marker absent", func(_ *Post, env *SteerEnv, _ *verify.SteerView) { *env = withConsent(*env, 0, fs.ErrNotExist) },
+			func(*steer.Context) {}},
+		{"marker absent with consent.json present", func(p *Post, env *SteerEnv, _ *verify.SteerView) {
+			path := filepath.Join(p.st.Root(), store.FileConsent)
+			if err := os.WriteFile(path, []byte("not a record\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Remove(path) }) //nolint:errcheck // the test's own directory goes with it
+			*env = withConsent(*env, 0, fs.ErrNotExist)
+		}, func(c *steer.Context) { c.Consent = false }},
 		{"marker 3", func(_ *Post, env *SteerEnv, _ *verify.SteerView) { *env = withConsent(*env, 3, nil) },
 			func(*steer.Context) {}},
 		{"a reader error", func(_ *Post, env *SteerEnv, _ *verify.SteerView) {

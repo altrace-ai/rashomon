@@ -167,7 +167,7 @@ func schemaVocabularies(t *testing.T) []vocabulary {
 			// EntryPresent has no live writer and stays for the version 2
 			// records that carry it (record.go's comment on the block).
 			{"/$defs/coverage/properties/hook_entry", "store.Entry*", []string{store.EntryPresentSettings,
-				store.EntryPresentPlugin, store.EntryPresent, store.EntryAbsent, store.EntryUnknown}, false},
+				store.EntryPresentPlugin, store.EntryPresentInvocation, store.EntryPresent, store.EntryAbsent, store.EntryUnknown}, false},
 		}},
 		{"probe", []enumRow{
 			{"/$defs/coverage/properties/probe", "store.Probe*",

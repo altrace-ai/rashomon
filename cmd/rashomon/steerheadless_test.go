@@ -56,7 +56,9 @@ func TestHeadless_TheEnvReadsTheOptIn(t *testing.T) {
 		{"claude -p, the config says false, the variable 1", harness.ClaudeCode, harness.SurfaceSDK, "", "1", off, false, false},
 		{"claude -p under CI, the config says false, the variable 1", harness.ClaudeCode, harness.SurfaceSDK, "true", "1", off, false, false},
 		{"claude -p, a config that does not parse", harness.ClaudeCode, harness.SurfaceSDK, "", "", `{"steer_headless":true`, false, false},
-		{"claude -p, a config with a wrong value", harness.ClaudeCode, harness.SurfaceSDK, "", "", `{"edit_marks":1}`, false, false},
+		{"claude -p, another switch has a wrong value", harness.ClaudeCode, harness.SurfaceSDK, "", "", `{"edit_marks":1}`, true, true},
+		{"claude -p, steer_headless has a wrong value", harness.ClaudeCode, harness.SurfaceSDK, "", "", `{"steer_headless":1}`, false, false},
+		{"claude -p, broken outer config JSON", harness.ClaudeCode, harness.SurfaceSDK, "", "", `{`, false, false},
 		{"CI at a prompt, nothing set", harness.ClaudeCode, harness.SurfaceCLI, "true", "", "", true, true},
 		{"CI at a prompt, the config says false", harness.ClaudeCode, harness.SurfaceCLI, "true", "", off, false, true},
 		{"a session at a prompt, both", harness.ClaudeCode, harness.SurfaceCLI, "", "1", on, false, true},
@@ -77,7 +79,8 @@ func TestHeadless_TheEnvReadsTheOptIn(t *testing.T) {
 
 // TestHeadless_TheStopIsRoutedUnderTheOptIn: under CI the Stop's continue is
 // routed as unattended, and carries steer_headless as the person has it, so the
-// router keeps or sends it. claude -p's Stop routes none unless
+// router keeps or sends it. claude -p's Stop, and one under CI whose surface could
+// not be read, routes none unless
 // continue_headless is on, since the turn it adds is billed to a run nobody is
 // at. Break: build the Stop's context without the port's switch, or let
 // steer_headless alone continue claude -p.
@@ -89,6 +92,8 @@ func TestHeadless_TheStopIsRoutedUnderTheOptIn(t *testing.T) {
 	}{
 		{"CI, nothing set", "cli", "true", "", 1, true},
 		{"CI, steer_headless false", "cli", "true", `{"steer_headless":false}`, 1, false},
+		{"CI, an unread surface, nothing set", "", "true", "", 0, false},
+		{"CI, an unread surface, continue_headless", "", "true", `{"continue_headless":true}`, 1, true},
 		{"claude -p, nothing set", "sdk-cli", "", "", 0, false},
 		{"claude -p under CI, nothing set", "sdk-cli", "true", "", 0, false},
 		{"claude -p, steer_headless true", "sdk-cli", "", `{"steer_headless":true}`, 0, false},

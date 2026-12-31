@@ -24,11 +24,11 @@ func hookRefusedLine(t *testing.T, id string, isError bool, content string) stri
 	return string(line) + "\n"
 }
 
-// TestTranscript_APreToolHookRefusalIsADenial: the result of a call a
-// PreToolUse hook refused is a denial and no result, and it is not the person
+// TestTranscript_APreToolHookRefusalIsADenial: the result of a call rashomon's
+// PreToolUse hook refused is the hook's denial, no result and not the person
 // saying no. The same words in a result that is no error, or after a command's
-// own exit code, are that command's output; another event's hook error is no
-// refusal of the call. Break: match the clause anywhere, or read the kind
+// own exit code, are that command's output; another event's hook error, and
+// another program's hook, are not this hook's refusal. Break: match the clause anywhere, or read the kind
 // alone.
 func TestTranscript_APreToolHookRefusalIsADenial(t *testing.T) {
 	for _, c := range []struct {
@@ -37,6 +37,7 @@ func TestTranscript_APreToolHookRefusalIsADenial(t *testing.T) {
 	}{
 		{"rashomon's refusal", hookRefusal, true, true},
 		{"a hook that denied", "PreToolUse:Edit hook denied this tool", true, true},
+		{"another program's hook", "PreToolUse:Bash hook error: [guard.sh]: no", true, true},
 		{"not an error", hookRefusal, false, false},
 		{"a failed command printed it", "Exit code 1\n" + hookRefusal, true, false},
 		{"another event", "PostToolUse:Bash hook error: x", true, false},
@@ -46,8 +47,15 @@ func TestTranscript_APreToolHookRefusalIsADenial(t *testing.T) {
 		if err := TranscriptIDs(strings.NewReader(hookRefusedLine(t, "toolu_x", c.isError, c.content)), set); err != nil {
 			t.Fatal(err)
 		}
-		if set.Denied["toolu_x"] != c.want || set.Results["toolu_x"] == c.want {
-			t.Errorf("%s: denied %v result %v, want denied %v", c.name, set.Denied["toolu_x"], set.Results["toolu_x"], c.want)
+		if set.HookDenied["toolu_x"] != c.want || set.Results["toolu_x"] == c.want || set.Denied["toolu_x"] {
+			t.Errorf("%s: by the hook %v, result %v, by the user %v; want by the hook %v", c.name, set.HookDenied["toolu_x"], set.Results["toolu_x"], set.Denied["toolu_x"], c.want)
+		}
+		raw, err := json.Marshal(c.content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, denied, _ := ResultClass(c.isError, raw); denied != c.want {
+			t.Errorf("%s: ResultClass denied %v, want %v", c.name, denied, c.want)
 		}
 	}
 	if UserRejected(hookRefusal) {

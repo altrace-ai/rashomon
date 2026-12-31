@@ -387,6 +387,11 @@ type installedPluginsFile struct {
 // Live, else the first enabled, else the first: so the plugin reads live
 // when any install of it records, enabled when any is enabled, and the same
 // installs give the same answer on every call.
+//
+// installed_plugins.json can go on naming a directory Claude Code has removed.
+// Of a key's records the first whose directory is there is read, and a key with
+// none there is passed over where another key's is: only where no recorded
+// directory is left is one that is gone the answer.
 func FindPlugin(loc settings.Locations) (*Plugin, error) {
 	enabled, err := enabledPlugins(loc)
 	if err != nil {
@@ -405,19 +410,36 @@ func FindPlugin(loc settings.Locations) (*Plugin, error) {
 		if name != PluginName {
 			continue
 		}
+		root := ""
 		for _, rec := range records {
 			if rec.InstallPath == "" {
 				continue
 			}
-			p := &Plugin{Key: key, Root: rec.InstallPath}
-			if on, explicit := enabled[key]; explicit {
-				p.Enabled = on
-			} else if def, err := pluginDefaultEnabled(rec.InstallPath); err == nil {
-				p.Enabled = def
+			if _, err := os.Lstat(rec.InstallPath); err == nil {
+				root = rec.InstallPath
+				break
 			}
-			found = append(found, p)
-			break
+			if root == "" {
+				root = rec.InstallPath
+			}
 		}
+		if root == "" {
+			continue
+		}
+		p := &Plugin{Key: key, Root: root}
+		if on, explicit := enabled[key]; explicit {
+			p.Enabled = on
+		} else if def, err := pluginDefaultEnabled(root); err == nil {
+			p.Enabled = def
+		}
+		found = append(found, p)
+	}
+	gone := func(p *Plugin) bool {
+		_, err := os.Lstat(p.Root)
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if slices.ContainsFunc(found, func(p *Plugin) bool { return !gone(p) }) {
+		found = slices.DeleteFunc(found, gone)
 	}
 	if len(found) == 0 {
 		return nil, nil

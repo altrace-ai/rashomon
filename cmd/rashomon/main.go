@@ -90,13 +90,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if code, done := firstScreens(args, stdout, stderr); done {
 		return code
 	}
-	rest := args[1:]
-
 	if hookRuntimeSubcommands[args[0]] {
 		applyHookRuntimeLimits()
+		hook.InvocationInstalled = installArg(args[1:]) != ""
 	}
-
-	switch args[0] {
+	switch rest := args[1:]; args[0] {
 	case "hook":
 		return hookEntry(rest, stdin, stdout, stderr)
 	case "post":

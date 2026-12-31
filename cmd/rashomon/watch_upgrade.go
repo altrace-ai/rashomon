@@ -73,6 +73,9 @@ func upgradePlugin(rest []string, exe func() (string, error), stdout io.Writer) 
 	if res.Others > 0 {
 		fmt.Fprintf(stdout, "rashomon: upgraded %d other cached %s of the plugin\n", res.Others, plural(res.Others, "copy", "copies"))
 	}
+	if res.Marketplace != "" {
+		fmt.Fprintf(stdout, "rashomon: synced local marketplace plugin (%s)\n", res.Marketplace)
+	}
 	return err // one of the other copies was not written
 }
 

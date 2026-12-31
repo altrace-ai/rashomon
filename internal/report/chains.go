@@ -1,6 +1,7 @@
 package report
 
 import (
+	"maps"
 	"sort"
 
 	"github.com/altrace-ai/rashomon/v2/internal/store"
@@ -105,7 +106,8 @@ type Chains struct {
 	Dropped []Link `json:"dropped"`
 }
 
-// deniedSet collects the ids the transcripts say the user refused.
+// deniedSet collects the ids the transcripts say the user or rashomon's
+// hook refused.
 //
 // Read from the transcript rather than from the store because a denial leaves
 // no record here to read: the call never ran, so there is no execution, and the
@@ -115,6 +117,9 @@ func deniedSet(ts []Transcript) map[string]bool {
 	out := map[string]bool{}
 	for _, t := range ts {
 		for _, id := range t.DeniedByUser {
+			out[id] = true
+		}
+		for _, id := range t.DeniedByHook {
 			out[id] = true
 		}
 	}
@@ -299,4 +304,50 @@ func linkOutcome(id string, executed map[string][]store.Execution, denied map[st
 	// listed above it either way, so the pick decides emphasis and not what the
 	// reader is allowed to see.
 	return all[len(all)-1], all, len(recs)
+}
+
+// settleReadsHookDenied is reads with each set settled (settleHookDenied). reads
+// and its sets are the caller's and are not written.
+func settleReadsHookDenied(reads map[string]TranscriptReading, byPath map[string]map[string]bool, hookDenied, executed map[string]bool) map[string]TranscriptReading {
+	if len(reads) == 0 {
+		return reads
+	}
+	out := maps.Clone(reads)
+	for path, rd := range out {
+		if rd.Err != nil || rd.Set == nil || len(hookDenied) == 0 && len(rd.Set.HookDenied) == 0 {
+			continue
+		}
+		cp := *rd.Set
+		cp.Results, cp.Denied, cp.HookDenied = settleHookDenied(rd.Set, byPath[path], hookDenied, executed)
+		rd.Set = &cp
+		out[path] = rd
+	}
+	return out
+}
+
+// settleHookDenied is set's results, denials and hook denials with the store's
+// word over the transcript's. Each call of this group -- recorded against the
+// path, or in its transcript -- that the store says the hook refused
+// (hookDenied) is a hook denial and nothing else, whatever its result says. A
+// hook denial with an execution on record ran, so it is a result. set is the
+// caller's and is not written.
+func settleHookDenied(set *TranscriptSet, recorded, hookDenied, executed map[string]bool) (results, denied, byHook map[string]bool) {
+	results, denied, byHook = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	maps.Copy(results, set.Results)
+	maps.Copy(denied, set.Denied)
+	maps.Copy(byHook, set.HookDenied)
+	for id := range hookDenied {
+		if recorded[id] || set.IDs[id] {
+			delete(results, id)
+			delete(denied, id)
+			byHook[id] = true
+		}
+	}
+	for id := range byHook {
+		if executed[id] {
+			delete(byHook, id)
+			results[id] = true
+		}
+	}
+	return results, denied, byHook
 }

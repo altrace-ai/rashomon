@@ -471,3 +471,40 @@ func TestRubricHLD1_FindPluginAHigherLayerDecides(t *testing.T) {
 		})
 	}
 }
+
+// TestFindPlugin_ADirectoryThatIsThereOutranksOneThatIsGone: a stale record is
+// passed over for a later one of the same key, and a key with no directory left
+// for another key's; where none is left the recorded one is the answer still.
+// Break: take the first record whatever is on disk.
+func TestFindPlugin_ADirectoryThatIsThereOutranksOneThatIsGone(t *testing.T) {
+	loc := twoPlugins(t)
+	gone, here := filepath.Join(t.TempDir(), "gone"), pluginRoot(t, readShippedHooks(t))
+	enablePlugins(t, loc.User, `{"rashomon@dev": true, "rashomon@official": true}`)
+	for _, c := range []struct {
+		name          string
+		dev, official []string
+		want          string
+	}{
+		{"a later record of the key", []string{"", gone, here}, nil, here},
+		{"another key", []string{gone}, []string{here}, here},
+		{"none left", []string{gone}, nil, gone},
+	} {
+		plugins := map[string]any{}
+		for key, roots := range map[string][]string{"rashomon@dev": c.dev, "rashomon@official": c.official} {
+			var recs []any
+			for _, r := range roots {
+				recs = append(recs, map[string]any{"installPath": r})
+			}
+			plugins[key] = recs
+		}
+		doc, err := json.Marshal(map[string]any{"version": 2, "plugins": plugins})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(filepath.Dir(loc.User), "plugins", "installed_plugins.json"), doc)
+		p, err := FindPlugin(loc)
+		if err != nil || p == nil || p.Root != c.want || p.Live() != (c.want == here) {
+			t.Errorf("%s: FindPlugin = %+v, %v; want %s", c.name, p, err, c.want)
+		}
+	}
+}

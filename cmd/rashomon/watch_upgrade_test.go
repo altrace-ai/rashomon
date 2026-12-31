@@ -335,3 +335,21 @@ func TestUpgradePlugin_SaysWhatItCouldNotDo(t *testing.T) {
 	}
 	upgradeUntouched(t, home, plugin)
 }
+
+// TestUpgradePlugin_SaysItSyncedTheMarketplaceCopy: the marketplace's plugin is
+// named on a line of its own, last.
+func TestUpgradePlugin_SaysItSyncedTheMarketplaceCopy(t *testing.T) {
+	upgradeHome(t)
+	mkt := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "plugins", "marketplaces", "rashomon", "plugin")
+	putFiles(t, mkt, map[string]string{".claude-plugin/plugin.json": "{\"name\": \"rashomon\", \"version\": \"1.8.0\"}\n"})
+	var out bytes.Buffer
+	if err := upgradePlugin(nil, upgradeProgram(t), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "rashomon: synced local marketplace plugin (" + mkt + ")\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("printed %q; want it to end %q", out.String(), want)
+	}
+	if got, _ := upgradeHolds(t, mkt, "bin/rashomon-"+runtime.GOOS+"-"+runtime.GOARCH); got != "this build's recorder" {
+		t.Errorf("the marketplace copy holds the recorder %q", got)
+	}
+}

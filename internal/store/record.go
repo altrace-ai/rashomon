@@ -780,6 +780,11 @@ const (
 // stronger kind of evidence while holding the weaker kind -- see
 // internal/hook/coverage.go's Resolve for where each is decided.
 //
+// EntryPresentInvocation is the third origin and the weakest evidence: no file
+// holds an entry of ours, no install wrote one, and yet the session start, the
+// recorder and the post hook have all run in this session. Only hooks passed on
+// the command line (claude --settings) leave that trace.
+//
 // EntryPresent is never written by this code -- Resolve always picks one of
 // the two origin-specific values above, or Absent, or Unknown -- but it is
 // not retired, because every binary shipped before Part 1 wrote it, into
@@ -799,11 +804,12 @@ const (
 // TestLegacyPresentRendersVerified pins that rather than leaving it
 // incidental.
 const (
-	EntryPresentSettings = "present_settings"
-	EntryPresentPlugin   = "present_plugin"
-	EntryPresent         = "present"
-	EntryAbsent          = "absent"
-	EntryUnknown         = "unknown"
+	EntryPresentSettings   = "present_settings"
+	EntryPresentPlugin     = "present_plugin"
+	EntryPresentInvocation = "present_invocation"
+	EntryPresent           = "present"
+	EntryAbsent            = "absent"
+	EntryUnknown           = "unknown"
 
 	ProbeFresh   = "fresh"
 	ProbeAbsent  = "absent"

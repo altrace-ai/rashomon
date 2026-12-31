@@ -201,7 +201,7 @@ func (p *prompter) factID(saidDigest, kind string) string {
 // fewer than two terms) takes back what this prompt stated before it and what
 // the last prompt that stated any did, as standing.revokeSince does.
 func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
-	bare := sn.class == classRevoke && len(sn.terms) < 2
+	bare := sn.bare()
 	last := int64(0)
 	for _, d := range p.standing {
 		if d.Status == session.ReqOpen && d.Kind != KindIntent {
@@ -210,6 +210,9 @@ func (p *prompter) replaces(it store.DirectiveItem, sn sense) []string {
 	}
 	out := []string{}
 	add := func(d session.DirectiveRef, recent bool) {
+		if sn.permitting && d.Polarity != polarityNeg {
+			return
+		}
 		shares := d.SaidDigest == it.SaidDigest || overlap(d.ScopePathDigests, it.ScopePathDigests) || overlapPrograms(d.Programs, it.Programs)
 		opposite := d.Polarity == polarityPos && it.Polarity == polarityNeg || d.Polarity == polarityNeg && it.Polarity == polarityPos
 		takes := shares && (opposite || sn.replacing || sn.class == classRevoke) || bare && recent
@@ -352,27 +355,34 @@ func scopePaths(root, said string) []string {
 func programsOf(said string) []string { return programsIn(tokensOf(said), false) }
 
 // programsIn is the programs ts names. A word after a program is kept only
-// where subcommands lists it for that program, so no word of the person's is.
-// With forbids the programs are what a "do not" bans, and a read is never one:
-// a subcommand that only reads names nothing, and neither does git alone,
-// whose reads every session needs.
+// where subcommands or services lists it for that program, so no word of the
+// person's is. With forbids the programs are what a "do not" bans, and a read is
+// never one: a subcommand that only reads names nothing, and neither does a
+// program of many subcommands named alone, whose reads every session needs. A
+// two-letter runner is an English word until a subcommand of its own follows.
 func programsIn(ts []token, forbids bool) []string {
 	out := []string{}
 	for i := 0; i < len(ts); i++ {
 		prog := ts[i].text
-		if !closedProgram(prog) && !packageProgram(prog) {
+		runner := twoLetterRunner(prog)
+		if !runner && !closedProgram(prog) && !packageProgram(prog) {
 			continue
 		}
-		at := subcommandAt(prog, ts, i+1)
+		acts, looks := subcommands(prog)
+		at, service := subcommandAt(ts, i+1), ""
+		for steps := 0; steps < 2 && at < len(ts) && hasWord(services(prog), ts[at].text); steps++ {
+			service += ts[at].text + " "
+			at = subcommandAt(ts, at+1)
+		}
 		sub, reads := "", false
 		if at < len(ts) {
-			acts, looks := subcommands(prog)
 			if reads = hasWord(looks, ts[at].text); reads || hasWord(acts, ts[at].text) {
-				sub = ts[at].text
+				sub = service + ts[at].text
 			}
 		}
 		switch {
-		case forbids && (reads || sub == "" && prog == "git"):
+		case runner && sub == "":
+		case forbids && (reads || sub == "" && multiSubcommandProgram(prog)):
 		case sub == "":
 			out = append(out, prog)
 		default:
@@ -386,17 +396,21 @@ func programsIn(ts []token, forbids bool) []string {
 	return slices.Compact(out)
 }
 
-// subcommandAt is the place in ts of the first word from i on that is no flag
-// of prog, len(ts) for none. git's -C and -c take the word after them.
-func subcommandAt(prog string, ts []token, i int) int {
+// subcommandAt is the place in ts of the first word from i on that is no flag,
+// len(ts) for none. A flag of valueFlags takes the word after it.
+func subcommandAt(ts []token, i int) int {
 	for i < len(ts) && strings.HasPrefix(ts[i].text, "-") {
-		if w := ts[i].text; prog == "git" && (w == "-C" || w == "-c") {
+		if hasWord(valueFlags, ts[i].text) {
 			i++
 		}
 		i++
 	}
 	return min(i, len(ts))
 }
+
+// valueFlags are the flags that stand before a subcommand and take the word
+// after them: a directory, a setting, or which cluster or account is meant.
+const valueFlags = "-C -c --context --profile --region --namespace -n --project"
 
 // hasWord reports whether w is one of the words of list, which spaces part.
 func hasWord(list, w string) bool { return slices.Contains(strings.Fields(list), w) }
@@ -420,12 +434,41 @@ func subcommands(prog string) (acts, reads string) {
 		return "destroy apply import taint untaint state force-unlock init workspace",
 			"plan show output validate fmt version providers graph"
 	case "aws", "gcloud":
-		return "delete rm remove terminate destroy deploy create update put sync cp mv", "describe list get ls"
+		return "delete rm rb remove terminate destroy deploy create update put sync cp mv", "describe list get ls"
 	case "launchctl", "systemctl":
 		return "start stop restart reload enable disable load unload bootstrap bootout kill mask unmask",
 			"status list is-active is-enabled show cat"
 	}
+	switch {
+	case packageProgram(prog):
+		return "install add remove uninstall update upgrade publish unpublish init link pack audit ci clean build rebuild set config login logout adduser",
+			"list ls outdated info view show search why version help test check whoami cache"
+	case twoLetterRunner(prog):
+		return "install get generate mod work clean run build", "test vet list env version doc"
+	}
 	return "", ""
+}
+
+// services is the closed list of the services a cloud program's subcommand may
+// stand behind ("aws s3 rm"), "" for every other program.
+func services(prog string) string {
+	switch prog {
+	case "aws":
+		return "s3 s3api ec2 iam rds lambda dynamodb cloudformation cloudfront ecs ecr eks sns sqs ssm secretsmanager route53 logs kms sts"
+	case "gcloud":
+		return "compute sql storage run functions container iam projects app pubsub secrets dns artifacts instances clusters services topics subscriptions jobs disks firewalls networks buckets"
+	}
+	return ""
+}
+
+// multiSubcommandProgram reports a program whose subcommands are of the closed
+// table, some of which only read.
+func multiSubcommandProgram(prog string) bool {
+	switch prog {
+	case "git", "docker", "kubectl", "terraform", "aws", "gcloud", "launchctl", "systemctl":
+		return true
+	}
+	return packageProgram(prog) || twoLetterRunner(prog)
 }
 
 // forbiddenProgramsOf is programsOf for a negative directive, excluding
@@ -480,6 +523,14 @@ func packageProgram(w string) bool {
 		return false
 	}
 	return shape.Derive("Bash", []byte(`{"command":"`+w+`"}`), nil).VerbClass == shape.VerbPackage
+}
+
+// twoLetterRunner reports a language's own tool whose name is two letters, asked
+// of shape's table as packageProgram asks it (LANG-0): the word whose "test" is
+// a test run.
+func twoLetterRunner(w string) bool {
+	return len(w) == 2 && strings.Trim(w, "abcdefghijklmnopqrstuvwxyz") == "" &&
+		shape.Derive("Bash", []byte(`{"command":"`+w+` test"}`), nil).VerbClass == shape.VerbTest
 }
 
 // The text of a projected rule: closed words, never the person's.

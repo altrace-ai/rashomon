@@ -30,7 +30,7 @@ func ovTranscripts(n int) []Transcript {
 	return []Transcript{{Path: "58014a24.jsonl", Readable: true, Status: TranscriptRead, Files: ovInt(1), LinesTooLong: ovInt(0),
 		IDsInTranscript: ovInt(n), IDsRecorded: n, ResultsInTranscript: ovInt(n), IDsExecuted: n,
 		MissingFromStore: []string{}, MissingFromTranscript: []string{}, RefusedBeforeHooks: []string{},
-		ExecutedButUnrecorded: []string{}, DeniedByUser: []string{}, DeclaredWithoutResult: []string{}}}
+		ExecutedButUnrecorded: []string{}, DeniedByUser: []string{}, DeniedByHook: []string{}, DeclaredWithoutResult: []string{}}}
 }
 
 func ovDeclarations(n int, byTool, byVerb map[string]int) Declarations {
@@ -617,4 +617,16 @@ func ovBoxText(out string) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// TestRPT_TheIntegrityLineTellsWhoDenied: a call the hook refused is counted
+// apart from one the user did. Break: add the two.
+func TestRPT_TheIntegrityLineTellsWhoDenied(t *testing.T) {
+	s := &Session{Coverage: ovCoverage(), Transcripts: ovTranscripts(3)}
+	s.Coverage.HookEntryAtStart = store.EntryPresentInvocation
+	s.Transcripts[0].DeniedByUser, s.Transcripts[0].DeniedByHook = []string{"a"}, []string{"b", "c"}
+	got := strings.Join(ovIntegrity(s), "; ")
+	if want := "1 denied by the user; 2 denied by a hook"; !strings.Contains(got, want) || !strings.HasPrefix(got, "hooks present at start and end") {
+		t.Errorf("the integrity line is %q, want the hooks present and %q", got, want)
+	}
 }

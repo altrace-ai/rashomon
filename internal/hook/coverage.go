@@ -17,6 +17,12 @@ type Resolution struct {
 	Probe     string
 }
 
+// InvocationInstalled reports that this process's own command line names an
+// install (install.Marker), so watch wrote the entry that started it. cmd sets
+// it before a hook runs. Such an entry was in a file, and where no file holds it
+// now it was deleted, so it is never read as one passed with --settings.
+var InvocationInstalled bool
+
 // Resolve reads the user's settings file, this process's own plugin identity,
 // and the probe marker.
 //
@@ -67,8 +73,9 @@ func Resolve(st *store.Store, sessionID, event string) Resolution {
 }
 
 // ResolveAt is Resolve for a session working in cwd. Where the user's file and
-// the plugin both say absent, it asks whether the entry came from another file
-// Claude Code reads there, or from one passed with --settings (installedElsewhere).
+// the plugin both say absent, it asks whether another file Claude Code reads
+// there holds the entry (installedInOtherSettings), and where none does, whether
+// one passed with --settings ran (sideLoadedInvocation).
 func ResolveAt(st *store.Store, sessionID, event, cwd string) Resolution {
 	res := Resolution{HookEntry: store.EntryUnknown, Probe: store.ProbeUnknown}
 	if fresh, err := st.ProbeFresh(sessionID); err == nil {
@@ -103,56 +110,72 @@ func ResolveAt(st *store.Store, sessionID, event, cwd string) Resolution {
 		// with both actually checked, is the config genuinely absent rather
 		// than partly unread.
 		res.HookEntry = store.EntryAbsent
-		started, err := st.Fired(sessionID, install.EventSessionStart)
-		if installedElsewhere(st, sessionID, event, cwd, res.Probe == store.ProbeFresh && err == nil && started) {
+		if present, blocked := installedInOtherSettings(st, event, cwd); present {
 			res.HookEntry = store.EntryPresentSettings
+		} else if !blocked && sideLoadedInvocation(st, sessionID, "", res.Probe == store.ProbeFresh) {
+			res.HookEntry = store.EntryPresentInvocation
 		}
 	}
 	return res
 }
 
-// installedElsewhere reports that the entry for event is ours and is not in the
-// user's file: it stands, whole, in the project's, its local or the managed
-// settings, or no file holds an entry of ours at all, and then only one passed
-// with --settings can have started this process. That last is evidence and not
-// a reading: started says SessionStart's entry ran for this session, and for
-// the post entry the recorder's must have run too, but what matcher the passed
-// entry has is in no file this handler can find.
+// installedInOtherSettings reports whether the entry for event stands, whole, in
+// the project's, its local or the managed settings: present. blocked is the
+// answer that settles the entry as absent, so no weaker evidence is asked for.
 //
 // It never excuses an entry that was edited. A user's file that holds any entry
 // of ours was installed by watch and has lost this one; so has a project's that
 // holds others and not this. Inside a plugin's directory the plugin's own
-// hooks.json is the answer. A file that does not read answers no.
-func installedElsewhere(st *store.Store, sessionID, event, cwd string, started bool) bool {
+// hooks.json is the answer. A file that does not read answers blocked.
+func installedInOtherSettings(st *store.Store, event, cwd string) (present, blocked bool) {
 	if inPlugin, err := install.InPlugin(); cwd == "" || err != nil || inPlugin {
-		return false
+		return false, true
 	}
 	loc, err := settings.DefaultLocations(cwd)
 	if err != nil {
-		return false
+		return false, true
 	}
 	if _, some, err := oursIn(loc.User, st.InstallID(), event); err != nil || some {
-		return false
+		return false, true
 	}
 	edited := false
 	for _, path := range []string{loc.Local, loc.Project, loc.Managed} {
 		whole, some, err := oursIn(path, st.InstallID(), event)
 		if err != nil {
-			return false
+			return false, true
 		}
 		if whole {
-			return true
+			return true, false
 		}
 		edited = edited || some
 	}
-	if edited || !started {
+	return false, edited
+}
+
+// sideLoadedInvocation reports that hooks passed with --settings run this
+// session: the session start, the recorder and the post hook have each fired in
+// it, phase's own among them. It is evidence and not a reading, since what
+// matcher the passed entries have is in no file this handler can find, and so it
+// asks for all three.
+//
+// The caller has found no entry of ours in any file. That is also what a watch
+// install whose entries were all deleted looks like, so an install record that
+// says watch wrote a settings file answers no, as does an entry that names its
+// install (InvocationInstalled), and a record that does not read.
+func sideLoadedInvocation(st *store.Store, sessionID, phase string, probeFresh bool) bool {
+	if !probeFresh || InvocationInstalled {
 		return false
 	}
-	if event == install.EventPostToolUse {
-		recorded, err := st.Fired(sessionID, install.EventPreToolUse)
-		return err == nil && recorded
+	if rec, err := store.ReadInstallRecord(st.Root()); err != nil || rec.PostSHA256 != "" || rec.SettingsExisted != nil {
+		return false
 	}
-	return event == install.EventPreToolUse
+	fired := func(event string) bool {
+		ok, err := st.Fired(sessionID, event)
+		return err == nil && ok
+	}
+	return (phase == store.PhaseStart || fired(install.EventSessionStart)) &&
+		(phase == store.PhaseCall || fired(install.EventPreToolUse)) &&
+		(phase == store.PhasePost || fired(install.EventPostToolUse) || fired(FailureEvent))
 }
 
 // oursIn reads the settings file at path once: whether it holds our entry for
@@ -227,11 +250,15 @@ func entryEvent(phase string) string {
 func BuildCoverage(st *store.Store, sessionID, phase, reason, cwd string, now time.Time) store.Coverage {
 	res := ResolveAt(st, sessionID, entryEvent(phase), cwd)
 	if phase == store.PhaseStart {
-		// This invocation is the probe; it has just marked itself. It is
-		// SessionStart's entry running too, whose marker is written after it.
+		// This invocation is the probe; it has just marked itself.
 		res.Probe = store.ProbeFresh
-		if res.HookEntry == store.EntryAbsent && installedElsewhere(st, sessionID, entryEvent(phase), cwd, true) {
-			res.HookEntry = store.EntryPresentSettings
+	}
+	// This invocation is one of the three hooks sideLoadedInvocation asks for,
+	// and its own marker is written after this record: without the phase the
+	// first post would call itself unhooked.
+	if res.HookEntry == store.EntryAbsent && sideLoadedInvocation(st, sessionID, phase, res.Probe == store.ProbeFresh) {
+		if _, blocked := installedInOtherSettings(st, entryEvent(phase), cwd); !blocked {
+			res.HookEntry = store.EntryPresentInvocation
 		}
 	}
 

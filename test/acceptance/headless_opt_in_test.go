@@ -121,13 +121,46 @@ func TestHeadless_ThePostsNoteFollowsTheOptIn(t *testing.T) {
 	})
 }
 
+// hlSideCall runs one Bash or Edit call through hooks passed with --settings, whose
+// command lines name no install, and returns what the post printed.
+func (e *env) hlSideCall(id, tool string, input map[string]any, stdout string, env ...string) string {
+	e.t.Helper()
+	envs := append([]string{stAgent, "CI="}, env...)
+	if res := e.run(stPayload(e.t, "PreToolUse", id, tool, input, nil), envs, "hook"); res.exitCode != 0 || res.stdout != "" {
+		e.t.Fatalf("hook %s: exit %d, stdout %q, stderr %q", id, res.exitCode, res.stdout, res.stderr)
+	}
+	more := map[string]any{"tool_response": map[string]any{"stdout": stdout, "stderr": "", "interrupted": false}}
+	res := e.run(stPayload(e.t, "PostToolUse", id, tool, input, more), envs, "post")
+	if res.exitCode != 0 {
+		e.t.Fatalf("post %s: exit %d, stderr %q", id, res.exitCode, res.stderr)
+	}
+	return res.stdout
+}
+
+// hlEntries fails the test unless every coverage record of phase says hook_entry
+// want, and there is one.
+func (e *env) hlEntries(phase, want string) {
+	e.t.Helper()
+	recs := e.coverage(testSession, phase)
+	if len(recs) == 0 {
+		e.t.Errorf("no %s coverage record", phase)
+	}
+	for _, r := range recs {
+		if got := r.str("hook_entry"); got != want {
+			e.t.Errorf("the %s record says hook_entry %q, want %q: %s", phase, got, want, r.raw)
+		}
+	}
+}
+
 // TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered: claude -p with this
 // binary's hooks passed by --settings, on a machine nothing was installed on,
 // is steered from its first run with no screen: SessionStart leaves one
-// first_run_notice record, the note reaches the agent, and every coverage
-// record says the entry is there, though no file on disk holds it. A
-// session at a prompt with no install records no consent. Break: leave coverage
-// reading the user's file alone, and the whole run reads as unhooked.
+// first_run_notice record and the note reaches the agent. No file on disk holds
+// the entries, so the start reads absent, and the first post, the third hook to
+// run, proves them: it and the end say present_invocation, and the report takes
+// the run as covered. A session at a prompt with no install records no consent.
+// Break: leave coverage reading the files alone, and the whole run reads as
+// unhooked.
 func TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered(t *testing.T) {
 	e := newEnv(t)
 	start := func(env ...string) {
@@ -145,7 +178,8 @@ func TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered(t *testing.T) {
 	if strings.Count(recorded, "\n") != 1 || !strings.Contains(recorded, `"via":"first_run_notice"`) {
 		t.Fatalf("consent.json holds %q, want one first_run_notice record", recorded)
 	}
-	if out := e.hlMasked(hlPrint); !strings.Contains(out, `"additionalContext"`) {
+	e.hlSideCall("toolu_e", "Edit", stEdit, "", hlPrint)
+	if out := e.hlSideCall("toolu_v", "Bash", map[string]any{"command": maCall3060(t, "/tmp/project")}, "vet is not allowed directly", hlPrint); !strings.Contains(out, `"additionalContext"`) {
 		t.Errorf("the post printed %q, want a note for the agent", out)
 	}
 	if res := e.run(e.sessionPayload("end", testSession), []string{stAgent, "CI=", hlPrint}, "probe", "end"); res.exitCode != 0 {
@@ -154,17 +188,33 @@ func TestHeadless_AFirstRunWithSettingsIsSteeredAndCovered(t *testing.T) {
 	if got := string(e.consentBytes()); got != recorded {
 		t.Errorf("the run went on to change consent.json to %q", got)
 	}
-	for _, phase := range []string{"start", "end"} {
-		recs := e.coverage(testSession, phase)
-		if len(recs) == 0 {
-			t.Errorf("no %s coverage record", phase)
-		}
-		for _, r := range recs {
-			if got := r.str("hook_entry"); got != "present_settings" {
-				t.Errorf("the %s record says hook_entry %q: %s", phase, got, r.raw)
-			}
-		}
+	e.hlEntries("start", "absent")
+	e.hlEntries("post", "present_invocation")
+	e.hlEntries("end", "present_invocation")
+	if c := e.report(testSession).Coverage; c.State != "verified" || c.HookEntryAtStart != "present_invocation" || c.HookEntryAtEnd != "present_invocation" {
+		t.Errorf("the report's coverage is %+v, want it verified and present_invocation at both ends", c)
 	}
+
+	// Entries watch wrote and somebody deleted are gone, not passed by hand,
+	// whether or not the hook still running names its install.
+	t.Run("a watch install whose entries were deleted", func(t *testing.T) {
+		e := newEnv(t)
+		e.watched(testSession)
+		if err := os.WriteFile(e.settingsPath(), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.stCall("toolu_1", "Edit", stEdit, 0, hlPrint)
+		e.hlSideCall("toolu_2", "Edit", stEdit, "", hlPrint)
+		e.hlSideCall("toolu_3", "Edit", stEdit, "", hlPrint)
+		if res := e.run(e.sessionPayload("end", testSession), []string{stAgent, "CI=", hlPrint}, "probe", "end"); res.exitCode != 0 {
+			t.Fatalf("probe end: exit %d, stderr %q", res.exitCode, res.stderr)
+		}
+		e.hlEntries("post", "absent")
+		e.hlEntries("end", "absent")
+		if c := e.report(testSession).Coverage; c.State != "unverified" || c.HookEntryAtEnd != "absent" {
+			t.Errorf("the report's coverage is %+v, want it unverified and absent at the end", c)
+		}
+	})
 }
 
 // TestHeadless_TheOptInRecordsNoProgramThePersonDeclined: an Agent SDK program

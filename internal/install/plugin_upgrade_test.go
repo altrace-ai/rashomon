@@ -747,3 +747,45 @@ func TestPluginUpgrade_SyncManifestKeepsEveryKeyAndItsPlace(t *testing.T) {
 		}
 	}
 }
+
+// TestPluginUpgrade_BringsTheMarketplaceCopyToo: the plugin in Claude Code's copy
+// of the rashomon marketplace is brought to this build and named; one that is
+// another plugin's is left, and one that is the plugin itself is written once.
+func TestPluginUpgrade_BringsTheMarketplaceCopyToo(t *testing.T) {
+	for _, c := range []struct {
+		name, manifest string
+		listed, synced bool
+	}{
+		{"there", upgradeManifest, false, true},
+		{"another plugin's", `{"name": "someone-elses"}`, false, false},
+		{"the plugin itself", upgradeManifest, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			loc, _ := upgradeFixture(t)
+			mkt := filepath.Join(filepath.Dir(loc.User), "plugins", "marketplaces", "rashomon", "plugin")
+			writeTestFile(t, filepath.Join(mkt, ".claude-plugin", "plugin.json"), []byte(c.manifest))
+			before := upgradeTree(t, mkt)
+			if c.listed {
+				upgradeList(t, loc, mkt)
+			}
+			res, err := UpgradePlugin(PluginUpgradeSpec{Locations: loc, Executable: upgradeRecorder(t), Version: "2.0.0", GOOS: "darwin", GOARCH: "arm64"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if c.synced {
+				want = mkt
+			}
+			if res.Marketplace != want || res.Others != 0 {
+				t.Errorf("the upgrade reports marketplace %q and %d others, want %q and 0", res.Marketplace, res.Others, want)
+			}
+			if !c.synced && !c.listed {
+				upgradeSameTree(t, "another plugin's copy", before, upgradeTree(t, mkt))
+				return
+			}
+			if got := upgradeRead(t, mkt, pluginBinDir, "rashomon-darwin-arm64"); got != "the new recorder" {
+				t.Errorf("the marketplace copy holds the recorder %q", got)
+			}
+		})
+	}
+}
