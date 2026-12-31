@@ -12,8 +12,10 @@ package toolchain
 import (
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/regfile"
@@ -34,10 +36,12 @@ const (
 // it is good for one hook call and not for a process that outlives an edit. It
 // is not safe for concurrent use.
 type Tree struct {
-	root  string
-	read  map[string][]byte
-	kept  map[string]any
-	hooks Hooks
+	root   string
+	read   map[string][]byte
+	kept   map[string]any
+	dirs   map[string][]string
+	noList map[string]bool
+	hooks  Hooks
 }
 
 // Tree is what the language package asks of a project.
@@ -55,12 +59,73 @@ func (t *Tree) full(rel string) (string, bool) {
 	return filepath.Join(t.root, p), true
 }
 
+func (t *Tree) dirNames(dir string) ([]string, bool) {
+	dir = path.Clean(dir)
+	if t.noList[dir] {
+		return nil, false
+	}
+	if names, ok := t.dirs[dir]; ok {
+		return names, true
+	}
+	p, ok := t.full(dir)
+	if !ok {
+		return nil, false
+	}
+	f, err := regfile.OpenDir(p)
+	if err != nil {
+		if t.noList == nil {
+			t.noList = map[string]bool{}
+		}
+		t.noList[dir] = true
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(maxList + 1)
+	if err != nil && err != io.EOF || len(names) > maxList {
+		if t.noList == nil {
+			t.noList = map[string]bool{}
+		}
+		t.noList[dir] = true
+		return nil, false
+	}
+	slices.Sort(names)
+	if t.dirs == nil {
+		t.dirs = map[string][]string{}
+	}
+	t.dirs[dir] = names
+	return names, true
+}
+
+func (t *Tree) mayExist(rel string) bool {
+	clean := path.Clean(rel)
+	if clean == "." || clean == "" || strings.HasPrefix(clean, "../") || clean == ".." {
+		return false
+	}
+	first, _, sub := strings.Cut(clean, "/")
+	if rootNames, ok := t.dirNames("."); ok {
+		if _, found := slices.BinarySearch(rootNames, first); !found {
+			return false
+		}
+	}
+	if sub {
+		parent := path.Dir(clean)
+		if names, cached := t.dirs[parent]; cached {
+			_, found := slices.BinarySearch(names, path.Base(clean))
+			return found
+		}
+	}
+	return true
+}
+
 // Read is the file's bytes, false for one that is missing, not regular or
 // longer than maxFile. It opens without blocking, so a named pipe planted
 // under a manifest's name costs a stat and not the hook.
 func (t *Tree) Read(rel string) ([]byte, bool) {
 	if b, ok := t.read[rel]; ok {
 		return b, b != nil
+	}
+	if !t.mayExist(rel) {
+		return nil, false
 	}
 	b := t.load(rel)
 	if t.read == nil {
@@ -89,25 +154,18 @@ func (t *Tree) load(rel string) []byte {
 // List is the names in a directory, sorted, none for one that cannot be read
 // or holds more than maxList.
 func (t *Tree) List(dir string) []string {
-	p, ok := t.full(dir)
-	if !ok {
+	names, ok := t.dirNames(dir)
+	if !ok || len(names) == 0 {
 		return nil
 	}
-	f, err := regfile.OpenDir(p)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	names, err := f.Readdirnames(maxList + 1)
-	if err != nil && err != io.EOF || len(names) > maxList {
-		return nil
-	}
-	slices.Sort(names)
-	return names
+	return slices.Clone(names)
 }
 
 // Has reports a regular file at rel, or a link to one.
 func (t *Tree) Has(rel string) bool {
+	if !t.mayExist(rel) {
+		return false
+	}
 	p, ok := t.full(rel)
 	if !ok {
 		return false

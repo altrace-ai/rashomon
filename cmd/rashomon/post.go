@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/hookio"
 	"github.com/altrace-ai/rashomon/v2/internal/install"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 	"github.com/altrace-ai/rashomon/v2/internal/safe"
 	"github.com/altrace-ai/rashomon/v2/internal/shape"
 	"github.com/altrace-ai/rashomon/v2/internal/spec"
@@ -141,19 +144,24 @@ func postKindOf(tool string) postKind {
 func editJoins(st *store.Store, p *hook.Post, env hook.SteerEnv) []steer.Finding {
 	var cdFound, about []steer.Finding
 	if !p.IsInertEdit() {
-		var breaking, told bool
-		if cdFound, breaking = contractDeltaJoin(st, p, env); !breaking {
-			kept := unitBriefKept(st, p)
-			if kept {
-				if about = unitBriefJoin(st, p, env); len(about) > 0 {
-					cdFound = nil
-				}
-			}
-			if len(about) == 0 {
-				about, told = blastDeltaJoin(st, p, env)
-				if !told && !kept {
+		if env.Arm == steer.ArmOff || p.Unheard(env) {
+			about = unitBriefJoin(st, p, env)
+		} else {
+			var breaking, told bool
+			var prep editPrep
+			if cdFound, breaking, prep = contractDeltaJoin(st, p, env); !breaking {
+				kept := unitBriefKept(st, p)
+				if kept {
 					if about = unitBriefJoin(st, p, env); len(about) > 0 {
 						cdFound = nil
+					}
+				}
+				if len(about) == 0 {
+					about, told = blastDeltaJoinEdit(st, p, env, prep)
+					if !told && !kept {
+						if about = unitBriefJoin(st, p, env); len(about) > 0 {
+							cdFound = nil
+						}
 					}
 				}
 			}
@@ -240,7 +248,10 @@ func directiveJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, transcript 
 		return nil
 	}
 	cf, ok := p.Call()
-	if !ok || cf.Failed || cf.Interrupted || cf.Session == "" {
+	if !ok || cf.Failed || cf.Interrupted || cf.Session == "" || p.Unheard(env) || !directiveHeard(env, cf.AgentID) {
+		return nil
+	}
+	if !recordsMayHoldBoth(st, cf.Session, store.TypeDirective, "neg") {
 		return nil
 	}
 	call := verify.RuleCall{Seq: cf.Seq, ToolName: cf.Tool, CWD: cf.Cwd, ToolUseID: cf.ToolUseID}
@@ -252,7 +263,7 @@ func directiveJoin(st *store.Store, p *hook.Post, env hook.SteerEnv, transcript 
 			call.FilePath = *name
 		}
 	}
-	if call.Command == "" && call.FilePath == "" || p.Unheard(env) || !directiveHeard(env, cf.AgentID) {
+	if call.Command == "" && call.FilePath == "" {
 		return nil
 	}
 	standing := session.LoadFrontier(st, cf.Session).Directives
@@ -291,4 +302,69 @@ func directiveHeard(env hook.SteerEnv, agentID string) bool {
 	v := steer.Violation{RuleID: "session-directive", Source: steer.SourceDirective, Certainty: steer.CertHeuristic,
 		Severity: steer.SevAdvisory, Trusted: true, AgentID: agentID}
 	return steer.DecideIntervention(v, steer.StagePostTool, can) == steer.ActionAdvisoryNudge
+}
+
+// recordsMayHoldKind is a zero-buffer pre-scan reporting whether sessionID's
+// records.ndjson could contain any record of kind. False means the file does
+// not exist or lacks the quoted kind token; unexpected open/read errors return
+// true so the caller's full reader handles refusal accounting unchanged.
+func recordsMayHoldKind(st *store.Store, sessionID, kind string) bool {
+	return recordsMayHoldBoth(st, sessionID, kind, "")
+}
+
+func recordsMayHoldBoth(st *store.Store, sessionID, kind, second string) bool {
+	if st == nil || sessionID == "" || len(kind) == 0 || len(kind)+2 > 32 || len(second)+2 > 32 {
+		return false
+	}
+	f, err := regfile.Open(filepath.Join(st.RunDir(sessionID), store.FileRecords))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	var n1Buf, n2Buf [32]byte
+	n1Buf[0] = '"'
+	k1 := copy(n1Buf[1:], kind)
+	n1Buf[1+k1] = '"'
+	needle1 := n1Buf[:k1+2]
+	var needle2 []byte
+	if second != "" {
+		n2Buf[0] = '"'
+		k2 := copy(n2Buf[1:], second)
+		n2Buf[1+k2] = '"'
+		needle2 = n2Buf[:k2+2]
+	}
+	overlap := max(len(needle1), len(needle2)) - 1
+	seen1, seen2 := false, second == ""
+	var buf [4096]byte
+	keep := 0
+	for {
+		nr, rerr := f.Read(buf[keep:])
+		if nr > 0 {
+			window := buf[:keep+nr]
+			if !seen1 && bytes.Contains(window, needle1) {
+				seen1 = true
+			}
+			if !seen2 && bytes.Contains(window, needle2) {
+				seen2 = true
+			}
+			if seen1 && seen2 {
+				return true
+			}
+			if len(window) > overlap {
+				copy(buf[:overlap], window[len(window)-overlap:])
+				keep = overlap
+			} else {
+				keep = len(window)
+			}
+		}
+		if rerr == io.EOF {
+			return false
+		}
+		if rerr != nil {
+			return true
+		}
+	}
 }

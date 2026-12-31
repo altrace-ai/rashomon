@@ -68,13 +68,20 @@ func (r rig) graphPrompt(t *testing.T, size int) (mk func(i int) []byte, control
 	if err := os.WriteFile(filepath.Join(proj, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	seedFile := filepath.Join(proj, "services", "session", "session0.py")
+	if err := os.MkdirAll(filepath.Dir(seedFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(seedFile, []byte("def session_session0():\n    return 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	s, n := syntheticAtLeast(t, size)
 	if err := graph.SaveFile(proj, s, graphPromptHeader); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%s: index of %d nodes, %d edges, %d bytes", graphPromptCase, len(s.Nodes(graph.RevCommit(graphtest.Commit))), len(s.Edges(graph.RevCommit(graphtest.Commit))), n)
 	var fields map[string]any
-	if err := json.Unmarshal(payload.Prompt("make session expiry respect the org-level timeout override."), &fields); err != nil {
+	if err := json.Unmarshal(payload.Prompt("make session expiry in services/session/session0.py respect the org-level timeout override."), &fields); err != nil {
 		t.Fatal(err)
 	}
 	fields["cwd"] = proj

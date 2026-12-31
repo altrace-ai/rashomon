@@ -136,9 +136,12 @@ var autoGC struct {
 }
 
 // HoldMemory holds the collector at autoGCPercent and autoMemoryLimit while a
-// caller works over a large auto-built index, and returns the release function.
+// caller works over a large index, and returns the release function.
 func (ri *RepoIndex) HoldMemory() func() {
-	if ri != nil && ri.Auto {
+	if ri != nil {
+		if ri.Header.Records > turnBriefGCRecords {
+			return tightGC()
+		}
 		if s, ok := ri.Store.(*graph.Store); ok && s.CountRecords(ri.Rev) > turnBriefGCRecords {
 			return tightGC()
 		}

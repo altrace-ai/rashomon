@@ -123,6 +123,22 @@ func (r FilteredReader) ForEachNodeLookup(at Rev, fn func(n Node, attr func(stri
 			return
 		}
 	}
+	if rx, ok := r.Store.(*RidxReader); ok {
+		rx.ForEachNodeLookup(at, func(n Node, attr func(string) string) {
+			if !r.dropNode(n) {
+				fn(n, attr)
+			}
+		})
+		return
+	}
+	if r.DropNode == nil {
+		if lk, ok := r.Store.(interface {
+			ForEachNodeLookup(Rev, func(Node, func(string) string))
+		}); ok {
+			lk.ForEachNodeLookup(at, fn)
+			return
+		}
+	}
 	r.ForEachNode(at, func(n Node) {
 		fn(n, func(k string) string { return n.Attrs[k] })
 	})
@@ -136,6 +152,9 @@ func (r FilteredReader) FirstInSrc(id ID, at Rev, pred Pred) (ID, bool) {
 		}); ok {
 			return fi.FirstInSrc(id, at, pred)
 		}
+	}
+	if rx, ok := r.Store.(*RidxReader); ok {
+		return rx.firstInSrcFiltered(id, at, pred, r.DropNode, r.DropEdge)
 	}
 	for _, e := range r.In(id, at, pred) {
 		return e.Src, true

@@ -173,7 +173,7 @@ func (r rig) unitBriefPost(t *testing.T, size int) (mk func(i int) []byte, contr
 		}
 		last = sid
 		if held {
-			run([]string{"recap", "pending"}, prompt(sid, "make CountRows return 2"))
+			run([]string{"recap", "pending"}, prompt(sid, "make CountRows in internal/p000/f.go return 2"))
 		} else {
 			run([]string{"recap", "pending"}, prompt(sid, "tidy the wording of the readme"))
 			ents, err := os.ReadDir(graph.UnitBriefDir(r.home, sid))

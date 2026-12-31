@@ -20,54 +20,66 @@ import (
 	"github.com/altrace-ai/rashomon/v2/internal/store"
 )
 
+type editPrep struct {
+	ready     bool
+	root, rel string
+	scopeV5   bool
+	seq       int64
+	cur       []byte
+	before    []byte
+	hasBefore bool
+	afterRecs []graph.Record
+}
+
 // contractDeltaJoin computes two-sided AST contract deltas between pre- and
 // post-edit content at PostToolUse and attaches caller/collaborator blast
 // notes ahead of unitBriefJoin. The bool reports whether unitBriefJoin must be
 // suppressed because a breaking contract delta took precedence.
-func contractDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]steer.Finding, bool) {
+func contractDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]steer.Finding, bool, editPrep) {
 	if st == nil || p == nil || env.Arm == steer.ArmOff || p.Unheard(env) {
-		return nil, false
+		return nil, false, editPrep{}
 	}
 	cf, ok := p.Call()
 	if !ok || cf.Session == "" {
-		return nil, false
+		return nil, false, editPrep{}
 	}
 	root, rel, scopeV5, seq, ok := landedTarget(p)
 	if !ok {
-		return nil, false
+		return nil, false, editPrep{ready: true}
 	}
 	r, claimed, err := index.Wire().Claim(root, rel)
 	if !claimed || err != nil {
-		return nil, false
+		return nil, false, editPrep{ready: true}
 	}
 	cur, err := regfile.ReadCapped(filepath.Join(root, filepath.FromSlash(rel)), 1<<20)
 	if err != nil {
-		return nil, false
+		return nil, false, editPrep{ready: true}
 	}
-	before, ok := preEditBytes(root, cf.Cwd, cf.Tool, cf.Input, rel, cur)
-	if !ok {
-		return nil, false
-	}
+	before, hasBefore := preEditBytes(root, cf.Cwd, cf.Tool, cf.Input, rel, cur)
 	rev := graph.RevCommit("HEAD")
-	beforeRecs, err1 := lang.ContractOverlay(r, rel, before, rev, 0)
 	afterRecs, err2 := lang.ContractOverlay(r, rel, cur, rev, 1)
-	if err1 != nil || err2 != nil || len(afterRecs) == 0 {
-		return nil, false
+	prep := editPrep{ready: true, root: root, rel: rel, scopeV5: scopeV5, seq: seq, cur: cur, before: before, hasBefore: hasBefore, afterRecs: afterRecs}
+	if !hasBefore || err2 != nil || len(afterRecs) == 0 {
+		return nil, false, prep
+	}
+	beforeRecs, err1 := lang.ContractOverlay(r, rel, before, rev, 0)
+	if err1 != nil {
+		return nil, false, prep
 	}
 	run, _ := st.ReadRunConsistent(cf.Session, hook.SteerReadBudget)
 	editedFiles := sessionEditedFiles(run, cf.ToolUseID, seq)
 	firstTouch := !editedFiles[rel]
 	deltas := engine.DiffFileContracts(beforeRecs, afterRecs, firstTouch)
 	if len(deltas) == 0 {
-		return nil, false
+		return nil, false, prep
 	}
 	hdr, err := graph.ReadIndexHeader(filepath.Join(root, filepath.FromSlash(graph.GraphFile)))
 	if err != nil || hdr.Rev.Commit == "" {
-		return nil, false
+		return nil, false, prep
 	}
 	deltas = lookupDeltaSites(root, hdr, rel, deltas, editedFiles)
 	if len(deltas) == 0 {
-		return nil, false
+		return nil, false, prep
 	}
 	var findings []steer.Finding
 	breaking := false
@@ -85,9 +97,9 @@ func contractDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]stee
 		}
 	}
 	if len(findings) == 0 {
-		return nil, false
+		return nil, false, prep
 	}
-	return findings, breaking
+	return findings, breaking, prep
 }
 
 func landedTarget(p *hook.Post) (root, rel string, scopeV5 bool, seq int64, ok bool) {

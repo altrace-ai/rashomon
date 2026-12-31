@@ -188,7 +188,14 @@ func (p *provider) Open(req OpenRequest) (*RepoIndex, error) {
 	root := req.CWD
 	if !req.ExactRoot {
 		if at := graph.FindIndex(req.CWD); at != "" {
+			var release func()
+			if req.Mode == OpenTurnPreflight || req.Mode == OpenMidTurnFast {
+				release = tightGC()
+			}
 			s, h, err := graph.LoadView(at)
+			if release != nil {
+				release()
+			}
 			if err != nil {
 				return nil, err
 			}

@@ -25,7 +25,7 @@ func preflightToolchainNote(projKey, cwd string) string {
 		return ""
 	}
 	rel := "."
-	if cwd != "" {
+	if cwd != "" && filepath.Clean(cwd) != filepath.Clean(root) {
 		if r, err := filepath.Rel(baseline.Resolve(root), baseline.Resolve(cwd)); err == nil && filepath.IsLocal(r) {
 			rel = filepath.ToSlash(r)
 		}

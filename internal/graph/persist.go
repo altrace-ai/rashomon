@@ -259,7 +259,10 @@ func countDistinctPreds(s *Store, rev Rev) int {
 // Load reads a store from r: the header, then every record. A file under
 // another schema, or one written before the schema line, is an error.
 func Load(r io.Reader) (*Store, Header, error) {
-	dec := json.NewDecoder(bufio.NewReaderSize(r, 1<<16))
+	if _, ok := r.(io.ByteScanner); !ok {
+		r = bufio.NewReaderSize(r, 1<<16)
+	}
+	dec := json.NewDecoder(r)
 	var h Header
 	if err := dec.Decode(&h); err != nil {
 		return nil, h, err

@@ -339,11 +339,11 @@ func sessionIndexHeader(storeRoot, session, cwd string) (hdr graph.Header, root 
 // named no file (briefsPrompt), so no Turn-1 index head was written at prompt
 // time and the turn's first landed edit reads its unit brief on demand.
 func coldPromptedHeader(st *store.Store, session, cwd string) (graph.Header, string, bool) {
-	if st == nil || cwd == "" || session == "" || graph.FindIndex(cwd) != "" || !typedPrompted(st, session) {
+	if st == nil || cwd == "" || session == "" {
 		return graph.Header{}, "", false
 	}
 	root, ok := gitRootOf(cwd)
-	if !ok {
+	if !ok || graph.FindIndex(cwd) != "" {
 		return graph.Header{}, "", false
 	}
 	gitDir, _, ok := baseline.GitDirs(root)
@@ -351,6 +351,9 @@ func coldPromptedHeader(st *store.Store, session, cwd string) (graph.Header, str
 		return graph.Header{}, "", false
 	}
 	if fi, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil || !fi.Mode().IsRegular() {
+		return graph.Header{}, "", false
+	}
+	if !typedPrompted(st, session) {
 		return graph.Header{}, "", false
 	}
 	repo, _, err := baseline.RepoIDErr(root)
@@ -365,6 +368,9 @@ func coldPromptedHeader(st *store.Store, session, cwd string) (graph.Header, str
 }
 
 func typedPrompted(st *store.Store, session string) bool {
+	if !recordsMayHoldKind(st, session, store.TypePrompt) {
+		return false
+	}
 	found := false
 	_, err := st.EachRecordOfKind(session, store.TypePrompt, func(raw []byte) bool {
 		if bytes.Contains(raw, []byte(`"typed_presumed"`)) {

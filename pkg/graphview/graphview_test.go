@@ -128,14 +128,6 @@ func edgesOf(v graphview.View) (out []graphview.Edge) {
 	return out
 }
 
-func ends(edges []graphview.Edge) string {
-	var out []string
-	for _, e := range edges {
-		out = append(out, fmt.Sprintf("%s %s %s", e.Src, e.Pred, e.Dst))
-	}
-	return strings.Join(out, ", ")
-}
-
 // checkSample holds v to the store it was written from, as the store's own
 // reader answers.
 func checkSample(t *testing.T, v graphview.View) {

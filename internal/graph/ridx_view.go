@@ -225,6 +225,130 @@ func (r *RidxReader) ForEachNode(at Rev, fn func(Node)) {
 	}
 }
 
+// ForEachNodeLookup calls fn with every node asserted at rev without allocating
+// an Attrs map per node; attr looks up attribute values directly from the index.
+func (r *RidxReader) ForEachNodeLookup(at Rev, fn func(Node, func(string) string)) {
+	var total uint32
+	var admitted bool
+	if !r.guardRead(func() {
+		if r.admits(at) {
+			admitted = true
+			total = r.hdrBin.NodeCount
+		}
+	}) || !admitted {
+		return
+	}
+	type pair struct {
+		n   Node
+		ord uint32
+	}
+	buf := make([]pair, 0, min(int(total), ridxScanChunk))
+	var curOrd uint32
+	lookup := func(key string) string {
+		var val string
+		r.guardRead(func() { val = r.nodeAttrAt(curOrd, key) })
+		return val
+	}
+	for base := uint32(0); base < total; base += ridxScanChunk {
+		end := min(total, base+ridxScanChunk)
+		buf = buf[:0]
+		if !r.guardRead(func() {
+			for ord := base; ord < end; ord++ {
+				if n, exists := r.unpackNode(ord, false); exists && n.Status != Retracted {
+					buf = append(buf, pair{n: n, ord: ord})
+				}
+			}
+		}) {
+			return
+		}
+		for i := range buf {
+			curOrd = buf[i].ord
+			fn(buf[i].n, lookup)
+		}
+	}
+}
+
+func (r *RidxReader) nodeAttrAt(ord uint32, key string) string {
+	if ord >= r.hdrBin.NodeCount {
+		panic(errRidxCorrupt)
+	}
+	lo := binary.LittleEndian.Uint32(r.nodeAttr[uint64(ord)*4:])
+	hi := binary.LittleEndian.Uint32(r.nodeAttr[uint64(ord)*4+4:])
+	if hi < lo || hi > r.apCount || hi-lo > ridxMaxAttrsPerRecord {
+		panic(errRidxCorrupt)
+	}
+	for i := lo; i < hi; i++ {
+		if int(i) < len(r.decodedAttrs) {
+			if r.decodedAttrs[i].k == key {
+				return r.decodedAttrs[i].v
+			}
+			continue
+		}
+		if r.checkedStrAt(binary.LittleEndian.Uint32(r.attrPairs[uint64(i)*8:]), 0) == key {
+			return r.checkedStrAt(binary.LittleEndian.Uint32(r.attrPairs[uint64(i)*8+4:]), 0)
+		}
+	}
+	return ""
+}
+
+// FirstInSrc returns the alphabetically smallest Src among live incoming edges
+// of pred into id at rev without allocating an Edge slice.
+func (r *RidxReader) FirstInSrc(id ID, at Rev, pred Pred) (ID, bool) {
+	return r.firstInSrcFiltered(id, at, pred, nil, nil)
+}
+
+func (r *RidxReader) firstInSrcFiltered(id ID, at Rev, pred Pred, dropNode func(Node) bool, dropEdge func(Edge) bool) (ID, bool) {
+	var best ID
+	var found bool
+	if !r.guardRead(func() {
+		if !r.admits(at) {
+			return
+		}
+		ord, ok1 := r.lookupOrd(string(id))
+		pIdx, ok2 := r.predIndex(pred)
+		if !ok1 || !ok2 {
+			return
+		}
+		if dropNode != nil {
+			if dstN, exists := r.unpackNode(ord, false); !exists || dropNode(dstN) {
+				return
+			}
+		}
+		lo := binary.LittleEndian.Uint32(r.inHead[ord*4:])
+		hi := binary.LittleEndian.Uint32(r.inHead[ord*4+4:])
+		if lo > hi || hi > r.hdrBin.EdgeCount {
+			panic(errRidxCorrupt)
+		}
+		bestOrd := ^uint32(0)
+		for idx := lo; idx < hi; idx++ {
+			eOrd := binary.LittleEndian.Uint32(r.inOrd[idx*4:])
+			if eOrd >= r.hdrBin.EdgeCount || binary.LittleEndian.Uint32(r.edgeDst[uint64(eOrd)*4:]) != ord || int(r.edgePred[eOrd]) >= len(r.preds) {
+				panic(errRidxCorrupt)
+			}
+			if r.edgePred[eOrd] != pIdx {
+				continue
+			}
+			srcOrd := binary.LittleEndian.Uint32(r.edgeSrc[uint64(eOrd)*4:])
+			if srcOrd >= bestOrd {
+				continue
+			}
+			e := r.unpackEdge(eOrd)
+			if e.Status == Retracted || (dropEdge != nil && dropEdge(e)) {
+				continue
+			}
+			if dropNode != nil {
+				if srcN, exists := r.unpackNode(srcOrd, false); !exists || dropNode(srcN) {
+					continue
+				}
+			}
+			bestOrd, best, found = srcOrd, e.Src, true
+		}
+	}) {
+		return "", false
+	}
+	return best, found
+}
+
 // Nodes returns every node asserted at rev, ordered by ID.
 func (r *RidxReader) Nodes(at Rev) []Node {
 	var out []Node

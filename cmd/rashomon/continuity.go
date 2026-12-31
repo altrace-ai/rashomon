@@ -527,7 +527,7 @@ func recordPromptDirectives(st *store.Store, run *store.Run, pp *pendingPayload,
 	fresh, key := true, st.Key()
 	st.ChangeTurn(pp.SessionID, func(t *fold.TurnState) bool {
 		fresh = directive.TakePrompt(t, key, pp.PromptID, said)
-		return true
+		return fresh
 	})
 	if !fresh {
 		return

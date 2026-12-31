@@ -12,6 +12,7 @@ import (
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/index"
+	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
 	"github.com/altrace-ai/rashomon/v2/internal/hook"
 	"github.com/altrace-ai/rashomon/v2/internal/intent"
 	"github.com/altrace-ai/rashomon/v2/internal/jsonscan"
@@ -89,6 +90,10 @@ type blastJoinState struct {
 // reads no index of records over blastRecordsMax: what a read costs is the
 // binary index's few lookups.
 func blastDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]steer.Finding, bool) {
+	return blastDeltaJoinEdit(st, p, env, editPrep{})
+}
+
+func blastDeltaJoinEdit(st *store.Store, p *hook.Post, env hook.SteerEnv, prep editPrep) ([]steer.Finding, bool) {
 	if st == nil || p == nil || env.Arm == steer.ArmOff {
 		return nil, false
 	}
@@ -96,21 +101,41 @@ func blastDeltaJoin(st *store.Store, p *hook.Post, env hook.SteerEnv) ([]steer.F
 	if !ok || cf.Failed || cf.Session == "" || p.Unheard(env) {
 		return nil, false
 	}
-	t, ok := blastTargetOf(st, p, cf)
-	if !ok {
-		return nil, false
+	var t blastTarget
+	var recs []graph.Record
+	if prep.ready {
+		if prep.rel == "" || !filepath.IsLocal(filepath.FromSlash(prep.rel)) || isTestRelPath(prep.rel) || !overlayDeclaresSyms(prep.afterRecs) {
+			return nil, false
+		}
+		t = blastTarget{root: prep.root, rel: prep.rel, cur: prep.cur, edit: true, scopeV5: prep.scopeV5, seq: prep.seq}
+		if prep.hasBefore {
+			t.ranges = changedRanges(prep.before, prep.cur)
+			if len(t.ranges) == 0 {
+				return nil, false
+			}
+		}
+		recs = prep.afterRecs
+	} else {
+		t, ok = blastTargetOf(st, p, cf)
+		if !ok {
+			return nil, false
+		}
+		r, claimed, err := index.Wire().Claim(t.root, t.rel)
+		if !claimed || err != nil {
+			return nil, false
+		}
+		recs, err = lang.ContractOverlay(r, t.rel, t.cur, graph.RevCommit("HEAD"), 1)
+		if err != nil || !overlayDeclaresSyms(recs) {
+			return nil, false
+		}
 	}
-	r, claimed, err := index.Wire().Claim(t.root, t.rel)
-	if !claimed || err != nil {
-		return nil, false
-	}
-	v, hdr, ok := openPostView(t.root)
+	v, hdr, ok := openBlastPostView(t.root, recs)
 	if !ok {
 		return nil, false
 	}
 	defer graph.CloseView(v) //nolint:errcheck // read only
 	b := &blastJoinState{v: v, rev: graph.RevCommit(hdr.Rev.Commit), rel: t.rel}
-	if b.syms = symbolSpans(v, b.rev, r, t.rel, t.cur); len(b.syms) == 0 {
+	if b.syms = symbolSpansFromRecs(v, b.rev, recs, t.cur); len(b.syms) == 0 {
 		return nil, false
 	}
 	picked := b.pick(t)

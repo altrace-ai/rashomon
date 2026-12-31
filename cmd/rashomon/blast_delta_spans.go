@@ -6,11 +6,13 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"slices"
 	"strconv"
 
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
 	"github.com/altrace-ai/rashomon/v2/internal/graph/lang"
+	"github.com/altrace-ai/rashomon/v2/internal/regfile"
 )
 
 // lineRange is an inclusive 1-based line interval [from, to] in the current file.
@@ -28,6 +30,58 @@ func rawSymQualified(raw []byte) []byte {
 	return rest
 }
 
+func overlayDeclaresSyms(recs []graph.Record) bool {
+	for _, rec := range recs {
+		if rec.Node == nil || rec.Node.Kind != "sym" {
+			continue
+		}
+		if kind, _ := symName(rec.Node.ID); kind != "" && kind != "mod" && rec.Node.Attrs["symkind"] != "mod" {
+			return true
+		}
+	}
+	return false
+}
+
+func openBlastPostView(root string, recs []graph.Record) (graph.View, graph.Header, bool) {
+	path := filepath.Join(root, filepath.FromSlash(graph.GraphFile))
+	hdr, err := graph.ReadIndexHeader(path)
+	if err != nil || hdr.Rev.Commit == "" {
+		return nil, hdr, false
+	}
+	if hdr.Ridx != "" || hdr.Schema == graph.SchemaRidx {
+		rv, ok := openRidxOf(root, hdr)
+		if !ok {
+			return nil, hdr, false
+		}
+		return rv, hdr, true
+	}
+	raw, err := regfile.ReadCapped(path, blastRecordsMax)
+	if err != nil || !rawHasDependentEdgeForSyms(raw, recs) {
+		return nil, hdr, false
+	}
+	s, hdr, err := graph.Load(bytes.NewReader(raw))
+	if err != nil {
+		return nil, hdr, false
+	}
+	return s, hdr, true
+}
+
+func rawHasDependentEdgeForSyms(raw []byte, recs []graph.Record) bool {
+	if !bytes.Contains(raw, []byte(graph.Calls)) &&
+		!bytes.Contains(raw, []byte(graph.Inherits)) &&
+		!bytes.Contains(raw, []byte(graph.Implements)) &&
+		!bytes.Contains(raw, []byte(graph.References)) &&
+		!bytes.Contains(raw, []byte(graph.MayCall)) {
+		return false
+	}
+	for _, rec := range recs {
+		if rec.Node != nil && rec.Node.Kind == "sym" && bytes.Contains(raw, []byte(rec.Node.ID)) {
+			return true
+		}
+	}
+	return false
+}
+
 // symbolSpans is the symbols cur, the file at rel as it reads now, declares,
 // each with its first and last line, in line order. A reader whose overlay
 // omits line/end attributes is parsed from cur's AST first, then falls back to
@@ -37,6 +91,10 @@ func symbolSpans(v graph.View, rev graph.Rev, r lang.Resolver, rel string, cur [
 	if err != nil {
 		return nil
 	}
+	return symbolSpansFromRecs(v, rev, recs, cur)
+}
+
+func symbolSpansFromRecs(v graph.View, rev graph.Rev, recs []graph.Record, cur []byte) []blastSym {
 	var goSpans map[string][2]int
 	parsedAST := false
 	var out []blastSym

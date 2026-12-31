@@ -349,17 +349,44 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 // projectRel is name, as a call run in cwd writes it, as a slash path in the
 // project at root. Either may be spelled through a link the other resolves.
 func projectRel(root, cwd, name string) (string, bool) {
+	if root == "" || name == "" {
+		return "", false
+	}
 	abs := name
-	if name != "" && !filepath.IsAbs(abs) {
+	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(cwd, name)
 	}
 	fi, lerr := os.Lstat(abs)
-	isSym := name != "" && lerr == nil && fi.Mode()&os.ModeSymlink != 0
-	return shield.ProjectRel(root, resolveFilePath(root), cwd, baseline.Resolve(cwd), name, isSym, resolveSymlinkTarget(abs))
+	isSym := lerr == nil && fi.Mode()&os.ModeSymlink != 0
+	var resolvedTarget string
+	haveTarget := false
+	if lerr == nil && !isSym {
+		cleanAbs := filepath.Clean(abs)
+		if r, err := filepath.EvalSymlinks(cleanAbs); err == nil {
+			if r == cleanAbs && !strings.Contains(root, "..") {
+				if rel, rerr := filepath.Rel(filepath.Clean(root), r); rerr == nil && rel != "." && filepath.IsLocal(rel) {
+					return filepath.ToSlash(rel), true
+				}
+			}
+			resolvedTarget, haveTarget = r, true
+		}
+	}
+	if !haveTarget {
+		resolvedTarget = resolveSymlinkTarget(abs)
+	}
+	resRoot := resolveFilePath(root)
+	resCwd := resRoot
+	if cwd != root {
+		resCwd = baseline.Resolve(cwd)
+	}
+	return shield.ProjectRel(root, resRoot, cwd, resCwd, name, isSym, resolvedTarget)
 }
 
 func resolveSymlinkTarget(abs string) string {
-	return shield.ResolveSymlinkTarget(abs, baseline.Resolve, resolveFilePath, func(cur string) (string, bool) {
+	if r, err := filepath.EvalSymlinks(filepath.Clean(abs)); err == nil {
+		return r
+	}
+	return shield.ResolveSymlinkTarget(abs, nil, resolveFilePath, func(cur string) (string, bool) {
 		if fi, err := os.Lstat(cur); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			link, rerr := os.Readlink(cur)
 			return link, rerr == nil

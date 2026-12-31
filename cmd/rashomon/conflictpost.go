@@ -371,6 +371,9 @@ func lazyConflictBase(st *store.Store, e hook.LandedGoEdit, path string) bool {
 // prompted reports whether the session's record holds a prompt
 // (recordUserPrompt).
 func prompted(st *store.Store, session string) bool {
+	if !recordsMayHoldKind(st, session, store.TypePrompt) {
+		return false
+	}
 	found := false
 	_, err := st.EachRecordOfKind(session, store.TypePrompt, func([]byte) bool { found = true; return false })
 	return err == nil && found

@@ -78,6 +78,9 @@ func (r *rig) conflictPost(t *testing.T, size int) (mk func(i int) []byte, contr
 	if err := os.Rename(state, state+".off"); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(mod, "README.md"), []byte("# mod\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(mod, ".claude", "rashomon", "spec.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -118,7 +121,7 @@ func (r *rig) conflictPost(t *testing.T, size int) (mk func(i int) []byte, contr
 	}
 	prompt := func(sid string) []byte {
 		var fields map[string]any
-		if err := json.Unmarshal(payload.Prompt("tidy the wording of the readme"), &fields); err != nil {
+		if err := json.Unmarshal(payload.Prompt("tidy the wording of README.md"), &fields); err != nil {
 			t.Fatal(err)
 		}
 		fields["session_id"], fields["cwd"] = sid, mod
@@ -156,6 +159,11 @@ func (r *rig) conflictPost(t *testing.T, size int) (mk func(i int) []byte, contr
 		}
 		if !held {
 			if err := os.Remove(base(sid)); err != nil {
+				t.Fatal(err)
+			}
+			// Occupy the path with a non-regular entry so readConflictBase misses
+			// and lazyConflictBase stands down without rebuilding the base.
+			if err := os.Mkdir(base(sid), 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}
