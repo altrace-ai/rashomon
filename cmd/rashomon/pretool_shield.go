@@ -71,10 +71,10 @@ func pretoolConcerns(p *hookio.Payload) bool {
 // fields and the project they stand in.
 type pretoolAt struct {
 	hook.StopCall
-	tool, agentID, root string
-	input               []byte
-	id                  harness.Identity
-	now                 time.Time
+	tool, agentID, root, transcript string
+	input                           []byte
+	id                              harness.Identity
+	now                             time.Time
 }
 
 // pretoolEnforce is what the hook prints for a call a trusted rule or the
@@ -83,7 +83,8 @@ func pretoolEnforce(st *store.Store, p *hookio.Payload, id harness.Identity, now
 	at := pretoolAt{id: id, now: now}
 	if p.Strs(hookio.Into(hookio.SessionID, &at.SessionID), hookio.Into(hookio.PromptID, &at.PromptID),
 		hookio.Into(hookio.CWD, &at.CWD), hookio.Into(hookio.PermissionMode, &at.PermissionMode),
-		hookio.Into(hookio.ToolName, &at.tool), hookio.Into(hookio.AgentID, &at.agentID)) != nil || at.CWD == "" {
+		hookio.Into(hookio.ToolName, &at.tool), hookio.Into(hookio.AgentID, &at.agentID),
+		hookio.Into(hookio.TranscriptPath, &at.transcript)) != nil || at.CWD == "" {
 		return nil
 	}
 	at.input, at.root = p.Value(hookio.ToolInput), baseline.Key(at.CWD)
@@ -147,24 +148,13 @@ func pretoolSeverity(dr *spec.DeclaredRule) steer.Severity {
 // them names, reads nothing of the record. Only a call one names has the run
 // read, for whether this session wrote its own binding (hook.TrustRoot), and
 // the spec read again under the answer.
-func withSessionDirectives(sp *spec.Compiled, rules []spec.DeclaredRule) *spec.Compiled {
-	if len(rules) == 0 {
-		return sp
-	}
-	out := spec.Compiled{Trust: spec.Builtin}
-	if sp != nil {
-		out = *sp
-		out.Rules = slices.Clone(sp.Rules)
-	}
-	out.Rules = append(out.Rules, rules...)
-	return &out
-}
-
 func specDeny(st *store.Store, at *pretoolAt) []byte {
 	projectDir, managedDir := specDirs()
+	var dirRefs []session.DirectiveRef
 	var dirRules []spec.DeclaredRule
 	if st != nil && at.SessionID != "" {
-		dirRules = directive.ProjectRules(session.LoadFrontier(st, at.SessionID).Directives)
+		dirRefs = session.LoadFrontier(st, at.SessionID).Directives
+		dirRules = directive.ProjectRules(dirRefs)
 	}
 	sp := withSessionDirectives(hook.DiscoverSpecIn(at.CWD, at.root, projectDir, managedDir, st.Root(), hook.TrustedRoot{}), dirRules)
 	if sp == nil || !slices.ContainsFunc(sp.Rules, func(dr spec.DeclaredRule) bool {
@@ -173,7 +163,14 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 		return nil
 	}
 	call := readPretoolCall(at)
-	if len(call.broken(sp)) == 0 {
+	if len(call.broken(sp, nil)) == 0 {
+		return nil
+	}
+	var impliedSubs map[string][]string
+	if st != nil && len(dirRefs) > 0 && at.transcript != "" {
+		impliedSubs = directive.ImpliedSubcommands(dirRefs, at.transcript, st.Key())
+	}
+	if len(impliedSubs) > 0 && len(call.broken(sp, impliedSubs)) == 0 {
 		return nil
 	}
 	env := steerEnv(at.id, at.now, st.Root())
@@ -183,7 +180,7 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 	if run, err := st.ReadRunConsistent(at.SessionID, hook.SteerReadBudget); err == nil {
 		sp = withSessionDirectives(hook.DiscoverSpecAt(at.CWD, at.root, projectDir, managedDir, hook.TrustRoot(run, st.Root(), run.LastSeq())), dirRules)
 	}
-	broken := call.broken(sp)
+	broken := call.broken(sp, impliedSubs)
 	if len(broken) == 0 {
 		return nil
 	}
@@ -209,17 +206,6 @@ func specDeny(st *store.Store, at *pretoolAt) []byte {
 		}
 	}
 	return nil
-}
-
-// policyID is a spec rule's id in the form a violation is named by
-// (steer.ValidRuleID): a spec's id may hold a dot or an underscore, and one that
-// reads as a secret still enforces its rule. The record holds the rule's own.
-func policyID(id string) string {
-	id = strings.NewReplacer(".", "-", "_", "-").Replace(id)
-	if !steer.ValidRuleID(id) {
-		return "spec-rule"
-	}
-	return id
 }
 
 // pretoolCall is what a call says it will do, read once for every rule: a
@@ -342,7 +328,7 @@ func (c *pretoolCall) names(program, name string) bool {
 }
 
 // broken is the rules of sp the call would break, in the spec's order.
-func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
+func (c *pretoolCall) broken(sp *spec.Compiled, impliedSubs map[string][]string) []*spec.DeclaredRule {
 	if sp == nil {
 		return nil
 	}
@@ -361,6 +347,11 @@ func (c *pretoolCall) broken(sp *spec.Compiled) []*spec.DeclaredRule {
 		switch spec.RuleKind(dr.Rule.Kind) {
 		case spec.ForbidCommand:
 			found = slices.ContainsFunc(hits, func(h verify.RuleHit) bool { return h.RuleID == dr.ID })
+			if found && dr.Source == spec.SourceImplied && dr.Rule.Command != nil && len(dr.Rule.Command.Argv) == 1 {
+				if subs := impliedSubs[dr.ID]; len(subs) > 0 {
+					found = directive.MatchesSubcommand(dr.Rule.Command.Argv[0], subs, c.cmds, c.whole)
+				}
+			}
 		case spec.ProtectPath:
 			found = slices.ContainsFunc(c.writes, func(w pretoolWrite) bool {
 				return dr.Rule.Covers(w.rel) && (len(dr.Rule.Modes) == 0 || slices.Contains(dr.Rule.Modes, w.mode))

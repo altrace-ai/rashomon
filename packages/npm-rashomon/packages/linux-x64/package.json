@@ -1,6 +1,6 @@
 {
   "name": "@altrace/rashomon-linux-x64",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Rashomon and pgraph pure-Go binaries for linux/amd64.",
   "license": "Apache-2.0",
   "publishConfig": {

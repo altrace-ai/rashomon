@@ -198,6 +198,9 @@ func (w *rubyReader) typeRuby(i int, scope string, def bool) int {
 	if w.is(i, "class") {
 		kind = "class"
 	}
+	if w.is(i, "class") {
+		w.baseRuby(within(scope, name), k+1)
+	}
 	o.scope = w.under(scope, name, k)
 	o.decl, o.from, o.span = w.add(kind, scope, name, extent{w.t[i].at, k, k}, params{}, true), w.t[i].at, w.spanned()
 	return k + 1

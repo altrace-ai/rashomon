@@ -95,3 +95,63 @@ func TestPolyglot_ArchReportCommunitiesGodNodesBridgesAndTarjanCycles(t *testing
 		t.Errorf("JSON round-trip failed: err=%v rep=%+v", err, roundTrip)
 	}
 }
+
+func TestArchReport_MethodQualificationConstructorAndDummyTableHygiene(t *testing.T) {
+	rev := graph.RevCommit("c2")
+	s := graph.NewStore()
+	for _, n := range []graph.Node{
+		{ID: "unit:scala:types", Kind: "unit", Tier: graph.Declared, Conf: 1, Rev: rev},
+		{ID: "unit:scala:core", Kind: "unit", Tier: graph.Declared, Conf: 1, Rev: rev},
+		{ID: "unit:py:client", Kind: "unit", Tier: graph.Declared, Conf: 1, Rev: rev},
+		{ID: "file:types/StructType.scala", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"lang": "scala"}},
+		{ID: "file:core/Exec.scala", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"lang": "scala"}},
+		{ID: "file:client/df.py", Kind: "file", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"lang": "py"}},
+		{ID: "sym:scala:types:method:types/StructType.StructType.apply", Kind: "sym", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"name": "apply", "symkind": "method"}},
+		{ID: "sym:py:client:method:client.df.DataFrame.__init__", Kind: "sym", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"name": "__init__", "symkind": "method"}},
+		{ID: "sym:scala:core:func:core/Exec.run", Kind: "sym", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"name": "run", "symkind": "func"}},
+		{ID: "sym:py:client:func:client.df.query", Kind: "sym", Tier: graph.Algorithmic, Conf: 1, Rev: rev, Attrs: map[string]string{"name": "query", "symkind": "func"}},
+		{ID: "tbl:t1", Kind: "table", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{ID: "tbl:testData", Kind: "table", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{ID: "tbl:account_balances", Kind: "table", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+	} {
+		s.AssertNode(n)
+	}
+	for _, e := range []graph.Edge{
+		{Src: "file:types/StructType.scala", Pred: graph.Declares, Dst: "sym:scala:types:method:types/StructType.StructType.apply", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "file:client/df.py", Pred: graph.Declares, Dst: "sym:py:client:method:client.df.DataFrame.__init__", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "file:core/Exec.scala", Pred: graph.Declares, Dst: "sym:scala:core:func:core/Exec.run", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "file:client/df.py", Pred: graph.Declares, Dst: "sym:py:client:func:client.df.query", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:scala:core:func:core/Exec.run", Pred: graph.Calls, Dst: "sym:scala:types:method:types/StructType.StructType.apply", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:py:client:func:client.df.query", Pred: graph.Calls, Dst: "sym:scala:types:method:types/StructType.StructType.apply", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:scala:core:func:core/Exec.run", Pred: graph.Calls, Dst: "sym:py:client:method:client.df.DataFrame.__init__", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:scala:core:func:core/Exec.run", Pred: graph.Writes, Dst: "tbl:t1", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:py:client:func:client.df.query", Pred: graph.Reads, Dst: "tbl:t1", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:scala:core:func:core/Exec.run", Pred: graph.Writes, Dst: "tbl:testData", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:py:client:func:client.df.query", Pred: graph.Reads, Dst: "tbl:testData", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:scala:core:func:core/Exec.run", Pred: graph.Writes, Dst: "tbl:account_balances", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+		{Src: "sym:py:client:func:client.df.query", Pred: graph.Reads, Dst: "tbl:account_balances", Tier: graph.Algorithmic, Conf: 1, Rev: rev},
+	} {
+		s.AssertEdge(e)
+	}
+	rep := Build(s, graph.Header{Repo: "example.com/poly"}, rev, Options{})
+	var sawQualifiedApply bool
+	for _, g := range rep.GodNodes {
+		if g.Name == "__init__" || g.Name == "apply" {
+			t.Errorf("unqualified or boilerplate constructor leaked into GodNodes: %+v", g)
+		}
+		if g.Name == "StructType.apply" {
+			sawQualifiedApply = true
+		}
+	}
+	if !sawQualifiedApply {
+		t.Errorf("expected StructType.apply in GodNodes, got %+v", rep.GodNodes)
+	}
+	for _, h := range rep.DataHubs {
+		if h.Name == "t1" || h.Name == "testData" {
+			t.Errorf("dummy/test SQL table leaked into DataHubs: %+v", h)
+		}
+	}
+	if len(rep.DataHubs) != 1 || rep.DataHubs[0].Name != "account_balances" {
+		t.Errorf("DataHubs = %+v, want [account_balances]", rep.DataHubs)
+	}
+}

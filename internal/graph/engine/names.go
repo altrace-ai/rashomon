@@ -526,6 +526,9 @@ func (c corpus) resolveQualified(word, l, r string, toks []string, weights map[s
 	if !ok {
 		var declarers []string
 		for _, id := range c.syms[l] {
+			if !isQualifiedTypeSym(id, l) {
+				continue
+			}
 			if u := c.units[c.index[id]]; !slices.Contains(declarers, u) {
 				declarers = append(declarers, u)
 			}

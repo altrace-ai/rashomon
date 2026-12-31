@@ -116,6 +116,7 @@ type EntryPoint struct {
 type symInfo struct {
 	id        graph.ID
 	name      string
+	qual      string
 	kind      string
 	lang      string
 	unit      string
@@ -169,9 +170,10 @@ func Build(g graph.View, h graph.Header, rev graph.Rev, opts Options) Report {
 			if strings.HasPrefix(string(n.ID), "sym:") {
 				rep.TotalSymbols++
 				l, u, k, q := parseSymID(string(n.ID))
-				name := cmp.Or(n.Attrs["name"], q)
+				rawKind := cmp.Or(n.Attrs["symkind"], k)
+				name := qualifyMethodDisplayName(cmp.Or(n.Attrs["name"], q), rawKind, q)
 				syms[n.ID] = &symInfo{
-					id: n.ID, name: name, kind: cmp.Or(n.Attrs["symkind"], k),
+					id: n.ID, name: name, qual: q, kind: rawKind,
 					lang: l, unit: u, tier: n.Tier, seedGroup: subsystemSeed(u, q),
 				}
 			}
@@ -215,6 +217,38 @@ func parseSymID(raw string) (langKey, unit, kind, qual string) {
 		return "", "", "", rest
 	}
 	return parts[0], parts[1], parts[2], parts[3]
+}
+
+func qualifyMethodDisplayName(name, kind, qual string) string {
+	if kind != "method" || strings.Contains(name, ".") || qual == "" {
+		return name
+	}
+	parts := strings.Split(qual, ".")
+	if len(parts) < 2 {
+		return name
+	}
+	owner := parts[len(parts)-2]
+	if i := strings.LastIndexByte(owner, '/'); i >= 0 {
+		owner = owner[i+1:]
+	}
+	if owner == "" || owner == name {
+		return name
+	}
+	if isAmbiguousMethodName(name) {
+		return owner + "." + name
+	}
+	return name
+}
+
+func isAmbiguousMethodName(name string) bool {
+	if len(name) <= 4 {
+		return true
+	}
+	switch name {
+	case "apply", "unapply", "build", "create", "parse", "value", "values", "close", "flush", "reset", "clear", "write", "check", "start":
+		return true
+	}
+	return false
 }
 
 func subsystemSeed(unit, rel string) string {

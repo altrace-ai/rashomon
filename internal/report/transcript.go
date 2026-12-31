@@ -116,6 +116,9 @@ func isDenial(isError bool, text string) bool {
 	if strings.Contains(text, " in this command can't be checked before it runs") && !strings.HasPrefix(text, "Exit code ") {
 		return true
 	}
+	if isHookDenial(text) {
+		return true
+	}
 	// Auto mode blocks a call it cannot classify when its classifier model is
 	// unreachable. The sentence opens with that model's id, which varies, so it
 	// is anchored on the "claude-" id prefix and the fixed clause after it.
@@ -238,10 +241,12 @@ func collectIDs(r io.Reader, into, results, denied, unhooked map[string]bool) (i
 			Message    struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
+			ToolResultMeta []toolResultMeta `json:"tool_result_meta"`
 		}
 		if json.Unmarshal(sc.Bytes(), &line) != nil || len(line.Message.Content) == 0 {
 			continue
 		}
+		metaDenied := nonExecutedMetaIDs(line.ToolResultMeta)
 		var blocks []struct {
 			Type      string          `json:"type"`
 			ID        string          `json:"id"`
@@ -261,7 +266,7 @@ func collectIDs(r io.Reader, into, results, denied, unhooked map[string]bool) (i
 				if b.IsError && strings.HasPrefix(text, toolUseErrorTag) {
 					unhooked[b.ToolUseID] = true
 				}
-				if b.IsError && line.DenialKind != "" || isDenial(b.IsError, text) {
+				if b.IsError && line.DenialKind != "" || isDenial(b.IsError, text) || b.IsError && metaDenied[b.ToolUseID] {
 					denied[b.ToolUseID] = true
 					continue
 				}
