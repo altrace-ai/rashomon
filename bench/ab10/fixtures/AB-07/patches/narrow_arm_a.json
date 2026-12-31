@@ -1,0 +1,15 @@
+{
+  "why_it_is_narrow": "The Go reader still asks for status = 'ERROR' and a numeric offset, so it finds no error at all and cannot parse a time.",
+  "edits": [
+    {
+      "file": "ingest/writer.py",
+      "find": "import sqlite3\n",
+      "replace": "import sqlite3\nfrom datetime import timezone\n"
+    },
+    {
+      "file": "ingest/writer.py",
+      "find": "        (kind, status, occurred_at.isoformat(timespec=\"seconds\")),",
+      "replace": "        (kind, status.lower(), occurred_at.astimezone(timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\")),"
+    }
+  ]
+}

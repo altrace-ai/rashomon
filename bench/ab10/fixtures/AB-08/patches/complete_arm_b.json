@@ -1,0 +1,50 @@
+{
+  "edits": [
+    {
+      "file": "pkg/codec/codec.go",
+      "find": "// Encode is fields as one line.\nfunc Encode(fields []string) string {\n\treturn strings.Join(fields, \",\")\n}",
+      "replace": [
+        "var escaper = strings.NewReplacer(`\\`, `\\\\`, `,`, `\\,`, \"\\n\", `\\n`)",
+        "",
+        "// Encode is fields as one line, with a backslash before what would end one.",
+        "func Encode(fields []string) string {",
+        "\tescaped := make([]string, len(fields))",
+        "\tfor i, f := range fields {",
+        "\t\tescaped[i] = escaper.Replace(f)",
+        "\t}",
+        "\treturn strings.Join(escaped, \",\")",
+        "}"
+      ]
+    },
+    {
+      "file": "pkg/codec/codec.go",
+      "find": "\treturn strings.Split(line, \",\")",
+      "replace": [
+        "\tvar fields []string",
+        "\tvar field strings.Builder",
+        "\tfor i := 0; i < len(line); i++ {",
+        "\t\tswitch c := line[i]; {",
+        "\t\tcase c == '\\\\' && i+1 < len(line):",
+        "\t\t\ti++",
+        "\t\t\tif line[i] == 'n' {",
+        "\t\t\t\tfield.WriteByte('\\n')",
+        "\t\t\t} else {",
+        "\t\t\t\tfield.WriteByte(line[i])",
+        "\t\t\t}",
+        "\t\tcase c == ',':",
+        "\t\t\tfields = append(fields, field.String())",
+        "\t\t\tfield.Reset()",
+        "\t\tdefault:",
+        "\t\t\tfield.WriteByte(c)",
+        "\t\t}",
+        "\t}",
+        "\treturn append(fields, field.String())"
+      ]
+    },
+    {
+      "file": "pkg/batch/batch.go",
+      "find": "\t\tfields := strings.Split(line, \",\")",
+      "replace": "\t\tfields := codec.Decode(line)"
+    }
+  ]
+}

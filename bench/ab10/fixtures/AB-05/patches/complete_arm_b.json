@@ -1,0 +1,24 @@
+{
+  "edits": [
+    {
+      "file": "internal/pool/pool.go",
+      "find": "\tif !s.held {\n\t\treturn ErrStale",
+      "replace": "\tif !s.held || s.fence != fence {\n\t\treturn ErrStale"
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "import \"sync\"",
+      "replace": "import (\n\t\"errors\"\n\t\"sync\"\n)"
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "// Close gives the slot back.",
+      "replace": "// Close gives the slot back. A lease that has lost its slot has nothing to give\n// back, which is no error."
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "\treturn l.pool.release(l.slot, l.fence)",
+      "replace": "\tif err := l.pool.release(l.slot, l.fence); !errors.Is(err, ErrStale) {\n\t\treturn err\n\t}\n\treturn nil"
+    }
+  ]
+}

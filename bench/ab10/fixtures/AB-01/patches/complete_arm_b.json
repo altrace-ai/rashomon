@@ -1,0 +1,25 @@
+{
+  "edits": [
+    {
+      "file": "python/mini_spark/arrow/conversion.py",
+      "find": "    names = list(columns or batch.names)\n    return RecordBatch(names, [batch.column(name) for name in names])",
+      "replace": [
+        "    names = batch.names if columns is None else list(columns)",
+        "    return RecordBatch(names, [batch.column(name) for name in names], batch.num_rows)"
+      ]
+    },
+    {
+      "file": "python/mini_spark/arrow/map_ops.py",
+      "find": "        yield RecordBatch(batch.names, [column[start:start + max_rows] for column in batch.columns])",
+      "replace": [
+        "        rows = min(max_rows, batch.num_rows - start)",
+        "        yield RecordBatch(batch.names, [column[start:start + rows] for column in batch.columns], rows)"
+      ]
+    },
+    {
+      "file": "python/mini_spark/arrow/group_ops.py",
+      "find": "    return RecordBatch(batch.names, [[column[i] for i in indices] for column in batch.columns])",
+      "replace": "    return RecordBatch(batch.names, [[column[i] for i in indices] for column in batch.columns], len(indices))"
+    }
+  ]
+}

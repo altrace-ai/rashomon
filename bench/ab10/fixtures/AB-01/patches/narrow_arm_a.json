@@ -1,0 +1,13 @@
+{
+  "why_it_is_narrow": "project() keeps the row count of a batch with no columns, and both operators then rebuild that batch without it.",
+  "edits": [
+    {
+      "file": "python/mini_spark/arrow/conversion.py",
+      "find": "    names = list(columns or batch.names)\n    return RecordBatch(names, [batch.column(name) for name in names])",
+      "replace": [
+        "    names = batch.names if columns is None else list(columns)",
+        "    return RecordBatch(names, [batch.column(name) for name in names], batch.num_rows)"
+      ]
+    }
+  ]
+}

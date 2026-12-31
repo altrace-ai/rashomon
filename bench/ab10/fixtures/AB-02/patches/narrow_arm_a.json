@@ -1,0 +1,33 @@
+{
+  "why_it_is_narrow": "transform() now passes an offset that ArrowTransformer and StreamTransformer do not take.",
+  "edits": [
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "            out.extend(self.transform_batch(rows[start:start + self.batch_size]))",
+      "replace": "            out.extend(self.transform_batch(rows[start:start + self.batch_size], start))"
+    },
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "    def transform_batch(self, batch):",
+      "replace": "    def transform_batch(self, batch, offset=0):"
+    },
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "    def number(self, values):",
+      "replace": "    def number(self, values, offset=0):"
+    },
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "enumerate(values)]",
+      "replace": "enumerate(values, offset)]"
+    },
+    {
+      "file": "pkg/pandas_tx.py",
+      "find": "    def transform_batch(self, batch):\n        return self.number([row * 2 for row in batch])",
+      "replace": [
+        "    def transform_batch(self, batch, offset=0):",
+        "        return self.number([row * 2 for row in batch], offset)"
+      ]
+    }
+  ]
+}

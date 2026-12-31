@@ -1,0 +1,10 @@
+{
+  "why_it_is_narrow": "Count no longer counts NULL rows, and Rollup.RowCount is COUNT(*) read from it.",
+  "edits": [
+    {
+      "file": "internal/agg/base.go",
+      "find": "\tb.Count++\n\tif v != nil {\n\t\tb.Sum += *v\n\t}",
+      "replace": "\tif v != nil {\n\t\tb.Count++\n\t\tb.Sum += *v\n\t}"
+    }
+  ]
+}

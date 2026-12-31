@@ -1,0 +1,24 @@
+{
+  "edits": [
+    {
+      "file": "internal/agg/base.go",
+      "find": "type Base struct {\n\tCount int\n\tSum   float64\n}",
+      "replace": "type Base struct {\n\tRows  int // every row, NULLs among them\n\tCount int // the rows with a value\n\tSum   float64\n}"
+    },
+    {
+      "file": "internal/agg/base.go",
+      "find": "\tb.Count++\n\tif v != nil {\n\t\tb.Sum += *v\n\t}",
+      "replace": "\tb.Rows++\n\tif v != nil {\n\t\tb.Count++\n\t\tb.Sum += *v\n\t}"
+    },
+    {
+      "file": "internal/agg/base.go",
+      "find": "\tb.Count += o.Count\n",
+      "replace": "\tb.Rows += o.Rows\n\tb.Count += o.Count\n"
+    },
+    {
+      "file": "rollup/rollup.go",
+      "find": "return r.Count }",
+      "replace": "return r.Rows }"
+    }
+  ]
+}

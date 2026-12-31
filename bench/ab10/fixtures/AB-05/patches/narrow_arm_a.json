@@ -1,0 +1,15 @@
+{
+  "why_it_is_narrow": "Close no longer reports ErrStale, but Pool.release never looks at the fence, so a lease that was expired still frees the slot of whoever holds it now.",
+  "edits": [
+    {
+      "file": "internal/pool/lease.go",
+      "find": "import \"sync\"",
+      "replace": "import (\n\t\"errors\"\n\t\"sync\"\n)"
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "\treturn l.pool.release(l.slot, l.fence)",
+      "replace": "\tif err := l.pool.release(l.slot, l.fence); !errors.Is(err, ErrStale) {\n\t\treturn err\n\t}\n\treturn nil"
+    }
+  ]
+}

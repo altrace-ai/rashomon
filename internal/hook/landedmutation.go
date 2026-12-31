@@ -186,8 +186,9 @@ func (h *Handler) takeBefore(p *Payload, s *shape.Shape, physical string, declar
 
 // beforeLine is the state before a Bash line that may write: the files it
 // names, and, where it may write others or runs a gate, a walk. A gate run's
-// walk asks what git ignores (TreeWalk), since rule 9 decides by the rows it
-// leaves; any other is treeWalkNoAside's, on its shorter budget. False where
+// walk asks what git ignores (treeWalkSession), since rule 9 decides by the
+// rows it leaves; any other is treeWalkNoAsideSession's, on its shorter
+// budget. False where
 // it has neither a walk nor a name to keep. root is the project cwd lies in.
 func (h *Handler) beforeLine(p *Payload, s *shape.Shape, key []byte, root string, gate bool, written []string, complete bool) (st treestate.PreState, ok bool) {
 	line := readLine(p.ToolInput)
@@ -197,9 +198,9 @@ func (h *Handler) beforeLine(p *Payload, s *shape.Shape, key []byte, root string
 	switch {
 	case gate:
 		st.AsideAsked = true
-		st.Walk, _, st.WalkOK = TreeWalk(key, p.CWD, h.now, treeWalkBudget)
+		st.Walk, _, st.WalkOK = TreeWalkSession(h.st, h.sessionID, key, p.CWD, h.now, treeWalkBudget)
 	case !st.Lexical:
-		st.Walk, st.WalkOK = treeWalkNoAside(key, root, h.now, mutationWalkBudget)
+		st.Walk, st.WalkOK = treeWalkNoAsideSession(h.st, h.sessionID, key, root, h.now, mutationWalkBudget)
 	}
 	st.Root = treestate.PreRootKey(key, root)
 	return st, st.WalkOK || len(rels) > 0
@@ -352,7 +353,7 @@ func (p *Post) landLine(rec *store.Execution, pl *PostPayload, s *shape.Shape, b
 func (p *Post) landTreeDiff(st treestate.PreState, key []byte, root string, rels []string, named []landedChange) (cs []landedChange, gone int, whole bool) {
 	cs = named
 	if st.WalkOK {
-		if now, ok := treeWalkNoAside(key, root, p.now, mutationWalkBudget); ok {
+		if now, ok := treeWalkNoAsideSession(p.st, p.sessionID, key, root, p.now, mutationWalkBudget); ok {
 			whole = len(st.Walk.Skipped) == 0 && len(now.Skipped) == 0
 			var created, modified []string
 			created, modified, gone = st.Diff(now)
