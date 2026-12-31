@@ -1,0 +1,235 @@
+# The headless A/B benchmark of bench/ab10: ten bugs, each fixed by claude alone
+# (arm A) and by claude with rashomon (arm B), held to two gates.
+#
+# A pull request runs the offline half only: the module's tests, and the
+# prepared patches in place of an agent. It needs no secret, so one from a fork
+# runs it whole.
+#
+# A live run needs two secrets, and is skipped with a notice where either is
+# missing:
+#   ANTHROPIC_API_KEY    pays for the sessions
+#   ALTRACE_READ_TOKEN   reads altrace-ai/altrace, which altrace-witness and
+#                        altrace-action are built from
+#
+# It is two jobs because the first runs code that an agent wrote. A certificate
+# made beside such code asks for a person at best, so the second job, on a
+# machine that has run none of it, makes the certificates.
+name: Nightly A/B bench
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Which bugs: the two smoke ones, or all ten"
+        type: choice
+        options: [smoke, full]
+        default: smoke
+      repetitions:
+        description: "Pairs of each bug"
+        default: "3"
+      model:
+        description: "The model of both arms"
+        default: "claude-sonnet-4-6"
+      max_cost_usd:
+        description: "Start no pair once this much is spent"
+        default: "25"
+  pull_request:
+    paths:
+      - "bench/ab10/**"
+      - ".github/workflows/nightly-ab-bench.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ab-bench-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The pin of ci.yaml's jobs.
+  GO_VERSION: "1.27.5"
+  ALTRACE_REF: ${{ vars.ALTRACE_REF || 'main' }}
+
+jobs:
+  offline:
+    name: Offline self-test (no secrets)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "1"  # The race detector requires cgo.
+    defaults:
+      run:
+        working-directory: bench/ab10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false  # The module has no dependency, and no go.sum to key on.
+
+      - name: gofmt and vet
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Gate check over the prepared patches
+        shell: bash
+        run: |
+          set -o pipefail
+          go run ./cmd/abbench --suite full --simulate-patches | tee -a "$GITHUB_STEP_SUMMARY"
+
+  preflight:
+    name: Are the secrets here
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.secrets.outputs.ready }}
+    steps:
+      - id: secrets
+        env:
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_ALTRACE: ${{ secrets.ALTRACE_READ_TOKEN != '' }}
+        run: |
+          ready=true
+          if [ "$HAS_API_KEY" != true ]; then echo "::warning::ANTHROPIC_API_KEY is not set: no live run"; ready=false; fi
+          if [ "$HAS_ALTRACE" != true ]; then echo "::warning::ALTRACE_READ_TOKEN is not set: no live run"; ready=false; fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+
+  ab-execute-and-witness:
+    name: Run the arms and the witness
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: altrace-ai/altrace
+          ref: ${{ env.ALTRACE_REF }}
+          token: ${{ secrets.ALTRACE_READ_TOKEN }}
+          path: altrace-src
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      # The sources of altrace go away once built: the agents run on this
+      # machine and have no use for them.
+      - name: Build
+        run: |
+          mkdir -p "$RUNNER_TEMP/ab-bin"
+          go build -o "$RUNNER_TEMP/ab-bin/rashomon" ./cmd/rashomon
+          (cd altrace-src && GOWORK=off go build -o "$RUNNER_TEMP/ab-bin/altrace-witness" ./cmd/altrace-witness)
+          (cd bench/ab10 && go build -o "$RUNNER_TEMP/ab-bin/abbench" ./cmd/abbench)
+          rm -rf altrace-src
+
+      - name: Install Claude Code
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+
+      - name: Stage 1, the sessions, the hidden tests and the witness
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SUITE: ${{ inputs.suite || 'smoke' }}
+          REPETITIONS: ${{ inputs.repetitions || '3' }}
+          MODEL: ${{ inputs.model || 'claude-sonnet-4-6' }}
+          MAX_COST_USD: ${{ inputs.max_cost_usd || '25' }}
+        run: |
+          "$RUNNER_TEMP/ab-bin/abbench" --stage execute \
+            --manifest bench/ab10/manifest.json \
+            --suite "$SUITE" --repetitions "$REPETITIONS" --model "$MODEL" --max-cost-usd "$MAX_COST_USD" \
+            --rashomon-bin "$RUNNER_TEMP/ab-bin/rashomon" \
+            --altrace-witness-bin "$RUNNER_TEMP/ab-bin/altrace-witness" \
+            --out-dir "$RUNNER_TEMP/ab-evidence" > /dev/null
+
+      # For each run: repo.bundle, witness.json, witness.pub and metrics.json.
+      # The witness's private key never leaves its run.
+      - name: Keep the evidence
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ab-evidence
+          path: ${{ runner.temp }}/ab-evidence
+          if-no-files-found: error
+          retention-days: 14
+
+  ab-certify-and-gate:
+    name: Certify and hold to the gates
+    needs: ab-execute-and-witness
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: altrace-ai/altrace
+          ref: ${{ env.ALTRACE_REF }}
+          token: ${{ secrets.ALTRACE_READ_TOKEN }}
+          path: altrace-src
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      - name: Build
+        run: |
+          mkdir -p "$RUNNER_TEMP/ab-bin"
+          go build -o "$RUNNER_TEMP/ab-bin/rashomon" ./cmd/rashomon
+          (cd altrace-src && GOWORK=off go build -o "$RUNNER_TEMP/ab-bin/altrace-action" ./cmd/altrace-action)
+          (cd bench/ab10 && go build -o "$RUNNER_TEMP/ab-bin/abbench" ./cmd/abbench)
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-evidence
+          path: ${{ runner.temp }}/ab-evidence
+
+      # abbench gives altrace-action -witness-json, -witness-pubkeys,
+      # -receipts required and -fail-closed, and runs nothing out of a bundle.
+      - name: Stage 2, the certificates and the gates
+        run: |
+          "$RUNNER_TEMP/ab-bin/abbench" --stage certify \
+            --in-dir "$RUNNER_TEMP/ab-evidence" --out-dir "$RUNNER_TEMP/ab-scorecard" \
+            --rashomon-bin "$RUNNER_TEMP/ab-bin/rashomon" \
+            --altrace-action-bin "$RUNNER_TEMP/ab-bin/altrace-action" > /dev/null
+
+      # Gates that do not pass fail the step above, and are what somebody most
+      # wants to read.
+      - name: Publish the scorecard
+        if: success() || failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/ab-scorecard/report.md" ]; then
+            cat "$RUNNER_TEMP/ab-scorecard/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No scorecard: stage 2 ended before it had one." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the scorecard
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ab-scorecard
+          path: ${{ runner.temp }}/ab-scorecard
+          if-no-files-found: ignore
+          retention-days: 90

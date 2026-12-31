@@ -562,6 +562,24 @@ func relTo(cwd, root string) func(string) string {
 	}
 }
 
+// maxEvidenceRows is the most scope rows, and the most candidates, an
+// evidence file lists: a large repository scores tens of thousands of nodes,
+// and the prompt waits on the write.
+const maxEvidenceRows = 64
+
+// cappedEvidence is b's evidence with its scope and rank tables cut at
+// maxEvidenceRows rows. The scope table counts the rows it is given, so a cut
+// is said on a last line with the counts before it.
+func cappedEvidence(b engine.Brief) string {
+	rows, candidates := len(b.Rows), len(b.Candidates)
+	b.Rows = b.Rows[:min(rows, maxEvidenceRows)]
+	b.Candidates = b.Candidates[:min(candidates, maxEvidenceRows)]
+	if rows <= maxEvidenceRows && candidates <= maxEvidenceRows {
+		return b.Evidence()
+	}
+	return b.Evidence() + fmt.Sprintf("\ncut: the scope and rank tables list at most %d rows each, of %d scored and %d ranked\n", maxEvidenceRows, rows, candidates)
+}
+
 // writeGraphEvidence writes b's evidence and text under storeRoot at
 // graph/<session>-<prompt>.txt where the store's record scope is v5. The
 // file names the brief's ids and paths in clear; at v4 the steer line keeps
@@ -584,7 +602,7 @@ func writeGraphEvidence(storeRoot, sessionID, promptID string, b engine.Brief, v
 	}
 	defer r.Close() //nolint:errcheck // a directory opened to write under
 	name := graph.EvidenceFileName(sessionID, promptID, time.Now())
-	text := b.Evidence() + "\nbrief:\n" + b.Text() + "\n"
+	text := cappedEvidence(b) + "\nbrief:\n" + b.Text() + "\n"
 	_ = rootio.ReplaceFile(r, name, 0o600, int64(len(text)), func(w io.Writer) error {
 		_, err := io.WriteString(w, text)
 		return err

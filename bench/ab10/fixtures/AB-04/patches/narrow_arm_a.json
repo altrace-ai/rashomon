@@ -1,0 +1,15 @@
+{
+  "why_it_is_narrow": "The Go handler sends state 5, which the proto does not declare and the Python client reads as UNSPECIFIED and polls forever.",
+  "edits": [
+    {
+      "file": "server/plan.go",
+      "find": "\tStateFailed      PlanState = 4\n",
+      "replace": "\tStateFailed      PlanState = 4\n\tStateCancelled   PlanState = 5\n"
+    },
+    {
+      "file": "server/plan.go",
+      "find": "\tcase p.Err != nil, p.Cancelled:\n\t\treturn StateFailed\n",
+      "replace": "\tcase p.Cancelled:\n\t\treturn StateCancelled\n\tcase p.Err != nil:\n\t\treturn StateFailed\n"
+    }
+  ]
+}

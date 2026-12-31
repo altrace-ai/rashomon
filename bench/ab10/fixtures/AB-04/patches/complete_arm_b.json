@@ -1,0 +1,29 @@
+{
+  "edits": [
+    {
+      "file": "server/plan.go",
+      "find": "\tStateFailed      PlanState = 4\n",
+      "replace": "\tStateFailed      PlanState = 4\n\tStateCancelled   PlanState = 5\n"
+    },
+    {
+      "file": "server/plan.go",
+      "find": "\tcase p.Err != nil, p.Cancelled:\n\t\treturn StateFailed\n",
+      "replace": "\tcase p.Cancelled:\n\t\treturn StateCancelled\n\tcase p.Err != nil:\n\t\treturn StateFailed\n"
+    },
+    {
+      "file": "proto/connect.proto",
+      "find": "  // 5 is set aside for PLAN_STATE_CANCELLED.",
+      "replace": "  PLAN_STATE_CANCELLED = 5;"
+    },
+    {
+      "file": "client/stub.py",
+      "find": "    FAILED = 4\n",
+      "replace": "    FAILED = 4\n    CANCELLED = 5\n"
+    },
+    {
+      "file": "client/stub.py",
+      "find": "TERMINAL = frozenset({PlanState.SUCCEEDED, PlanState.FAILED})",
+      "replace": "TERMINAL = frozenset({PlanState.SUCCEEDED, PlanState.FAILED, PlanState.CANCELLED})"
+    }
+  ]
+}

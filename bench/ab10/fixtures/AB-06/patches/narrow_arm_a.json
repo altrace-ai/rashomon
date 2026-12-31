@@ -1,0 +1,10 @@
+{
+  "why_it_is_narrow": "omitzero drops paid_at from the wire, and the SDK reads body[\"paid_at\"] of every invoice.",
+  "edits": [
+    {
+      "file": "api/encode.go",
+      "find": "`json:\"paid_at\"`",
+      "replace": "`json:\"paid_at,omitzero\"`"
+    }
+  ]
+}

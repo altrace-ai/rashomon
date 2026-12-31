@@ -1,0 +1,19 @@
+{
+  "edits": [
+    {
+      "file": "packages/core/validate.py",
+      "find": "        if not payload.get(field):",
+      "replace": "        if payload.get(field) in (None, \"\"):"
+    },
+    {
+      "file": "packages/worker/jobs.py",
+      "find": "DEFAULT_PRIORITY = 5\n\n\n",
+      "replace": "\n"
+    },
+    {
+      "file": "packages/worker/jobs.py",
+      "find": "    priority = job[\"priority\"] or DEFAULT_PRIORITY\n    heapq.heappush(queue, (priority, job[\"name\"].strip().lower()))",
+      "replace": "    heapq.heappush(queue, (job[\"priority\"], job[\"name\"].strip().lower()))"
+    }
+  ]
+}

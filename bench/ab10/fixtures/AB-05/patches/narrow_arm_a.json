@@ -1,0 +1,10 @@
+{
+  "why_it_is_narrow": "Without the fence condition a lease that was expired frees the slot of whoever holds it now.",
+  "edits": [
+    {
+      "file": "internal/pool/pool.go",
+      "find": "\ts := &p.slots[i]\n\tif !s.held || s.fence != fence {\n\t\treturn ErrStale\n\t}\n\ts.held = false\n\treturn nil",
+      "replace": "\tp.slots[i].held = false\n\treturn nil"
+    }
+  ]
+}

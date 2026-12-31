@@ -1,0 +1,66 @@
+{
+  "edits": [
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "            out.extend(self.transform_batch(rows[start:start + self.batch_size]))",
+      "replace": "            out.extend(self.transform_batch(rows[start:start + self.batch_size], start))"
+    },
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "    def transform_batch(self, batch):",
+      "replace": "    def transform_batch(self, batch, offset=0):"
+    },
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "    def number(self, values):",
+      "replace": "    def number(self, values, offset=0):"
+    },
+    {
+      "file": "pkg/core/mixin.py",
+      "find": "enumerate(values)]",
+      "replace": "enumerate(values, offset)]"
+    },
+    {
+      "file": "pkg/pandas_tx.py",
+      "find": "    def transform_batch(self, batch):\n        return self.number([row * 2 for row in batch])",
+      "replace": [
+        "    def transform_batch(self, batch, offset=0):",
+        "        return self.number([row * 2 for row in batch], offset)"
+      ]
+    },
+    {
+      "file": "pkg/arrow_tx.py",
+      "find": "    def transform_batch(self, batch):\n        return self.number([row + 1 for row in batch])",
+      "replace": [
+        "    def transform_batch(self, batch, offset=0):",
+        "        return self.number([row + 1 for row in batch], offset)"
+      ]
+    },
+    {
+      "file": "pkg/stream_tx.py",
+      "find": "        self._pending = []\n\n    def feed",
+      "replace": [
+        "        self._pending = []",
+        "        self._drained = 0",
+        "",
+        "    def feed"
+      ]
+    },
+    {
+      "file": "pkg/stream_tx.py",
+      "find": "        return self.transform_batch(batch)",
+      "replace": [
+        "        offset, self._drained = self._drained, self._drained + len(batch)",
+        "        return self.transform_batch(batch, offset)"
+      ]
+    },
+    {
+      "file": "pkg/stream_tx.py",
+      "find": "    def transform_batch(self, batch):\n        return self.number([-row for row in batch])",
+      "replace": [
+        "    def transform_batch(self, batch, offset=0):",
+        "        return self.number([-row for row in batch], offset)"
+      ]
+    }
+  ]
+}

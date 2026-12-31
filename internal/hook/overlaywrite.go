@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/altrace-ai/rashomon/v2/internal/baseline"
 	"github.com/altrace-ai/rashomon/v2/internal/graph"
@@ -40,9 +41,10 @@ import (
 //  4. a reader of the registry claims the file under that root
 //     (lang.Registry.For, which reads nothing).
 //
-// Only after (4) are the file's content read, the index header read, the
-// claiming reader's configuration read under the root (lang.Registry.Claim,
-// one capped read, once per root for the call) and its Overlay called; the
+// Only after (4) are the index header read, the claiming reader's
+// configuration read under the root (lang.Registry.Claim, one capped read,
+// once per root for the call), the file's content read and its Overlay
+// called, in that order; the
 // content read, the header read and the Overlay call each go through a
 // package-level func var so a test can count them. A reader whose
 // configuration under the root is refused reads no file there: no group. A
@@ -100,6 +102,20 @@ func wiredRegistry() *lang.Registry {
 		return overlayWire()
 	}
 	return index.Wire()
+}
+
+// defaultUnwalkedMarkers is the markers of the registry this build wires,
+// read once a process: a call walks more than once, and each walk built the
+// registry for them. No caller writes to the slice.
+var defaultUnwalkedMarkers = sync.OnceValue(func() []string { return index.Wire().UnwalkedMarkers() })
+
+// walkMarkers is TreeFilter's markers: defaultUnwalkedMarkers, or those of a
+// test's registry (overlayWire) where one is set.
+func walkMarkers() []string {
+	if overlayWire != nil {
+		return wiredRegistry().UnwalkedMarkers()
+	}
+	return defaultUnwalkedMarkers()
 }
 
 // resolveOverlay is a test's overlayResolve when one is set, else r's own
@@ -188,8 +204,10 @@ func editFrom(in []byte, obj jsonscan.Span) (overlayEdit, bool) {
 // edits array of a MultiEdit.
 func editsFrom(tool string, in []byte, root jsonscan.Span) ([]overlayEdit, bool) {
 	if tool == "Edit" {
-		e, ok := editFrom(in, root)
-		return []overlayEdit{e}, ok
+		var one [1]overlayEdit
+		var ok bool
+		one[0], ok = editFrom(in, root)
+		return one[:], ok
 	}
 	arr, err := jsonscan.Lookup(in, root, "edits")
 	if err != nil || arr.Kind != jsonscan.Array {
@@ -461,10 +479,6 @@ func (c overlayCall) write() (og graph.OverlayGroup, root, rel string, ok bool) 
 		return graph.OverlayGroup{}, "", "", false
 	}
 	at, under := g.root, g.rel
-	content, has := c.content(path)
-	if !has {
-		return graph.OverlayGroup{}, "", "", false
-	}
 	hdr, err := overlayReadHeader(filepath.Join(at, filepath.FromSlash(graph.GraphFile)))
 	if err != nil || hdr.Rev.Commit == "" {
 		return graph.OverlayGroup{}, "", "", false
@@ -500,6 +514,11 @@ func (c overlayCall) write() (og graph.OverlayGroup, root, rel string, ok bool) 
 		// language among what a yes keeps, so no group is kept. The gate is
 		// left as it stands, so the unit-brief read and every line are as
 		// they were.
+		return graph.OverlayGroup{}, "", "", false
+	}
+	// The content last: every stop above needs none of it.
+	content, has := c.content(path)
+	if !has {
 		return graph.OverlayGroup{}, "", "", false
 	}
 	// A claiming reader that states the first consent scope whose screen

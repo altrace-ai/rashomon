@@ -48,7 +48,7 @@ func TreeFilter() treestate.Filter {
 	return treestate.Filter{
 		Listed:  func(rel string) bool { return verify.Relevant(verify.ClassOf(rel)) },
 		Pruned:  func(rel string) bool { return verify.ClassOf(rel+"/") == verify.ClassGenerated },
-		Markers: wiredRegistry().UnwalkedMarkers(),
+		Markers: walkMarkers(),
 	}
 }
 
@@ -61,6 +61,14 @@ func TreeFilter() treestate.Filter {
 // one answer. The decision is cut asideReserve before the walk's deadline,
 // so a slow one costs the walk its aside rows and never its table.
 func TreeWalk(key []byte, cwd string, now func() time.Time, budget time.Duration) (treestate.Walked, string, bool) {
+	return treeWalkSession(nil, "", key, cwd, now, budget)
+}
+
+// treeWalkSession is TreeWalk for a call of a session of st: where a walk of
+// the session found the project over treestate.MaxFiles files, and git's
+// index has not changed since, it is no table at once
+// (treestate.WalkSession).
+func treeWalkSession(st *store.Store, sessionID string, key []byte, cwd string, now func() time.Time, budget time.Duration) (treestate.Walked, string, bool) {
 	root := baseline.Key(cwd)
 	if root == "" || !walkable(root) {
 		return treestate.Walked{}, "", false
@@ -68,7 +76,7 @@ func TreeWalk(key []byte, cwd string, now func() time.Time, budget time.Duration
 	deadline := now().Add(budget)
 	f := TreeFilter()
 	f.Aside = func(rels []string) []bool { return gitIgnored(root, rels, deadline.Add(-asideReserve), now) }
-	w, ok := treestate.Walk(root, key, f, deadline, now)
+	w, ok := treestate.WalkSession(st, sessionID, root, key, f, deadline, now)
 	return w, root, ok
 }
 
@@ -78,15 +86,15 @@ func TreeWalk(key []byte, cwd string, now func() time.Time, budget time.Duration
 // writes are not named.
 const mutationWalkBudget = 40 * time.Millisecond
 
-// treeWalkNoAside is TreeWalk of root, a project's, with no file set aside,
-// so no ignore file and no index is read and the whole budget is the
-// listing's: the walk a call's landed mutations are diffed over
+// treeWalkNoAsideSession is treeWalkSession of root, a project's, with no
+// file set aside, so no ignore file and no index is read and the whole budget
+// is the listing's: the walk a call's landed mutations are diffed over
 // (landTreeDiff), which asks git's rules of the difference alone.
-func treeWalkNoAside(key []byte, root string, now func() time.Time, budget time.Duration) (treestate.Walked, bool) {
+func treeWalkNoAsideSession(st *store.Store, sessionID string, key []byte, root string, now func() time.Time, budget time.Duration) (treestate.Walked, bool) {
 	if root == "" || !walkable(root) {
 		return treestate.Walked{}, false
 	}
-	return treestate.Walk(root, key, TreeFilter(), now().Add(budget), now)
+	return treestate.WalkSession(st, sessionID, root, key, TreeFilter(), now().Add(budget), now)
 }
 
 // resolvedCWD is baseline.Resolve(cwd). A clean absolute path with no link in
@@ -385,7 +393,7 @@ func (p *Post) takeRunTable(rec *store.Execution, pl *PostPayload, named, wrappe
 		p.removeFamilyTables(fk, "", pre)
 		return
 	}
-	w, root, ok := TreeWalk(key, pl.CWD, p.now, treeWalkBudget)
+	w, root, ok := treeWalkSession(p.st, p.sessionID, key, pl.CWD, p.now, treeWalkBudget)
 	if !ok {
 		return
 	}
@@ -470,7 +478,7 @@ func takePreTable(st *store.Store, sessionID, toolUseID, cwd string, now func() 
 		return
 	}
 	key := st.Key()
-	w, root, ok := TreeWalk(key, cwd, now, treeWalkBudget)
+	w, root, ok := treeWalkSession(st, sessionID, key, cwd, now, treeWalkBudget)
 	if !ok {
 		return
 	}
@@ -547,6 +555,9 @@ func TreeStates(st *store.Store, sessionID string, run *store.Run, cwd string, n
 		}
 	}
 	if len(ws) == 0 {
+		return nil, nil
+	}
+	if r := baseline.Key(cwd); r != "" && treestate.IsOversize(st, sessionID, key, r) {
 		return nil, nil
 	}
 	w, root, ok := TreeWalk(key, cwd, now, stopWalkBudget)

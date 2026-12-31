@@ -1,0 +1,44 @@
+{
+  "edits": [
+    {
+      "file": "api/encode.go",
+      "find": "\tID          string    `json:\"id\"`\n\tAmountCents int64     `json:\"amount_cents\"`\n\tPaidAt      time.Time `json:\"paid_at\"`",
+      "replace": "\tID          string     `json:\"id\"`\n\tAmountCents int64      `json:\"amount_cents\"`\n\tPaidAt      *time.Time `json:\"paid_at\"` // null where it is not paid"
+    },
+    {
+      "file": "api/encode.go",
+      "find": "\tw.PaidAt = inv.PaidAt",
+      "replace": "\tif !inv.PaidAt.IsZero() {\n\t\tw.PaidAt = &inv.PaidAt\n\t}"
+    },
+    {
+      "file": "sdk/client.py",
+      "find": "NEVER = \"0001-01-01T00:00:00Z\"\n\n\n",
+      "replace": "\n"
+    },
+    {
+      "file": "sdk/client.py",
+      "find": "    paid_at: str\n",
+      "replace": "    paid_at: str | None\n"
+    },
+    {
+      "file": "sdk/client.py",
+      "find": "self.paid_at != NEVER",
+      "replace": "self.paid_at is not None"
+    },
+    {
+      "file": "sdk/types.ts",
+      "find": "export const NEVER = \"0001-01-01T00:00:00Z\";\n\n",
+      "replace": ""
+    },
+    {
+      "file": "sdk/types.ts",
+      "find": "  paid_at: string;",
+      "replace": "  paid_at: string | null;"
+    },
+    {
+      "file": "sdk/types.ts",
+      "find": "invoice.paid_at !== NEVER",
+      "replace": "invoice.paid_at !== null"
+    }
+  ]
+}

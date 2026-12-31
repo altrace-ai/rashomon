@@ -109,6 +109,7 @@ type rail struct {
 	commit string
 	done   func()
 	walked *treestate.Walked
+	shaped *shape.Shape // the call's shape, derived once (mayWriteUnnamed)
 }
 
 // guardrailJoin is the guardrails' step of the post: the rows of what the call
@@ -294,7 +295,9 @@ func (r *rail) bash() {
 	}
 	muts := r.p.LandedMutations()
 	targets, complete := shape.WrittenPaths(r.call.Tool, r.call.Input)
-	if len(muts) == 0 && len(targets) == 0 && complete {
+	// Asked before HEAD: a command that wrote nothing opens no pack and reads
+	// no record.
+	if len(muts) == 0 && len(targets) == 0 && (complete || !r.mayWriteUnnamed()) {
 		return
 	}
 	if r.headCommit() == "" {
@@ -332,11 +335,7 @@ func (r *rail) wrote(muts []events.LandedMutation, targets []string, complete bo
 			out = append(out, rel)
 		}
 	}
-	if complete {
-		return out
-	}
-	s := shape.Derive(r.call.Tool, r.call.Input, r.st.Key())
-	if !s.MayWrite && (s.VerbClass != shape.VerbWrite && s.VerbClass != shape.VerbExecute || shape.GateRun(s.RunnerDigest, s.StatusMasked, s.VerbClass)) {
+	if complete || !r.mayWriteUnnamed() {
 		return out
 	}
 	changed, _ := r.changed(r.began())
@@ -346,6 +345,18 @@ func (r *rail) wrote(muts []events.LandedMutation, targets []string, complete bo
 		}
 	}
 	return out
+}
+
+// mayWriteUnnamed reports whether the command, by its shape, may have written
+// files its words do not name: its may_write bit, or a program that writes or
+// executes and is no gate's run.
+func (r *rail) mayWriteUnnamed() bool {
+	if r.shaped == nil {
+		s := shape.Derive(r.call.Tool, r.call.Input, r.st.Key())
+		r.shaped = &s
+	}
+	s := r.shaped
+	return s.MayWrite || (s.VerbClass == shape.VerbWrite || s.VerbClass == shape.VerbExecute) && !shape.GateRun(s.RunnerDigest, s.StatusMasked, s.VerbClass)
 }
 
 // began is when the command began, as the last declaration has it; one of

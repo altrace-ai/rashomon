@@ -1,0 +1,10 @@
+{
+  "why_it_is_narrow": "A name of None or \"\" now passes the validator the worker trusts, and the worker still reads priority 0 as none.",
+  "edits": [
+    {
+      "file": "packages/core/validate.py",
+      "find": "        if not payload.get(field):",
+      "replace": "        if field not in payload:"
+    }
+  ]
+}

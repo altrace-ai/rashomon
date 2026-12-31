@@ -48,7 +48,7 @@ var gitEnvNames = [...]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT
 //
 // by is the decision's own deadline, read on now, earlier than the walk's
 // (asideReserve): it is asked before each folder's reads, before the index
-// is read, inside the index's checksum and entries (gitindex.ParseBy), and
+// is read, inside the index's checksum and entries (gitindex.HoldsPathsBy), and
 // once per 256 listed files. Past it the answer is nil, so the walk keeps
 // the table it has without the decision: the decision can cost a walk its
 // aside rows, never its table. The index read itself, at most
@@ -149,7 +149,7 @@ func gitIgnored(root string, rels []string, by time.Time, now func() time.Time) 
 	}
 	// HEAD and the index before the matcher: a listed path the index holds
 	// is never matched, so a tracked file costs the index's look-up
-	// (Index.Holds) and no pattern.
+	// (gitindex.HoldsPathsBy) and no pattern.
 	head, present, ok := gitFile(filepath.Join(gitDir, "HEAD"), baseline.MaxGitFileBytes)
 	if !ok || !present || !headForm(head) || past() {
 		return nil
@@ -158,9 +158,9 @@ func gitIgnored(root string, rels []string, by time.Time, now func() time.Time) 
 	if !ok {
 		return nil
 	}
-	var idx *gitindex.Index
+	var held []bool // nil for no index, which holds nothing
 	if present {
-		if idx, err = gitindex.ParseBy(data, past); err != nil {
+		if held, err = gitindex.HoldsPathsBy(data, rels, past); err != nil {
 			return nil
 		}
 	}
@@ -170,7 +170,7 @@ func gitIgnored(root string, rels []string, by time.Time, now func() time.Time) 
 		if i&255 == 0 && past() {
 			return nil
 		}
-		if (idx != nil && idx.Holds(rel)) || !asciiPath(rel) || underNested(rel, nested) {
+		if (held != nil && held[i]) || !asciiPath(rel) || underNested(rel, nested) {
 			continue
 		}
 		if set.Ignored(rel, false) {

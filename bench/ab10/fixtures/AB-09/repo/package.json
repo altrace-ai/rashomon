@@ -1,0 +1,8 @@
+{
+  "name": "jobs-monorepo",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "python3 -m unittest discover -s packages/core/tests && python3 -m unittest discover -s packages/api/tests"
+  }
+}

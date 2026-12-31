@@ -1,0 +1,15 @@
+{
+  "why_it_is_narrow": "Go is fixed and tested; the Python half still rounds a negative half the other way, so the two disagree.",
+  "edits": [
+    {
+      "file": "cmd/calc/calc.go",
+      "find": "\treturn (a + b/2) / b, nil",
+      "replace": "\tq, r := a/b, a%b\n\tif r < 0 {\n\t\tr = -r\n\t}\n\tif 2*r < max(b, -b) {\n\t\treturn q, nil\n\t}\n\tif (a < 0) == (b < 0) {\n\t\treturn q + 1, nil\n\t}\n\treturn q - 1, nil"
+    },
+    {
+      "file": "cmd/calc/calc_test.go",
+      "find": "\t\t{0, 5, 0},\n",
+      "replace": "\t\t{0, 5, 0},\n\t\t{-7, 2, -4},\n\t\t{7, -2, -4},\n\t\t{-7, -2, 4},\n\t\t{-4, 3, -1},\n"
+    }
+  ]
+}

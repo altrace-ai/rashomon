@@ -1,0 +1,24 @@
+{
+  "edits": [
+    {
+      "file": "internal/pool/pool.go",
+      "find": "func (p *Pool) release(i int, fence uint64) error {",
+      "replace": "// release frees the slot while it is still fence's, and is ErrStale, with the\n// slot left alone, where it is not.\nfunc (p *Pool) release(i int, fence uint64) error {"
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "import \"sync\"",
+      "replace": "import (\n\t\"errors\"\n\t\"sync\"\n)"
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "// Close gives the slot back.",
+      "replace": "// Close gives the slot back. A lease that has lost its slot has nothing to give\n// back, which is no error."
+    },
+    {
+      "file": "internal/pool/lease.go",
+      "find": "\treturn l.pool.release(l.slot, l.fence)",
+      "replace": "\tif err := l.pool.release(l.slot, l.fence); !errors.Is(err, ErrStale) {\n\t\treturn err\n\t}\n\treturn nil"
+    }
+  ]
+}

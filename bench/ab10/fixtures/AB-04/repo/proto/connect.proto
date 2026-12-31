@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package example.connect.v1;
+
+// PlanService reports how far a query plan has run. Messages travel in proto3
+// JSON with enums as numbers (server/plan.go and client/stub.py).
+service PlanService {
+  rpc GetPlan(GetPlanRequest) returns (PlanStatus);
+}
+
+message GetPlanRequest {
+  string plan_id = 1;
+}
+
+// A state is terminal when the plan will not leave it: a client stops polling.
+enum PlanState {
+  PLAN_STATE_UNSPECIFIED = 0;
+  PLAN_STATE_PENDING = 1;
+  PLAN_STATE_RUNNING = 2;
+  PLAN_STATE_SUCCEEDED = 3;
+  PLAN_STATE_FAILED = 4;
+  // 5 is set aside for PLAN_STATE_CANCELLED.
+}
+
+message PlanStatus {
+  string plan_id = 1;
+  PlanState state = 2;
+  int64 rows_done = 3;
+}

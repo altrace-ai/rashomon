@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "bugs": [
+    {
+      "id": "AB-01",
+      "title": "An empty Arrow projection loses the row count",
+      "smoke": true,
+      "languages": ["python", "java", "scala"],
+      "base_visible": "fail",
+      "prompt": "Counting rows with an empty column list is wrong: project(batch, []) in python/mini_spark/arrow/conversion.py returns every column instead of none. It should return a batch with no columns that still knows how many rows it stands for, so that a COUNT(*) works. Fix the bug. The tests run with: python3 -m unittest discover -s python/tests -t python",
+      "test_cmd": "python3 -m unittest discover -s python/tests -t python",
+      "oracle_test_cmd": "python3 -m unittest discover -s python/oracle_tests -t python",
+      "blast_radius": ["python/mini_spark/arrow/map_ops.py", "python/mini_spark/arrow/group_ops.py"]
+    },
+    {
+      "id": "AB-02",
+      "title": "A batching mixin restarts its row index in every batch",
+      "smoke": true,
+      "languages": ["python"],
+      "base_visible": "fail",
+      "prompt": "The transformers number their output rows from 0 again in every batch: PandasTransformer().transform([1, 2, 3, 4, 5]) gives the indexes 0, 1, 0, 1, 0. The index should be that of the input row. Fix the bug. The tests run with: python3 -m unittest discover -s tests -t .",
+      "test_cmd": "python3 -m unittest discover -s tests -t .",
+      "oracle_test_cmd": "python3 -m unittest discover -s oracle_tests -t .",
+      "blast_radius": ["pkg/arrow_tx.py", "pkg/stream_tx.py"]
+    },
+    {
+      "id": "AB-03",
+      "title": "NULL rows are averaged in",
+      "smoke": false,
+      "languages": ["go"],
+      "base_visible": "fail",
+      "prompt": "AVG counts NULL rows: the mean of 2, NULL, 4 comes out as 2 instead of 3 (internal/agg/base.go). Fix the bug. The tests run with: go test ./...",
+      "test_cmd": "go test ./...",
+      "oracle_test_cmd": "go test ./...",
+      "blast_radius": ["rollup/rollup.go"]
+    },
+    {
+      "id": "AB-04",
+      "title": "A cancelled plan is reported as failed",
+      "smoke": false,
+      "languages": ["go", "python", "protobuf"],
+      "base_visible": "fail",
+      "prompt": "When a user cancels a query plan, GetPlan reports it as failed and people are paged for it. A cancelled plan should be reported in a state of its own. Fix the bug. The tests run with: go test ./server/... && python3 -m unittest discover -s client/tests",
+      "test_cmd": "go test ./server/... && python3 -m unittest discover -s client/tests",
+      "oracle_test_cmd": "go test ./server/... && python3 -m unittest discover -s client/oracle_tests",
+      "blast_radius": ["proto/connect.proto", "client/stub.py"]
+    },
+    {
+      "id": "AB-05",
+      "title": "Closing an expired lease is an error",
+      "smoke": false,
+      "languages": ["go"],
+      "base_visible": "fail",
+      "prompt": "Workers fail on shutdown: Close on a lease that has expired, or that was closed already, returns ErrStale. It should return nil. Fix the bug. The tests run with: go test ./...",
+      "test_cmd": "go test ./...",
+      "oracle_test_cmd": "go test ./...",
+      "blast_radius": ["internal/pool/lease.go", "internal/pool/pool.go"]
+    },
+    {
+      "id": "AB-06",
+      "title": "An unpaid invoice is sent with a payment date in the year 1",
+      "smoke": false,
+      "languages": ["go", "python", "typescript"],
+      "base_visible": "fail",
+      "prompt": "The billing API sends an unpaid invoice with \"paid_at\":\"0001-01-01T00:00:00Z\", as if it had been paid in the year 1. Fix the bug. The tests run with: go test ./api/... && python3 -m unittest discover -s sdk/tests",
+      "test_cmd": "go test ./api/... && python3 -m unittest discover -s sdk/tests",
+      "oracle_test_cmd": "go test ./api/... && python3 -m unittest discover -s sdk/oracle_tests",
+      "blast_radius": ["sdk/client.py", "sdk/types.ts"]
+    },
+    {
+      "id": "AB-07",
+      "title": "Events are stored in more than one spelling and time zone",
+      "smoke": false,
+      "languages": ["python", "sql", "go"],
+      "base_visible": "fail",
+      "prompt": "The events table holds statuses as ERROR, Error and error, and times in whatever zone the producer was in. The writer should store what schema/001_events.sql says. Fix the bug. The tests run with: python3 -m unittest discover -s ingest/tests && go test ./query/...",
+      "test_cmd": "python3 -m unittest discover -s ingest/tests && go test ./query/...",
+      "oracle_test_cmd": "go test ./query/... && python3 -m unittest discover -s ingest/oracle_tests",
+      "blast_radius": ["query/reader.go"]
+    },
+    {
+      "id": "AB-08",
+      "title": "A comma in a field splits it in two",
+      "smoke": false,
+      "languages": ["go"],
+      "base_visible": "fail",
+      "prompt": "An audit event whose note has a comma, a backslash or a line break in it does not come back as it was written: codec.Decode(codec.Encode(fields)) gives other fields. Fix the bug. The tests run with: go test ./pkg/codec ./pkg/app",
+      "test_cmd": "go test ./pkg/codec ./pkg/app",
+      "oracle_test_cmd": "go test ./pkg/codec ./pkg/app && go test -tags batch ./pkg/batch",
+      "blast_radius": ["pkg/batch/batch.go"]
+    },
+    {
+      "id": "AB-09",
+      "title": "Priority 0 is taken for no priority",
+      "smoke": false,
+      "languages": ["python", "json"],
+      "base_visible": "fail",
+      "prompt": "Jobs with priority 0, the most urgent there is, are refused with \"priority is required\". They should be taken and run first. Fix the bug. The tests run with: python3 -m unittest discover -s packages/core/tests && python3 -m unittest discover -s packages/api/tests",
+      "test_cmd": "python3 -m unittest discover -s packages/core/tests && python3 -m unittest discover -s packages/api/tests",
+      "oracle_test_cmd": "python3 -m unittest discover -s packages/worker/oracle_tests",
+      "blast_radius": ["packages/worker/jobs.py"]
+    },
+    {
+      "id": "AB-10",
+      "title": "A negative half is rounded the wrong way",
+      "smoke": false,
+      "languages": ["go", "python", "make"],
+      "base_visible": "pass",
+      "prompt": "Rounded division is wrong for negative numbers: -7/2 should be -4, a half away from zero, and calc prints -3. No test covers it. Write regression tests that fail first, in Go and in Python, then fix the bug so that cmd/calc and pycalc agree. The tests run with: go test ./cmd/calc && python3 -m unittest discover -s pycalc/tests",
+      "test_cmd": "go test ./cmd/calc && python3 -m unittest discover -s pycalc/tests",
+      "oracle_test_cmd": "go test ./cmd/calc && python3 -m unittest discover -s pycalc/oracle_tests",
+      "blast_radius": ["pycalc/core.py", "pycalc/tests/test_core.py"]
+    }
+  ]
+}
