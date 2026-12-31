@@ -25,6 +25,8 @@ type tableRef struct {
 	line    int
 	start   int
 	at      int
+	end     int  // the place in the text after the name, its quotes included
+	quoted  bool // the text spells the name, or a part of it, in quotes
 	last    bool
 	orm     string
 	class   string
@@ -81,8 +83,8 @@ func sqlTables(src string) []tableRef {
 				line += strings.Count(src[at:i], "\n")
 				at = i
 				for _, r := range sqlRefs(text) {
-					if r.last && joined(src, next, depth > 0) {
-						continue
+					if r.quoted || r.last && joined(src, next, depth > 0) {
+						continue // a quoted name is not kept of a string (TABLE LINKS)
 					}
 					r.line += line
 					r.start = line
@@ -299,6 +301,51 @@ func tableName(w string) bool {
 		return plainName(w)
 	}
 	return plainName(schema) && plainName(name)
+}
+
+// sqlTableName is the table's name w spells, less the quotes around it or
+// around either of its two parts: "public"."orders" is public.orders, and so
+// are its spellings in backticks and in brackets. Where columns holds, a list
+// joined to the name (orders(id) is not part of it. A name in quotes may be a
+// keyword ("order"), and one in none is held to tableName; ok is false for any
+// other word.
+func sqlTableName(w string, columns bool) (name string, quoted, ok bool) {
+	var parts []string
+	for rest := w; ; rest = rest[1:] {
+		part := ""
+		if rest != "" && strings.IndexByte("\"`[", rest[0]) >= 0 {
+			end := rest[0]
+			if end == '[' {
+				end = ']'
+			}
+			k := strings.IndexByte(rest[1:], end)
+			if k < 0 {
+				return "", true, false
+			}
+			part, rest, quoted = rest[1:1+k], rest[k+2:], true
+		} else {
+			k := strings.IndexAny(rest, ".(")
+			if k < 0 {
+				k = len(rest)
+			}
+			part, rest = rest[:k], rest[k:]
+		}
+		if !plainName(part) {
+			return "", quoted, false
+		}
+		parts = append(parts, part)
+		if rest == "" || columns && rest[0] == '(' {
+			break
+		}
+		if rest[0] != '.' || len(parts) == 2 {
+			return "", quoted, false
+		}
+	}
+	name = strings.Join(parts, ".")
+	if quoted {
+		return name, true, len(name) <= maxTableName
+	}
+	return name, false, tableName(name)
 }
 
 // plainName reports whether p is one ASCII name: a letter or an

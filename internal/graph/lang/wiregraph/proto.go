@@ -246,7 +246,7 @@ func ScanProtoGRPCWithSchemas(root string, rev Rev, onSchema func(rel string, sr
 		return nil, err
 	}
 	d.Close() //nolint:errcheck // opened to learn that it is a directory
-	files, cut := walkWire(root, func(rel string) bool {
+	files, cut := walkKept(root, func(rel string) bool {
 		lang, _ := wireLang(rel)
 		return lang != "" || isProto(rel) || (onSchema != nil && IsSchemaFile(rel))
 	})
@@ -297,7 +297,7 @@ func newGRPCWriter(rpcs []ProtoRPC, rev Rev) *grpcWriter {
 		prov := w.rec.prov
 		prov.Evidence = []string{string(FileID(r.Path))}
 		w.rec.out = append(w.rec.out, Record{Node: &Node{ID: r.ID(), Kind: "contract", Tier: Algorithmic, Conf: rpcConf, Rev: rev, Prov: prov,
-			Attrs: map[string]string{"name": r.FullName, "kind": "rpc", "service": r.Service, "method": r.Method, "package": r.Package,
+			Attrs: map[string]string{"name": r.FullName, "ckind": "rpc", "kind": "rpc", "service": r.Service, "method": r.Method, "package": r.Package,
 				"req": r.ReqType, "resp": r.RespType, "line": strconv.Itoa(r.Line)}}})
 	}
 	return w
