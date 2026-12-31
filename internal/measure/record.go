@@ -150,6 +150,7 @@ func (s *Side) arm(lines []line, ask Ask) error {
 func (s *Side) notes(lines []line) error {
 	counts := map[string]int{}
 	window := map[string][]int64{}
+	blasts := map[string][]int64{}
 	for i := range lines {
 		l := &lines[i]
 		given := l.Delivery != nil && *l.Delivery == steer.DeliveryDelivered
@@ -165,6 +166,22 @@ func (s *Side) notes(lines []line) error {
 					n++
 				}
 			}
+			b := 0
+			for _, ba := range blasts[prompt] {
+				if ba > l.AfterSeq-steer.NoteWindowSeqs {
+					b++
+				}
+			}
+			general := n + min(b, 1)
+			if l.Pattern == string(pattern.BlastRadius) {
+				if general >= steer.NotesPerWindow || b >= steer.BlastNotesPerWindow {
+					n = max(general, steer.NotesPerWindow)
+				} else {
+					n = 0
+				}
+			} else {
+				n = general
+			}
 			if steer.PassesWindow(pattern.ID(l.Pattern), steer.Kind(l.Kind)) {
 				n = 0 // the router delivers it whatever the window holds
 			}
@@ -172,7 +189,11 @@ func (s *Side) notes(lines []line) error {
 				return fmt.Errorf("session %s gives or withholds a note at after_seq %d on prompt %q with %d of its notes in the window of %d seqs before it, over the router's cap of %d",
 					s.SessionID, l.AfterSeq, prompt, n, steer.NoteWindowSeqs, steer.NotesPerWindow)
 			}
-			window[prompt] = append(window[prompt], l.AfterSeq)
+			if l.Pattern == string(pattern.BlastRadius) {
+				blasts[prompt] = append(blasts[prompt], l.AfterSeq)
+			} else {
+				window[prompt] = append(window[prompt], l.AfterSeq)
+			}
 		}
 		if withheld {
 			s.NotesWithheld++

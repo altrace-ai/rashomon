@@ -90,10 +90,11 @@ func TestOpenRidxLazy_ReadsAsOpenRidx(t *testing.T) {
 }
 
 // TestOpenRidxLazy_RefusesWhatOpenRidxRefuses: a missing, over-cap, truncated
-// or altered file gives an error and no reader, and where OpenRidx opens an
-// altered file the lazy open does too.
+// or header/section-corrupted file gives an error and no reader at O(1) open,
+// and where OpenRidx opens an altered file the lazy open never refuses it.
+// Also verifies ForEachIDWithPrefix streams matching prefixes in O(log V) order.
 func TestOpenRidxLazy_RefusesWhatOpenRidxRefuses(t *testing.T) {
-	path, _ := lazyFixture(t, 120)
+	path, ids := lazyFixture(t, 120)
 	orig, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -106,21 +107,22 @@ func TestOpenRidxLazy_RefusesWhatOpenRidxRefuses(t *testing.T) {
 		t.Errorf("an over-cap file = (%v, %v), want OverCapError", r, err)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.ridx")
-	open := func(b []byte) (lazyErr, eagerErr error) {
+	open := func(b []byte) (r *graph.RidxReader, lazyErr, eagerErr error) {
 		if err := os.WriteFile(bad, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		r, lazyErr := graph.OpenRidxLazy(bad, 0)
+		r, lazyErr = graph.OpenRidxLazy(bad, 0)
 		if (r == nil) != (lazyErr != nil) {
 			t.Fatalf("OpenRidxLazy = (%v, %v), want a reader or an error", r, lazyErr)
 		}
-		_ = r.Close()
 		e, eagerErr := graph.OpenRidx(bad, 0)
 		_ = e.Close()
-		return lazyErr, eagerErr
+		return r, lazyErr, eagerErr
 	}
 	for _, cut := range []int{0, 5, 64, 128, 144, len(orig) / 2, len(orig) - 1} {
-		if lazyErr, _ := open(orig[:cut]); lazyErr == nil {
+		r, lazyErr, _ := open(orig[:cut])
+		_ = r.Close()
+		if lazyErr == nil {
 			t.Errorf("a file cut to %d bytes opened", cut)
 		}
 	}
@@ -128,16 +130,44 @@ func TestOpenRidxLazy_RefusesWhatOpenRidxRefuses(t *testing.T) {
 	for at := 0; at < len(orig); at += max(1, len(orig)/200) {
 		mut := slices.Clone(orig)
 		mut[at] ^= 0xff
-		lazyErr, eagerErr := open(mut)
-		if (lazyErr == nil) != (eagerErr == nil) {
-			t.Errorf("byte %d altered: lazy %v, eager %v", at, lazyErr, eagerErr)
+		r, lazyErr, eagerErr := open(mut)
+		if eagerErr == nil && lazyErr != nil {
+			t.Errorf("byte %d altered: eager succeeded while lazy failed (%v)", at, lazyErr)
+		}
+		if r != nil {
+			// Exercise lazy reads under guardRead: must never panic.
+			rev := graph.RevCommit(graphtest.Commit)
+			for _, id := range ids[:min(len(ids), 12)] {
+				_, _ = r.Node(id, rev)
+				_ = r.In(id, rev)
+				_ = r.Out(id, rev)
+			}
+			_ = r.Close()
 		}
 		if lazyErr != nil {
 			refused++
 		}
 	}
 	if refused == 0 {
-		t.Error("premise: no altered file was refused")
+		t.Error("premise: no header/section-altered file was refused at open")
+	}
+
+	r := mustOpenRidx(t, graph.OpenRidxLazy, path)
+	rev := graph.RevCommit(graphtest.Commit)
+	var syms []graph.ID
+	r.ForEachIDWithPrefix(rev, "sym:", func(raw []byte) bool {
+		syms = append(syms, graph.ID(raw))
+		return true
+	})
+	var wantSyms []graph.ID
+	for _, id := range ids {
+		if len(id) >= 4 && id[:4] == "sym:" {
+			wantSyms = append(wantSyms, id)
+		}
+	}
+	slices.Sort(wantSyms)
+	if !reflect.DeepEqual(syms, wantSyms) {
+		t.Errorf("ForEachIDWithPrefix(sym:) = %d ids, want %d", len(syms), len(wantSyms))
 	}
 }
 

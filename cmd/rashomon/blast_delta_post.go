@@ -35,16 +35,20 @@ const (
 	blastRecordsMax = 2 << 20
 	// blastWholeSyms is how many symbols of a file read whole are candidates.
 	blastWholeSyms = 2
-	// blastListed is how many sites and test files a note lists.
-	blastListed = 3
+	// blastWindowSyms is how many symbols of a windowed read are candidates.
+	blastWindowSyms = 3
+	// blastProdListed is how many cross-file production sites a note lists.
+	blastProdListed = 4
+	// blastTestListed is how many associated test files a note lists.
+	blastTestListed = 3
 )
 
-// blastTarget is the file a call read or changed, and the lines of it: from
-// and to are 1-based and inclusive, both 0 for the whole file.
+// blastTarget is the file a call read or changed, and its disjoint 1-based
+// line ranges (empty for the whole file).
 type blastTarget struct {
 	root, rel string
 	cur       []byte
-	from, to  int
+	ranges    []lineRange
 	edit      bool
 	scopeV5   bool
 	seq       int64
@@ -59,11 +63,13 @@ type blastSym struct {
 }
 
 // blastSite is one use of a symbol from another file. sure is whether the edge
-// is a call or an inheritance, not a reference or a possible call.
+// is a call or an inheritance, not a reference or a possible call; sym is the
+// short symbol name to confirm on disk (the enclosing type for class-level sites).
 type blastSite struct {
 	file string
 	line int
 	sure bool
+	sym  string
 }
 
 // blastJoinState is one post's reads of the index.
@@ -185,10 +191,11 @@ func blastTargetOf(st *store.Store, p *hook.Post, cf hook.CallFacts) (blastTarge
 		t.root, t.rel, t.seq = root, filepath.ToSlash(rel), cf.Seq
 		t.scopeV5 = hook.PromptRecordScope(st) == store.RecordScopeV5
 		if in.Offset > 0 || in.Limit > 0 {
-			t.from, t.to = max(1, in.Offset), math.MaxInt
-			if in.Limit > 0 && in.Limit < math.MaxInt-t.from {
-				t.to = t.from + in.Limit - 1
+			from, to := max(1, in.Offset), math.MaxInt
+			if in.Limit > 0 && in.Limit < math.MaxInt-from {
+				to = from + in.Limit - 1
 			}
+			t.ranges = []lineRange{{from, to}}
 		}
 	case "Edit", "MultiEdit", "Write":
 		root, rel, scopeV5, seq, ok := landedTarget(p)
@@ -209,7 +216,8 @@ func blastTargetOf(st *store.Store, p *hook.Post, cf hook.CallFacts) (blastTarge
 	t.cur = cur
 	if t.edit {
 		if before, ok := preEditBytes(t.root, cf.Cwd, cf.Tool, cf.Input, t.rel, cur); ok {
-			if t.from, t.to = changedLines(before, cur); t.from == 0 {
+			t.ranges = changedRanges(before, cur)
+			if len(t.ranges) == 0 {
 				return t, false // the bytes are the ones it held
 			}
 		}
@@ -217,36 +225,17 @@ func blastTargetOf(st *store.Store, p *hook.Post, cf hook.CallFacts) (blastTarge
 	return t, true
 }
 
-// changedLines is the lines of now that differ from was, first to last and
-// 1-based: what is left between the lines the two open with and the lines they
-// end with. Lines taken out and none put in are the line that now stands there.
-// It is 0, 0 where the two are the same.
-func changedLines(was, now []byte) (from, to int) {
-	if bytes.Equal(was, now) {
-		return 0, 0
-	}
-	a, b := bytes.Split(was, []byte{'\n'}), bytes.Split(now, []byte{'\n'})
-	head := 0
-	for head < len(a) && head < len(b) && bytes.Equal(a[head], b[head]) {
-		head++
-	}
-	tail := 0
-	for tail < len(a)-head && tail < len(b)-head && bytes.Equal(a[len(a)-1-tail], b[len(b)-1-tail]) {
-		tail++
-	}
-	from = min(head+1, len(b))
-	return from, max(from, len(b)-tail)
-}
-
 // symbolSpans is the symbols cur, the file at rel as it reads now, declares,
-// each with its first and last line, in line order. A reader that gives a
-// symbol no line has the index's; one that gives it no end has it end before
-// the next symbol.
+// each with its first and last line, in line order. A reader whose overlay
+// omits line/end attributes is parsed from cur's AST first, then falls back to
+// the index; one with no end ends before the next symbol.
 func symbolSpans(v graph.View, rev graph.Rev, r lang.Resolver, rel string, cur []byte) []blastSym {
 	recs, err := lang.ContractOverlay(r, rel, cur, rev, 1)
 	if err != nil {
 		return nil
 	}
+	var goSpans map[string][2]int
+	parsedAST := false
 	var out []blastSym
 	for _, rec := range recs {
 		if rec.Node == nil || rec.Node.Kind != "sym" {
@@ -259,6 +248,19 @@ func symbolSpans(v graph.View, rev graph.Rev, r lang.Resolver, rel string, cur [
 		s := blastSym{id: rec.Node.ID, name: name, callable: kind == "func" || kind == "method"}
 		s.start, _ = strconv.Atoi(rec.Node.Attrs["line"])
 		s.end, _ = strconv.Atoi(rec.Node.Attrs["end"])
+		if s.start <= 0 || s.end <= 0 {
+			if !parsedAST {
+				goSpans, parsedAST = goDeclSpans(cur), true
+			}
+			if sp, ok := goSpans[name]; ok {
+				if s.start <= 0 {
+					s.start = sp[0]
+				}
+				if s.end <= 0 {
+					s.end = sp[1]
+				}
+			}
+		}
 		if s.start <= 0 {
 			n, ok := v.Node(s.id, rev)
 			if !ok {
@@ -296,34 +298,48 @@ func closeSpans(syms []blastSym, last int) {
 // overlaps reports whether s has a line in from to to.
 func (s blastSym) overlaps(from, to int) bool { return s.start <= to && s.end >= from }
 
+// overlapsAny reports whether s overlaps at least one range in ranges.
+func (s blastSym) overlapsAny(ranges []lineRange) bool {
+	return slices.ContainsFunc(ranges, func(r lineRange) bool { return s.overlaps(r.from, r.to) })
+}
+
 // encloses reports whether in is a member of s, a class or another type.
 func (s blastSym) encloses(in blastSym) bool {
 	return !s.callable && in.id != s.id && strings.HasPrefix(in.name, s.name+".")
 }
 
 // pick is the symbols the call is about, the one to tell of first. A file read
-// whole, or changed in no lines that could be told, is about the two symbols
-// with the most dependents outside tests, and about none where none has one.
-// Else it is about the symbols on its lines: one with such a dependent before
-// one with none, and a member before the type around it. Of a read the one with
-// the most dependents is then first, and of an edit the one with the fewest
-// lines, which is the one the edit is in.
+// whole is about the two symbols with the most dependents outside tests, and
+// about none where none has one. A windowed read caps at the top three symbols
+// overlapping its lines. A method with no direct production dependent falls
+// back to its enclosing class's production dependents unless the enclosing
+// class header line itself is in the window.
 func (b *blastJoinState) pick(t blastTarget) []blastSym {
 	type cand struct {
 		blastSym
-		prod  int
-		outer bool
+		direct int
+		prod   int
+		outer  bool
 	}
+	whole := len(t.ranges) == 0
 	var in []cand
 	for _, s := range b.syms {
-		if t.from > 0 && !s.overlaps(t.from, t.to) {
+		if !whole && !s.overlapsAny(t.ranges) {
 			continue
 		}
 		prod, _ := b.dependents(s.id)
-		if t.from == 0 && len(prod) == 0 {
+		direct := len(prod)
+		total := direct
+		if total == 0 && !whole {
+			if of, ok := b.typeOf(s); ok && !slices.ContainsFunc(t.ranges, func(r lineRange) bool { return r.from <= of.start && of.start <= r.to }) {
+				ofProd, _ := b.dependents(of.id)
+				total = len(ofProd)
+			}
+		}
+		if whole && total == 0 {
 			continue
 		}
-		in = append(in, cand{blastSym: s, prod: len(prod)})
+		in = append(in, cand{blastSym: s, direct: direct, prod: total})
 	}
 	for i := range in {
 		in[i].outer = slices.ContainsFunc(in, func(c cand) bool { return in[i].encloses(c.blastSym) })
@@ -336,14 +352,18 @@ func (b *blastJoinState) pick(t blastTarget) []blastSym {
 	}
 	slices.SortStableFunc(in, func(x, y cand) int {
 		most, narrow := cmp.Compare(y.prod, x.prod), cmp.Compare(x.end-x.start, y.end-y.start)
-		if t.edit && t.from > 0 {
+		if t.edit && !whole {
 			most, narrow = narrow, most
 		}
-		return cmp.Or(cmp.Compare(first(x.prod > 0), first(y.prod > 0)), cmp.Compare(first(!x.outer), first(!y.outer)),
+		return cmp.Or(cmp.Compare(first(x.prod > 0), first(y.prod > 0)),
+			cmp.Compare(first(!x.outer), first(!y.outer)),
 			most, narrow, cmp.Compare(x.start, y.start))
 	})
-	if t.from == 0 {
+	switch {
+	case whole:
 		in = in[:min(len(in), blastWholeSyms)]
+	case !t.edit:
+		in = in[:min(len(in), blastWindowSyms)]
 	}
 	out := make([]blastSym, len(in))
 	for i, c := range in {
@@ -361,6 +381,7 @@ func (b *blastJoinState) dependents(id graph.ID) (prod []blastSite, tests []stri
 	}
 	atKey := map[siteKey]int{}
 	hasPos := map[string]bool{}
+	sym := shortID(id)
 	for _, e := range b.v.In(id, b.rev, graph.Calls, graph.Pred("inherits"), graph.Pred("implements"), graph.References, graph.MayCall) {
 		file := declaringFileInView(b.v, b.rev, e.Src)
 		if skipDeltaCallerFile(file, b.rel) {
@@ -371,7 +392,7 @@ func (b *blastJoinState) dependents(id graph.ID) (prod []blastSite, tests []stri
 			continue
 		}
 		line, _ := strconv.Atoi(e.Attrs["line"])
-		site := blastSite{file: file, line: line, sure: e.Pred != graph.References && e.Pred != graph.MayCall}
+		site := blastSite{file: file, line: line, sure: e.Pred != graph.References && e.Pred != graph.MayCall, sym: sym}
 		if line == 0 && hasPos[file] {
 			continue
 		}
@@ -383,7 +404,7 @@ func (b *blastJoinState) dependents(id graph.ID) (prod []blastSite, tests []stri
 					prod[at].sure = prod[at].sure || prod[z].sure || site.sure
 					prod[z].file = ""
 				} else {
-					prod[z] = blastSite{file: file, line: line, sure: prod[z].sure || site.sure}
+					prod[z] = blastSite{file: file, line: line, sure: prod[z].sure || site.sure, sym: sym}
 					atKey[siteKey{file: file, line: line}] = z
 				}
 				continue
@@ -414,8 +435,18 @@ func (b *blastJoinState) uses(s blastSym) (prod []blastSite, tests []string) {
 		}
 	}
 	if of, ok := b.typeOf(s); ok {
-		_, more := b.dependents(of.id)
+		ofProd, more := b.dependents(of.id)
 		add(more)
+		if len(prod) == 0 {
+			prod = ofProd
+		} else {
+			for _, site := range ofProd {
+				if !slices.ContainsFunc(prod, func(p blastSite) bool { return p.file == site.file && (p.line == site.line || site.line == 0) }) {
+					site.sure = false // rank enclosing-class fallback sites after direct method sites
+					prod = append(prod, site)
+				}
+			}
+		}
 	}
 	if len(prod) > 0 {
 		if !b.read {
@@ -478,11 +509,15 @@ func (b *blastJoinState) finding(t blastTarget, s blastSym, prod []blastSite, te
 	})
 	var sites []slot.Site
 	for _, at := range prod {
-		if len(sites) == blastListed {
+		if len(sites) == blastProdListed {
 			break
 		}
 		if at.line > 0 {
-			at.line = siteLineNow(t.root, at.file, shortID(s.id), at.line)
+			name := at.sym
+			if name == "" {
+				name = shortID(s.id)
+			}
+			at.line = siteLineNow(t.root, at.file, name, at.line)
 		}
 		if site := slot.NewSite(at.file, at.line); site.Validate() == nil {
 			sites = append(sites, site)
@@ -490,7 +525,7 @@ func (b *blastJoinState) finding(t blastTarget, s blastSym, prod []blastSite, te
 	}
 	var paths []slot.Path
 	for _, f := range tests {
-		if len(paths) < blastListed && slot.Path(f).Validate() == nil {
+		if len(paths) < blastTestListed && slot.Path(f).Validate() == nil {
 			paths = append(paths, slot.Path(f))
 		}
 	}

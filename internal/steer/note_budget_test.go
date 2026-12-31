@@ -135,12 +135,16 @@ func TestNoteBudget_RepeatReserve(t *testing.T) {
 		mustPrint(t, ctx, staleNote(t, "go test", 10))
 		mustPrint(t, ctx, staleNote(t, "go build", 11))
 	})
-	t.Run("blast-radius reserves one on a repeat", func(t *testing.T) {
+	t.Run("blast-radius notes share one slot and have a cap of their own", func(t *testing.T) {
 		ctx := routerContext(t)
 		mustPrint(t, ctx, blastNote(t, "example.com/m/a@0123456789ab", 10))
 		mustPrint(t, ctx, blastNote(t, "example.com/m/b@0123456789ab", 11))
-		mustHold(t, ctx, blastNote(t, "example.com/m/c@0123456789ab", 12), SuppressedByBudgetRepeat)
-		mustPrint(t, ctx, staleNote(t, "go test", 13))
+		mustPrint(t, ctx, staleNote(t, "go test", 12))
+		mustPrint(t, ctx, blastNote(t, "example.com/m/c@0123456789ab", 13))
+		mustPrint(t, ctx, blastNote(t, "example.com/m/d@0123456789ab", 14))
+		mustHold(t, ctx, blastNote(t, "example.com/m/e@0123456789ab", 15), SuppressedByBudgetRepeat)
+		mustPrint(t, ctx, regressionNote(t, "go vet", 16, "r1", LevelNudge))
+		mustHold(t, ctx, blastNote(t, "example.com/m/e@0123456789ab", 17), SuppressedByBudgetWindow)
 	})
 	t.Run("agent-interference reserves two on a repeat", func(t *testing.T) {
 		ctx := routerContext(t)
@@ -189,7 +193,7 @@ func TestNoteBudget_CountClauses(t *testing.T) {
 		{"2 plain new", []before{regression, masked}, plainNote, ""},
 		{"2 plain repeat", []before{regression, stale}, plainNote, SuppressedByBudgetRepeat},
 		{"2 blast-radius new", []before{regression, masked}, blastUnder, ""},
-		{"2 blast-radius repeat", []before{regression, blast}, blastUnder, SuppressedByBudgetRepeat},
+		{"2 blast-radius repeat", []before{regression, blast}, blastUnder, ""},
 		{"0 agent-interference", nil, interferenceUnder, ""},
 		{"1 agent-interference new", []before{regression}, interferenceUnder, ""},
 		{"1 agent-interference repeat", []before{interference}, interferenceUnder, SuppressedByBudgetRepeat},

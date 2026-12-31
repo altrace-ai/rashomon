@@ -65,6 +65,22 @@ func TestLazyConflict_AProsePromptsFirstEditIsStillChecked(t *testing.T) {
 			if cs := s.run().ConflictChecks; len(cs) != 2 || len(cs[1].Rows) != 0 {
 				t.Errorf("checks %+v, want a second with no row, from the base alone", cs)
 			}
+
+			// After a mid-session commit and re-index, the next prompt clears the
+			// stale conflict base so that turn's first edit cuts a fresh base at c2.
+			cfIndex(t, s.project, "c2")
+			if records {
+				lcRecordsAlone(t, s.project)
+			}
+			s.prompt(lcProse)
+			lcNoBase(t, s, "after a new prompt on a re-indexed commit")
+			s.land("toolu_lc3", cfGraph, cfCross)
+			if cb2, ok2 := readConflictBase(s.basePath()); !ok2 || cb2.Commit != "c2" {
+				t.Errorf("after re-index at c2, base commit = %q (%v), want c2", cb2.Commit, ok2)
+			}
+			if cs := s.run().ConflictChecks; len(cs) != 3 || cs[2].Commit != "c2" || len(cs[2].Rows) != 1 || cs[2].Rows[0].Kind != "boundary_cross" {
+				t.Errorf("after re-index at c2 and new prompt, checks = %+v, want third check at c2 with boundary_cross", cs)
+			}
 		})
 	}
 }

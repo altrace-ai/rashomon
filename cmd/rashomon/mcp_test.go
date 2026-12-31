@@ -471,6 +471,33 @@ func TestMCP_ImpactOfLinesIsOfTheSymbolsThere(t *testing.T) {
 			t.Errorf("%v: %v %q, want an error", args, isErr, got)
 		}
 	}
+
+	// Shifted Go file: start_line/end_line uses live Go AST spans, and symbol
+	// lookup uses ForEachIDWithPrefix over .ridx with the JSONL body broken.
+	goDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const goSvc = "package svc\n\nfunc First() int {\n\treturn 1\n}\n\nfunc Second() int {\n\treturn 2\n}\n"
+	putFiles(t, goDir, map[string]string{
+		"go.mod":     "module example.test/g\n\ngo 1.24\n",
+		"svc/svc.go": goSvc,
+		"api/api.go": "package api\n\nimport \"example.test/g/svc\"\n\nfunc Use() int { return svc.First() + svc.Second() }\n",
+	})
+	if err := graphIndex([]string{"--source", goDir}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	goSession := &planSession{t: t, project: goDir}
+	goSession.breakIndexBody()
+	putFiles(t, goDir, map[string]string{"svc/svc.go": "// a\n// b\n// c\n// d\n// e\n// f\n" + goSvc})
+	got, isErr = mcpText(t, goDir, "rashomon_impact", map[string]any{"target": "svc/svc.go", "start_line": 13, "end_line": 15})
+	if isErr || !strings.Contains(got, "Second") || strings.Contains(got, "First") {
+		t.Errorf("shifted Go rashomon_impact(13..15) = (%v) %q, want Second alone", isErr, got)
+	}
+	got, isErr = mcpText(t, goDir, "rashomon_impact", map[string]any{"target": "Second"})
+	if isErr || !strings.Contains(got, "api/api.go") {
+		t.Errorf("ridx symbol lookup Second = (%v) %q, want api/api.go", isErr, got)
+	}
 }
 
 // TestMCP_BriefGuessesNothingOfAPromptThatNamesNoFile: a prompt in prose and one

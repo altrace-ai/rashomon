@@ -208,15 +208,20 @@ func TestColdGoTurn1_SingleAndCrossRepoBriefAndArtifacts(t *testing.T) {
 		t.Errorf("the checkout has a .rashomon folder after its edits (%v)", err)
 	}
 
-	// A session whose first prompt names nothing.
+	// A session whose first prompt names nothing does not build a cold Turn-0
+	// index; once a prompt names an existing repo file, the cold artifacts are kept.
 	if err := os.WriteFile(filepath.Join(billing, "internal", "charge", "charge.go"), []byte(coldGoCharge), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	e.start("s2")
-	e.prompt("s2", "p1", coldGoTerse)
+	e.prompt("s2", "p0", coldGoTerse)
+	if _, ok := coldGoKept(t, e, "s2", head); ok {
+		t.Errorf("a pure prose prompt with no repo path built a cold index head")
+	}
+	e.prompt("s2", "p1", coldGoPrompt)
 	for what, name := range map[string]string{"index head": head, "conflict base": base, "brief of " + string(coldGoUnit): unit} {
 		if data, ok := coldGoKept(t, e, "s2", name); !ok || len(data) == 0 {
-			t.Errorf("after a prompt that names nothing the session keeps no %s", what)
+			t.Errorf("after a prompt naming a repo file the session keeps no %s", what)
 		}
 	}
 	// The unit's brief gone, the post reads the unit from the index again; a
@@ -354,7 +359,7 @@ func TestColdGoTurn1_StaleAfterCommitMultiUnitDeleteAndFramedStart(t *testing.T)
 	}
 	e.call("s1", "p1", "toolu_s1_ls")
 	putFiles(t, billing, map[string]string{".git/refs/heads/main": two + "\n", "internal/refund/refund.go": coldGoRefund})
-	e.prompt("s1", "p2", coldGoTerse)
+	e.prompt("s1", "p2", "check status of go.mod")
 	if at := headAt("s1"); at != two[:12] {
 		t.Errorf("the head after a commit and a request is at %q, want %q", at, two[:12])
 	}
@@ -371,7 +376,11 @@ func TestColdGoTurn1_StaleAfterCommitMultiUnitDeleteAndFramedStart(t *testing.T)
 
 	// A shell line that writes in two units, and one that deletes a file.
 	e.start("s2")
-	e.prompt("s2", "p1", coldGoTerse)
+	e.prompt("s2", "p0", coldGoTerse)
+	if _, kept := coldGoKept(t, e, "s2", head); kept {
+		t.Fatal("witness: a pure prose prompt with no repo path built a cold index head")
+	}
+	e.prompt("s2", "p1", "check status of go.mod")
 	if _, kept := coldGoKept(t, e, "s2", unit); kept {
 		t.Fatalf("witness: a prompt that names nothing kept a brief for %s, which is not among the first units", coldGoUnit)
 	}
@@ -420,7 +429,7 @@ func TestColdGoTurn1_StaleAfterCommitMultiUnitDeleteAndFramedStart(t *testing.T)
 		t.Fatal("witness: a fire that holds only a host frame kept the index head")
 	}
 	e.call("s3", "p1", "toolu_s3_ls")
-	e.prompt("s3", "p2", coldGoTerse)
+	e.prompt("s3", "p2", "check status of go.mod")
 	first := graph.UnitBriefFileName(billing, "unit:go:internal/a0")
 	for what, name := range map[string]string{"index head": head, "conflict base": base, "brief of unit:go:internal/a0": first} {
 		if data, ok := coldGoKept(t, e, "s3", name); !ok || len(data) == 0 {

@@ -20,9 +20,15 @@ const (
 	maxFlags = 5
 )
 
+const maxBlastNotes = 4
+
 // NotesPerWindow is the note cap of one window, for a reader that checks a
 // steer log against the router that wrote it.
 const NotesPerWindow = maxNotes
+
+// BlastNotesPerWindow is how many distinct blast-radius notes may share their
+// one slot of a window.
+const BlastNotesPerWindow = maxBlastNotes
 
 // windowSeqs is the note window W, in record seqs (NOTE-BUDGET):
 // 75 tool calls of three records each by construction
@@ -560,6 +566,12 @@ func charge(plans []plan, have counts) (note, flag int) {
 		case note >= 0:
 			p.state, p.by, p.decide = LineStateSuperseded, reason(SuppressedByBudgetBatch), false
 		case handoffBoundary(p.f):
+			p.state, p.decide, note = LineStateDelivered, false, i
+		case p.f.Pattern == pattern.BlastRadius && n >= maxNotes:
+			p.suppress(SuppressedByBudgetWindow)
+		case p.f.Pattern == pattern.BlastRadius && have.blastSpent(p.f.AfterSeq) >= maxBlastNotes:
+			p.suppress(SuppressedByBudgetRepeat)
+		case p.f.Pattern == pattern.BlastRadius:
 			p.state, p.decide, note = LineStateDelivered, false, i
 		case n+reserve >= maxNotes:
 			p.suppress(SuppressedByBudgetWindow)

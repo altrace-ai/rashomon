@@ -240,14 +240,17 @@ func TestBlastDelta_ASymbolIsToldOnceASession(t *testing.T) {
 	if got := bdText(t, s.read("toolu_bd40", bdFile, 10, 2)); !strings.Contains(got, "'frames/_arrow.py:9'") {
 		t.Fatalf("second distinct blast-delta note did not print: %q", got)
 	}
-	if out := s.read("toolu_bd41", bdFile, 14, 2); out != "" {
-		t.Errorf("a third blast-radius note in the window printed %q, want held for another pattern", out)
+	if got := bdText(t, s.read("toolu_bd41", bdFile, 14, 2)); !strings.Contains(got, "'frames/_arrow.py:9'") {
+		t.Fatalf("third distinct blast-delta note did not print: %q", got)
+	}
+	if got := bdText(t, s.read("toolu_bd42", bdFile, 19, 2)); !strings.Contains(got, "'Frame.narrow'") || !strings.Contains(got, "'frames/_arrow.py") {
+		t.Fatalf("fourth distinct blast-delta note (method with class fallback) did not print: %q", got)
+	}
+	if out := s.read("toolu_bd43", bdFile, 22, 2); out != "" {
+		t.Errorf("a fifth blast-radius note in the window printed %q, want held by budget_repeat", out)
 	}
 	if got := bdText(t, s.call(true, "Bash", "toolu_mask", map[string]any{"command": "rm -f notes.txt"})); got == "" {
-		t.Fatalf("premise: third note of another pattern did not print in the reserved slot")
-	}
-	if out := s.read("toolu_bd5", bdFile, 18, 6); out != "" {
-		t.Errorf("a fourth note in a full 3-note window printed %q, want nothing", out)
+		t.Fatalf("premise: non-blast note did not print in the reserved general slot after four blast notes")
 	}
 	got := bdText(t, s.swap("toolu_bd6", bdFile, "def select_columns(batch):", "def select_columns(batch, strict):"))
 	if !strings.Contains(got, "select_columns") || !strings.Contains(got, "'frames/_arrow.py:5'") || strings.Contains(got, bdSelectNote) {
@@ -369,23 +372,79 @@ func TestBlastDelta_ASessionDirectiveIsSaidAtThePost(t *testing.T) {
 	}
 }
 
-// TestBlastDelta_ChangedLines: the lines of the file as it now is that an edit
-// changed. Break: count from 0, or lose a deletion.
+// TestBlastDelta_ChangedLines: disjoint 1-based line ranges of the file as it
+// now is that an edit changed, keeping distant hunks apart.
 func TestBlastDelta_ChangedLines(t *testing.T) {
 	for _, c := range []struct {
 		was, now string
-		from, to int
+		want     []lineRange
 	}{
-		{"a\nb\nc\n", "a\nb\nc\n", 0, 0},
-		{"a\nb\nc\n", "a\nX\nc\n", 2, 2},
-		{"a\nb\nc\n", "a\nX\nY\nc\n", 2, 3},
-		{"a\nb\nc\n", "a\nc\n", 2, 2},
-		{"a\na\n", "a\na\na\n", 3, 3},
-		{"", "a\nb", 1, 2},
-		{"a\nb", "a", 1, 1},
+		{"a\nb\nc\n", "a\nb\nc\n", nil},
+		{"a\nb\nc\n", "a\nX\nc\n", []lineRange{{2, 2}}},
+		{"a\nb\nc\n", "a\nX\nY\nc\n", []lineRange{{2, 3}}},
+		{"a\nb\nc\n", "a\nc\n", []lineRange{{2, 2}}},
+		{"a\na\n", "a\na\na\n", []lineRange{{3, 3}}},
+		{"", "a\nb", []lineRange{{1, 2}}},
+		{"a\nb", "a", []lineRange{{1, 1}}},
+		{"L1\nL2\nL3\nL4\nL5\nL6\n", "L1\nX2\nL3\nL4\nX5\nL6\n", []lineRange{{2, 2}, {5, 5}}},
 	} {
-		if from, to := changedLines([]byte(c.was), []byte(c.now)); from != c.from || to != c.to {
-			t.Errorf("changedLines(%q, %q) = %d, %d, want %d, %d", c.was, c.now, from, to, c.from, c.to)
+		got := changedRanges([]byte(c.was), []byte(c.now))
+		if len(got) != len(c.want) {
+			t.Fatalf("changedRanges(%q, %q) = %v, want %v", c.was, c.now, got, c.want)
 		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("changedRanges(%q, %q)[%d] = %v, want %v", c.was, c.now, i, got[i], c.want[i])
+			}
+		}
+	}
+}
+
+// TestBlastDelta_ShiftedGoFileUsesLiveASTSpansAndMultiHunkSkipsMiddle: after
+// lines are inserted at the top of a Go file, Read and multi-hunk Write match
+// the live Go AST spans rather than stale index line numbers or untouched
+// middle functions.
+func TestBlastDelta_ShiftedGoFileUsesLiveASTSpansAndMultiHunkSkipsMiddle(t *testing.T) {
+	s := ubPostSession(t, store.RecordScopeV5)
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.project = project
+	if err := os.Mkdir(filepath.Join(project, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const goSvc = "package svc\n\nconst Limit = 10\n\nfunc First() int {\n\treturn Limit\n}\n\nfunc Middle() int {\n\treturn 2\n}\n\nfunc Last() int {\n\treturn 3\n}\n"
+	const goUse = "package api\n\nimport \"example.test/m/svc\"\n\nfunc Run() int {\n\treturn svc.Limit + svc.First() + svc.Middle() + svc.Last()\n}\n"
+	putFiles(t, project, map[string]string{
+		"go.mod":     "module example.test/m\n\ngo 1.24\n",
+		"svc/svc.go": goSvc,
+		"api/api.go": goUse,
+	})
+	if err := graphIndex([]string{"--source", project}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	// Shift all declarations in svc/svc.go down by 8 comment lines without re-indexing.
+	shifted := "// 1\n// 2\n// 3\n// 4\n// 5\n// 6\n// 7\n// 8\n" + goSvc
+	putFiles(t, project, map[string]string{"svc/svc.go": shifted})
+	// Lines 21..23 now hold Last() (and Limit moved from line 3 to line 11).
+	got := bdText(t, s.read("toolu_go_read", "svc/svc.go", 21, 3))
+	if !strings.Contains(got, "'Last'") || strings.Contains(got, "'Middle'") || strings.Contains(got, "'First'") || strings.Contains(got, "'Limit'") {
+		t.Fatalf("windowed read of shifted Go Last() printed %q, want Last alone", got)
+	}
+
+	// Now perform a 2-hunk MultiEdit touching ONLY the top comment and Last() (already told!),
+	// leaving Limit, First(), and Middle() untouched in between: none of them may fire!
+	twoHunk := strings.Replace(strings.Replace(shifted, "// 1\n", "// 1 edited\n", 1), "return 3", "return 30", 1)
+	putFiles(t, project, map[string]string{"svc/svc.go": twoHunk})
+	out := s.call(true, "MultiEdit", "toolu_go_2hunk", map[string]any{
+		"file_path": filepath.Join(project, "svc", "svc.go"),
+		"edits": []map[string]any{
+			{"old_string": "// 1\n", "new_string": "// 1 edited\n"},
+			{"old_string": "return 3", "new_string": "return 30"},
+		},
+	})
+	if out != "" {
+		t.Errorf("2-hunk MultiEdit around untouched Middle()/First()/Limit printed %q, want nothing", out)
 	}
 }

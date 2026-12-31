@@ -61,8 +61,12 @@ func lookupDeltaSites(root string, hdr graph.Header, editedRel string, deltas []
 	whole := lang.WholeIndex(root, hdr)
 	if hdr.Ridx != "" {
 		if rv, ok := openRidxOf(root, hdr); ok {
-			defer rv.Close() //nolint:errcheck // read only
-			return populateSitesFromView(root, rv, graph.RevCommit(hdr.Rev.Commit), editedRel, deltas, editedFiles, whole)
+			out := populateSitesFromView(root, rv, graph.RevCommit(hdr.Rev.Commit), editedRel, deltas, editedFiles, whole)
+			viewErr := rv.Err()
+			_ = rv.Close()
+			if viewErr == nil {
+				return out
+			}
 		}
 	}
 	if hdr.Schema == graph.SchemaRidx {

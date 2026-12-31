@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,13 +154,34 @@ func (v impactView) path(b *strings.Builder, dir, target string, at impactLines)
 		if _, ok := v.s.Node(graph.FileID(rel), v.rev); ok {
 			return v.file(b, rel, at), true
 		}
-		for _, n := range v.s.Nodes(v.rev) {
-			if n.Kind == "unit" && unitPath(n.ID) == rel {
-				return v.unit(b, n.ID), true
-			}
+		if uid, ok := v.findUnitByPath(rel); ok {
+			return v.unit(b, uid), true
 		}
 	}
 	return nil, false
+}
+
+func (v impactView) findUnitByPath(rel string) (graph.ID, bool) {
+	if rr, ok := v.s.(*graph.RidxReader); ok {
+		want := []byte(rel)
+		var found graph.ID
+		rr.ForEachIDWithPrefix(v.rev, "unit:", func(raw []byte) bool {
+			// raw has prefix "unit:<lang>:<path>"
+			rest := raw[len("unit:"):]
+			if sep := bytes.IndexByte(rest, ':'); sep >= 0 && bytes.Equal(rest[sep+1:], want) {
+				found = graph.ID(raw)
+				return false
+			}
+			return true
+		})
+		return found, found != ""
+	}
+	for _, n := range v.s.Nodes(v.rev) {
+		if n.Kind == "unit" && unitPath(n.ID) == rel {
+			return n.ID, true
+		}
+	}
+	return "", false
 }
 
 // file is path's answer for the indexed file at rel, or for the symbols the
@@ -351,18 +373,46 @@ func (v impactView) summary(b *strings.Builder, syms, also []graph.ID, outside f
 }
 
 // symbols answers a symbol's node id or its name: the ones whose id or whole
-// qualified name it is, else the ones whose last part it is.
+// qualified name it is, else the ones whose last part it is. On a binary
+// index it scans sorted raw "sym:" IDs without materializing Node/Attrs maps.
 func (v impactView) symbols(b *strings.Builder, name string) ([]string, bool) {
 	var whole, part []graph.ID
-	for _, n := range v.s.Nodes(v.rev) {
-		if n.Kind != "sym" {
-			continue
+	if rr, ok := v.s.(*graph.RidxReader); ok {
+		nameB := []byte(name)
+		dotB := []byte("." + name)
+		colonsB := []byte("::" + name)
+		var usrCands []graph.ID
+		rr.ForEachIDWithPrefix(v.rev, "sym:", func(raw []byte) bool {
+			qual := rawSymQualified(raw)
+			if len(qual) == 0 {
+				return true
+			}
+			switch {
+			case bytes.Equal(raw, nameB) || bytes.Equal(qual, nameB):
+				whole = append(whole, graph.ID(raw))
+			case bytes.HasSuffix(qual, dotB) || bytes.HasSuffix(qual, colonsB):
+				part = append(part, graph.ID(raw))
+			case bytes.IndexByte(qual, '@') >= 0 && bytes.Contains(qual, nameB):
+				usrCands = append(usrCands, graph.ID(raw))
+			}
+			return true
+		})
+		for _, id := range usrCands {
+			if n, exists := rr.Node(id, v.rev); exists && n.Attrs["name"] == name {
+				part = append(part, id)
+			}
 		}
-		switch _, q := symName(n.ID); {
-		case string(n.ID) == name || q == name:
-			whole = append(whole, n.ID)
-		case n.Attrs["name"] == name || strings.HasSuffix(q, "."+name):
-			part = append(part, n.ID)
+	} else {
+		for _, n := range v.s.Nodes(v.rev) {
+			if n.Kind != "sym" {
+				continue
+			}
+			switch _, q := symName(n.ID); {
+			case string(n.ID) == name || q == name:
+				whole = append(whole, n.ID)
+			case n.Attrs["name"] == name || strings.HasSuffix(q, "."+name):
+				part = append(part, n.ID)
+			}
 		}
 	}
 	found := whole
@@ -510,6 +560,18 @@ func symName(id graph.ID) (kind, qualified string) {
 		return "", ""
 	}
 	return p[3], p[4]
+}
+
+func rawSymQualified(raw []byte) []byte {
+	rest := raw
+	for range 4 {
+		i := bytes.IndexByte(rest, ':')
+		if i < 0 {
+			return nil
+		}
+		rest = rest[i+1:]
+	}
+	return rest
 }
 
 // unitPath is a unit id's path (graph.UnitID), "" for a node that is none.

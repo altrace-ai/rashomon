@@ -38,30 +38,35 @@ func staleNote(t *testing.T, gate string, afterSeq int64) Finding {
 		Message: m, AfterSeq: afterSeq}
 }
 
-// TestAI1_BlastRadiusLeavesTheLastNoteToACorrection: the window's cap is
-// three notes, spent in delivery order across calls, so a priority alone
-// cannot keep a context note from spending the slot a later correction needs
-// (A8). Two blast-radius notes, for two packages, deliver; a third is
-// budget_repeat, since it would leave no slot; and a stale-evidence note later
-// in the window still delivers, the third. Break: drop the repeat reserve from
-// charge, and the third blast-radius note delivers and the stale-evidence note
-// is refused.
+// TestAI1_BlastRadiusLeavesTheLastNoteToACorrection: up to four distinct
+// blast-radius notes share at most one slot of the three-slot general window,
+// a fifth is budget_repeat, and two general slots remain open for corrections
+// (such as stale-evidence and regression-location).
 func TestAI1_BlastRadiusLeavesTheLastNoteToACorrection(t *testing.T) {
 	ctx := routerContext(t)
-	for i, key := range []string{"example.com/m/a@0123456789ab", "example.com/m/b@0123456789ab"} {
+	for i, key := range []string{
+		"example.com/m/a@0123456789ab",
+		"example.com/m/b@0123456789ab",
+		"example.com/m/c@0123456789ab",
+		"example.com/m/d@0123456789ab",
+	} {
 		note := blastNote(t, key, int64(5+i))
 		if out := Route(ctx, []Finding{note}); out.AdditionalContext != note.Message.Text() {
 			t.Fatalf("blast-radius note %d printed %+v, want its text", i+1, out)
 		}
 		wantLine(t, lastLines(t, ctx, 1)[0], LineStateDelivered, "", DeliveryDelivered)
 	}
-	if out := Route(ctx, []Finding{blastNote(t, "example.com/m/c@0123456789ab", 7)}); out != (Output{}) {
-		t.Errorf("a third blast-radius note in the window printed %+v", out)
+	if out := Route(ctx, []Finding{blastNote(t, "example.com/m/e@0123456789ab", 9)}); out != (Output{}) {
+		t.Errorf("a fifth blast-radius note in the window printed %+v", out)
 	}
 	wantLine(t, lastLines(t, ctx, 1)[0], LineStateSuppressed, SuppressedByBudgetRepeat, DeliverySuppressedBudget)
-	stale := staleNote(t, "go test", 8)
+	stale := staleNote(t, "go test", 10)
 	if out := Route(ctx, []Finding{stale}); out.AdditionalContext != stale.Message.Text() {
-		t.Errorf("the stale-evidence note after them printed %+v, want its text", out)
+		t.Errorf("the first correction after four blast notes printed %+v, want its text", out)
+	}
+	reg := regressionNote(t, "go vet", 11, "r1", LevelNudge)
+	if out := Route(ctx, []Finding{reg}); out.AdditionalContext != reg.Message.Text() {
+		t.Errorf("the second correction after four blast notes printed %+v, want its text", out)
 	}
 }
 
