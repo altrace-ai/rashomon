@@ -684,6 +684,14 @@ jobs:
           done
           test "$n" -ge 5
 
+      - name: Networkless namespace loader test
+        run: |
+          if unshare -rn true 2>/dev/null; then
+            unshare -rn go test -v -count=1 -run TestPL9_LoaderRunsInNetworklessNamespace .
+          else
+            echo "unshare -rn unavailable on runner kernel; skipping explicit namespace wrapper"
+          fi
+
   # bench/ab10/ is a standalone stdlib module (bench/ab10/go.mod) so root
   # `./...` stops at its boundary (TestMOD1).
   bench-ab10:
@@ -711,14 +719,6 @@ jobs:
 
       - name: Test
         run: go test -race -count=1 ./...
-
-      - name: Networkless namespace loader test
-        run: |
-          if unshare -rn true 2>/dev/null; then
-            unshare -rn go test -v -count=1 -run TestPL9_LoaderRunsInNetworklessNamespace .
-          else
-            echo "unshare -rn unavailable on runner kernel; skipping explicit namespace wrapper"
-          fi
 
   perf-linux:
     name: Perf gates (linux)

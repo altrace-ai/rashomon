@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/altrace-ai/rashomon/v2/internal/graph"
 )
 
 // What a test command covers, for a caller outside internal/graph/lang that
@@ -43,11 +41,13 @@ type TargetInfo struct {
 	RequiredFlags  []string // sorted flags a run must keep to stand for this one
 	NarrowedFilter bool     // a flag or a word leaves tests of a target out
 
-	launch   []string // the words that start the runner, as written
-	required []string // RequiredFlags as the command wrote them
-	options  []string // every flag as the command wrote it
-	filters  []string // the narrowing words, for one compared with another
-	topDir   string   // unittest discover's -t/--top-level-directory, where given
+	launch       []string // the words that start the runner, as written
+	required     []string // RequiredFlags as the command wrote them
+	options      []string // every flag as the command wrote it
+	filters      []string // the narrowing words, for one compared with another
+	topDir       string   // unittest discover's -t/--top-level-directory, where given
+	startDir     string   // unittest discover's -s/--start-directory, where given
+	rootTestsDir bool     // unittest discover's -s tests / -s test at the repo root
 }
 
 // TargetVerdict is what a run covers of a gate.
@@ -224,17 +224,10 @@ func (t *TargetInfo) flag(f, val string, has bool, raw []string) {
 		if has && val != "" {
 			t.topDir = cleanUnit(val)
 		}
-		t.options = append(t.options, raw...)
 	case t.Runner == famUnittest && oneOf(f, "-s --start-directory"):
 		if has && val != "" {
-			switch dir := cleanUnit(val); dir {
-			case ".", "tests", "test":
-				t.RepoWide = true
-			default:
-				t.Targets = append(t.Targets, dir)
-			}
+			t.startDir = cleanUnit(val)
 		}
-		t.options = append(t.options, raw...)
 	case t.Runner == famCargo && oneOf(f, "-p --package"),
 		t.Runner != famCargo && oneOf(f, "--project --selectProjects"):
 		t.Targets = append(t.Targets, val)
@@ -292,6 +285,17 @@ func (t *TargetInfo) place(words []string) {
 			continue
 		}
 		t.Targets = append(t.Targets, w)
+	}
+	if t.Runner == famUnittest && t.startDir != "" {
+		atRoot := t.topDir == "" || t.topDir == "."
+		switch {
+		case (t.startDir == "tests" || t.startDir == "test") && atRoot:
+			t.RepoWide, t.rootTestsDir = true, true
+		case t.startDir == "." && atRoot:
+			t.RepoWide = true
+		default:
+			t.Targets = append(t.Targets, t.startDir)
+		}
 	}
 	if t.Runner == famUnittest && t.topDir != "" && t.topDir != "." {
 		for i, s := range t.Targets {
@@ -360,8 +364,14 @@ func CompareGateTargets(gateRunner string, gateArgv []string, runRunner string, 
 	})
 	// A filter the gate has too narrows nothing more; another one does.
 	v.NarrowedFilter = r.NarrowedFilter && !slices.Equal(r.filters, g.filters)
+	effectiveRepoWide := r.RepoWide && (!r.rootTestsDir || g.RepoWide)
+	check := r
+	if r.rootTestsDir && !g.RepoWide {
+		check.RepoWide = false
+		check.Targets = []string{r.startDir}
+	}
 	for _, u := range impactedUnits {
-		if r.covered(u, impactedUnits) {
+		if check.covered(u, impactedUnits) {
 			v.ImpactedUnitsTested++
 		} else {
 			v.UntestedUnits = append(v.UntestedUnits, u)
@@ -370,7 +380,7 @@ func CompareGateTargets(gateRunner string, gateArgv []string, runRunner string, 
 	slices.Sort(v.UntestedUnits)
 	sound := v.RequiredFlagsOK && !v.NarrowedFilter
 	switch {
-	case r.RepoWide && sound:
+	case effectiveRepoWide && sound:
 		v.Scope = "full"
 	case !coneWhole || len(impactedUnits) == 0:
 	case v.ImpactedUnitsTested == 0:
@@ -432,8 +442,10 @@ func (t *TargetInfo) repoTails() [][]string {
 		return [][]string{{repoTree}}
 	case t.Runner == famPytest:
 		return [][]string{nil, {"."}}
-	case t.Runner == famUnittest:
+	case t.Runner == famUnittest && t.RepoWide:
 		return [][]string{nil, {"discover"}, {"discover", "-s", "tests"}, {"discover", "-s", "tests", "-t", "."}, {"discover", "-s", "."}}
+	case t.Runner == famUnittest:
+		return [][]string{nil, {"discover"}, {"discover", "-s", "."}}
 	case t.Runner == famCargo && slices.Contains(t.RequiredFlags, workspaceFlag):
 		return [][]string{{workspaceFlag}, {"--all"}}
 	case t.Runner == famCargo:
@@ -562,57 +574,4 @@ func CommonNarrowProbeArgvs(runnerName string, gateArgv []string) [][]string {
 		return t.argvs(16, keep, [][]string{{"--lf"}, {"--last-failed"}, {"--co"}, {"--collect-only"}, {"--sw"}, {"--nf"}}, nil)
 	}
 	return nil
-}
-
-// UnitRelFromID is the folder of a unit id, local or under a repository's.
-func UnitRelFromID(id string) (string, bool) {
-	_, rel, ok := unitParts(id)
-	return rel, ok
-}
-
-func unitParts(id string) (of, rel string, ok bool) {
-	if at := strings.Index(id, "#unit:"); at >= 0 {
-		id = id[at+1:]
-	}
-	rest, isUnit := strings.CutPrefix(id, "unit:")
-	of, rel, ok = strings.Cut(rest, ":")
-	return of, cleanUnit(rel), isUnit && ok && of != ""
-}
-
-// RunnerTestsUnit reports whether the runner runs the tests of id's language:
-// two languages may each hold a unit in one folder.
-func RunnerTestsUnit(runnerName, id string) bool {
-	family, _ := runnerOf(strings.Fields(runnerName))
-	of, _, ok := unitParts(id)
-	return ok && (family == famGo && of == "go" || (family == famPytest || family == famUnittest) && of == "py" || family == famCargo && of == "rust")
-}
-
-// IsGlobalGateConfig reports a file whose edit may move any unit's tests.
-func IsGlobalGateConfig(rel string) bool {
-	rel = cleanUnit(rel)
-	return rel == ".claude/rashomon/spec.json" || oneOf(path.Base(rel), "go.mod go.sum go.work go.work.sum "+
-		"pyproject.toml pytest.ini tox.ini setup.cfg conftest.py Cargo.toml Cargo.lock package.json tsconfig.json Makefile")
-}
-
-// ScopeEdges is the index at or above root as plain edges (source, predicate,
-// destination), base the folder it stands in ("" for none), and whether it is
-// whole: it left nothing it met out, and it was built by this build's readers
-// at the commit the work tree is on (scope_fresh.go). A guess or a retracted
-// edge is none.
-func ScopeEdges(root string) (base string, edges [][3]string, whole bool) {
-	if base = graph.FindIndex(root); base == "" {
-		return "", nil, false
-	}
-	s, h, err := graph.LoadView(base)
-	if err != nil {
-		return base, nil, false
-	}
-	defer graph.CloseView(s) //nolint:errcheck // read only
-	for _, e := range s.Edges(graph.RevCommit(h.Rev.Commit)) {
-		if e.Status != graph.Retracted && e.Tier != graph.Inferred {
-			edges = append(edges, [3]string{string(e.Src), string(e.Pred), string(e.Dst)})
-		}
-	}
-	whole = WholeIndex(base, h)
-	return base, edges, whole
 }

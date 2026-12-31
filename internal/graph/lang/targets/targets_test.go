@@ -56,6 +56,10 @@ func TestCompareGateTargets(t *testing.T) {
 		{"pytest: the units", pyGate, "pytest --strict-markers pkgA ./pkgB", ab, true, "blast_complete", 2, true, false},
 		{"unittest: discover repo tests", "python3 -m unittest", "python3 -m unittest discover -s tests -t .", ab, false, "full", 2, true, false},
 		{"unittest: discover subtree tests", "python3 -m unittest", "python3 -m unittest discover -s python/tests -t python", []string{"python/mini_spark", "python/tests"}, true, "blast_complete", 2, true, false},
+		{"unittest: subproject gate matching run", "python3 -m unittest discover -s python/tests -t python", "python3 -m unittest discover -s python/tests -t python", []string{"python/mini_spark", "python/tests"}, true, "blast_complete", 2, true, false},
+		{"unittest: -s tests does not clear subproject gate", "python3 -m unittest discover -s python/tests -t python", "python3 -m unittest discover -s tests", []string{"python/mini_spark", "python/tests"}, true, "disjoint", 0, true, false},
+		{"unittest: -s tests -t . does not clear subproject gate", "python3 -m unittest discover -s python/tests -t python", "python3 -m unittest discover -s tests -t .", []string{"python/mini_spark", "python/tests"}, true, "disjoint", 0, true, false},
+		{"unittest: -s tests partial when root tests impacted under subproject gate", "python3 -m unittest discover -s python/tests -t python", "python3 -m unittest discover -s tests", []string{"tests", "python/mini_spark"}, true, "partial", 1, true, false},
 		{"unittest: one module is narrowed", "python3 -m unittest", "python3 -m unittest pkgA.test_a", []string{"pkgA"}, true, "disjoint", 0, true, true},
 		{"unittest: -k narrows", "python3 -m unittest", "python3 -m unittest discover -s tests -k empty", ab, true, "partial", 2, true, true},
 		{"cargo: the suite", rsGate, "cargo test --all --locked", ab, false, "full", 2, true, false},
@@ -122,6 +126,18 @@ func TestCandidateArgvs(t *testing.T) {
 		return slices.Equal(a, []string{"uv", "run", "pytest"})
 	}) {
 		t.Errorf("repo wide of pytest beside a same-work row: %q lacks the row's own command", got)
+	}
+	if got := lang.RepoWideEquivArgvs("", strings.Fields("python3 -m unittest discover -s python/tests -t python"), nil); len(got) == 0 {
+		t.Error("subproject unittest gate yielded no repo-wide equiv argvs")
+	} else {
+		for _, a := range got {
+			if slices.Contains(a, "tests") {
+				t.Errorf("subproject unittest gate repo-wide equiv unexpectedly included -s tests: %q", a)
+			}
+			if v := lang.CompareGateTargets("", strings.Fields("python3 -m unittest discover -s python/tests -t python"), "", a, []string{"python/mini_spark"}, true); v.Scope != "full" {
+				t.Errorf("subproject unittest repo-wide equiv %q gave scope %s, want full", a, v.Scope)
+			}
+		}
 	}
 	makeTest := []string{"make", "test"}
 	kept, bare := lang.SingleUnitProbeArgvs("", makeTest, "a", nil)
