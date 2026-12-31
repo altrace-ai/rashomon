@@ -161,6 +161,7 @@ func FuzzScanAgreesWithCalls(f *testing.F) {
 		{".h", bom + "int f(void);\n"},
 		{".rb", "end\n"},
 		{".cc", "import a\n@app.get('/x')"},
+		{".kts", " 'a'\nclass A\n  def f(a) : g(a)\n  def g(a); f(/#{\x7f}/)"},
 	} {
 		f.Add(suffixAt(s[0]), s[1])
 	}
@@ -169,7 +170,7 @@ func FuzzScanAgreesWithCalls(f *testing.F) {
 		without, err := Scan(rel, []byte(src))
 		with, cerr := scanFile(rel, []byte(src), true)
 		with.calls, with.binds, with.exports, with.spans, with.refs = nil, nil, nil, nil, nil
-		with.mayCalls, with.fnRefs = nil, nil
+		with.bases, with.mayCalls, with.fnRefs = nil, nil, nil
 		if !reflect.DeepEqual(err, cerr) || !reflect.DeepEqual(without, with) {
 			t.Fatalf("%s: %q\nwithout calls: %+v, %v\nwith them: %+v, %v", rel, src, without, err, with, cerr)
 		}
