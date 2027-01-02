@@ -115,12 +115,18 @@ func parsedSpec(t *testing.T, path string) *spec.File {
 // working directory's project.
 func cleanCopy(t *testing.T, rel string) {
 	t.Helper()
+	copyAs(t, "s-clean", rel)
+}
+
+// copyAs is cleanCopy under a session ID of the caller's.
+func copyAs(t *testing.T, session, rel string) {
+	t.Helper()
 	key, dir, err := bodiesProject()
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(key, rel)
-	head := map[string]any{"sessionId": "s-clean", "cwd": key, "promptId": "p1", "permissionMode": "default"}
+	head := map[string]any{"sessionId": session, "cwd": key, "promptId": "p1", "permissionMode": "default"}
 	line := func(typ, at string, block, result map[string]any) string {
 		m := map[string]any{"type": typ, "timestamp": at, "message": map[string]any{"content": []any{block}}}
 		for k, v := range head {
@@ -143,7 +149,7 @@ func cleanCopy(t *testing.T, rel string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(root, store.DirBodies, dir, "s-clean.jsonl")
+	p := filepath.Join(root, store.DirBodies, dir, session+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +228,8 @@ func TestSpecCompile_Refuses(t *testing.T) {
 // TestSpecBacktest_StopsNoCleanSession (Pre-Freeze Q1): with nothing recorded
 // a proactive spec passes while a mined one fails (TrueHits == 0 < 1); one that
 // would have stopped a clean session fails and says how many; a mined one
-// passes only when it hits a named --failure-session without stopping clean ones.
+// passes only when it hits a named --failure-session and a clean session it does
+// not stop was replayed too.
 func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 	root, _ := freshProject(t)
 	file := func(paths, origin string) string {
@@ -259,13 +266,48 @@ func TestSpecBacktest_StopsNoCleanSession(t *testing.T) {
 	check("stops a clean session", specBacktestDoc{FalseBlocks: 1, CleanSessions: 1, EvidenceStatus: "conflict", UpperFPR95: 1.0}, file("web/**", ""))
 	check("stops none", specBacktestDoc{CleanSessions: 1, Passed: true, EvidenceStatus: "unmatched_target", UpperFPR95: oneCleanFPR}, file("db/**", ""))
 	check("mined, hits none", specBacktestDoc{CleanSessions: 1, EvidenceStatus: "unmatched_target", UpperFPR95: oneCleanFPR}, file("db/**", mined))
-	check("mined, hits target failure", specBacktestDoc{TrueHits: 1, TargetSessions: 1, Passed: true, EvidenceStatus: "replay_backed", UpperFPR95: 1.0}, "--failure-session", "s-clean", file("web/**", mined))
+	check("mined, hits target failure, no clean control", specBacktestDoc{TrueHits: 1, TargetSessions: 1, EvidenceStatus: "insufficient_clean_controls", UpperFPR95: 1.0}, "--failure-session", "s-clean", file("web/**", mined))
+	if code, _, stderr := specRun(t, "", "backtest", "--failure-session", "s-clean", file("web/**", mined)); code == 0 || !strings.Contains(stderr, "insufficient clean controls") {
+		t.Errorf("no clean control: exit %d, stderr %q", code, stderr)
+	}
+	copyAs(t, "s-docs", "docs/a.md")
+	check("mined, hits target failure", specBacktestDoc{TrueHits: 1, TargetSessions: 1, CleanSessions: 1, Passed: true, EvidenceStatus: "replay_backed", UpperFPR95: oneCleanFPR}, "--failure-session", "s-clean", file("web/**", mined))
 	if code, stdout, _ := specRun(t, "", "backtest", file("db/**", "")); code != 0 || strings.Count(stdout, "\n") != 1 || !strings.Contains(stdout, "evidence_status=unmatched_target") || !strings.Contains(stdout, "upper_fpr_95=") {
 		t.Errorf("the summary: exit %d, stdout %q; want one line with evidence_status and upper_fpr_95", code, stdout)
 	}
 	if code, _, stderr := specRun(t, "", "backtest", filepath.Join(t.TempDir(), "none.json")); code == 0 || stderr == "" {
 		t.Errorf("no file: exit %d, stderr %q", code, stderr)
 	}
+}
+
+// TestSpecBacktest_MissingFailureSessionIsAnError (W11): every named session
+// that is not on record is listed once, and nothing is scored, with an empty
+// store too.
+func TestSpecBacktest_MissingFailureSessionIsAnError(t *testing.T) {
+	root, _ := freshProject(t)
+	p := filepath.Join(t.TempDir(), "spec.draft.json")
+	doc := `{"rashomon_spec":1,"rules":[{"id":"own","kind":"protect_path","why":"Ours.","hard_control":"Ask.","paths":["db/**"]}]}`
+	if err := os.WriteFile(p, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name, want string, ids ...string) {
+		t.Helper()
+		args := []string{"backtest", "--json"}
+		for _, id := range ids {
+			args = append(args, "--failure-session", id)
+		}
+		code, stdout, stderr := specRun(t, "", append(args, p)...)
+		if code == 0 || stdout != "" || !strings.Contains(stderr, "names no recorded session: "+want+";") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want missing %q", name, code, stdout, stderr, want)
+		}
+	}
+	check("no store", "s-b, s-a", "s-b", "s-a", "s-b")
+	if _, err := store.Open(root); err != nil {
+		t.Fatal(err)
+	}
+	check("empty store", "s-a", "s-a")
+	cleanCopy(t, "web/a.go")
+	check("one of two is on record", "s-gone", "s-clean", "s-gone")
 }
 
 // TestLearnImport_PackRulesReachTheAgentOnceTrusted (C3): on a RASHOMON_HOME

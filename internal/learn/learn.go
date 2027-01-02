@@ -13,8 +13,9 @@ import (
 )
 
 // Tier is where a lesson stands. Proposed is a candidate no person has
-// approved; it is never delivered and moves only by approval. The other three
-// follow the tally alone (Next).
+// approved; it is never delivered and moves only by approval. Retired is
+// final: it is never delivered and nothing moves it. The other three follow
+// the tally alone (Next).
 type Tier string
 
 const (
@@ -22,6 +23,7 @@ const (
 	TierProbation Tier = "probation"
 	TierProven    Tier = "proven"
 	TierDemoted   Tier = "demoted"
+	TierRetired   Tier = "retired"
 )
 
 // Threshold is the bound every tier move is read against, and PF-HD5's
@@ -77,9 +79,10 @@ func (t Tally) Bound() (lo, hi float64, ok bool) {
 // moves it. Otherwise the tally decides alone, so a demoted lesson whose
 // upper bound comes back to Threshold returns to probation (PF-HD2's soft,
 // auto-reactivating retirement; every lesson here is a failure lesson).
+// Retired, unlike demoted, never comes back.
 func (t Tier) Next(tally Tally) Tier {
-	if t == TierProposed {
-		return TierProposed
+	if t == TierProposed || t == TierRetired {
+		return t
 	}
 	lo, hi, ok := tally.Bound()
 	switch {

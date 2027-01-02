@@ -46,6 +46,29 @@ type config struct {
 	maxCostUSD                                  float64
 	withB0, simulate                            bool
 	agentTimeout, testTimeout, retryWait        time.Duration
+	arms                                        []Arm // nil for the default, A and B
+}
+
+// parseArms reads -arms: "ab" (nil), "4arm", or a comma-separated list of arms.
+func parseArms(s string) ([]Arm, error) {
+	switch s {
+	case "ab":
+		return nil, nil
+	case "4arm":
+		return fourArms(), nil
+	}
+	var arms []Arm
+	for name := range strings.SplitSeq(s, ",") {
+		arm := Arm(strings.TrimSpace(name))
+		if !slices.Contains(knownArms(), arm) {
+			return nil, fmt.Errorf("-arms: %q is no arm", name)
+		}
+		if slices.Contains(arms, arm) {
+			return nil, fmt.Errorf("-arms names %q twice", name)
+		}
+		arms = append(arms, arm)
+	}
+	return arms, nil
 }
 
 func parseFlags(args []string, stderr io.Writer) (config, error) {
@@ -63,6 +86,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.actionBin, "altrace-action-bin", "altrace-action", "altrace-action")
 	fs.StringVar(&c.model, "model", "claude-sonnet-4-6", "the model of both arms")
 	fs.BoolVar(&c.withB0, "with-arm-b0", false, "also run B0, rashomon recording and saying nothing; no gate reads it")
+	arms := fs.String("arms", "ab", "ab, 4arm, or a comma-separated list of A, B, B0, arm1_usual, arm2_clearer_ci, arm3_discovery_only, arm4_complete")
 	fs.IntVar(&c.maxRetries, "max-retries", 2, "how often a pair runs again after HTTP 429 or 529")
 	fs.Float64Var(&c.maxCostUSD, "max-cost-usd", 0, "start no pair once this much is spent (0 for no limit)")
 	fs.StringVar(&c.outDir, "out-dir", "", "write report.json, report.md and each run's evidence here")
@@ -75,7 +99,13 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
+	var err error
+	if c.arms, err = parseArms(*arms); err != nil {
+		return c, err
+	}
 	switch {
+	case c.withB0 && c.arms != nil:
+		return c, errors.New("-with-arm-b0 goes with -arms ab; name B0 in -arms instead")
 	case fs.NArg() > 0:
 		return c, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	case c.suite != suiteSmoke && c.suite != suiteFull:
@@ -166,7 +196,7 @@ func (b *bench) findTools(ctx context.Context) error {
 
 // measure runs the pairs, up to the budget.
 func (b *bench) measure(ctx context.Context, bugs []Bug) (*Report, error) {
-	r := &Report{Mode: modeLive, Suite: b.suite, Model: b.model, Seed: b.seed, Repetitions: b.repetitions}
+	r := &Report{Mode: modeLive, Suite: b.suite, Model: b.model, Seed: b.seed, Repetitions: b.repetitions, Arms: b.arms}
 	if b.simulate {
 		r.Mode = modeSimulated
 	}
@@ -212,7 +242,7 @@ func (b *bench) recertify(ctx context.Context) (*Report, error) {
 	for i := range r.Runs {
 		rec := &r.Runs[i]
 		// These name folders, and come from the job that ran the agents.
-		if !bugID.MatchString(rec.BugID) || !slices.Contains([]Arm{ArmA, ArmB, ArmB0}, rec.Arm) {
+		if !bugID.MatchString(rec.BugID) || !slices.Contains(knownArms(), rec.Arm) {
 			return nil, fmt.Errorf("report.json: run %d is of bug %q and arm %q", i, rec.BugID, rec.Arm)
 		}
 		rec.Verdict, rec.Tier, rec.CertError = "", "", ""

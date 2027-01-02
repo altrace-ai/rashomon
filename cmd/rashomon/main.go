@@ -1,6 +1,7 @@
 // Command rashomon records what a Claude Code session asked to run.
 //
-// This program never exits with status 2. Exit code 2 from a PreToolUse hook
+// No hook entry of this program ever exits with status 2 (`rashomon decision`,
+// which is no hook, is the one command that does). Exit code 2 from a PreToolUse hook
 // blocks the tool call, and Claude Code documents that a JSON permissionDecision
 // of allow cannot override it. A recorder that blocks the thing it is recording
 // has stopped being a recorder, so 2 is not a status this binary is allowed to
@@ -108,6 +109,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// a finding. cmdRecap follows hook/post/probe's own rule instead and
 		// always returns exitOK; see its comment.
 		return cmdRecap(rest, stdin, stdout, stderr)
+	case "decision":
+		return cmdDecision(rest, stdin, stdout, stderr)
 
 	case "watch":
 		return guarded(stderr, func() error { return cmdWatchAgents(rest, stdout) })
@@ -203,28 +206,6 @@ func guardedHook(stderr io.Writer, fn func() error) int {
 		fmt.Fprintln(stderr, "rashomon:", err)
 	}
 	return exitOK
-}
-
-// noArgs adapts a command that takes no arguments to guarded, refusing any it
-// is given before the command runs.
-//
-// watch, pause, resume, status and version once ignored whatever followed
-// them, so the first thing a person types to learn what one does ran it:
-// `watch --help` wrote every hook entry and minted a store, `pause --help`
-// paused recording, `resume --help` lifted the pause. A command does not act
-// on an argument it does not understand. detach, report, digest, forget and
-// spend already refused an unknown argument, and this is the same refusal in
-// the same words, with the same exit 1. No command takes --help as an
-// argument. `rashomon VERB --help` alone is answered by run before the command
-// is reached (verbHelp), so the command never sees the flag and cannot act on
-// it; --help among other arguments still reaches the command and is refused.
-func noArgs(args []string, stdout io.Writer, cmd func(io.Writer) error) func() error {
-	return func() error {
-		if len(args) > 0 {
-			return fmt.Errorf("unknown argument %q", args[0])
-		}
-		return cmd(stdout)
-	}
 }
 
 // cmdHook handles one PreToolUse invocation and always succeeds.

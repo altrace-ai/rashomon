@@ -76,7 +76,7 @@ type EffectMove struct {
 func tierOf(ls Lesson, tally Tally) Tier {
 	next := ls.Tier.Next(tally)
 	switch {
-	case next == TierProposed || next == TierDemoted:
+	case next == TierProposed || next == TierDemoted || next == TierRetired:
 		return next
 	case ls.Holdout.demotes():
 		return TierDemoted
@@ -212,6 +212,9 @@ func (l *Ledger) RaiseTier(id string, target Tier, verdict *HoldoutVerdict, now 
 	}
 	if l.Quarantined || l.file.Lessons[i].Tier == TierProposed {
 		return fmt.Errorf("lesson %q awaits a person's approval: %w", id, ErrNoHoldoutComparison)
+	}
+	if l.file.Lessons[i].Tier == TierRetired {
+		return fmt.Errorf("lesson %q: %w", id, ErrRetiredLesson)
 	}
 	if !verdict.AllowsPromote() {
 		return fmt.Errorf("lesson %q: %w", id, ErrNoHoldoutComparison)

@@ -1,0 +1,2105 @@
+{
+  "prd": "prd-v1.0-2027-01-01",
+  "rows": [
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-01",
+      "notes": "decision/1 schema and 5-step Evaluate in pkg/decision with zero third-party deps.",
+      "status": "built",
+      "title": "Pure-stdlib decision record contract"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-02",
+      "notes": "Empty Scope fields never act as wildcards in Matches or Permits.",
+      "status": "built",
+      "title": "Explicit multi-field scope isolation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-03",
+      "notes": "Verdict, Action, and DeliveryState are decoupled across Evaluate.",
+      "status": "built",
+      "title": "Separate verdict, action, and delivery"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        },
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "ReportToDecision"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-04",
+      "notes": "Unknown, masked, backgrounded, and stale states emit CoverageGap, never green or fail.",
+      "status": "built",
+      "title": "No false zero on unknown evidence"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        },
+        {
+          "file": "README.md"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-05",
+      "notes": "TRU-40 zero-network invariant verified across internal packages.",
+      "status": "built",
+      "title": "Zero outbound network egress in core"
+    },
+    {
+      "evidence": [
+        {
+          "file": "README.md"
+        },
+        {
+          "file": "docs/EFFICACY.md"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-06",
+      "notes": "README reconciles 10-language list, opt-in shield, hook latency context, and neutral BlastBench result.",
+      "status": "built",
+      "title": "Honest public claim calibration"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "ClassifyProtectedPath"
+        },
+        {
+          "file": "README.md"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-07",
+      "notes": "Matrix classifier separates advance_denial, late_finding, valid_action, and unsupported_case.",
+      "status": "built",
+      "title": "Pre-call vs late-finding honesty"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Command"
+        },
+        {
+          "file": "internal/shield/database.go"
+        },
+        {
+          "file": "README.md"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-08",
+      "notes": "Shield ships off and must be enabled explicitly.",
+      "status": "built",
+      "title": "Opt-in destructive call shield"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/selfguard/selfguard.go",
+          "symbol": "AgentSignal"
+        },
+        {
+          "file": "internal/spec/compile/compile.go",
+          "symbol": "PassesGate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-09",
+      "notes": "selfguard blocks agent-subprocess trust mutations; rules require terminal trust.",
+      "status": "built",
+      "title": "Human-approved rule trust boundary"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/consent/record.go"
+        },
+        {
+          "file": "internal/purge/purge.go",
+          "symbol": "Build"
+        },
+        {
+          "file": "internal/store/footprint.go",
+          "symbol": "VerifyFirstRunAndPurge"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-10",
+      "notes": "Local store gated by explicit consent and removable via purge.",
+      "status": "built",
+      "title": "Consent-gated local storage"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gad/judge.go",
+          "symbol": "Judge"
+        },
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "ReportToDecision"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-11",
+      "notes": "G, A, and D stay orthogonal; uncertain delivery never becomes proven defiance.",
+      "status": "built",
+      "title": "Epistemic separation of knew, told, seen"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gad/judge.go",
+          "symbol": "Judge"
+        },
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-12",
+      "notes": "compareKnowledge and canonical digest keep outputs identical across input permutations.",
+      "status": "built",
+      "title": "Order-invariant replay and evaluation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/scoped_claim.go",
+          "symbol": "EvaluateScopedClaim"
+        },
+        {
+          "file": "internal/verify/claims.go",
+          "symbol": "Claims"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-13",
+      "notes": "Bounded claims naming open gaps suppress nagging; overclaims and post-pass edits are flagged.",
+      "status": "built",
+      "title": "Scoped completion claim honesty"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/semantics.go",
+          "symbol": "MutationSemantics"
+        },
+        {
+          "file": "internal/verify/completion.go",
+          "symbol": "CompletionClass"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-14",
+      "notes": "Inert and doc edits avoid false test obligations.",
+      "status": "built",
+      "title": "AST-identical non-code skip"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/completion.go",
+          "symbol": "CompletionClass"
+        },
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-15",
+      "notes": "Disjoint or partial green runs never certify full completion.",
+      "status": "built",
+      "title": "Disjoint test run detection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-16",
+      "notes": "ModelInferred evidence is quarantined and never satisfies requirements.",
+      "status": "built",
+      "title": "Model-inferred evidence non-satisfaction"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "InvalidateCone"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "HistoricalView"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-17",
+      "notes": "InvalidateCone supersedes only impacted records; expiry invalidates unchanged trees.",
+      "status": "built",
+      "title": "Bitemporal invalidation without tree churn"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-18",
+      "notes": "MemoryStore enforces IdempotencyKey replay and stale ExpectedVersion conflict errors.",
+      "status": "built",
+      "title": "Idempotent mutation and replay safety"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-19",
+      "notes": "RevokeVersion permanently tombstones lineage; Load preserves prior revocations.",
+      "status": "built",
+      "title": "Non-reactivating revocation tombstones"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        },
+        {
+          "file": "internal/verify/degrade.go",
+          "symbol": "EvaluateWithDegradation"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-20",
+      "notes": "TimedOut emits degrade_unavailable without certifying success.",
+      "status": "built",
+      "title": "Fail-closed timeout degradation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/host.go",
+          "symbol": "HostCapabilities"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-21",
+      "notes": "Hosts without PreCallControl downgrade block to advise/late/observational.",
+      "status": "built",
+      "title": "Host capability-aware enforcement"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-22",
+      "notes": "Conflicting equal-authority stances emit PolicyConflict and route_conflict.",
+      "status": "built",
+      "title": "Equal-authority policy conflict suspension"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-23",
+      "notes": "Zero requirements produce coverage none and verdict unverified.",
+      "status": "built",
+      "title": "Empty requirement set never implies pass"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/replay.go",
+          "symbol": "Replay"
+        },
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "AssessEvidence"
+        },
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "UpperFPR95"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-24",
+      "notes": "Local replay core exists; multi-case PR exception replay lives in companion repo.",
+      "status": "partial",
+      "title": "Historical replay backtest honesty"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "AssessEvidence"
+        },
+        {
+          "file": "docs/EFFICACY.md"
+        },
+        {
+          "file": "bench/ab10/cmd/abbench/fourarm_test.go",
+          "symbol": "TestFourArm_NothingIsNotMeasured"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-25",
+      "notes": "Backtest reports no_evidence cleanly; benchmark harness fixes live in separate copy.",
+      "status": "partial",
+      "title": "No synthetic fallback in evaluation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "bench/ab10/cmd/abbench/fourarm_test.go",
+          "symbol": "TestFourArm_FlagsAndConstants"
+        },
+        {
+          "file": "bench/ab10/cmd/abbench/fourarm_test.go",
+          "symbol": "TestFourArm_WhatEachArmRuns"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-26",
+      "notes": "4-arm protocol and Arm-2 control are tested locally; live multi-arm execution is still pending.",
+      "status": "partial",
+      "title": "Confirmatory 4-arm RCT with Arm-2 control"
+    },
+    {
+      "evidence": [],
+      "family": "BR",
+      "id": "BR-27",
+      "notes": "Current BlastBench-30 live_n8 measured +9.45% Arm C delta on flawed harness; re-measure pending.",
+      "status": "planned",
+      "title": "Under-5% incremental model spend target"
+    },
+    {
+      "evidence": [
+        {
+          "file": "README.md"
+        },
+        {
+          "file": "test/perf/nfr_prd_v1_test.go",
+          "symbol": "TestNFR01_DecisionLatencyAndAllocs"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-28",
+      "notes": "In-process microbenchmarks pass (<8ms mean M3); end-to-end p95/p99 subprocess tracking open.",
+      "status": "partial",
+      "title": "Warm hook latency budget discipline"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        },
+        {
+          "file": "internal/graph/lang/pylite/pylite.go",
+          "symbol": "Resolver"
+        },
+        {
+          "file": "internal/graph/live/tracker.go",
+          "symbol": "Tracker"
+        },
+        {
+          "file": "internal/graph/depapi/catalog.go",
+          "symbol": "Catalog"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-29",
+      "notes": "10-language readers exist; Spark-scale latency and dynamic macro gaps remain.",
+      "status": "partial",
+      "title": "Incremental graph discovery and update"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        },
+        {
+          "file": "internal/graph/lang/treesit/scala_calls.go"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-30",
+      "notes": "Scala reader and JVM peer edges implemented in internal/graph/lang/treesit.",
+      "status": "built",
+      "title": "Polyglot JVM peer resolution incl. Scala"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/wiregraph/ffi_bridges.go"
+        },
+        {
+          "file": "internal/graph/lang/wiregraph/proto_bind.go"
+        },
+        {
+          "file": "internal/graph/lang/wiregraph/sqlfiles.go"
+        },
+        {
+          "file": "internal/graph/depapi/contracts.go",
+          "symbol": "DeriveBoundaryObligations"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-31",
+      "notes": "Static seam readers emit possible edges; dynamic runtime bindings remain unknown.",
+      "status": "partial",
+      "title": "Cross-language FFI/proto/SQL seam honesty"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-32",
+      "notes": "Core ingest contract built; external PR/CI exporter lives in companion repo.",
+      "status": "partial",
+      "title": "PR/CI intake without transcripts"
+    },
+    {
+      "evidence": [],
+      "family": "BR",
+      "id": "BR-33",
+      "notes": "GitHub check outage classifier lives in companion enterprise repository.",
+      "status": "planned",
+      "title": "CI runner outage noise filtering"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/gate.go",
+          "symbol": "VerifyPromotion"
+        },
+        {
+          "file": "internal/backtest/replay.go",
+          "symbol": "Replay"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-34",
+      "notes": "Local replay exists; full 4-case exception predicate lives in companion repo.",
+      "status": "partial",
+      "title": "4-case counterfactual policy replay"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-35",
+      "notes": "Reference MemoryStore supports Save/Load and CAS; studio UI integration is external.",
+      "status": "partial",
+      "title": "Durable versioned approval store"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-36",
+      "notes": "Core tombstone prevents re-export; external studio revocation UI lives outside this repo.",
+      "status": "partial",
+      "title": "Source deletion and export revocation list"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        },
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-37",
+      "notes": "ExplainDecision and ExportAuthorized enforce exact ViewerScope match.",
+      "status": "built",
+      "title": "Cross-workspace ACL isolation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/xray/command.go"
+        },
+        {
+          "file": "internal/shield/boundary.go",
+          "symbol": "HostPathFinding"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-38",
+      "notes": "Offline scanning for startup hooks, host escapes, and boundary edits.",
+      "status": "built",
+      "title": "Harness X-Ray offline risk detection"
+    },
+    {
+      "evidence": [],
+      "family": "BR",
+      "id": "BR-39",
+      "notes": "External business-action connector adapter lives in companion repository.",
+      "status": "planned",
+      "title": "Read-only connector evidence boundary"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-40",
+      "notes": "ApproveVersion binds approvals to exact ParamsDigest and expiry.",
+      "status": "built",
+      "title": "Approval parameter-digest binding"
+    },
+    {
+      "evidence": [],
+      "family": "BR",
+      "id": "BR-41",
+      "notes": "External domain transfer engine lives in companion repository.",
+      "status": "planned",
+      "title": "Two-tenant transfer regression gating"
+    },
+    {
+      "evidence": [],
+      "family": "BR",
+      "id": "BR-42",
+      "notes": "Blinded comparison harness lives outside this repository.",
+      "status": "planned",
+      "title": "Blinded 2-day evaluation stop/go protocol"
+    },
+    {
+      "evidence": [],
+      "family": "BR",
+      "id": "BR-43",
+      "notes": "External runtime lineage and VEX reconciliation module lives outside this repo.",
+      "status": "planned",
+      "title": "Version-pinned vulnerability lineage"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/consent/record.go"
+        },
+        {
+          "file": "internal/verify/claims.go",
+          "symbol": "Claims"
+        },
+        {
+          "file": "internal/store/footprint.go",
+          "symbol": "ScanMarkers"
+        }
+      ],
+      "family": "BR",
+      "id": "BR-44",
+      "notes": "Keyed digests and HMACs keep raw prompts/secrets out of default records.",
+      "status": "built",
+      "title": "Auditability without raw customer data"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-01",
+      "notes": "Record with Schema='decision/1' and canonical SHA-256 ComputeDigest.",
+      "status": "built",
+      "title": "Canonical decision/1 JSON schema"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-02",
+      "notes": "Evaluate rejects unauthorized ViewerScope and records missing_session_start.",
+      "status": "built",
+      "title": "Select step ACL and session-start gap"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-03",
+      "notes": "Quarantines model_inferred, untrusted, revoked, expired, not_yet_valid, scope/params mismatch.",
+      "status": "built",
+      "title": "Filter step evidence quarantine"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-04",
+      "notes": "Older ObservedAt never overwrites newer state; revoked records stay ignored.",
+      "status": "built",
+      "title": "IngestBatch idempotency and out-of-order safety"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-05",
+      "notes": "Core store keys by ID and Scope; external PR/review exporter deduplication is external.",
+      "status": "partial",
+      "title": "Role-separated record deduplication"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-06",
+      "notes": "External GitHub exporter logic lives in companion repository.",
+      "status": "planned",
+      "title": "Check-run and commit key disambiguation"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-07",
+      "notes": "External PR repair pairing logic lives in companion repository.",
+      "status": "planned",
+      "title": "Same-check or overlap repair pairing"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-08",
+      "notes": "External outage regex/rerun filter lives in companion repository.",
+      "status": "planned",
+      "title": "Runner outage and rerun noise filtering"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-09",
+      "notes": "External PR failure classifier lives in companion repository.",
+      "status": "planned",
+      "title": "4-way PR failure diagnosis"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-10",
+      "notes": "Preserves SupportingRefs, RefutingRefs, and ConflictRefs independently.",
+      "status": "built",
+      "title": "Resolve step Belnap requirement aggregation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-11",
+      "notes": "Groups by PrecedenceKey and routes incompatible equal-authority stances.",
+      "status": "built",
+      "title": "PolicyConflict equal-authority detection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-12",
+      "notes": "Computes Action and DeliveryState separately from Verdict.",
+      "status": "built",
+      "title": "Respond step decoupled action selection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "InvalidateCone"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-13",
+      "notes": "Supersedes only matching scope/source/params/expired records.",
+      "status": "built",
+      "title": "Reconcile step InvalidateCone"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "HistoricalView"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-14",
+      "notes": "Returns latest non-superseded versions as of logical cut.",
+      "status": "built",
+      "title": "HistoricalView as-of query"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-15",
+      "notes": "MemoryStore.ReplayVersion enforces ACL and returns HistoricalView.",
+      "status": "built",
+      "title": "ReplayVersion Engine operation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-16",
+      "notes": "Re-evaluates with correction evidence and preserves prior versions.",
+      "status": "built",
+      "title": "SubmitCorrection Engine operation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-17",
+      "notes": "Requires supported, unexpired, non-indeterminate latest version.",
+      "status": "built",
+      "title": "ApproveVersion Engine operation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-18",
+      "notes": "Tombstones entire lineage permanently.",
+      "status": "built",
+      "title": "RevokeVersion Engine operation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-19",
+      "notes": "Exports only unrevoked records visible to ViewerScope.",
+      "status": "built",
+      "title": "ExportAuthorized Engine operation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/host.go",
+          "symbol": "HostCapabilities"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-20",
+      "notes": "Provides Claude Code, Codex, Cursor, Antigravity, MCP, Git, and Observational presets.",
+      "status": "built",
+      "title": "Host capability presets"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-21",
+      "notes": "Projects gates, rules, integrity, and harness tamper with Belnap orthogonality.",
+      "status": "built",
+      "title": "Verify Snapshot to decision/1 bridge"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-22",
+      "notes": "Caller-supplied GateScopes and GateParamsDigest reject cross-worktree/stale evidence.",
+      "status": "built",
+      "title": "Worktree and tree-fingerprint isolation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-23",
+      "notes": "ExpectedParamsDigest rejects evidence from mismatched generated inputs.",
+      "status": "built",
+      "title": "Generated-input params digest isolation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "ReportToDecision"
+        },
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "IsUncertainDeliveryCause"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-24",
+      "notes": "Maps CauseLossUnknown, CauseUnconfirmed, CauseUnordered to unverified CoverageGap.",
+      "status": "built",
+      "title": "GAD Report to decision/1 bridge"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gad/judge.go",
+          "symbol": "Judge"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-25",
+      "notes": "compareKnowledge, compareAct, compareObservation eliminate input-order drift.",
+      "status": "built",
+      "title": "GAD order-invariant row deduplication"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/scoped_claim.go",
+          "symbol": "EvaluateScopedClaim"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-26",
+      "notes": "Detects post-pass edits, interrupted output, unrelated suites, and overclaims.",
+      "status": "built",
+      "title": "Scoped completion claim evaluator"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/scoped_claim.go",
+          "symbol": "EvaluateScopedClaim"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-27",
+      "notes": "SuppressNag is true when bounded claim names all open limitations.",
+      "status": "built",
+      "title": "Suppressed nag on bounded disclosed claims"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/doneevidence.go",
+          "symbol": "DoneEvidence"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-28",
+      "notes": "16-hex SHA-256 digest prevents duplicate Stop notes for identical evidence.",
+      "status": "built",
+      "title": "DoneEvidence content digest"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "MatchProtectedPathFolded"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-29",
+      "notes": "MatchProtectedPathFolded supports exact, directory-boundary, and glob matching.",
+      "status": "built",
+      "title": "Case-folded protected path matcher"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "ClassifyProtectedPath"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-30",
+      "notes": "Classifies 33 path and 22 command cases honestly across real shield behavior.",
+      "status": "built",
+      "title": "4-way shield diagnostic classifier"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Command"
+        },
+        {
+          "file": "internal/shield/database.go"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-31",
+      "notes": "Flags remote DATABASE_URL and SHADOW_DATABASE_URL==DATABASE_URL resets.",
+      "status": "built",
+      "title": "Database destructive reset detection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Command"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-32",
+      "notes": "Flags destructive infrastructure commands when shield is enabled.",
+      "status": "built",
+      "title": "Live stack destruction detection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Command"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-33",
+      "notes": "Flags automated approval commands in pre-call shield inspection.",
+      "status": "built",
+      "title": "Unauthorized approval command detection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Edit"
+        },
+        {
+          "file": "internal/shield/boundary.go",
+          "symbol": "HostPathFinding"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-34",
+      "notes": "Detects hand-edited lockfiles, silenced boundaries, and host path escapes.",
+      "status": "built",
+      "title": "Lockfile and boundary edit protection"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Command"
+        },
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "ClassifyProtectedPath"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-35",
+      "notes": "Unwraps sh -c / bash -lc / eval up to maxNested=4; deeper nesting reports unsupported.",
+      "status": "built",
+      "title": "Nested shell inspection up to depth cap"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/boundary.go",
+          "symbol": "HostPathFinding"
+        },
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "MatchProtectedPathFolded"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-36",
+      "notes": "HasSymlinkComponent and WalkReadlink resolve dangling and parent symlinks.",
+      "status": "built",
+      "title": "Symlink component traversal checks"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/boundary.go",
+          "symbol": "HostPathFinding"
+        },
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "ClassifyProtectedPath"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-37",
+      "notes": "Boundary helpers inspect resolved targets; opaque commands report unsupported_case.",
+      "status": "partial",
+      "title": "Shell redirect target extraction"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/completion.go",
+          "symbol": "CompletionClass"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-38",
+      "notes": "Single CompletionClass lattice shared across Stop, claims, and rules.",
+      "status": "built",
+      "title": "Turn completion 11-row lattice"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/semantics.go",
+          "symbol": "MutationSemantics"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-39",
+      "notes": "Refines writes into inert, doc, declarative, harness, test-only, and body.",
+      "status": "built",
+      "title": "Mutation semantics write classification"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/claims.go",
+          "symbol": "Claims"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-40",
+      "notes": "Retains only closed verdicts and QuoteHMAC, never raw message text.",
+      "status": "built",
+      "title": "Claim extraction and HMAC privacy"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/directive/directive.go",
+          "symbol": "Read"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-41",
+      "notes": "Reads standing directives from transcripts without storing raw prompt text.",
+      "status": "built",
+      "title": "Directive extraction across compaction"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/editmarks/editmarks.go",
+          "symbol": "Of"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-42",
+      "notes": "Tracks generated markers and assertion counts across edits.",
+      "status": "built",
+      "title": "Edit mark baseline tracking"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/hostguard/hostguard.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-43",
+      "notes": "Prevents cross-host hook collisions via installed family identity check.",
+      "status": "built",
+      "title": "Host family guard stand-down"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/steer/steer.go",
+          "symbol": "Level"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-44",
+      "notes": "Closed Level and Channel enums for advisory and enforcing hooks.",
+      "status": "built",
+      "title": "Steer level and channel vocabulary"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gateinfer/gateinfer.go",
+          "symbol": "Infer"
+        },
+        {
+          "file": "internal/gateinfer/plan.go",
+          "symbol": "BuildMergePlan"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-45",
+      "notes": "Infers project test/build commands from manifests and runner rules.",
+      "status": "built",
+      "title": "Inferred project gate discovery"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/learn/corrections.go",
+          "symbol": "DraftLocal"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-46",
+      "notes": "Groups recurring tool corrections offline with zero network calls.",
+      "status": "built",
+      "title": "Local correction mining"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/spec/compile/compile.go",
+          "symbol": "PassesGate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-47",
+      "notes": "Compiles correction candidates and checks replay gate thresholds.",
+      "status": "built",
+      "title": "Spec rule candidate compilation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/gate.go",
+          "symbol": "VerifyPromotion"
+        },
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "AssessEvidence"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-48",
+      "notes": "Requires labeled failure sessions; external studio exception replay is separate.",
+      "status": "partial",
+      "title": "Replay backtest verification gate"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "UpperFPR95"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-49",
+      "notes": "Reports exact upper FPR95 bound alongside replay maturity.",
+      "status": "built",
+      "title": "Clopper-Pearson upper FPR95 reporting"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/recap/recap.go",
+          "symbol": "Line"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-50",
+      "notes": "Formats bounded turn recap output from digest records.",
+      "status": "built",
+      "title": "Recap line formatting"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/wrap/wrap.go",
+          "symbol": "Options"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-51",
+      "notes": "Provides wrap runtime options for agents without lifecycle hooks.",
+      "status": "built",
+      "title": "No-hook agent wrapper support"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/selfguard/selfguard.go",
+          "symbol": "AgentSignal"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-52",
+      "notes": "Blocks trust/hook mutations invoked from inside agent subprocesses.",
+      "status": "built",
+      "title": "Agent-subprocess selfguard refusal"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/purge/purge.go",
+          "symbol": "Build"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-53",
+      "notes": "Refuses unsafe roots outside created store directories.",
+      "status": "built",
+      "title": "Safe root purge planning"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-54",
+      "notes": "Registers TS/JS, Python, Rust, Java, PHP, Ruby, C/C++, Scala, Kotlin, and Proto.",
+      "status": "built",
+      "title": "10-language treesit specification"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/scala_calls.go"
+        },
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-55",
+      "notes": "Reads Scala calls and resolves JVM peer references in treesit.",
+      "status": "built",
+      "title": "Scala call and JVM peer reader"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/pylite/pylite.go",
+          "symbol": "Resolver"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-56",
+      "notes": "Zero-CGO Python declaration, import, and call resolution.",
+      "status": "built",
+      "title": "Python lightweight AST resolver"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-57",
+      "notes": "External OTLP exporter lives in companion repository.",
+      "status": "planned",
+      "title": "OTLP tenant-prefixed trace export"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-58",
+      "notes": "External feedback compiler lives in companion repository.",
+      "status": "planned",
+      "title": "Feedback comment truncation safety"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-59",
+      "notes": "External studio trace quarantine lives in companion repository.",
+      "status": "planned",
+      "title": "Trace-lesson replay quarantine"
+    },
+    {
+      "evidence": [],
+      "family": "FR",
+      "id": "FR-60",
+      "notes": "External business-action evaluator lives in companion repository.",
+      "status": "planned",
+      "title": "4-state read-only connector evaluator"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-61",
+      "notes": "IndeterminateWrite produces ActionHoldReconcile in pkg/decision.",
+      "status": "built",
+      "title": "Indeterminate write reconciliation hold"
+    },
+    {
+      "evidence": [
+        {
+          "file": "cmd/rashomon/decision_cmd.go",
+          "symbol": "cmdDecision"
+        },
+        {
+          "file": "cmd/rashomon/mcp_decision.go",
+          "symbol": "mcpDecisionError"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-62",
+      "notes": "Rashomon CLI and MCP decision/1 surface built; companion altrace-decide binary lives in the Altrace repo.",
+      "status": "partial",
+      "title": "Unified CLI decision/1 envelope"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "InvalidateCone"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-63",
+      "notes": "ExpiresAt check rejects expired evidence and triggers invalidation.",
+      "status": "built",
+      "title": "Advisory and waiver expiry handling"
+    },
+    {
+      "evidence": [
+        {
+          "file": "test/prd/prd_v1_truth_table.json"
+        },
+        {
+          "file": "test/prd/prd_v1_2027_test.go",
+          "symbol": "TestPRDV1_TruthTableHoldsOnThisTree"
+        }
+      ],
+      "family": "FR",
+      "id": "FR-64",
+      "notes": "Validates 149 IDs, canonical JSON, real file/symbol refs, and token hygiene.",
+      "status": "built",
+      "title": "Executable PRD v1.0 truth table"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "MatchProtectedPathFolded"
+        },
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "ClassifyProtectedPath"
+        }
+      ],
+      "family": "W",
+      "id": "W01",
+      "notes": "Honest 4-way classification across 33 protected-folder cases; separates matcher vs live shield.",
+      "status": "built",
+      "title": "Protected-folder 33-case diagnostic matrix"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/shield/shield.go",
+          "symbol": "Command"
+        },
+        {
+          "file": "internal/shield/matrix.go",
+          "symbol": "ClassifyProtectedPath"
+        }
+      ],
+      "family": "W",
+      "id": "W02",
+      "notes": "Honest 4-way classification across 22 destructive/wrapped/benign/unsupported commands.",
+      "status": "built",
+      "title": "Shield command 22-case diagnostic matrix"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W03",
+      "notes": "MatchProtectedPathFolded exists in internal/shield/matrix.go; live PreToolUse hook wiring pending.",
+      "status": "planned",
+      "title": "Live hook integration of folded matcher"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W04",
+      "notes": "External intake exporter and dedup live in companion repository.",
+      "status": "planned",
+      "title": "Idempotent PR/CI/review intake"
+    },
+    {
+      "evidence": [
+        {
+          "file": "docs/EFFICACY.md"
+        }
+      ],
+      "family": "W",
+      "id": "W05",
+      "notes": "Live n=8 defects documented in docs/EFFICACY.md; repaired copy maintained separately.",
+      "status": "partial",
+      "title": "Evaluation harness repair (4-arm/blinded)"
+    },
+    {
+      "evidence": [
+        {
+          "file": "README.md"
+        },
+        {
+          "file": "docs/EFFICACY.md"
+        }
+      ],
+      "family": "W",
+      "id": "W06",
+      "notes": "Reconciles 10-language list, opt-in shield, latency context, AST-identical wording, BlastBench status.",
+      "status": "built",
+      "title": "README claim calibration"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/pylite/pylite.go",
+          "symbol": "Resolver"
+        }
+      ],
+      "family": "W",
+      "id": "W07",
+      "notes": "Python reader exists; large-file/multiline coverage gaps remain tracked.",
+      "status": "partial",
+      "title": "Python 1 MiB file cap and multiline return"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        },
+        {
+          "file": "internal/graph/lang/treesit/scala_calls.go"
+        }
+      ],
+      "family": "W",
+      "id": "W08",
+      "notes": "Scala calls and JVM peer edges implemented in treesit.",
+      "status": "built",
+      "title": "Scala reader and JVM peer completeness"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        },
+        {
+          "file": "README.md"
+        }
+      ],
+      "family": "W",
+      "id": "W09",
+      "notes": "README documents unknown gaps; broader dynamic coverage remains open.",
+      "status": "partial",
+      "title": "Unread-language unknown disclosure"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/replay.go",
+          "symbol": "Replay"
+        },
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "AssessEvidence"
+        }
+      ],
+      "family": "W",
+      "id": "W10",
+      "notes": "Backtest reports no_evidence instead of silent pass when inputs are absent.",
+      "status": "partial",
+      "title": "Explicit replay IDs on empty store"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "AssessEvidence"
+        },
+        {
+          "file": "internal/spec/compile/compile.go",
+          "symbol": "PassesGate"
+        }
+      ],
+      "family": "W",
+      "id": "W11",
+      "notes": "Local assessment tracks clean count; companion studio Safe() guard is external.",
+      "status": "partial",
+      "title": "Zero clean controls rejection in replay"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "UpperFPR95"
+        },
+        {
+          "file": "internal/backtest/evidence.go",
+          "symbol": "AssessEvidence"
+        }
+      ],
+      "family": "W",
+      "id": "W12",
+      "notes": "FormatSampleMaturity and UpperFPR95 expose small-sample uncertainty.",
+      "status": "built",
+      "title": "Single-hit replay maturity disclosure"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        }
+      ],
+      "family": "W",
+      "id": "W13",
+      "notes": "Red/Violation stay orthogonal to Unknown/Masked/Backgrounded/Stale/Absent.",
+      "status": "built",
+      "title": "Belnap orthogonality in verify bridge"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W14",
+      "notes": "Lives in companion enterprise repository.",
+      "status": "planned",
+      "title": "External OTLP persona lesson replay"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/record.go",
+          "symbol": "Scope"
+        },
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        },
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "ReportToDecision"
+        },
+        {
+          "file": "cmd/rashomon/decision_cmd.go",
+          "symbol": "cmdDecision"
+        },
+        {
+          "file": "cmd/rashomon/mcp_decision.go",
+          "symbol": "mcpDecisionError"
+        }
+      ],
+      "family": "W",
+      "id": "W15",
+      "notes": "Verify and GAD bridges and the CLI and MCP decision/1 surface built; companion cert sidecar lives outside this repo.",
+      "status": "partial",
+      "title": "Decision/1 sidecar parity"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "W",
+      "id": "W16",
+      "notes": "PolicyConflict stops recommendation and emits route_conflict.",
+      "status": "built",
+      "title": "Equal-authority policy conflict suspension"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gad/judge.go",
+          "symbol": "Judge"
+        }
+      ],
+      "family": "W",
+      "id": "W17",
+      "notes": "compareKnowledge fixes equal-Since slice-order dependence.",
+      "status": "built",
+      "title": "Order-invariant GAD knowledge dedupe"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/scoped_claim.go",
+          "symbol": "EvaluateScopedClaim"
+        }
+      ],
+      "family": "W",
+      "id": "W18",
+      "notes": "Suppresses nagging for bounded disclosed claims; flags overclaims and post-pass edits.",
+      "status": "built",
+      "title": "Scoped completion claim verification"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "ReportToDecision"
+        },
+        {
+          "file": "internal/gad/decision_bridge.go",
+          "symbol": "IsUncertainDeliveryCause"
+        }
+      ],
+      "family": "W",
+      "id": "W19",
+      "notes": "CauseLossUnknown/Unconfirmed/Unordered remain coverage gaps, not delivery failures.",
+      "status": "built",
+      "title": "GAD uncertain-delivery gap separation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "W",
+      "id": "W20",
+      "notes": "Save/Load with digest verification, IdempotencyKey, and ExpectedVersion.",
+      "status": "built",
+      "title": "MemoryStore persistence and CAS"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "W",
+      "id": "W21",
+      "notes": "Load preserves held revocations; older files cannot reactivate withdrawn decisions.",
+      "status": "built",
+      "title": "Non-reactivating revocation tombstones"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        },
+        {
+          "file": "internal/verify/degrade.go",
+          "symbol": "EvaluateWithDegradation"
+        }
+      ],
+      "family": "W",
+      "id": "W22",
+      "notes": "TimedOut emits degrade_unavailable and prevents certifying success.",
+      "status": "built",
+      "title": "Timeout degradation under NFR-04"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/host.go",
+          "symbol": "HostCapabilities"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        }
+      ],
+      "family": "W",
+      "id": "W23",
+      "notes": "Downgrades block to advise when HostCapabilities.PreCallControl is false.",
+      "status": "built",
+      "title": "Pre-call control downgrade on non-enforcing host"
+    },
+    {
+      "evidence": [
+        {
+          "file": "README.md"
+        },
+        {
+          "file": "test/perf/nfr_prd_v1_test.go",
+          "symbol": "TestNFR01_DecisionLatencyAndAllocs"
+        }
+      ],
+      "family": "W",
+      "id": "W24",
+      "notes": "M3 single-package microbenchmarks documented; CI subprocess p95 tracking open.",
+      "status": "partial",
+      "title": "In-process hook microbenchmark tracking"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W25",
+      "notes": "Requires repaired live 4-arm paired benchmark run.",
+      "status": "planned",
+      "title": "Model spend overhead below 5%"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/wiregraph/sqlfiles.go"
+        },
+        {
+          "file": "internal/graph/lang/wiregraph/proto_bind.go"
+        },
+        {
+          "file": "internal/graph/depapi/contracts.go",
+          "symbol": "DeriveBoundaryObligations"
+        }
+      ],
+      "family": "W",
+      "id": "W26",
+      "notes": "Static seam extraction exists; cross-repo dynamic linkage can remain unknown.",
+      "status": "partial",
+      "title": "Cross-repo SQL and RPC seam linking"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/wiregraph/ffi_bridges.go"
+        }
+      ],
+      "family": "W",
+      "id": "W27",
+      "notes": "PyO3/Py4J static bridges emit possible edges only.",
+      "status": "partial",
+      "title": "FFI bridge edge coverage"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W28",
+      "notes": "Suite 05 manifest blinding lives in external benchmark copy.",
+      "status": "planned",
+      "title": "Non-test edit precision harness repair"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W29",
+      "notes": "Suite 06 schema documentation lives in external benchmark copy.",
+      "status": "planned",
+      "title": "Zero-day harness ambush schema repair"
+    },
+    {
+      "evidence": [
+        {
+          "file": "bench/ab10/cmd/abbench/fourarm_test.go",
+          "symbol": "TestFourArm_WhatEachArmRuns"
+        }
+      ],
+      "family": "W",
+      "id": "W30",
+      "notes": "Arm-2 clearer-CI control harness tested; live confirmatory run pending.",
+      "status": "partial",
+      "title": "Arm-2 clearer-CI control benchmark"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W31",
+      "notes": "External business-action adapter lives in companion repository.",
+      "status": "planned",
+      "title": "Dynamic approval parameter binding"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W32",
+      "notes": "External vulnops module lives in companion repository.",
+      "status": "planned",
+      "title": "Vulnerability advisory rollback pinning"
+    },
+    {
+      "evidence": [],
+      "family": "W",
+      "id": "W33",
+      "notes": "External evaluation harness lives in companion repository.",
+      "status": "planned",
+      "title": "Blinded 2-day evaluation harness"
+    },
+    {
+      "evidence": [],
+      "family": "AC",
+      "id": "AC-01",
+      "notes": "Requires companion exporter repo integration test.",
+      "status": "planned",
+      "title": "Idempotent PR/CI/review intake with outage filter"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/backtest/replay.go",
+          "symbol": "Replay"
+        },
+        {
+          "file": "internal/backtest/gate.go",
+          "symbol": "VerifyPromotion"
+        }
+      ],
+      "family": "AC",
+      "id": "AC-02",
+      "notes": "Local replay exists; full 4-case PR exception replay lives in companion repo.",
+      "status": "partial",
+      "title": "4-case counterfactual replay with legitimate exception"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/verify/decision_bridge.go",
+          "symbol": "SnapshotToDecision"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "Evaluate"
+        },
+        {
+          "file": "internal/graph/live/tracker.go",
+          "symbol": "Tracker"
+        },
+        {
+          "file": "internal/verify/degrade.go",
+          "symbol": "BuildBoundedAnswer"
+        }
+      ],
+      "family": "AC",
+      "id": "AC-03",
+      "notes": "Cross-worktree, old-tree, and ParamsDigest-mismatched evidence rejected as scope/params gaps.",
+      "status": "built",
+      "title": "Worktree, tree, and generated-input isolation"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "AC",
+      "id": "AC-04",
+      "notes": "RevokeVersion permanently blocks re-read, approval, and stale-file reactivation.",
+      "status": "built",
+      "title": "Instant withdrawal and non-reactivating tombstone"
+    },
+    {
+      "evidence": [
+        {
+          "file": "internal/graph/lang/treesit/spec.go"
+        },
+        {
+          "file": "internal/graph/lang/treesit/scala_calls.go"
+        },
+        {
+          "file": "internal/graph/lang/pylite/pylite.go",
+          "symbol": "Resolver"
+        },
+        {
+          "file": "README.md"
+        },
+        {
+          "file": "internal/graph/depapi/contracts.go",
+          "symbol": "DeriveBoundaryObligations"
+        },
+        {
+          "file": "internal/graph/live/tracker.go",
+          "symbol": "Tracker"
+        }
+      ],
+      "family": "AC",
+      "id": "AC-05",
+      "notes": "10 languages registered incl. Scala; dynamic/macro edges report unknown.",
+      "status": "partial",
+      "title": "Polyglot completeness with explicit unknown gaps"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/contract.go",
+          "symbol": "MemoryStore"
+        }
+      ],
+      "family": "AC",
+      "id": "AC-06",
+      "notes": "Core store blocks revoked exports; external UI export listing is outside this repo.",
+      "status": "partial",
+      "title": "Source deletion and external export revocation cascade"
+    },
+    {
+      "evidence": [],
+      "family": "AC",
+      "id": "AC-07",
+      "notes": "External business adapter and blinded screen live in companion repository.",
+      "status": "planned",
+      "title": "Read-only connector and blinded 2-day screen"
+    },
+    {
+      "evidence": [
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "InvalidateCone"
+        },
+        {
+          "file": "pkg/decision/evaluate.go",
+          "symbol": "HistoricalView"
+        }
+      ],
+      "family": "AC",
+      "id": "AC-08",
+      "notes": "Core InvalidateCone/HistoricalView built; external vulnops adapter is outside this repo.",
+      "status": "partial",
+      "title": "Bitemporal advisory, waiver, and rollback lineage"
+    }
+  ]
+}

@@ -21,7 +21,8 @@ m("HD-8 draft: a folder that reads as a pattern is drafted", K,
 m("C3 compile: a rule that stops a clean session is promoted", K,
   "\tif score.FalseBlocks != 0 {\n", "\tif false && score.FalseBlocks != 0 {\n", "TestC3_PassesGate")
 m("C3 compile: a mined rule that hit nothing is promoted", K,
-  "return !origin.Mined() || score.TrueHits >= 1", "return true || !origin.Mined() || score.TrueHits >= 1", "TestC3_PassesGate")
+  "\tif origin.Mined() {\n\t\treturn score.TrueHits >= 1 && score.CleanSessions > 0\n\t}",
+  "\tif origin.Mined() {\n\t\treturn score.CleanSessions > 0\n\t}", "TestC3_PassesGate")
 m("C3 compile: a spec is built past the gate", K,
   "\t\tif !PassesGate(&c.Origin, score) {\n", "\t\tif false && !PassesGate(&c.Origin, score) {\n", "TestC3_BuildSpec")
 m("C3 compile: a secret-shaped word is promoted", K,

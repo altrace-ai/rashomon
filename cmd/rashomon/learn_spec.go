@@ -272,10 +272,8 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	for i := range sessions {
-		if slices.Contains(failures, sessions[i].ID) {
-			sessions[i].TargetFailure = true
-		}
+	if err := markFailureSessions(sessions, failures); err != nil {
+		return err
 	}
 	score, ok, err := backtest.VerifyPromotion(gateOrigin(path, f), *f, root, scope, sessions)
 	if err != nil {
@@ -292,8 +290,33 @@ func cmdSpecBacktest(args []string, stdout io.Writer) error {
 		return err
 	case !ok && score.FalseBlocks > 0:
 		return fmt.Errorf("%s would have stopped %d clean sessions, so it does not pass", shown(path), score.FalseBlocks)
+	case !ok && score.TrueHits >= 1 && score.CleanSessions == 0:
+		return fmt.Errorf("%s holds a rule mined from sessions that has insufficient clean controls: no clean session was replayed, so it stays advisory and does not pass", shown(path))
 	case !ok:
 		return fmt.Errorf("%s holds a rule mined from sessions that stops no recorded session with its failure, so it does not pass", shown(path))
+	}
+	return nil
+}
+
+// markFailureSessions marks each session failures names as a target failure.
+// A named session that is not on record is an error that lists every such ID
+// once, in the order given: dropped silently, the score would read as if the
+// failure had been replayed.
+func markFailureSessions(sessions []backtest.SessionTranscript, failures []string) error {
+	var missing []string
+	for _, id := range failures {
+		found := false
+		for i := range sessions {
+			if sessions[i].ID == id {
+				sessions[i].TargetFailure, found = true, true
+			}
+		}
+		if !found && !slices.Contains(missing, id) {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("--failure-session names no recorded session: %s; nothing was replayed", strings.Join(missing, ", "))
 	}
 	return nil
 }

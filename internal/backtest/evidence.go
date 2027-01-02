@@ -13,6 +13,9 @@ const (
 	EvidenceNoEvidence      = "no_evidence"
 	EvidenceUnmatchedTarget = "unmatched_target"
 	EvidenceConflict        = "conflict"
+	// EvidenceInsufficientControls is a candidate that stopped its failure
+	// with no clean session replayed, so nothing shows it spares good work.
+	EvidenceInsufficientControls = "insufficient_clean_controls"
 )
 
 // EvidenceAssessment is the epistemic status and one-sided 95% Clopper-Pearson
@@ -35,6 +38,8 @@ func evidenceStatus(score compile.ReplayScore) string {
 	switch {
 	case score.FalseBlocks > 0:
 		return EvidenceConflict
+	case score.TrueHits >= 1 && score.CleanSessions == 0:
+		return EvidenceInsufficientControls
 	case score.TrueHits >= 1:
 		return EvidenceReplayBacked
 	case score.TargetSessions >= 1:

@@ -4,7 +4,7 @@
 
 ### Agents only see the files they open — and repeat the mistakes you already fixed.
 
-**Zero-network 10-language blast-radius graph (`24ms–213ms` on ref repos), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison` / `.pth` / planted binaries), `client-audit`, and `<4ms` `AutoSteer` for Claude Code, Cursor, Codex & Antigravity.**
+**Zero-network 10-language blast-radius graph (`24ms–213ms` on ref repos), Zero-Day Agent Harness X-Ray (`.mcp.json` `MCPoison` / `.pth` / planted binaries), `client-audit`, and low-ms `AutoSteer` for Claude Code, Cursor, Codex & Antigravity.**
 
 [![GitHub stars](https://img.shields.io/github/stars/altrace-ai/rashomon?style=flat-square&logo=github)](https://github.com/altrace-ai/rashomon/stargazers)
 [![License](https://img.shields.io/github/license/altrace-ai/rashomon?style=flat-square)](LICENSE)
@@ -13,7 +13,7 @@
 [![Zero network](https://img.shields.io/badge/network-0%20calls-3DBCAB?style=flat-square)](#what-it-records-and-what-it-never-stores)
 [![Discord](https://img.shields.io/badge/Discord-Join%20us-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/7FCX5wb2tG)
 
-[**Live Web Playground (0 Install)**](https://www.altrace.io/xray) · [First 90 Seconds](#first-90-seconds-0-tokens-0-network-calls) · [Why Rashomon](#why-developers-install-rashomon) · [Causal Notes & Smart Completion](#what-youll-see-causal-notes-0-nagging--harness-x-ray) · [Privacy](#what-it-records-and-what-it-never-stores) · [Reference](docs/REFERENCE.md)
+[**Live Web Playground (0 Install)**](https://www.altrace.io/xray) · [First 90 Seconds](#first-90-seconds-0-tokens-0-network-calls) · [Why Rashomon](#why-developers-install-rashomon) · [Causal Notes & Smart Completion](#what-youll-see-causal-notes-smart-completion--harness-x-ray) · [Privacy](#what-it-records-and-what-it-never-stores) · [Reference](docs/REFERENCE.md)
 
 </div>
 
@@ -45,12 +45,12 @@ In one sub-second local pass, `rashomon xray` maps:
 2. **Zero-Day Agent Execution-Boundary & Harness Risks:** Offline scan for `.mcp.json` SHA-256 **`MCPoison`** schema drift, `.venv` executable `.pth` `import ` hooks, `Shai-Hulud`-class `package.json` `preinstall`/`postinstall` & CI/OIDC workflow hooks, planted ELF/Mach-O/PE/Wasm binaries, `*_BASE_URL` endpoint hijacks, `.git/config` `fsmonitor`/`sshCommand` persistence, and hidden `Trojan Source / BiDi Unicode` in `CLAUDE.md` or `.cursorrules`.
 3. **Compaction & Retry Tape:** Which standing instructions vanished across local Claude Code / Cursor / Codex context compactions.
 
-### 3 · Turn On `<4ms` Closed-Loop `AutoSteer` (60s — Durable Local Guardrails)
+### 3 · Turn On Low-ms Closed-Loop `AutoSteer` (60s — Durable Local Guardrails)
 Run in a **standard OS terminal tab** *(Rashomon's `selfguard` refuses hook/rule changes launched from inside an agent subprocess)*:
 
 ```sh
 rashomon watch --agent all --index   # shows 10s local-only scope summary; undo anytime via `rashomon purge`
-rashomon shield on                   # optional (ships off): block destructive calls & harness boundary tampering in PreToolUse
+rashomon shield on                   # opt-in (ships off): block destructive calls & harness boundary tampering in PreToolUse
 ```
 
 *(Using Claude Code exclusively and prefer a slash-command plugin instead of `watch`? Run `/plugin marketplace add altrace-ai/rashomon` then `/plugin install rashomon@rashomon` — do not run both `watch` and the plugin simultaneously.)*
@@ -64,9 +64,9 @@ A diff can compile cleanly and pass local folder tests while breaking **105 call
 | Failure Mode Without Rashomon | With Rashomon + `AutoSteer` |
 | --- | --- |
 | **Blind 1-file edits** break uninspected callers & sibling services | **Just-in-Time Causal Contract-Delta Notes:** whispers exact `file:line` callers, wire routes, SQL schemas & incident fences when an exported contract is touched — **0-token Silence Gate** on leaf/read/doc turns |
-| **Noisy guardrails nag** *"run tests!"* on comment, README, or YAML edits — or accept fake-green unrelated tests | **Smart Completion (`0` Nagging on Non-Test Edits):** comment-stripped `ASTIdentical` fast-path owes `0` unit-test runs on comment/doc/formatting edits and stays honest on `0`-test legacy code, while catching **disjoint fake-green runs** (e.g., running `go test ./version` after editing `internal/auth`) and `cmd \| tee` masked failures |
-| **`CLAUDE.md` & `.cursorrules` decay** after Turn 40 compaction and fragment across tools | Human-approved rules live in `.claude/rashomon/spec.json` — `protect_path` & `shield` **refuse blocked calls before execution** (`PreToolUse`) in Claude Code, and brief **Cursor, Codex & Antigravity** via hooks/MCP |
-| **Poisoned repos & MCP servers** hijack the agent via `.pth`, `Shai-Hulud` npm/CI hooks, `MCPoison`, or hidden Trojan Source / BiDi prompts | **Zero-Day Harness X-Ray & Boundary Shield:** offline detection of planted ELF/Mach-O/PE/Wasm binaries, `.venv` `.pth` executable imports, `Shai-Hulud` `package.json` `preinstall`/`postinstall` & CI/OIDC hooks, `.mcp.json` SHA-256 `MCPoison` drift, `.git/config` `fsmonitor`/`sshCommand`, `*_BASE_URL` hijacks & `Trojan Source / BiDi Unicode` in `CLAUDE.md`/`.cursorrules` |
+| **Noisy guardrails nag** *"run tests!"* on comment, README, or YAML edits — or accept fake-green unrelated tests | **Smart Completion (`0` Test Runs Owed on AST-Identical Edits):** comment-stripped `ASTIdentical` fast-path owes `0` unit-test runs on comment/doc/formatting edits and stays honest on `0`-test legacy code, while catching **disjoint fake-green runs** (e.g., running `go test ./version` after editing `internal/auth`) and `cmd \| tee` masked failures |
+| **`CLAUDE.md` & `.cursorrules` decay** after Turn 40 compaction and fragment across tools | Human-approved rules live in `.claude/rashomon/spec.json` — `protect_path` & opt-in `shield` **refuse blocked calls before execution** (`PreToolUse`) in Claude Code, and brief **Cursor, Codex & Antigravity** via hooks/MCP |
+| **Poisoned repos & MCP servers** hijack the agent via `.pth`, `Shai-Hulud` npm/CI hooks, `MCPoison`, or hidden Trojan Source / BiDi prompts | **Zero-Day Harness X-Ray & opt-in Boundary Shield:** offline detection of planted ELF/Mach-O/PE/Wasm binaries, `.venv` `.pth` executable imports, `Shai-Hulud` `package.json` `preinstall`/`postinstall` & CI/OIDC hooks, `.mcp.json` SHA-256 `MCPoison` drift, `.git/config` `fsmonitor`/`sshCommand`, `*_BASE_URL` hijacks & `Trojan Source / BiDi Unicode` in `CLAUDE.md`/`.cursorrules` |
 | **Silent false zeros** on unread dynamic or polyglot boundaries | Reports **`unknown`** (never `0`) on `reflect`/`cgo` & refused files *(see [Honest Boundaries](#honest-boundaries--agent-enforcement-matrix) for current language gaps)* |
 | **Trusting the agent's final summary** | **`knew · told · seen`** epistemic separation in `rashomon report` — independent of the agent's claims |
 
@@ -82,7 +82,7 @@ flowchart LR
 
 ---
 
-## What You'll See: Causal Notes, `0` Nagging & Harness X-Ray
+## What You'll See: Causal Notes, Smart Completion & Harness X-Ray
 
 ### 1. Just-in-Time Causal Contract-Delta Note (Silent on Leaf Edits, Surgical on Shared Contracts)
 When an agent edits a leaf helper or markdown doc, Rashomon spends **`0` tokens**. When an edit mutates an exported signature, HTTP route, SQL column, or incident fence, Rashomon whispers the exact contract delta (`<= 8` lines):
@@ -97,11 +97,11 @@ When an agent edits a leaf helper or markdown doc, Rashomon spends **`0` tokens*
   fence: guard added in hotfix 7a71d40 ("reject empty audience claim")
 ```
 
-### 2. Smart Completion (`0` Nagging on Non-Test Edits · Catches Disjoint Fake-Green Runs)
-Comment-only, formatting-only (`ASTIdentical`), README, and config edits **never** trigger *"tests owed"* nagging. Conversely, running an unrelated fast test package no longer fools turn verification:
+### 2. Smart Completion (`0` Test Runs Owed on AST-Identical Edits · Catches Disjoint Fake-Green Runs)
+Comment-only and formatting-only edits recognized as `ASTIdentical`, plus README and config edits, do not raise *"tests owed"*. Conversely, running an unrelated fast test package no longer fools turn verification:
 
 ```text
-# Comment / doc / AST-identical formatting edit → 0 nagging:
+# Comment / doc / AST-identical formatting edit → 0 test runs owed:
 ※ rashomon: clean — AST-identical comment/doc edit (0 test runs owed).
 
 # Real code mutation + unrelated test run (`go test ./version` after editing `internal/auth`):
@@ -125,7 +125,7 @@ $ rashomon xray
 
 ---
 
-## 9-Language Blast Radius in Milliseconds
+## 10-Language Blast Radius in Milliseconds
 
 Pure-Go static binaries (`CGO_ENABLED=0 -trimpath`). Zero CGO, zero external runtime, zero LLM tokens, `< 20.5 MiB` cold hook peak RSS.
 
@@ -136,7 +136,11 @@ Pure-Go static binaries (`CGO_ENABLED=0 -trimpath`). Zero CGO, zero external run
 | `pallets/click` (`656c391`) | Python | **`155ms`** | `1,915` possible calls |
 | `honojs/hono` (`602ee77`) | TypeScript | **`213ms`** | `1,367` possible calls, `526` routes exposed |
 
-*Measured on one reference machine across **Go, Python, TypeScript, JavaScript, Rust, Java, PHP, Ruby, and C/C++** ([details](docs/REFERENCE.md#index-your-repository)). Go SSA proven edges use bundled `pgraph` (`pgraph sync . && rashomon graph index`); `--source` and non-Go readers emit **possible calls**.*
+*The four table rows are reference measurements on one machine for Go, Rust, Python, and TypeScript only. The 10 registered ecosystems are **Go, TypeScript/JavaScript, Python, Rust, Java, Scala, Kotlin, PHP, Ruby, and C/C++** ([details](docs/REFERENCE.md#index-your-repository)). Go SSA proven edges use bundled `pgraph` (`pgraph sync . && rashomon graph index`); `--source` and non-Go readers emit **possible calls**.*
+
+*Scala reader: `treesit` reads Scala calls (`internal/graph/lang/treesit/scala_calls.go` and `spec.go`) and resolves JVM peers across Java, Scala, and Kotlin. Cross-language and dynamic edges are not complete: literal Py4J references are bridged only as possible edges, and what a reader cannot follow (such as dynamically built names or unindexed macros) remains `unknown`.*
+
+*Hook latency context: Apple M3 (`darwin/arm64`), single-package `go test -bench` in-process means: `0.26–0.66 ms/op` for the `SessionStart` probe and `3.8–7.3 ms/op` for `PreToolUse`/`PostToolUse` hook calls across `bash_short`, `edit_50k`, `edit_314k`, `unitbrief_none`, and `conflict_check`; `< 20.5 MiB` cold hook peak RSS. These are not end-to-end p95/p99 subprocess latencies, which vary by OS and disk; CI baselines are tracked in [`test/perf/budgets.json`](test/perf/budgets.json).*
 
 ---
 
@@ -172,8 +176,9 @@ rashomon spec trust .claude/rashomon/spec.json
 
 - **Pre-call vs. Post-edit honesty:** `protect_path`, standing directives, and opt-in `rashomon shield on` refuse calls **before execution** in Claude Code. `forbid_code` and non-implied `forbid_command` rules are evaluated **after the call lands** and held at `Stop` (max 1 continuation per turn).
 - **Replay backtest honesty:** Without `rashomon bodies on` and `--failure-session <id>`, `spec backtest` has no labeled transcripts (`0/0/0` = **`no_evidence`**, never proof of safety). `0 false blocks` applies strictly to **replayed local historical sessions**, never a guarantee on all unseen future inputs.
-- **Polyglot completeness & honest gap reporting:** Rashomon v2.2 indexes 10 registered language ecosystems (Go, TypeScript/JavaScript, Python, Rust, Java, Scala, Kotlin, Ruby, PHP, C/C++) with incremental `rashomon graph update` discovery and live uncommitted working-tree overlays, while reporting **`unknown`** (never `0`) via `graph doctor` and unclaimed-extension gap warnings whenever unconfigured subprojects or unread peer-language extensions (such as Groovy, Clojure, Swift, or Zig) could hold additional callers.
+- **Polyglot completeness & honest gap reporting:** Rashomon v2.3.0 indexes 10 registered language ecosystems (Go, TypeScript/JavaScript, Python, Rust, Java, Scala, Kotlin, Ruby, PHP, C/C++) with incremental `rashomon graph update` discovery and live uncommitted working-tree overlays, while reporting **`unknown`** (never `0`) via `graph doctor` and unclaimed-extension gap warnings whenever unconfigured subprojects or unread peer-language extensions (such as Groovy, Clojure, Swift, or Zig) could hold additional callers.
 - **Platform & signing status:** macOS & Linux supported. Native Windows hooks are not supported yet because `watch` quotes POSIX shell commands (run inside **WSL2**). Release `checksums.txt` and `rashomon-plugin.zip` carry keyless Sigstore `cosign` bundles (`*.bundle`) and all release archives carry GitHub Artifact Attestations (`gh attestation verify` / `cosign verify-blob`); `install.sh` verifies SHA-256 against `checksums.txt`, while native macOS notarization / Windows Authenticode signatures are not yet applied.
+- **Empirical efficacy status (`BlastBench-30` `live_n8`):** [`docs/EFFICACY.md`](docs/EFFICACY.md) reports a neutral result at `n = 8`/cell (`144` trials, `claude-sonnet-5-6`): **`0/6` suites survived Holm-Bonferroni (`p = 1.0000`, `p_adj = 1.0000`)**. Suites 01–04 saturated at `8/8` Arm A (unaided) vs `8/8` Arm C (Rashomon) (`suite_01` Arm B, stale instructions, `7/8`). Suites 05–06 scored `0/8` across all arms due to frozen harness defects (`turns_manifest.json` placement; undocumented `security_audit_verdict.json` keys). Arm C mean API-equivalent cost was `+$0.019/trial` (`+9.45%`, `$0.2196` vs `$0.2007`) vs Arm A. No confirmatory superiority claim and no `<5%` cost-overhead claim is made yet.
 
 ---
 
@@ -193,7 +198,7 @@ rashomon spec trust .claude/rashomon/spec.json
 | Job | Commands |
 | --- | --- |
 | **Try & See** *(0 setup)* | `rashomon demo` · `rashomon xray` · `rashomon graph view` · `rashomon graph report` · `rashomon graph impact NAME` · `rashomon graph workspace [--write]` · `rashomon audit` |
-| **Set Up & Guard** | `rashomon watch [--agent all] [--index]` · `rashomon edit-marks on` · `rashomon shield on` · `rashomon mcp` · `rashomon wrap` · `rashomon graph index` · `rashomon graph update` |
+| **Set Up & Guard** | `rashomon watch [--agent all] [--index]` · `rashomon edit-marks on` · `rashomon shield on` *(opt-in)* · `rashomon mcp` · `rashomon wrap` · `rashomon graph index` · `rashomon graph update` |
 | **Learn & Enforce** | `rashomon diagnose` · `rashomon learn mine [--agent all]` · `rashomon learn corrections [--draft\|--apply]` · `rashomon spec compile` · `rashomon spec backtest` · `rashomon spec trust` · `rashomon learn report [--apply]` · `rashomon learn promote` / `share` |
 | **Inspect & Control** | `rashomon report [--html]` · `rashomon client-audit` · `rashomon status` · `rashomon steer off\|on` · `rashomon learn off\|on` · `rashomon detach` · `rashomon forget` · `rashomon purge` · `rashomon version` |
 

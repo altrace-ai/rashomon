@@ -39,9 +39,9 @@ func TestAssessEvidence_TriStateAndConflict(t *testing.T) {
 			wantFPR:    1.0,
 		},
 		{
-			name:       "replay backed target only",
+			name:       "target hit with no clean control",
 			score:      compile.ReplayScore{TrueHits: 1, TargetSessions: 1, FalseBlocks: 0, CleanSessions: 0},
-			wantStatus: EvidenceReplayBacked,
+			wantStatus: EvidenceInsufficientControls,
 			wantFPR:    1.0,
 		},
 		{

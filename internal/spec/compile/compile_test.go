@@ -25,6 +25,7 @@ func TestC3_PassesGate(t *testing.T) {
 			{ReplayScore{TrueHits: 1, CleanSessions: 3}, true},
 			{ReplayScore{CleanSessions: 3}, !isMined},
 			{ReplayScore{}, !isMined},
+			{ReplayScore{TrueHits: 3, TargetSessions: 3}, !isMined},
 			{ReplayScore{TrueHits: 9, FalseBlocks: 1, CleanSessions: 3}, false},
 			{ReplayScore{FalseBlocks: 1}, false},
 		} {
@@ -108,7 +109,7 @@ func ids(f spec.File) string {
 // secret-shaped word is in the file, an id once, with its origin, and the
 // candidates are left as they were.
 func TestC3_BuildSpec(t *testing.T) {
-	hit := &ReplayScore{TrueHits: 1}
+	hit := &ReplayScore{TrueHits: 1, CleanSessions: 1}
 	mined, person := spec.RuleOrigin{SourceKind: spec.OriginDiagnose, SourceRef: "c1"}, spec.RuleOrigin{SourceKind: spec.OriginDeclared}
 	secret := "AKIA" + strings.Repeat("Q", 16)
 	for name, c := range map[string]struct {
@@ -118,6 +119,7 @@ func TestC3_BuildSpec(t *testing.T) {
 		"none":                 {nil, ""},
 		"a gate and a rule":    {[]Candidate{{Gate: gateOf("g", "jest"), Rule: ruleOf("r", "rm"), Origin: mined, Score: hit}}, "gate:g rule:r"},
 		"mined, never hit":     {[]Candidate{{Rule: ruleOf("r", "rm"), Origin: mined, Score: &ReplayScore{CleanSessions: 2}}}, ""},
+		"mined, no clean one":  {[]Candidate{{Rule: ruleOf("r", "rm"), Origin: mined, Score: &ReplayScore{TrueHits: 1}}}, ""},
 		"mined, not replayed":  {[]Candidate{{Rule: ruleOf("r", "rm"), Origin: mined}}, ""},
 		"declared, not hit":    {[]Candidate{{Rule: ruleOf("r", "rm"), Origin: person}}, "rule:r"},
 		"stops a clean one":    {[]Candidate{{Rule: ruleOf("r", "rm"), Origin: person, Score: &ReplayScore{TrueHits: 1, FalseBlocks: 1}}}, ""},

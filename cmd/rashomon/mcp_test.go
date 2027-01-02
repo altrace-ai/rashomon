@@ -271,7 +271,7 @@ func TestMCP_TheListNamesFourReadOnlyTools(t *testing.T) {
 			t.Errorf("%s: annotations %v", tool["name"], a)
 		}
 	}
-	if want := []string{"rashomon_brief", "rashomon_impact", "rashomon_check_conflicts", "rashomon_audit"}; !slices.Equal(names, want) || !slices.Equal(steer.ExposureTools(), want) {
+	if want := []string{"rashomon_brief", "rashomon_impact", "rashomon_check_conflicts", "rashomon_audit", "rashomon_decision"}; !slices.Equal(names, want) || !slices.Equal(steer.ExposureTools(), want) {
 		t.Errorf("tools %q, exposure tools %q, want %q", names, steer.ExposureTools(), want)
 	}
 }

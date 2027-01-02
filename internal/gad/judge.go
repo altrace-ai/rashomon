@@ -57,8 +57,9 @@ func join(s *Session, k int) *joined {
 		acts: slices.Clone(s.Acts), losses: slices.Clone(s.Losses), saw: slices.Clone(s.Saw)}
 	for i := range s.Known {
 		row := &s.Known[i]
-		// Of a row listed twice, the one the graph held first.
-		if have, ok := j.known[row.ID]; !ok || row.Since < have.Since {
+		// Of a row listed twice, the one the graph held first, and of two held
+		// from one seq the first in compareKnowledge's order.
+		if have, ok := j.known[row.ID]; !ok || compareKnowledge(row, have) < 0 {
 			j.known[row.ID] = row
 		}
 	}
@@ -68,17 +69,64 @@ func join(s *Session, k int) *joined {
 	for _, es := range j.told {
 		slices.SortStableFunc(es, func(a, b Exposure) int {
 			return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(a.SteerID, b.SteerID), cmp.Compare(a.State, b.State),
-				cmp.Compare(a.Actor, b.Actor), cmp.Compare(a.Channel, b.Channel))
+				cmp.Compare(a.Actor, b.Actor), cmp.Compare(a.Channel, b.Channel), compareExposureRest(a, b))
 		})
 	}
-	slices.SortStableFunc(j.acts, func(a, b Act) int { return cmp.Compare(a.Seq, b.Seq) })
-	slices.SortStableFunc(j.losses, func(a, b Loss) int { return cmp.Compare(a.Seq, b.Seq) })
+	slices.SortStableFunc(j.acts, compareAct)
+	slices.SortStableFunc(j.losses, func(a, b Loss) int {
+		return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(a.Actor, b.Actor), cmp.Compare(a.Form, b.Form))
+	})
 	// At one seq a break sorts last, so a rule that held for one path and was
 	// broken for another reads as broken.
 	slices.SortStableFunc(j.saw, func(a, b Observation) int {
-		return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(weight(a), weight(b)))
+		return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(weight(a), weight(b)), compareObservation(a, b))
 	})
 	return j
+}
+
+// compareKnowledge is a total order over every field of a row but its ID,
+// Since first, so which of two rows under one ID is kept does not depend on
+// the order they came in.
+func compareKnowledge(a, b *Knowledge) int {
+	return cmp.Or(cmp.Compare(a.Since, b.Since), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Tier, b.Tier),
+		cmp.Compare(a.Source, b.Source), cmp.Compare(a.Rev, b.Rev), cmp.Compare(a.Claim, b.Claim),
+		cmp.Compare(a.Follow, b.Follow), compareBool(a.Enforced, b.Enforced), slices.Compare(a.Paths, b.Paths))
+}
+
+// compareExposureRest orders two lines that tie on what a line is sorted by
+// first.
+func compareExposureRest(a, b Exposure) int {
+	return cmp.Or(cmp.Compare(a.Digest, b.Digest), compareBool(a.Unordered, b.Unordered),
+		cmp.Compare(a.SuppressedBy, b.SuppressedBy), cmp.Compare(a.Seen, b.Seen), compareBool(a.Durable, b.Durable))
+}
+
+// compareAct orders acts by seq, and acts at one seq by what they are, since
+// which of them falls among the k after a line is read from the order.
+func compareAct(a, b Act) int {
+	return cmp.Or(cmp.Compare(a.Seq, b.Seq), cmp.Compare(a.Actor, b.Actor),
+		slices.CompareFunc(a.Touches, b.Touches, func(x, y Touch) int {
+			return cmp.Or(cmp.Compare(x.Row, y.Row), cmp.Compare(x.How, y.How))
+		}))
+}
+
+// compareObservation orders two readings of one seq and weight, since a
+// finding lists them in the order they are read.
+func compareObservation(a, b Observation) int {
+	return cmp.Or(cmp.Compare(a.Row, b.Row), cmp.Compare(a.Signature, b.Signature), cmp.Compare(a.Kind, b.Kind),
+		cmp.Compare(a.Verdict, b.Verdict), cmp.Compare(a.Since, b.Since), cmp.Compare(a.Rev, b.Rev),
+		cmp.Compare(a.Subject, b.Subject), cmp.Compare(a.Predicate, b.Predicate), cmp.Compare(a.By, b.By),
+		compareBool(a.Partial, b.Partial), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Actor, b.Actor))
+}
+
+// compareBool orders false before true.
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }
 
 // verdict is what an observation may be read as. One that names no independent

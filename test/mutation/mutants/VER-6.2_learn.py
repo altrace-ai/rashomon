@@ -18,7 +18,7 @@ m("VER-6.2 proven under 30 scored labels", L,
 m("VER-6.2 never demoted", L, "\tcase hi < Threshold:\n", "\tcase false && hi < Threshold:\n",
   "TestP6_TierMovesOnlyByTheBound")
 m("VER-6.2 a proposed lesson moves by its labels", L,
-  "\tif t == TierProposed {\n\t\treturn TierProposed\n", "\tif false {\n\t\treturn TierProposed\n",
+  "\tif t == TierProposed || t == TierRetired {\n\t\treturn t\n", "\tif t == TierRetired {\n\t\treturn t\n",
   "TestP6_TierMovesOnlyByTheBound")
 m("VER-6.2 unresolved labels enter n", L,
   "\treturn Wilson95(t.Confirmed, t.Confirmed+t.Refuted)\n",
@@ -40,7 +40,8 @@ m("VER-6.2 approval moves a lesson already approved", D,
 
 # active.json and quarantine.
 m("VER-6.2 a proposed lesson reaches active.json", D,
-  "\t\tif ls.Tier != TierProposed {\n\t\t\trows = append(rows, ls)\n", "\t\tif true {\n\t\t\trows = append(rows, ls)\n",
+  "\t\tif ls.Tier != TierProposed && ls.Tier != TierRetired {\n\t\t\trows = append(rows, ls)\n",
+  "\t\tif ls.Tier != TierRetired {\n\t\t\trows = append(rows, ls)\n",
   "TestP6_ImportLandsAtProposed")
 m("VER-6.2 the cap is not enforced", D,
   "\t\tif err != nil || len(b)+1 <= ActiveMaxBytes {\n", "\t\tif err != nil || true {\n",
@@ -54,8 +55,9 @@ m("VER-6.2 quarantine not raised", D,
   "\tl.Quarantined = false && (len(key) == 0 || !hmac.Equal(sum, []byte(sign(key, files))))\n",
   "TestP6_AgentWriteQuarantinesEveryFact")
 m("VER-6.2 quarantine leaves lessons approved", D,
-  "\tfor i := range l.file.Lessons {\n\t\tl.file.Lessons[i].Tier = TierProposed\n\t}\n",
-  "\tfor i := range l.file.Lessons {\n\t\t_ = i\n\t}\n", "TestP6_AgentWriteQuarantinesEveryFact")
+  "\t\tif l.file.Lessons[i].Tier != TierRetired {\n\t\t\tl.file.Lessons[i].Tier = TierProposed\n\t\t}\n",
+  "\t\tif false && l.file.Lessons[i].Tier != TierRetired {\n\t\t\tl.file.Lessons[i].Tier = TierProposed\n\t\t}\n",
+  "TestP6_AgentWriteQuarantinesEveryFact")
 m("VER-6.2 the manifest leaves labels unsigned", D,
   "var stateFiles = []string{FileLessons, FileLabels, FileActive}\n",
   "var stateFiles = []string{FileLessons, FileActive}\n", "TestP6_AgentWriteQuarantinesEveryFact")

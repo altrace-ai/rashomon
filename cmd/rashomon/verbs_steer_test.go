@@ -390,7 +390,7 @@ func TestSTC1c_SteerLogPrintsClosedFields(t *testing.T) {
 // "?" for every answer the agent asked for.
 func TestSTC1c_RowOfNamesAToolByItsNameNowAndByTheOneItWasLoggedBy(t *testing.T) {
 	served := steer.ExposureTools()
-	if want := []string{"rashomon_brief", "rashomon_impact", "rashomon_check_conflicts", "rashomon_audit"}; strings.Join(served, " ") != strings.Join(want, " ") {
+	if want := []string{"rashomon_brief", "rashomon_impact", "rashomon_check_conflicts", "rashomon_audit", "rashomon_decision"}; strings.Join(served, " ") != strings.Join(want, " ") {
 		t.Fatalf("the tools are served as %q, want %q", served, want)
 	}
 	legacy := []string{"autosteer_brief", "autosteer_impact", "autosteer_check_conflicts", "autosteer_audit"}

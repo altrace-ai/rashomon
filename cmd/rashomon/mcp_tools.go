@@ -89,6 +89,10 @@ func mcpTools() []map[string]any {
 			"machine, every project together: numbers and fixed words, with no path, command or quoted text.",
 			nil, map[string]any{"days": map[string]any{"type": "integer", "minimum": 1,
 				"description": fmt.Sprintf("How many days back. Default %d.", auditDays)}}),
+		tool(steer.ToolDecision, "Evaluate a decision", "Call this to judge a claim against requirements, policies and evidence you already hold. "+
+			"It answers with the decision/1 record as JSON: verdict, action, coverage gaps and policy conflicts. It gathers no evidence and changes nothing. "+
+			"Give request or request_json, not both.",
+			nil, map[string]any{"request": mcpDecisionRequestSchema(), "request_json": str("The request as a JSON string.")}),
 	}
 }
 
@@ -113,6 +117,8 @@ func (m *mcpServer) call(params json.RawMessage) (map[string]any, *mcpError) {
 		run = m.conflicts
 	case steer.ToolAudit:
 		run = m.audit
+	case steer.ToolDecision:
+		run = m.decision
 	default:
 		return nil, &mcpError{Code: mcpInvalidParams, Message: fmt.Sprintf("no tool %q", p.Name)}
 	}

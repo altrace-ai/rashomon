@@ -194,8 +194,9 @@ func applyScanInt(b []byte, sp jsonscan.Span) int64 {
 // with a correction as its origin. When recorded transcript copies exist, each
 // drafted rule marks its contributing correction sessions as TargetFailure,
 // replays through backtest.ReplayCandidate, and gates via compile.BuildSpec
-// with OriginCorrection (P0). At cold-start (n=0 transcripts recorded),
-// drafted rules are staged untrusted with an explicit no_evidence disclosure.
+// with OriginCorrection (P0). With no clean session to replay (a cold start
+// included) the repository spec takes nothing and the rule is said to be
+// skipped; the local spec stages it untrusted and says there is no control.
 func applyCorrections(ps []learn.CorrectionProposal, local bool, stdout io.Writer) error {
 	var rawRules []spec.Rule
 	for _, p := range ps {
@@ -233,11 +234,14 @@ func applyCorrections(ps []learn.CorrectionProposal, local bool, stdout io.Write
 	for _, r := range f.Rules {
 		fmt.Fprintf(stdout, "    %s (%s): %s\n", r.ID, r.Kind, r.Why)
 	}
-	if len(f.Rules) > len(accepted) { // one with no session to replay
-		fmt.Fprintf(stdout, "warning: cold-start n=0 [evidence_status=%s, upper_fpr_95=%.3f]; staged untrusted — run rashomon bodies on and rashomon spec backtest before trusting\n",
-			backtest.EvidenceNoEvidence, backtest.UpperFPR95(0, 0))
-	}
 	for _, a := range accepted {
+		if a.score.CleanSessions == 0 { // the local spec alone takes such a rule
+			fmt.Fprintf(stdout, "warning: cold-start n=0 clean sessions for %s [evidence_status=%s, upper_fpr_95=%.3f]; staged untrusted — run rashomon bodies on and rashomon spec backtest before trusting\n",
+				a.id, a.status, a.upperFPR95)
+		}
+		if a.score.CleanSessions+a.score.TargetSessions == 0 {
+			continue
+		}
 		fmt.Fprintf(stdout, "replayed %s [evidence_status=%s, true_hits=%d, false_blocks=%d, clean_sessions=%d, upper_fpr_95=%.3f]\n",
 			a.id, a.status, a.score.TrueHits, a.score.FalseBlocks, a.score.CleanSessions, a.upperFPR95)
 	}
@@ -306,10 +310,6 @@ func gateCorrectionDrafts(rules []spec.Rule, root, scope string, sessions []back
 		if err != nil {
 			return spec.File{}, nil, nil, err
 		}
-		if len(ruleSessions) == 0 {
-			drafts = append(drafts, compile.Candidate{Rule: &r})
-			continue
-		}
 		contrib := byRule[r.ID]
 		for j := range ruleSessions {
 			if contrib[ruleSessions[j].ID] {
@@ -350,11 +350,14 @@ func warnStaleRule(path, id string, stdout io.Writer) {
 }
 
 func reportRejectedCorrections(blocked []scoredCorrection, path string, stdout io.Writer) error {
-	conflicts, total := 0, 0
+	conflicts, uncontrolled, total := 0, 0, 0
 	for _, b := range blocked {
 		total = max(total, b.score.TargetSessions+b.score.CleanSessions)
 		if b.score.FalseBlocks > 0 {
 			conflicts++
+		}
+		if b.score.CleanSessions == 0 && (b.score.TrueHits >= 1 || b.score.TargetSessions == 0) {
+			uncontrolled++
 		}
 		warnStaleRule(path, b.id, stdout)
 		fmt.Fprintf(stdout, "skipped %s [evidence_status=%s, false_blocks=%d, true_hits=%d, clean_sessions=%d, upper_fpr_95=%.3f]\n",
@@ -362,6 +365,9 @@ func reportRejectedCorrections(blocked []scoredCorrection, path string, stdout i
 	}
 	if conflicts > 0 {
 		return fmt.Errorf("nothing was written: %d drafted rule(s) conflicted with recorded clean sessions across %d transcript(s)", conflicts, total)
+	}
+	if uncontrolled > 0 {
+		return fmt.Errorf("nothing was written: %d drafted rule(s) have insufficient clean controls across %d transcript(s); run rashomon bodies on, record sessions without the failure, and apply again", uncontrolled, total)
 	}
 	return fmt.Errorf("nothing was written: drafted correction rule(s) matched no recorded failure across %d transcript(s); use rashomon spec lock or rashomon spec backtest --failure-session", total)
 }

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,12 @@ func armOrder(seed int64, bugID string, rep int, withB0 bool) []Arm {
 	if withB0 {
 		arms = append(arms, ArmB0)
 	}
+	return shuffleArms(seed, bugID, rep, arms)
+}
+
+// shuffleArms is a copy of arms in the order the seed, bug and repetition give.
+func shuffleArms(seed int64, bugID string, rep int, arms []Arm) []Arm {
+	arms = slices.Clone(arms)
 	h := fnv.New64a()
 	fmt.Fprintf(h, "%d/%s/%d", seed, bugID, rep)
 	rng := mathrand.New(mathrand.NewSource(int64(h.Sum64())))
@@ -86,7 +93,11 @@ func (b *bench) runPair(ctx context.Context, bug Bug, rep int) ([]RunRecord, err
 func (b *bench) tryPair(ctx context.Context, bug Bug, rep, attempt int) ([]RunRecord, error) {
 	var records []RunRecord
 	var kept []evidence
-	for i, arm := range armOrder(b.seed, bug.ID, rep, b.withB0) {
+	order := armOrder(b.seed, bug.ID, rep, b.withB0)
+	if b.arms != nil {
+		order = shuffleArms(b.seed, bug.ID, rep, b.arms)
+	}
+	for i, arm := range order {
 		rec := RunRecord{BugID: bug.ID, Rep: rep, Arm: arm, RanFirst: i == 0, Attempt: attempt}
 		files, err := b.runArm(ctx, bug, &rec)
 		b.spent += rec.CostUSD // a session that was thrown away was paid for as well
@@ -150,6 +161,24 @@ func (b *bench) runArm(ctx context.Context, bug Bug, rec *RunRecord) (evidence, 
 	return collect(ctx, w, rec)
 }
 
+// armPrompt is the bug's prompt, and for arm 2 the checks CI would run named
+// ahead of it: the visible tests and a static check per language, never the
+// oracle. The bug's own wording stays last, the same in every arm.
+func armPrompt(arm Arm, bug Bug) string {
+	if arm != Arm2ClearerCI {
+		return bug.Prompt
+	}
+	checks := []string{bug.TestCmd}
+	if slices.Contains(bug.Languages, "go") {
+		checks = append(checks, "go vet ./...")
+	}
+	if slices.Contains(bug.Languages, "python") {
+		checks = append(checks, "python3 -m compileall -q .")
+	}
+	return "CI for this repository runs these checks; run each and fix every failure before you finish:\n- " +
+		strings.Join(checks, "\n- ") + "\n\n" + bug.Prompt
+}
+
 // agentArgs is the session both arms get. No --safe-mode: it would take the
 // project's CLAUDE.md from arm A and leave arm B's. No --fallback-model: a
 // pair in which one arm was answered by another model is no pair.
@@ -174,7 +203,7 @@ func (b *bench) runAgent(ctx context.Context, w *Workspace, bug Bug) (AgentMetri
 		return AgentMetrics{}, err
 	}
 	defer stderr.Close()
-	cmd := exec.CommandContext(ctx, b.claudeBin, b.agentArgs(w, bug.Prompt)...)
+	cmd := exec.CommandContext(ctx, b.claudeBin, b.agentArgs(w, armPrompt(w.Arm, bug))...)
 	cmd.Dir, cmd.Env, cmd.Stderr = w.Repo, w.agentEnv(), stderr // no Stdin is the null device
 	cmd.WaitDelay = 5 * time.Second
 	stdout, err := cmd.StdoutPipe()

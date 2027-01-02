@@ -13,6 +13,7 @@ const (
 	ToolImpact    = "rashomon_impact"
 	ToolConflicts = "rashomon_check_conflicts"
 	ToolAudit     = "rashomon_audit"
+	ToolDecision  = "rashomon_decision"
 )
 
 // ExposureTools is the closed list of tool names, in the order the server
@@ -20,7 +21,7 @@ const (
 // router chose to give, and a tool's answer is one the agent asked for, so
 // the share counts and the scorecard leave these lines out.
 func ExposureTools() []string {
-	return []string{ToolBrief, ToolImpact, ToolConflicts, ToolAudit}
+	return []string{ToolBrief, ToolImpact, ToolConflicts, ToolAudit, ToolDecision}
 }
 
 // kindMCP is an exposure line's kind and its surface.

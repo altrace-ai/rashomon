@@ -44,6 +44,9 @@ func BuildShareBundle(l *Ledger, id string, now time.Time) (ShareBundle, []byte,
 		return ShareBundle{}, nil, "", fmt.Errorf("no lesson %q", id)
 	}
 	ls := l.file.Lessons[i]
+	if ls.Tier == TierRetired {
+		return ShareBundle{}, nil, "", fmt.Errorf("lesson %q: %w", id, ErrRetiredLesson)
+	}
 	if ls.AwaitsApproval() {
 		return ShareBundle{}, nil, "", fmt.Errorf("lesson %q: %w", id, ErrNotApproved)
 	}

@@ -116,8 +116,8 @@ m("LRN-17 the import line says a lesson reaches the agent with every prompt", C,
 # says so; `learn withdraw ID` is typed at the terminal and clears the stamp.
 LG = "internal/learn/ledger.go"
 m("LRN-17 a stamp-0 approval cannot be approved again", LG,
-  "\treturn ls.Tier == TierProposed || ls.ApprovedUnixMS == 0\n",
-  "\treturn ls.Tier == TierProposed\n", "TestLRN17s_")
+  "\treturn ls.Tier != TierRetired && (ls.Tier == TierProposed || ls.ApprovedUnixMS == 0)\n",
+  "\treturn ls.Tier != TierRetired && ls.Tier == TierProposed\n", "TestLRN17s_")
 m("LRN-17 the list says nothing of a stamp-0 approval", C,
   "\tif ls.AwaitsApproval() {\n", "\tif false {\n", "TestLRN17s_")
 # LEARN-DX1 F1: a text the check refuses is not offered approval again.

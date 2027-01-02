@@ -38,10 +38,10 @@ m("status does not resolve the layer that disabled hooks", "cmd/rashomon/main.go
 # site also gets its own break -- back to the line that ignored what followed
 # the command -- because dropping one site leaves the guard, and every other
 # site's test, green.
-m("a command that takes no arguments runs whatever follows it", "cmd/rashomon/main.go",
+m("a command that takes no arguments runs whatever follows it", "cmd/rashomon/decision_cmd.go",
   "\t\tif len(args) > 0 {\n\t\t\treturn fmt.Errorf(\"unknown argument %q\", args[0])\n\t\t}\n\t\treturn cmd(stdout)",
   "\t\treturn cmd(stdout)", "TestArguments_")
-m("the no-argument refusal is worded unlike every other command's", "cmd/rashomon/main.go",
+m("the no-argument refusal is worded unlike every other command's", "cmd/rashomon/decision_cmd.go",
   "\t\t\treturn fmt.Errorf(\"unknown argument %q\", args[0])",
   "\t\t\treturn fmt.Errorf(\"takes no arguments, got %q\", args[0])", "TestArguments_(Pause|Resume|Version)")
 m("watch --help installs the recorders", "cmd/rashomon/consent.go",

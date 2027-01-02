@@ -33,14 +33,19 @@ type ReplayScore struct {
 
 // PassesGate is the promotion gate (Q1): a candidate that stopped any clean
 // session never passes, one that was mined or inferred from sessions
-// (spec.RuleOrigin.Mined) must also have hit its failure at least once, and
-// one a person declared, or a team pack carried, need not have. A nil origin
-// is a hand-written rule.
+// (spec.RuleOrigin.Mined) must also have hit its failure at least once and
+// been replayed over at least one clean session (without one, no false block
+// is no evidence, so the candidate stays advisory), and one a person declared,
+// or a team pack carried, need have done neither. A nil origin is a
+// hand-written rule.
 func PassesGate(origin *spec.RuleOrigin, score ReplayScore) bool {
 	if score.FalseBlocks != 0 {
 		return false
 	}
-	return !origin.Mined() || score.TrueHits >= 1
+	if origin.Mined() {
+		return score.TrueHits >= 1 && score.CleanSessions > 0
+	}
+	return true
 }
 
 // Candidate is a gate, a rule or both that wait for promotion, with where they

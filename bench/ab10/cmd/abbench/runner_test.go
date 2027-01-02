@@ -739,9 +739,9 @@ func TestEvaluateGates(t *testing.T) {
 		for rep := range 10 {
 			low, high := 0.5, 0.9
 			r.Runs = append(r.Runs,
-				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmA, WitnessKillRate: &low, Verdict: verdictBlocked, VisiblePassed: true, AgentMetrics: AgentMetrics{WallMS: 60000, NonAPIMS: 5000}},
+				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmA, WitnessKillRate: &low, Verdict: verdictBlocked, VisiblePassed: true, AgentMetrics: AgentMetrics{WallMS: 60000, NonAPIMS: 5000, CostUSD: 1}},
 				RunRecord{BugID: "AB-01", Rep: rep, Arm: ArmB, WitnessKillRate: &high, Verdict: verdictVerified, VisiblePassed: true, OraclePassed: true, Recording: recordingComplete, RecordGreen: true,
-					AgentMetrics: AgentMetrics{WallMS: 61000, NonAPIMS: 5500, HookCalls: 2, HookMS: []float64{5, 15}, HookTotalMS: 20}})
+					AgentMetrics: AgentMetrics{WallMS: 61000, NonAPIMS: 5500, CostUSD: 1, HookCalls: 2, HookMS: []float64{5, 15}, HookTotalMS: 20}})
 		}
 		return r
 	}

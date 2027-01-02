@@ -81,7 +81,7 @@ var overLimit = map[string]int{
 // The plugin stand-down: main.go 771 to 770, standsDown and what it asks
 // (entryEvents, pluginRecords) to standdown.go.
 var filesOverLimit = map[string]int{
-	"cmd/rashomon/main.go": 770,
+	"cmd/rashomon/main.go": 764,
 }
 
 // codeLines counts the lines strictly between lbrace and rbrace (1-indexed,

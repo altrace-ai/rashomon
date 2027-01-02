@@ -194,6 +194,8 @@ func TestLearnCorrections_ApplyWritesTheDrafts(t *testing.T) {
 	}
 
 	repeatedPush(t, p.root)
+	writeDeniedShellCopy(t, "s0", "git push origin main")
+	writeShellCopy(t, "s-clean-status", "git status")
 	local := hook.LocalSpecPath(p.root, p.dir)
 	for _, c := range []struct {
 		path  string
@@ -317,15 +319,45 @@ func writeDeniedShellCopy(t *testing.T, sessionID, cmd string) {
 }
 
 func TestLearnCorrections_ApplyDisclosesColdStartAndBlocksReplayBypass(t *testing.T) {
-	t.Run("cold start discloses no evidence", func(t *testing.T) {
-		p := newSpecProject(t, specUnit)
-		repeatedPush(t, p.root)
-		code, stdout, stderr := learnRun(t, "corrections", "--apply")
-		if code != 0 {
-			t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	// W12: with no clean session replayed, a mined rule stays out of the
+	// repository spec; the local spec stages it untrusted and says so.
+	for name, c := range map[string]struct {
+		denied bool
+		status string
+	}{
+		"cold start":           {false, "evidence_status=no_evidence"},
+		"failure but no clean": {true, "evidence_status=insufficient_clean_controls"},
+	} {
+		for _, args := range [][]string{{"corrections", "--apply"}, {"corrections", "--apply", "--local"}} {
+			t.Run(name+" "+args[len(args)-1], func(t *testing.T) {
+				p := newSpecProject(t, specUnit)
+				repeatedPush(t, p.root)
+				if c.denied {
+					writeDeniedShellCopy(t, "s0", "git push origin main")
+				}
+				code, stdout, stderr := learnRun(t, args...)
+				if args[len(args)-1] == "--local" {
+					has(t, stdout, "cold-start n=0", c.status, "staged untrusted")
+					r := parsedSpec(t, hook.LocalSpecPath(p.root, p.dir)).Rules
+					if code != 0 || len(r) != 1 || r[0].Origin == nil || r[0].Origin.SourceKind != spec.OriginCorrection || len(p.bindings()) != 0 {
+						t.Errorf("exit %d, rules %+v, stderr %q", code, r, stderr)
+					}
+					return
+				}
+				if code == 0 {
+					t.Fatalf("expected refusal, got exit 0 stdout %q", stdout)
+				}
+				has(t, stdout, "skipped no-git-push-", c.status, "clean_sessions=0", "upper_fpr_95=1.000")
+				has(t, stderr, "insufficient clean controls")
+				if b, err := os.ReadFile(p.path); err != nil || string(b) != specUnit {
+					t.Errorf("the repository spec became %q, %v", b, err)
+				}
+				if _, err := os.Stat(hook.LocalSpecPath(p.root, p.dir)); err == nil {
+					t.Error("the local spec was written")
+				}
+			})
 		}
-		has(t, stdout, "cold-start n=0", "evidence_status=no_evidence", "upper_fpr_95=1.000")
-	})
+	}
 
 	t.Run("denied session plus clean session succeeds replay backed", func(t *testing.T) {
 		p := newSpecProject(t, specUnit)

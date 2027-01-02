@@ -36,6 +36,8 @@ var (
 	// its place (DecisionPark), or one its labels refute. It keeps its approval
 	// stamp, so AwaitsApproval does not refuse it.
 	ErrDemotedLesson = errors.New("the lesson is demoted: its record shows harm or no benefit, so it goes no wider")
+	// ErrRetiredLesson is the refusal of a lesson at TierRetired.
+	ErrRetiredLesson = errors.New("the lesson is retired: it is not brought back")
 	// ErrTaintedLesson is the refusal of text a tool printed and no person has
 	// cleared.
 	ErrTaintedLesson = errors.New("the lesson's text came from tool output and no person has cleared it")
@@ -103,6 +105,9 @@ func (l *Ledger) PreviewPromote(id string, to ScopeTier, scrubConfirmed bool) (L
 		return Lesson{}, fmt.Errorf("no lesson %q", id)
 	}
 	ls := l.file.Lessons[i]
+	if ls.Tier == TierRetired {
+		return Lesson{}, fmt.Errorf("lesson %q: %w", id, ErrRetiredLesson)
+	}
 	if ls.AwaitsApproval() {
 		return Lesson{}, fmt.Errorf("lesson %q: %w", id, ErrNotApproved)
 	}

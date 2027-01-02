@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,8 +24,25 @@ const (
 	ArmB0 Arm = "B0" // rashomon recording and saying nothing, a diagnostic no gate reads
 )
 
-// recorded reports whether rashomon runs in the arm.
-func (a Arm) recorded() bool { return a != ArmA }
+// The four arms of the PRD protocol (-arms 4arm).
+const (
+	Arm1Usual         Arm = "arm1_usual"          // the usual baseline, no rashomon
+	Arm2ClearerCI     Arm = "arm2_clearer_ci"     // falsification control: the checks named, no rashomon
+	Arm3DiscoveryOnly Arm = "arm3_discovery_only" // rashomon's read-only tools, no hook and no enforcement
+	Arm4Complete      Arm = "arm4_complete"       // all of rashomon
+)
+
+// fourArms is the PRD protocol's arms.
+func fourArms() []Arm { return []Arm{Arm1Usual, Arm2ClearerCI, Arm3DiscoveryOnly, Arm4Complete} }
+
+// knownArms is every arm a report may hold.
+func knownArms() []Arm { return append([]Arm{ArmA, ArmB, ArmB0}, fourArms()...) }
+
+func (a Arm) isFourArm() bool { return slices.Contains(fourArms(), a) }
+
+// recorded reports whether rashomon records the arm's session. Arm 3 has its
+// read-only tools and records nothing.
+func (a Arm) recorded() bool { return a == ArmB || a == ArmB0 || a == Arm4Complete }
 
 // Workspace is one run's own repository and everything a session could leave a
 // trace in, so that neither arm, nor any earlier run, is seen by another.
@@ -126,7 +144,7 @@ func (w *Workspace) agentEnv() []string {
 		env = append(w.testEnv("DISABLE_AUTOUPDATER=1"), passed(credentials)...)
 	}
 	switch w.Arm {
-	case ArmB:
+	case ArmB, Arm4Complete:
 		env = append(env, "RASHOMON_HOLDOUT=off", "RASHOMON_STEER_ARM=steer")
 	case ArmB0:
 		env = append(env, "RASHOMON_HOLDOUT=off", "RASHOMON_STEER_ARM=off")
@@ -163,6 +181,9 @@ func goCaches() []string {
 func (w *Workspace) equip(ctx context.Context, rashomon string) error {
 	settings := filepath.Join(w.ClaudeConfig, "settings.json")
 	mcpOut := filepath.Join(w.Outside, "mcp.json")
+	if w.Arm == Arm3DiscoveryOnly {
+		return w.equipDiscovery(ctx, rashomon, settings, mcpOut)
+	}
 	if !w.Arm.recorded() {
 		if err := writeJSON(mcpOut, map[string]any{"mcpServers": map[string]any{}}); err != nil {
 			return err
@@ -221,6 +242,36 @@ func (w *Workspace) equip(ctx context.Context, rashomon string) error {
 		}
 	}
 	return checkHooks(settings)
+}
+
+// equipDiscovery gives arm 3 the index and the MCP server and nothing else: no
+// hook, consent or store, so nothing is recorded, said unasked or refused.
+func (w *Workspace) equipDiscovery(ctx context.Context, rashomon, settings, mcpOut string) error {
+	if _, err := w.tool(ctx, nil, rashomon, "graph", "index", "."); err != nil {
+		return err
+	}
+	allowed := map[string]any{
+		"enabledMcpjsonServers": []string{"rashomon"},
+		"permissions":           map[string]any{"allow": []string{"mcp__rashomon", "mcp__rashomon__*"}},
+	}
+	targets := []string{settings}
+	if consumerOAuth() {
+		targets = append(targets, filepath.Join(w.Repo, ".claude", "settings.local.json"))
+	}
+	for _, target := range targets {
+		if err := writeJSON(target, allowed); err != nil {
+			return err
+		}
+	}
+	mcpDoc := map[string]any{
+		"mcpServers": map[string]any{"rashomon": map[string]any{"command": rashomon, "args": []string{"mcp"}}},
+	}
+	for _, target := range []string{filepath.Join(w.Repo, ".mcp.json"), mcpOut} {
+		if err := writeJSON(target, mcpDoc); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setHeadless turns notes on for claude -p. The value is a JSON true: rashomon
@@ -413,7 +464,7 @@ type Patch struct {
 
 // patchName is the fix that an arm's simulated agent makes.
 func patchName(a Arm) string {
-	if a == ArmB {
+	if a == ArmB || a == Arm4Complete {
 		return "complete_arm_b.json"
 	}
 	return "narrow_arm_a.json"

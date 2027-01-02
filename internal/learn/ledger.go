@@ -112,7 +112,7 @@ type Lesson struct {
 // this build: it is proposed, or it holds an approved tier with no stamp,
 // which a build before the stamp wrote and Pick never sends (#156 D2).
 func (ls Lesson) AwaitsApproval() bool {
-	return ls.Tier == TierProposed || ls.ApprovedUnixMS == 0
+	return ls.Tier != TierRetired && (ls.Tier == TierProposed || ls.ApprovedUnixMS == 0)
 }
 
 // Label is one row of labels.ndjson: one fire of a lesson and what it came
@@ -248,7 +248,11 @@ func (l *Ledger) take(files map[string][]byte, sum []byte) error {
 		return nil
 	}
 	for i := range l.file.Lessons {
-		l.file.Lessons[i].Tier = TierProposed
+		// A retirement outlives a quarantine: back at proposed it could be
+		// approved again.
+		if l.file.Lessons[i].Tier != TierRetired {
+			l.file.Lessons[i].Tier = TierProposed
+		}
 	}
 	for i := range l.file.Lessons {
 		l.file.Lessons[i].Holdout = nil // a state that does not check vouches for no verdict
@@ -527,6 +531,9 @@ func (l *Ledger) Withdraw(id string) error {
 	if i < 0 {
 		return fmt.Errorf("no lesson %q", id)
 	}
+	if l.file.Lessons[i].Tier == TierRetired {
+		return fmt.Errorf("lesson %q: %w", id, ErrRetiredLesson)
+	}
 	if l.file.Lessons[i].Tier == TierProposed {
 		return fmt.Errorf("lesson %q is proposed; nothing to withdraw", id)
 	}
@@ -659,7 +666,7 @@ func (l *Ledger) write() error {
 func (l *Ledger) activeBytes() ([]byte, error) {
 	rows := []Lesson{}
 	for _, ls := range l.Lessons() {
-		if ls.Tier != TierProposed {
+		if ls.Tier != TierProposed && ls.Tier != TierRetired {
 			rows = append(rows, ls)
 			rows[len(rows)-1].Holdout = nil
 		}
